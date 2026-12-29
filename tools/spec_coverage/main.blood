@@ -1,0 +1,34 @@
+namespace spec_coverage
+
+/// Usage: spec_coverage [--strict] FILE...
+/// `.md` files are OpenSpec specs, `.feature` files are Gherkin. Unknown tags always fail;
+/// missing scenarios fail only with --strict (they are expected while the build is under way).
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let strict = false
+    let spec_ids: Vec<str> = []
+    let tagged: Vec<str> = []
+    for a in args {
+        if a == "--strict" { strict = true; continue }
+        let text = try { std.sys.Fs.read_text(a)? } catch { _ => {
+            std.sys.Stdio.eprintln("spec_coverage: cannot read $a")
+            return 80
+        } }
+        if a.ends_with(".md") {
+            for id in core.spec_scenario_ids(text) { if !spec_ids.contains(id) { spec_ids.push(id.clone()) } }
+        } else if a.ends_with(".feature") {
+            for id in core.feature_ids(text) { tagged.push(id.clone()) }
+        }
+    }
+    let c = core.spec_coverage(spec_ids, tagged)
+    let covered = spec_ids.len() - c.missing.len()
+    std.sys.Stdio.eprintln("spec coverage: $covered of ${spec_ids.len()} scenario IDs have a Gherkin scenario")
+    if !c.missing.is_empty() { std.sys.Stdio.eprintln("  missing: ${std.text.join(c.missing, " ")}") }
+    if !c.unknown.is_empty() {
+        std.sys.Stdio.eprintln("  unknown tags (no such spec scenario): ${std.text.join(c.unknown, " ")}")
+        return 1
+    }
+    if strict && !c.missing.is_empty() { return 1 }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { run(std.os.args()) }

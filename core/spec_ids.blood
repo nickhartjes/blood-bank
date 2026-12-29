@@ -1,0 +1,62 @@
+namespace core
+
+// Spec-to-test traceability (design D2): every OpenSpec scenario carries an ID such as
+// `DISC-01`, and the Gherkin scenario that tests it carries the tag `@ID-DISC-01`.
+
+/// The result of comparing spec IDs with feature tags.
+@derive(Eq, Show)
+pub struct Coverage {
+    /// Spec scenario IDs that no feature file tests yet.
+    missing: Vec<str>,
+    /// Feature tags that name no spec scenario (usually a typo).
+    unknown: Vec<str>,
+}
+
+/// An ID is upper-case letters, a hyphen, then digits: `DISC-01`.
+fn is_id(s: str) -> bool {
+    let dash = s.find("-") ?? { return false }
+    if dash == 0 || dash + 1 >= s.len() { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = if i < dash { b >= 65 && b <= 90 } else if i == dash { true } else { b >= 48 && b <= 57 }
+        if !ok { return false }
+    }
+    true
+}
+
+/// IDs from `#### Scenario: <ID> <name>` headings in an OpenSpec spec, in order.
+pub fn spec_scenario_ids(spec: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let prefix = "#### Scenario: "
+    for line in spec.lines() {
+        if !line.starts_with(prefix) { continue }
+        let rest = line[prefix.len()..line.len()].clone()
+        let first = rest.split(" ")[0].clone()
+        if is_id(first) { out.push(move first) }
+    }
+    out
+}
+
+/// IDs from `@ID-<ID>` tags in a Gherkin feature file, in order.
+pub fn feature_ids(feature: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in feature.lines() {
+        let t = line.trim()
+        if !t.starts_with("@") { continue }
+        for tag in t.split(" ") {
+            if !tag.starts_with("@ID-") { continue }
+            let id = tag[4..tag.len()].clone()
+            if is_id(id) { out.push(move id) }
+        }
+    }
+    out
+}
+
+/// Which spec IDs lack a scenario, and which tags name no spec ID, each in input order.
+pub fn spec_coverage(spec_ids: Vec<str>, tagged: Vec<str>) -> Coverage {
+    let missing: Vec<str> = []
+    let unknown: Vec<str> = []
+    for id in spec_ids { if !tagged.contains(id) { missing.push(id.clone()) } }
+    for id in tagged { if !spec_ids.contains(id) && !unknown.contains(id) { unknown.push(id.clone()) } }
+    Coverage { missing, unknown }
+}

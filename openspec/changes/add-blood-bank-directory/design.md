@@ -33,7 +33,7 @@ See proposal.md (Why). Greenfield repo. Facts that shape the design, checked on 
 - **In-process driver:** steps call `core` directly and provide `github.Recorded`, `std.sys.MemFs` and a fixed `now`. This is the fast loop and covers almost every scenario.
 - **Binary driver:** runs the built `scan`/`build`/`check-claim` against a fixture directory. It covers exit codes, arguments and what is left on disk (DISC-19, CLAIM-03, SITE-17/18).
 - **Plain `blood test` blocks** in `core/*_tests.blood` for unit details, and `pkg/verify` properties: the parser never traps on arbitrary bytes, a printed manifest re-parses equal, encoding is stable, rendered READMEs never produce disallowed elements or attributes (checked by tokenising the output with `html`, not by substring search), and score stays in 0..100.
-- CI fails if a generated `scenarios_tests.blood` is out of date, or if a spec scenario ID has no Gherkin scenario (a small check in `core`'s test suite that reads the spec files).
+- CI fails if a generated `scenarios_tests.blood` is out of date. Spec coverage is checked by `tools/spec_coverage`, an app, because `core` has `caps: []` and can't read files. Its ID parsing and comparison live in `core` with unit tests. `mise run spec:coverage` (part of `ci`) reports missing IDs and fails on any tag that names no spec scenario. `spec:coverage:strict` also fails on missing IDs, and becomes the CI gate before launch.
 - Workflow per task: write the Gherkin scenario, then generate, watch it fail, write the steps, make it pass, refactor.
 
 ### D3. Which packages get listed, and the API budget

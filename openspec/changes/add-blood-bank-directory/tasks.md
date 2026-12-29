@@ -14,8 +14,8 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 - [x] 1.0 Add `mise.toml` pinning blood, clang, openspec, node and gh, with tasks gen, gen:check, bins, test, lint, spec:validate and ci
 - [x] 1.1 Create `workspace.blood` (toolchain 0.0.25) with members `core`, `github`, `scan`, `build`, `check-claim` and the three `*.gen` generators, each with explicit `caps`; one trivial passing test per member
 - [x] 1.2 Add `test.yml`: `jdx/mise-action`, mise and Blood caches, `mise run ci`
-- [ ] 1.3 Write a failing test: every scenario ID in `openspec/**/spec.md` has a matching `@ID-…` Gherkin scenario
-- [ ] 1.4 Implement the spec-ID coverage check (it lists the missing IDs; it starts failing and goes green as later tasks land)
+- [x] 1.3 Write a failing test: every scenario ID in `openspec/**/spec.md` has a matching `@ID-…` Gherkin scenario
+- [x] 1.4 Implement the spec-ID coverage check (it lists the missing IDs; it starts failing and goes green as later tasks land)
 
 ## 2. Manifest parser (core)
 
@@ -121,5 +121,6 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 - [ ] 11.1 Add `deploy.yml` (build → Pages on push to main and on dispatch)
 - [ ] 11.2 Create `SCAN_TOKEN` (fine-grained, read-only, public repos) and run the first scan by hand
 - [ ] 11.3 Review a sample of 20 listings for the wrong Blood, vendored copies or broken pages; fix the rules if needed
-- [ ] 11.4 Write README.md and CONTRIBUTING.md (claiming, seeding, opting out, reporting) and pull-request templates
-- [ ] 11.5 Check #11805 for replies and act on them; announce, linking back to it
+- [ ] 11.4 Switch CI from `spec:coverage` to `spec:coverage:strict` and get it green
+- [ ] 11.5 Write README.md and CONTRIBUTING.md (claiming, seeding, opting out, reporting) and pull-request templates
+- [ ] 11.6 Check #11805 for replies and act on them; announce, linking back to it
