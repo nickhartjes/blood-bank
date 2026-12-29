@@ -61,7 +61,7 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 - [x] 6.4 Implement response decoding
 - [x] 6.5 Unit tests against `http.Client.Stub`: auth header, throttling, `Retry-After` handling, retry budget exhausted
 - [x] 6.6 Implement the `Live` layer on `http.Client.Host` using `execute_with_retry`
-- [ ] 6.7 Add a `--record` mode; record and scrub the initial fixture set (needs `SCAN_TOKEN` locally)
+- [x] 6.7 Add a `--record` mode; record and scrub the initial fixture set (needs `SCAN_TOKEN` locally)
 
 ## 7. Scan app (scan)
 
@@ -73,7 +73,7 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 - [x] 7.6 Implement the scan pipeline wiring
 - [x] 7.7 Scenario DISC-19 (binary driver: nothing written, non-zero exit naming the cause)
 - [x] 7.8 Implement all-or-nothing writes and the scan summary (counts per rule)
-- [ ] 7.9 Add `scan.yml` (daily discovery, 6-hourly refresh, manual; `concurrency: scan`; commit to `index` on change; dispatch deploy; inactivity warning)
+- [x] 7.9 Add `scan.yml` (daily discovery, 6-hourly refresh, manual; `concurrency: scan`; commit to `index` on change; dispatch deploy; inactivity warning)
 
 ## 8. Claims (core + check-claim)
 

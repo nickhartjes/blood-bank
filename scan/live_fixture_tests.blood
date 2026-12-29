@@ -1,0 +1,24 @@
+namespace scan
+
+// Replays a scan recorded against the live API on 2026-12-29 (`scan --record`, task 6.7), with
+// README text replaced. It pins the real response shapes: if GitHub's answers stop decoding the
+// way the pipeline expects, this fails.
+
+test "a recorded live topic scan lists both packages" {
+    provide { std.sys.Host } {
+        // Tests run from the workspace root or from the member's folder.
+        let path = if std.sys.Fs.exists("scan/testdata")? { "scan/testdata/live-topic-scan.json" } else { "testdata/live-topic-scan.json" }
+        let text = std.sys.Fs.read_text(path)?
+        let fixtures = std.json.decode<Vec<github.Fixture>>(text)?
+        let input = ScanInput.new(1798502400)
+        input.discover = true
+        input.search = github.SearchSlice.all(0, 22)
+        let r = provide { github.Api.Recorded(fixtures) } { run_scan(input)? }
+        let keys: Vec<str> = []
+        for rec in r.update.records { keys.push(rec.key.clone()) }
+        assert keys == ["raythurman2386/blood-frontmatter", "raythurman2386/blood-wikilink"]
+        assert r.update.records[0].repo_id > 0
+        assert r.update.records[0].readme == .Some("README text removed from this fixture.\n")
+        assert r.summary.listed == 2
+    }
+}

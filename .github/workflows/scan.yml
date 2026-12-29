@@ -1,0 +1,86 @@
+name: scan
+# Daily discovery (code search with SCAN_TOKEN) and a refresh of known packages every 6 hours
+# (GitHub token only). Writes only to the `index` branch, and only when the scan succeeded and
+# something changed (design D4, D5). SCAN_TOKEN is never available to pull-request workflows.
+on:
+  schedule:
+    - cron: "17 3 * * *"   # discovery
+    - cron: "47 */6 * * *" # refresh
+  workflow_dispatch:
+    inputs:
+      discover:
+        description: "Run discovery (code search) instead of a refresh"
+        type: boolean
+        default: false
+permissions: { contents: write, actions: write }
+concurrency: { group: scan, cancel-in-progress: false }
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 200 }
+      - uses: jdx/mise-action@v2
+        with: { cache: true }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/blood
+          key: blood-${{ runner.os }}-${{ hashFiles('mise.toml', '**/package.lock', 'workspace.blood') }}
+          restore-keys: blood-${{ runner.os }}-
+      - name: Check out the index branch
+        run: |
+          if git ls-remote --exit-code --heads origin index >/dev/null; then
+            git fetch --depth 1 origin index
+            git worktree add index-tree FETCH_HEAD
+            git -C index-tree switch -c index
+          else
+            git worktree add --orphan -b index index-tree
+          fi
+      - name: Choose discovery or refresh
+        id: mode
+        env:
+          HAS_SCAN_TOKEN: ${{ secrets.SCAN_TOKEN != '' }}
+        run: |
+          discover=false
+          if [ "${{ github.event.schedule }}" = "17 3 * * *" ] || [ "${{ inputs.discover }}" = "true" ]; then discover=true; fi
+          if [ "$discover" = true ] && [ "$HAS_SCAN_TOKEN" != true ]; then
+            echo "::warning::SCAN_TOKEN is not set, so this run is a refresh instead of a discovery."
+            discover=false
+          fi
+          echo "discover=$discover" >> "$GITHUB_OUTPUT"
+      - name: Scan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SCAN_TOKEN: ${{ steps.mode.outputs.discover == 'true' && secrets.SCAN_TOKEN || '' }}
+        run: |
+          args="--index index-tree"
+          if [ "${{ steps.mode.outputs.discover }}" = true ]; then args="$args --discover"; fi
+          mise run scan -- $args | tee scan-summary.txt
+          { echo '### Scan'; echo '```'; cat scan-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit the index if it changed
+        id: commit
+        run: |
+          cd index-tree
+          git add -A
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Index unchanged." >> "$GITHUB_STEP_SUMMARY"
+          else
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "scan $(date -u +%Y-%m-%dT%H:%MZ) (${{ steps.mode.outputs.discover == 'true' && 'discovery' || 'refresh' }})"
+            git push -q origin HEAD:index
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Deploy the site
+        if: steps.commit.outputs.changed == 'true' && hashFiles('.github/workflows/deploy.yml') != ''
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run deploy.yml --ref main
+      - name: Warn before schedules are switched off
+        # GitHub disables scheduled workflows after 60 days without repository activity.
+        run: |
+          last=$(git log -1 --format=%ct --perl-regexp --author='^(?!github-actions).*$' || echo 0)
+          days=$(( ( $(date +%s) - ${last:-0} ) / 86400 ))
+          if [ "$days" -ge 45 ]; then
+            echo "::warning::No human commit on main for $days days. GitHub turns off scheduled workflows after 60; push a commit to keep the scan running."
+          fi
