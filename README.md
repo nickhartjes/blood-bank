@@ -1,0 +1,43 @@
+# Blood Bank
+
+A community directory of packages for [Blood](https://github.com/anomalyco/blood).
+
+Blood Bank is unofficial. It is not affiliated with Anomaly or the Blood project, and it is a
+directory, not a registry: it hosts no code. Every listing points at a public GitHub repo, and the
+install command on each page is plain `blood pkg add`.
+
+## How it works
+
+- **Scan.** A GitHub Actions job finds repos with a `package.blood` (code search, the
+  `blood-package` topic, the seed list and Git dependencies of listed packages), reads each
+  manifest, README and tags through the GitHub API, and writes one JSON file per listing to the
+  `index` branch. Discovery runs daily; listings are refreshed every six hours.
+- **Claims.** Owners can set a listing's description, tags and homepage, or hide it, with a small
+  TOML file under `data/claims/`. A check confirms the pull request's author owns the repo.
+- **Site.** A static site on GitHub Pages is built from `index` and `data/`: a page per package,
+  a page per tag, an Atom feed of new packages, and search that runs in the browser.
+
+The quality score (0–100) counts a README (25), a license (25), a version tag (20), a commit in
+the last 180 days (20) and a claim (10). It ranks lists; it is not a review of the code.
+
+## Get listed, change a listing, opt out
+
+See [CONTRIBUTING.md](CONTRIBUTING.md):
+[adding a package](CONTRIBUTING.md#adding-a-package),
+[claiming a listing](CONTRIBUTING.md#claiming-a-listing),
+[opting out](CONTRIBUTING.md#opting-out).
+
+## Development
+
+Everything runs through [mise](https://mise.jdx.dev): `mise install`, then
+
+| Task | What it does |
+| --- | --- |
+| `mise run ci` | everything CI runs: generated-test check, tests, JS tests, spec checks, lint |
+| `mise run test` | generate the blood-bdd scenarios, build the binaries, run every test |
+| `mise run scan -- --index DIR --data data` | scan GitHub (`GITHUB_TOKEN`; `SCAN_TOKEN` and `--discover` for code search) |
+| `mise run site -- --index DIR --data data --out DIR --site-url URL` | build the site |
+
+The code is Blood: `core` (manifests, rules, claims, rendering), `github` (API client and search
+planning), `scan`, `build` and `check_claim` (the programs). Planning lives in `openspec/`; every
+spec scenario has a Gherkin scenario (blood-bdd) tagged with its ID.

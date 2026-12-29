@@ -1,0 +1,542 @@
+namespace build
+
+// Steps for build's features. In-process scenarios render the site with `site_of` and
+// `core.build_pages`; binary scenarios write an index and data folder to a temp dir and run the
+// built `build` program (BUILD_BIN), then read what it wrote.
+
+pub const SITE_URL: str = "https://example.github.io/blood-bank/"
+pub const NOW: u64 = 1798502400 // 2026-12-29
+pub const DAY: u64 = 86400
+pub const SHA: str = "0123456789abcdef0123456789abcdef01234567"
+
+pub struct ClaimText { file: str, text: str }
+
+pub struct WorldState {
+    records: Vec<core.ListingRecord>,
+    claims: Vec<ClaimText>,
+    blocklist: Option<str>,
+    statics: Vec<ClaimText>,
+    pages: Vec<core.Page>,
+    dir: str,
+    exit_code: i64,
+    out: str,
+    results: Vec<str>,
+}
+
+pub service World {
+    fn get() -> WorldState
+    fn put(s: WorldState)
+}
+
+pub layer World.Memory: World {
+    let state: std.sync.Shared<std.sync.Mutex<WorldState>> = std.sync.Shared.new_mutex<WorldState>(WorldState {
+        records: [], claims: [], blocklist: .None, statics: [], pages: [], dir: "", exit_code: -1, out: "", results: [],
+    })
+    fn get() -> WorldState { std.sync.Shared.with_mutex(state, { s => s.clone() }) }
+    fn put(s: WorldState) { std.sync.Shared.with_mutex(state, { mut cur => { cur = s.clone() } }) }
+}
+
+// @driver in-process
+// provide { World.Memory }
+// @end
+
+// @driver binary
+// provide { std.sys.Host, World.Memory }
+// @end
+
+// ---- listings ----------------------------------------------------------------------------
+
+/// `owner/repo` or `owner/repo/path/to/folder`, as a listing key.
+fn parts(loc: str) -> (str, str, str) fails { bdd.Failed } {
+    let ps: Vec<str> = loc.split("/")
+    if ps.len() < 2 { fail bdd.Failed { msg: "\"$loc\" is not owner/repo[/path]" } }
+    let rest: Vec<str> = []
+    for i in 2..ps.len() { rest.push(ps[i].clone()) }
+    (ps[0].clone(), ps[1].clone(), std.text.join(rest, "/"))
+}
+
+fn add_record(r: core.ListingRecord) needs { World } {
+    let w = World.get()
+    w.records.push(r.clone())
+    World.put(w)
+}
+
+/// A complete, healthy listing: licensed, tagged, recent, with a README.
+fn record_for(loc: str) -> core.ListingRecord needs { World } fails { bdd.Failed } {
+    let (owner, repo, path) = parts(loc)?
+    let segs: Vec<str> = if path.is_empty() { [repo.clone()] } else { path.split("/") }
+    let name = segs[segs.len() - 1].clone()
+    let r = core.ListingRecord.minimal(owner, repo, path, World.get().records.len() + 1, name)
+    r.description = .Some("The $name package.")
+    r.toolchain = .Some("0.0.25")
+    r.caps = .Some(["Fs"])
+    r.license = .Some("MIT")
+    r.latest_sha = SHA
+    r.latest_commit = NOW - 10 * DAY
+    r.versions = ["v0.1.0"]
+    r.stars = 3
+    r.readme_path = .Some("README.md")
+    r.readme = .Some("# $name\n\nA package.\n")
+    r.first_seen = NOW - 30 * DAY
+    r.score = 90
+    r.missing = ["claim"]
+    r
+}
+
+fn find(loc: str) -> core.ListingRecord needs { World } fails { bdd.Failed } {
+    let (owner, repo, path) = parts(loc)?
+    let key = core.listing_key(owner, repo, path)
+    for r in World.get().records { if r.key == key { return r.clone() } }
+    fail bdd.Failed { msg: "no listing \"$loc\" in this scenario" }
+}
+
+/// @step the listing {string}
+pub fn listing(loc: str) needs { World } fails { bdd.Failed } {
+    add_record(record_for(loc)?)
+}
+
+/// @step the listings {string} and {string}
+pub fn listings_two(a: str, b: str) needs { World } fails { bdd.Failed } {
+    add_record(record_for(a)?)
+    add_record(record_for(b)?)
+}
+
+/// @step the first-party package {string}
+pub fn first_party(name: str) needs { World } fails { bdd.Failed } {
+    let r = record_for("anomalyco/blood/pkg/$name")?
+    r.first_party = true
+    r.missing = []
+    add_record(r)
+}
+
+/// @step the listing {string} has newest version {string}
+pub fn has_version(loc: str, v: str) needs { World } fails { bdd.Failed } {
+    let r = find(loc)?
+    r.versions = [v.clone(), "v0.1.0"]
+    replace(r)
+}
+
+/// @step the listing {string} has no versions and latest commit {string}
+pub fn no_versions(loc: str, sha: str) needs { World } fails { bdd.Failed } {
+    let r = find(loc)?
+    r.versions = []
+    r.latest_sha = sha.clone()
+    replace(r)
+}
+
+/// @step the listing {string} has no license
+pub fn no_license(loc: str) needs { World } fails { bdd.Failed } {
+    let r = find(loc)?
+    r.license = .None
+    r.score = r.score - 25
+    r.missing.push("license")
+    replace(r)
+}
+
+/// @step the listing {string} has topic {string} and score {int}
+pub fn topic_and_score(loc: str, topic: str, score: u64) needs { World } fails { bdd.Failed } {
+    let r = find(loc)?
+    r.topics.push(topic.clone())
+    r.score = score
+    replace(r)
+}
+
+/// @step the listing {string} was first seen {int} days ago
+pub fn first_seen(loc: str, days: u64) needs { World } fails { bdd.Failed } {
+    let r = find(loc)?
+    r.first_seen = NOW - days * DAY
+    replace(r)
+}
+
+/// @step the listing {string} depends on {string}
+pub fn depends_on(loc: str, target: str) needs { World } fails { bdd.Failed } {
+    let (o, rp, p) = parts(target)?
+    let r = find(loc)?
+    let segs: Vec<str> = if p.is_empty() { [rp.clone()] } else { p.split("/") }
+    r.deps.push(core.DepRecord {
+        name: segs[segs.len() - 1].clone(), source: "git", url: .Some("https://github.com/$o/$rp"), tag: .None, branch: .None,
+        rev: .None, path: if p.is_empty() { .None } else { .Some(p.clone()) }, caps: .None, allow_ffi: false,
+    })
+    replace(r)
+    let t = find(target)?
+    t.dependents.push(r.key.clone())
+    replace(t)
+}
+
+/// @step the listing {string} has a README:
+pub fn has_readme(loc: str, text: str) needs { World } fails { bdd.Failed } {
+    let r = find(loc)?
+    r.readme = .Some(text.clone())
+    replace(r)
+}
+
+fn replace(r: core.ListingRecord) needs { World } {
+    let w = World.get()
+    for i in 0..w.records.len() { if w.records[i].key == r.key { w.records[i] = r.clone() } }
+    World.put(w)
+}
+
+/// @step the claim file {string} says:
+pub fn claim_file_says(file: str, text: str) needs { World } {
+    let w = World.get()
+    w.claims.push(ClaimText { file: file.clone(), text: text.clone() })
+    World.put(w)
+}
+
+/// @step the blocklist says:
+pub fn blocklist_says(text: str) needs { World } {
+    let w = World.get()
+    w.blocklist = .Some(text.clone())
+    World.put(w)
+}
+
+/// @step the static page {string} says:
+pub fn static_page(path: str, text: str) needs { World } {
+    let w = World.get()
+    w.statics.push(ClaimText { file: path.clone(), text: text.clone() })
+    World.put(w)
+}
+
+// ---- rendering in process ----------------------------------------------------------------
+
+/// @step the site is built
+pub fn site_is_built() needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    let claims: Vec<core.ClaimFile> = []
+    for c in w.claims {
+        claims.push(try { core.parse_claim(c.file, c.text)? } catch {
+            core.ClaimErrors { errors } => fail bdd.Failed { msg: "the claim does not parse: ${errors[0].text()}" },
+        })
+    }
+    let blocked: Vec<str> = []
+    if w.blocklist is .Some(t) {
+        blocked = try { core.parse_blocklist("data/blocklist.toml", t)? } catch {
+            core.ClaimErrors { errors } => fail bdd.Failed { msg: "the blocklist does not parse: ${errors[0].text()}" },
+        }
+    }
+    w.pages = core.build_pages(site_of(SITE_URL, w.records, claims, blocked, NOW))
+    World.put(w)
+}
+
+fn page(path: str) -> str needs { World } fails { bdd.Failed } {
+    for p in World.get().pages { if p.path == path { return p.text.clone() } }
+    fail bdd.Failed { msg: "no page $path was built" }
+}
+
+fn package_page(loc: str) -> str needs { World } fails { bdd.Failed } {
+    page("${core.package_dir(find(loc)?)}index.html")?
+}
+
+/// @step the page for {string} shows:
+pub fn page_shows(loc: str, lines: str) needs { World } fails { bdd.Failed } {
+    let text = package_page(loc)?
+    for l in lines.split("\n") {
+        let want = l.trim()
+        if want.is_empty() { continue }
+        bdd.check(text.contains(want), "the page for $loc contains `$want`")?
+    }
+}
+
+/// @step the page for {string} shows {string}
+pub fn page_shows_one(loc: str, want: str) needs { World } fails { bdd.Failed } {
+    bdd.check(package_page(loc)?.contains(want), "the page for $loc contains `$want`")?
+}
+
+/// @step the page for {string} does not show {string}
+pub fn page_lacks(loc: str, unwanted: str) needs { World } fails { bdd.Failed } {
+    bdd.check(!package_page(loc)?.contains(unwanted), "the page for $loc does not contain `$unwanted`")?
+}
+
+/// @step the page for {string} links to {string}
+pub fn page_links_to(loc: str, url: str) needs { World } fails { bdd.Failed } {
+    let links = core.links_in(package_page(loc)?)
+    bdd.check(links.contains(url), "the page for $loc links to $url; its links are:\n${std.text.join(links, "\n")}")?
+}
+
+/// @step the install command for {string} is {string}
+pub fn install_is(loc: str, cmd: str) needs { World } fails { bdd.Failed } {
+    bdd.check(package_page(loc)?.contains("<pre class=\"install\"><code>$cmd</code></pre>"), "the page for $loc shows the command `$cmd`")?
+}
+
+/// The README part of a package page.
+fn readme_part(loc: str) -> str needs { World } fails { bdd.Failed } {
+    let text = package_page(loc)?
+    let start = text.find("<div class=\"readme\">") ?? fail bdd.Failed { msg: "the page for $loc shows no README" }
+    let rest = text[start..text.len()].clone()
+    let end = rest.find("</article>") ?? rest.len()
+    rest[0..end].clone()
+}
+
+/// @step the README on the page for {string} shows {string}
+pub fn readme_shows(loc: str, want: str) needs { World } fails { bdd.Failed } {
+    let part = readme_part(loc)?
+    bdd.check(part.contains(want), "the README contains `$want`:\n$part")?
+}
+
+/// @step the README on the page for {string} has no {string} element
+pub fn readme_has_no_element(loc: str, tag: str) needs { World } fails { bdd.Failed } {
+    let part = std.text.lower(readme_part(loc)?)
+    bdd.check(!part.contains("<${std.text.lower(tag)}"), "the README has no <$tag> element:\n$part")?
+}
+
+/// @step the page for {string} has no element with attribute {string}
+pub fn no_attribute(loc: str, attr: str) needs { World } fails { bdd.Failed } {
+    // Only text inside a tag counts: escaped README text has no raw `<`.
+    let text = std.text.lower(package_page(loc)?)
+    let pat = " ${std.text.lower(attr)}="
+    let in_tag = false
+    let start: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 60 { in_tag = true; start = i }
+        else if b == 62 && in_tag {
+            in_tag = false
+            bdd.check(!text[start..i].contains(pat), "no element has $attr, but found ${text[start..i + 1]}")?
+        }
+    }
+}
+
+/// @step the page for {string} has no link to a {string} URL
+pub fn no_scheme_link(loc: str, scheme: str) needs { World } fails { bdd.Failed } {
+    for l in core.links_in(package_page(loc)?) {
+        bdd.check(!std.text.lower(l.trim()).starts_with(std.text.lower(scheme)), "no link starts with $scheme (found $l)")?
+    }
+}
+
+/// @step the page for {string} shows no README content
+pub fn no_readme(loc: str) needs { World } fails { bdd.Failed } {
+    bdd.check(!package_page(loc)?.contains("<div class=\"readme\">"), "the page for $loc shows no README content")?
+}
+
+fn query_param(url: str, name: str) -> Option<str> {
+    let q = url.find("?") ?? return .None
+    for kv in url[q + 1..url.len()].clone().split("&") {
+        if kv.starts_with("$name=") { return .Some(percent_decode(kv[name.len() + 1..kv.len()].clone())) }
+    }
+    .None
+}
+
+fn percent_decode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 37 && i + 2 < s.len() + 1 && i + 3 <= s.len() {
+            let v: Option<u64> = try { .Some(std.num.parse_u64_radix(s[i + 1..i + 3].clone(), 16)?) } catch { std.Malformed { .. } | std.Overflow { .. } => Option<u64>.None }
+            if v is .Some(n) { out.push_byte(n.to_u8()); i = i + 3; continue }
+        }
+        out.push_byte(b)
+        i = i + 1
+    }
+    try { out.into_str()? } catch { std.Malformed { .. } => s.clone() }
+}
+
+/// @step {string} on the page for {string} opens a new file {string} with the claim template
+pub fn opens_new_claim(label: str, loc: str, file: str) needs { World } fails { bdd.Failed } {
+    let text = package_page(loc)?
+    bdd.check(text.contains(">$label</a>"), "the page has a \"$label\" link")?
+    let prefix = "https://github.com/${core.SELF_REPO}/new/main?"
+    let link: Option<str> = .None
+    for l in core.links_in(text) { if l.starts_with(prefix) { link = .Some(l.clone()) } }
+    let url = link ?? fail bdd.Failed { msg: "the page has no link starting $prefix" }
+    bdd.expect_eq("filename", query_param(url, "filename") ?? "<none>", file)?
+    bdd.expect_eq("value", query_param(url, "value") ?? "<none>", core.claim_template(find(loc)?))?
+}
+
+/// @step {string} on the page for {string} opens {string}
+pub fn link_opens(label: str, loc: str, url: str) needs { World } fails { bdd.Failed } {
+    let text = package_page(loc)?
+    bdd.check(text.contains("<a href=\"$url\">$label</a>"), "the page has a \"$label\" link to $url")?
+}
+
+/// @step every page has the footer
+pub fn every_page_has_footer() needs { World } fails { bdd.Failed } {
+    let pages = World.get().pages
+    let n: u64 = 0
+    for p in pages {
+        if !p.path.ends_with(".html") { continue }
+        n = n + 1
+        bdd.check(p.text.contains("<footer>"), "${p.path} has a footer")?
+        bdd.check(p.text.contains("It is not affiliated with Anomaly or the Blood project."), "${p.path} says it is not affiliated")?
+        let links = core.links_in(p.text)
+        let want: Vec<str> = [
+            "${core.CONTRIBUTING_URL}#claiming-a-listing", "${core.CONTRIBUTING_URL}#adding-a-package",
+            "${core.ISSUES_URL}?template=opt-out.yml", "${core.ISSUES_URL}?template=report-listing.yml",
+        ]
+        for u in want { bdd.check(links.contains(u), "${p.path} links to $u")? }
+    }
+    bdd.check(n >= 4, "home, package and tag pages were all checked (checked $n)")?
+}
+
+/// @step the tag page {string} lists, in order:
+pub fn tag_lists(tag: str, lines: str) needs { World } fails { bdd.Failed } {
+    let text = page("t/$tag/index.html")?
+    let at: u64 = 0
+    let n: u64 = 0
+    for l in lines.split("\n") {
+        let loc = l.trim()
+        if loc.is_empty() { continue }
+        n = n + 1
+        let needle = "<span class=\"where\">$loc</span>"
+        let rest = text[at..text.len()].clone()
+        let i = rest.find(needle) ?? fail bdd.Failed { msg: "the $tag page lists $loc after the ones before it:\n$text" }
+        at = at + i + needle.len()
+    }
+    bdd.expect_eq("listings on the page", "${text.count("<span class=\"where\">")}", "$n")?
+}
+
+/// @step the feed's first entry is {string}
+pub fn feed_first(loc: str) needs { World } fails { bdd.Failed } {
+    let text = page("feed.xml")?
+    let i = text.find("<entry>") ?? fail bdd.Failed { msg: "the feed has no entries:\n$text" }
+    let rest = text[i..text.len()].clone()
+    let title_end = rest.find("</title>") ?? rest.len()
+    bdd.check(rest[0..title_end].contains("($loc)"), "the first entry is $loc:\n$rest")?
+}
+
+/// @step the feed has {int} entries
+pub fn feed_count(n: u64) needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("entries", "${page("feed.xml")?.count("<entry>")}", "$n")?
+}
+
+// ---- the built program --------------------------------------------------------------------
+
+fn fs_fail(what: str, e: std.sys.IoError) -> bdd.Failed { bdd.Failed { msg: "$what: ${std.text.show(e)}" } }
+
+fn write_file(path: str, text: str) needs { std.sys.Fs } fails { bdd.Failed } {
+    let cut: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == 47 { cut = i } }
+    try {
+        std.sys.Fs.make_dir_all(path[0..cut].clone())?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    } catch { e => fail fs_fail("writing $path", e) }
+}
+
+fn sh(script: str) -> str needs { std.sys.Process } fails { bdd.Failed } {
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, script)
+    let o = try { std.sys.Process.run_status(cmd)? } catch { e => fail bdd.Failed { msg: "running sh: ${std.text.show(e)}" } }
+    if o.status != (std.sys.Exit.Code { code: 0 }) { fail bdd.Failed { msg: "failed: $script\n${o.stderr}" } }
+    o.stdout.clone()
+}
+
+/// @step the build program runs with site URL {string}
+pub fn build_runs(url: str) needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } {
+    let w = World.get()
+    let t = try { std.test.TempDir.with_prefix("build-run")? } catch { e => fail fs_fail("creating a temp dir", e) }
+    let dir = t.keep()
+    for r in w.records {
+        let text = try { core.encode_listing(r)? } catch { std.Malformed { .. } => fail bdd.Failed { msg: "encoding ${r.key}" } }
+        write_file("$dir/index/packages/${std.text.lower(r.owner)}/${std.text.lower(r.repo)}/${core.path_slug(r.path)}.json", text)?
+    }
+    try { std.sys.Fs.make_dir_all("$dir/data/claims")? } catch { e => fail fs_fail("creating data/claims", e) }
+    for c in w.claims { write_file("$dir/${c.file}", c.text)? }
+    if w.blocklist is .Some(b) { write_file("$dir/data/blocklist.toml", b)? }
+    let statics = std.sys.Env.var("STATIC_DIR") ?? fail bdd.Failed { msg: "STATIC_DIR is not set (run through `mise run test`)" }
+    let _ = sh("cp -R '$statics' '$dir/static'")?
+    for s in w.statics { write_file("$dir/static/${s.file}", s.text)? }
+    let bin = std.sys.Env.var("BUILD_BIN") ?? fail bdd.Failed { msg: "BUILD_BIN is not set (run through `mise run test`)" }
+    let cmd = std.sys.command(bin)
+    let args: Vec<str> = ["--index", "$dir/index", "--data", "$dir/data", "--out", "$dir/site", "--site-url", url.clone(), "--static", "$dir/static", "--now", "$NOW"]
+    for a in args { std.sys.arg(mut cmd, a) }
+    let o = try { std.sys.Process.run_status(cmd)? } catch { e => fail fs_fail("running $bin", e) }
+    w.dir = dir.clone()
+    w.exit_code = match o.status { .Code { code } => code.to_i64(), .Signal { .. } | .Unknown => -1 }
+    w.out = "${o.stdout}${o.stderr}"
+    World.put(w)
+}
+
+/// @step the build succeeds
+pub fn build_succeeds() needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    bdd.check(w.exit_code == 0, "the build exits 0 (got ${w.exit_code}):\n${w.out}")?
+}
+
+/// @step the build fails
+pub fn build_fails() needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    bdd.check(w.exit_code == 1, "the build exits 1 (got ${w.exit_code}):\n${w.out}")?
+}
+
+/// @step its output says {string}
+pub fn output_says(text: str) needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    bdd.check(w.out.contains(text), "the output contains `$text`:\n${w.out}")?
+}
+
+fn built(rel: str) -> str needs { World, std.sys.Fs } fails { bdd.Failed } {
+    let path = "${World.get().dir}/site/$rel"
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail bdd.Failed { msg: "$path is not UTF-8" },
+        e => fail fs_fail("reading $path", e),
+    }
+}
+
+/// @step every internal link in the built site starts with {string} and resolves
+pub fn links_resolve(base: str) needs { World, std.sys.Fs, std.sys.Process } fails { bdd.Failed } {
+    let site = "${World.get().dir}/site"
+    let files: Vec<str> = []
+    for l in sh("cd '$site' && find . -type f | sed 's|^\\./||' | sort")?.split("\n") { if !l.is_empty() { files.push(l.clone()) } }
+    let checked: u64 = 0
+    for f in files {
+        if !f.ends_with(".html") { continue }
+        for l in core.links_in(built(f)?) {
+            if l.starts_with("#") || l.contains("://") || l.starts_with("mailto:") { continue }
+            checked = checked + 1
+            bdd.check(l.starts_with(base), "$f links to $l, which starts with $base")?
+            let target = l[base.len()..l.len()].clone()
+            let q = target.find("?") ?? target.len()
+            let file = target[0..q].clone()
+            if file.is_empty() || file.ends_with("/") { file.push("index.html") }
+            bdd.check(files.contains(file), "$f links to $l, which resolves to a built file ($file)")?
+        }
+    }
+    bdd.check(checked > 0, "some internal links were checked")?
+}
+
+/// @step the built site has no page for {string}
+pub fn no_built_page(loc: str) needs { World, std.sys.Fs } fails { bdd.Failed } {
+    let (owner, repo, path) = parts(loc)?
+    let rel = "${World.get().dir}/site/${core.package_dir(core.ListingRecord.minimal(owner, repo, path, 0, ""))}index.html"
+    let there = try { std.sys.Fs.exists(rel)? } catch { e => fail fs_fail("checking $rel", e) }
+    bdd.check(!there, "$rel was not built")?
+}
+
+/// @step the built site has a page for {string}
+pub fn built_page(loc: str) needs { World, std.sys.Fs } fails { bdd.Failed } {
+    let (owner, repo, path) = parts(loc)?
+    let _ = built("${core.package_dir(core.ListingRecord.minimal(owner, repo, path, 0, ""))}index.html")?
+}
+
+/// @step the built {string} does not mention {string}
+pub fn built_lacks(rel: str, text: str) needs { World, std.sys.Fs } fails { bdd.Failed } {
+    bdd.check(!built(rel)?.contains(text), "$rel does not mention $text")?
+}
+
+/// @step a visitor searches the built site for {string}
+pub fn visitor_searches(q: str) needs { World, std.sys.Env, std.sys.Process } fails { bdd.Failed } {
+    let w = World.get()
+    let statics = std.sys.Env.var("STATIC_DIR") ?? fail bdd.Failed { msg: "STATIC_DIR is not set (run through `mise run test`)" }
+    let cmd = std.sys.command("node")
+    let script = "const {rank}=require(process.argv[1]);const idx=JSON.parse(require('fs').readFileSync(process.argv[2],'utf8'));for(const e of rank(idx,process.argv[3]))console.log(e.key)"
+    let args: Vec<str> = ["-e", script, "$statics/search.js", "${w.dir}/site/search-index.json", q.clone()]
+    for a in args { std.sys.arg(mut cmd, a) }
+    let o = try { std.sys.Process.run_status(cmd)? } catch { e => fail bdd.Failed { msg: "running node: ${std.text.show(e)}" } }
+    if o.status != (std.sys.Exit.Code { code: 0 }) { fail bdd.Failed { msg: "node failed:\n${o.stderr}" } }
+    w.results = []
+    for l in o.stdout.split("\n") { if !l.is_empty() { w.results.push(l.clone()) } }
+    World.put(w)
+}
+
+/// @step the results start with {string}
+pub fn results_start(key: str) needs { World } fails { bdd.Failed } {
+    let rs = World.get().results
+    bdd.check(!rs.is_empty() && rs[0] == key, "the first result is $key; results:\n${std.text.join(rs, "\n")}")?
+}
+
+/// @step the results include {string} but not {string}
+pub fn results_include(yes: str, no: str) needs { World } fails { bdd.Failed } {
+    let rs = World.get().results
+    bdd.check(rs.contains(yes) && !rs.contains(no), "results include $yes and not $no:\n${std.text.join(rs, "\n")}")?
+}

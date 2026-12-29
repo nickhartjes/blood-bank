@@ -1,0 +1,48 @@
+name: deploy
+# Builds the site from main (code, data) and the index branch (listings) and publishes it to
+# GitHub Pages (design D6). The scan dispatches this after it changes the index.
+#
+# One-time setup: Settings → Pages → Source: GitHub Actions, then set the repository variable
+# PAGES_ENABLED to "true" so pushes to main deploy too. Until then only a manual run deploys.
+on:
+  push:
+    branches: [main]
+    paths: ["core/**", "build/**", "static/**", "data/**", "mise.toml", "workspace.blood", "**/package.lock", ".github/workflows/deploy.yml"]
+  workflow_dispatch:
+permissions: { contents: read, pages: write, id-token: write }
+concurrency: { group: pages, cancel-in-progress: false }
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || vars.PAGES_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Check out the index branch
+        run: |
+          if git fetch --depth 1 origin index; then
+            git worktree add index-tree FETCH_HEAD
+          else
+            echo "::warning::No index branch yet; building a site with no listings."
+            mkdir -p index-tree
+          fi
+      - uses: jdx/mise-action@v2
+        with: { cache: true }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/blood
+          key: blood-${{ runner.os }}-${{ hashFiles('mise.toml', '**/package.lock', 'workspace.blood') }}
+          restore-keys: blood-${{ runner.os }}-
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Build the site
+        run: mise run site -- --index index-tree --data data --out _site --site-url "${{ steps.pages.outputs.base_url }}/"
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: _site }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.deployment.outputs.page_url }}" }
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

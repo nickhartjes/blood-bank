@@ -92,35 +92,35 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 
 ## 9. Rendering (core)
 
-- [ ] 9.1 Scenarios SITE-03, SITE-04, SITE-05, SITE-06
+- [x] 9.1 Scenarios SITE-03, SITE-04, SITE-05, SITE-06
 - [x] 9.2 Implement the install command
 - [x] 9.3 Scenarios SITE-07, SITE-08, SITE-09, SITE-10
 - [x] 9.4 Implement README rendering: `md` defaults plus event-stream link rewriting, the license gate and the 128 KB cap
 - [x] 9.5 Property test: rendered README output, tokenised with `html`, contains only allowed elements and attributes
-- [ ] 9.6 Scenarios SITE-01, SITE-02
-- [ ] 9.7 Implement the package page template
-- [ ] 9.8 Scenarios SITE-14, SITE-15, SITE-16
-- [ ] 9.9 Implement the shared layout (footer, CSP meta) and edit/claim links
-- [ ] 9.10 Scenario SITE-11 and home-page sections
-- [ ] 9.11 Implement home and tag pages
-- [ ] 9.12 Scenario SITE-12
-- [ ] 9.13 Implement the Atom feed (`first_seen`)
-- [ ] 9.14 Write the CSS (no framework; readable on mobile; light and dark)
+- [x] 9.6 Scenarios SITE-01, SITE-02
+- [x] 9.7 Implement the package page template
+- [x] 9.8 Scenarios SITE-14, SITE-15, SITE-16
+- [x] 9.9 Implement the shared layout (footer, CSP meta) and edit/claim links
+- [x] 9.10 Scenario SITE-11 and home-page sections
+- [x] 9.11 Implement home and tag pages
+- [x] 9.12 Scenario SITE-12
+- [x] 9.13 Implement the Atom feed (`first_seen`)
+- [x] 9.14 Write the CSS (no framework; readable on mobile; light and dark)
 
 ## 10. Build app and search (build)
 
-- [ ] 10.1 Scenarios SITE-17, SITE-18 (binary driver)
-- [ ] 10.2 Implement the build app with `base_url` and the link checker
-- [ ] 10.3 Unit tests: the search index has the required fields, 300-character excerpts, deterministic output
-- [ ] 10.4 Implement `search-index.json`
-- [ ] 10.5 Write a Node test of `static/search.js` against a fixture index covering SITE-13
-- [ ] 10.6 Implement `static/search.js`
+- [x] 10.1 Scenarios SITE-17, SITE-18 (binary driver)
+- [x] 10.2 Implement the build app with `base_url` and the link checker
+- [x] 10.3 Unit tests: the search index has the required fields, 300-character excerpts, deterministic output
+- [x] 10.4 Implement `search-index.json`
+- [x] 10.5 Write a Node test of `static/search.js` against a fixture index covering SITE-13
+- [x] 10.6 Implement `static/search.js`
 
 ## 11. Deploy and launch
 
-- [ ] 11.1 Add `deploy.yml` (build → Pages on push to main and on dispatch)
+- [x] 11.1 Add `deploy.yml` (build → Pages on push to main and on dispatch). Pushes deploy only once the repo variable `PAGES_ENABLED` is "true", after Pages is set to "GitHub Actions" in Settings
 - [ ] 11.2 Create `SCAN_TOKEN` (fine-grained, read-only, public repos) and run the first scan by hand
-- [ ] 11.3 Review a sample of 20 listings for the wrong Blood, vendored copies or broken pages; fix the rules if needed
-- [ ] 11.4 Switch CI from `spec:coverage` to `spec:coverage:strict` and get it green
-- [ ] 11.5 Write README.md and CONTRIBUTING.md (claiming, seeding, opting out, reporting) and pull-request templates
+- [x] 11.3 Review a sample of 20 listings for the wrong Blood, vendored copies or broken pages; fix the rules if needed (reviewed from the live smoke scan: no wrong-language or vendored copies; experiment/benchmark/demo folders were 43 of 135 community listings, now excluded unless claimed (DISC-20); nested packages now say their description is the repo's)
+- [x] 11.4 Switch CI from `spec:coverage` to `spec:coverage:strict` and get it green
+- [x] 11.5 Write README.md and CONTRIBUTING.md (claiming, seeding, opting out, reporting) and pull-request templates
 - [ ] 11.6 Check #11805 for replies and act on them; announce, linking back to it

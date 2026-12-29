@@ -37,7 +37,7 @@ See proposal.md (Why). Greenfield repo. Facts that shape the design, checked on 
 - Workflow per task: write the Gherkin scenario, then generate, watch it fail, write the steps, make it pass, refactor.
 
 ### D3. Which packages get listed, and the API budget
-- **Eligible** (DISC-07..09, 14): root packages; nested packages that are tagged, seeded, claimed or depended on; never test fixtures or vendored first-party copies unless claimed. This brings ~22k files down to roughly the 1,600 roots plus a smaller set of nested packages, which fits the budget.
+- **Eligible** (DISC-07..09, 14, 20): root packages; nested packages that are tagged, seeded, claimed or depended on; never test fixtures, experiment, benchmark or demo folders, or vendored first-party copies unless claimed. This brings ~22k files down to roughly the 1,600 roots plus a smaller set of nested packages, which fits the budget.
 - **First-party:** `anomalyco/blood`'s `pkg/*` read from the release tag matching the pinned toolchain. Listed as their own group.
 - **Fetching:** code search is used only to find (owner, repo, path) triples. Manifests, READMEs and repo facts are fetched in GraphQL batches (about 50 repos per query, using `object(expression:)` for file contents), not per-file REST calls.
 - **Splitting the search:** by `size:` ranges, bisecting by results actually fetched (counts are approximate). If a single-byte range still returns 1,000 results (identical `blood new` manifests), split further with content qualifiers (`deps` / `-deps`). If that still isn't enough, report it under DISC-18. `anomalyco/blood` is filtered out of search results on our side.

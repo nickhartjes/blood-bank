@@ -37,7 +37,7 @@ Each listing SHALL be identified by host, lower-cased owner and repo, and the fo
 - **THEN** the listing moves to `alice/csv_plus`, keeps its claim, and is not removed
 
 ### Requirement: Which packages are listed
-A genuine package SHALL be listed if it is at its repo's root, or if it is nested and has at least one of: a tag on its repo, a seed entry, a claim, or a dependent among listed packages. Nested packages under `test`, `tests`, `fixtures`, `testdata` or `examples` folders SHALL be listed only when claimed.
+A genuine package SHALL be listed if it is at its repo's root, or if it is nested and has at least one of: a tag on its repo, a seed entry, a claim, or a dependent among listed packages. Nested packages under `test`, `tests`, `fixtures`, `testdata` or `examples` folders, or inside an `experiments`, `experiment`, `bench`, `benches`, `benchmarks`, `demo`, `demos`, `poc` or `sandbox` folder (the package's own folder may have one of these names), SHALL be listed only when claimed.
 
 #### Scenario: DISC-07 Untagged nested package
 - **WHEN** a repo with no tags has `engine/package.blood` that nothing depends on, and the repo is not seeded or claimed
@@ -50,6 +50,10 @@ A genuine package SHALL be listed if it is at its repo's root, or if it is neste
 #### Scenario: DISC-09 Test fixture
 - **WHEN** a repo contains `tests/fixtures/demo/package.blood`
 - **THEN** it is not listed unless claimed
+
+#### Scenario: DISC-20 Experiments folder
+- **WHEN** a tagged repo contains `experiments/arena/package.blood` and `pkgs/bench/package.blood`
+- **THEN** `experiments/arena` is not listed unless claimed, and `pkgs/bench` is listed
 
 ### Requirement: Accept only genuine Blood packages
 A candidate SHALL be accepted only if its `package.blood` is at most 64 KB and parses as a Blood `Package { ... }` literal whose `name` follows Blood's package-name rule.

@@ -1,13 +1,189 @@
 namespace build
 
-pub fn greet() -> str {
-    "hello from build\n"
+// The `build` program:
+//
+//   build --index DIR --data DIR --out DIR --site-url URL [--static DIR] [--now SECONDS]
+//
+// Reads the index branch checkout and main's data folder, applies claims and the blocklist,
+// writes every page to --out (replacing it), copies --static to <out>/static, then checks every
+// internal link and fails naming each broken one (SITE-17, SITE-18).
+
+pub const USAGE: str = "usage: build --index DIR --data DIR --out DIR --site-url URL [--static DIR] [--now SECONDS]"
+
+@derive(Eq, Show)
+pub struct BuildError { msg: str }
+
+@derive(Eq, Show)
+pub struct Args { index: str, data: str, out: str, site_url: str, static_dir: str, now: Option<u64> }
+
+pub fn parse_args(args: Vec<str>) -> Args fails { BuildError } {
+    let a = Args { index: "", data: "", out: "", site_url: "", static_dir: "static", now: .None }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i].clone()
+        if i + 1 >= args.len() { fail BuildError { msg: "$flag needs a value\n$USAGE" } }
+        let v = args[i + 1].clone()
+        if flag == "--index" { a.index = v }
+        else if flag == "--data" { a.data = v }
+        else if flag == "--out" { a.out = v }
+        else if flag == "--site-url" { a.site_url = v }
+        else if flag == "--static" { a.static_dir = v }
+        else if flag == "--now" {
+            a.now = .Some(try { std.num.parse_u64(v)? } catch { std.Malformed { .. } | std.Overflow { .. } => fail BuildError { msg: "--now needs a number\n$USAGE" } })
+        }
+        else { fail BuildError { msg: "unknown argument \"$flag\"\n$USAGE" } }
+        i = i + 2
+    }
+    if a.index.is_empty() || a.data.is_empty() || a.out.is_empty() || a.site_url.is_empty() { fail BuildError { msg: "--index, --data, --out and --site-url are required\n$USAGE" } }
+    if !a.site_url.starts_with("https://") && !a.site_url.starts_with("http://") { fail BuildError { msg: "--site-url must be an http(s) URL" } }
+    if !a.site_url.ends_with("/") { a.site_url.push("/") }
+    a
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
+fn io(what: str, e: std.sys.IoError) -> BuildError { BuildError { msg: "$what: ${std.text.show(e)}" } }
+
+fn read_text(path: str) -> str needs { std.sys.Fs } fails { BuildError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail BuildError { msg: "$path is not UTF-8" },
+        e => fail io("reading $path", e),
+    }
 }
 
-test "greets" {
-    assert greet() == "hello from build\n"
+fn exists(path: str) -> bool needs { std.sys.Fs } fails { BuildError } {
+    try { std.sys.Fs.exists(path)? } catch { e => fail io("checking $path", e) }
+}
+
+fn list(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { BuildError } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { e => fail io("listing $dir", e) }
+    entries.sort_by { (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering => a.name.cmp(b.name) }
+    entries
+}
+
+fn write(path: str, text: str) needs { std.sys.Fs } fails { BuildError } {
+    try { std.sys.Fs.write(path, std.bytes.of_str(text))? } catch { e => fail io("writing $path", e) }
+}
+
+fn parent_of(path: str) -> str {
+    let cut: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == 47 { cut = i } }
+    path[0..cut].clone()
+}
+
+pub fn read_records(index: str) -> Vec<core.ListingRecord> needs { std.sys.Fs } fails { BuildError } {
+    let out: Vec<core.ListingRecord> = []
+    let pkgs = "$index/packages"
+    if !exists(pkgs)? { return out }
+    for o in list(pkgs)? {
+        if o.kind != std.sys.FileKind.Dir { continue }
+        for r in list("$pkgs/${o.name}")? {
+            if r.kind != std.sys.FileKind.Dir { continue }
+            for f in list("$pkgs/${o.name}/${r.name}")? {
+                if f.kind != std.sys.FileKind.File || !f.name.ends_with(".json") { continue }
+                let path = "$pkgs/${o.name}/${r.name}/${f.name}"
+                let text = read_text(path)?
+                out.push(try { core.decode_listing(text)? } catch { e => fail BuildError { msg: "$path: ${e.format()}" } })
+            }
+        }
+    }
+    out
+}
+
+fn data_errors(errors: Vec<core.ClaimError>) -> BuildError {
+    let lines: Vec<str> = []
+    for e in errors { lines.push(e.text()) }
+    BuildError { msg: "the data folder has errors:\n${std.text.join(lines, "\n")}" }
+}
+
+pub fn read_claims(data: str) -> Vec<core.ClaimFile> needs { std.sys.Fs } fails { BuildError } {
+    let out: Vec<core.ClaimFile> = []
+    let dir = "$data/claims"
+    if !exists(dir)? { return out }
+    for o in list(dir)? {
+        if o.kind != std.sys.FileKind.Dir { continue }
+        for f in list("$dir/${o.name}")? {
+            if f.kind != std.sys.FileKind.File || !f.name.ends_with(".toml") { continue }
+            let text = read_text("$dir/${o.name}/${f.name}")?
+            out.push(try { core.parse_claim("data/claims/${o.name}/${f.name}", text)? } catch { core.ClaimErrors { errors } => fail data_errors(errors) })
+        }
+    }
+    out
+}
+
+pub fn read_blocked(data: str) -> Vec<str> needs { std.sys.Fs } fails { BuildError } {
+    let path = "$data/blocklist.toml"
+    if !exists(path)? { return [] }
+    let text = read_text(path)?
+    try { core.parse_blocklist("data/blocklist.toml", text)? } catch { core.ClaimErrors { errors } => fail data_errors(errors) }
+}
+
+/// The site, ready to render: claims applied, hidden and blocked listings dropped.
+pub fn site_of(url: str, records: Vec<core.ListingRecord>, claims: Vec<core.ClaimFile>, blocked: Vec<str>, now: u64) -> core.Site {
+    let repos: Vec<str> = []
+    for c in claims { let k = core.listing_key(c.owner, c.repo, ""); if !repos.contains(k) { repos.push(k) } }
+    core.Site { url: url.clone(), listings: core.without_blocked(core.apply_claims(records, claims), blocked), claimed_repos: repos, now }
+}
+
+/// Every file under `dir`, relative to it, sorted.
+fn files_under(dir: str, rel: str, mut out: Vec<str>) needs { std.sys.Fs } fails { BuildError } {
+    let full = if rel.is_empty() { dir.clone() } else { "$dir/$rel" }
+    for e in list(full)? {
+        let r = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+        if e.kind == std.sys.FileKind.Dir { files_under(dir, r, mut out)? }
+        else if e.kind == std.sys.FileKind.File { out.push(r) }
+    }
+}
+
+pub fn run(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
+    let a = parse_args(args)?
+    let now = a.now ?? (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    let site = site_of(a.site_url, read_records(a.index)?, read_claims(a.data)?, read_blocked(a.data)?, now)
+    let pages = core.build_pages(site)
+    try {
+        if std.sys.Fs.exists(a.out)? { std.sys.Fs.remove_tree(a.out)? }
+        std.sys.Fs.make_dir_all(a.out)?
+    } catch { e => fail io("preparing ${a.out}", e) }
+    for p in pages {
+        let path = "${a.out}/${p.path}"
+        try { std.sys.Fs.make_dir_all(parent_of(path))? } catch { e => fail io("creating ${parent_of(path)}", e) }
+        write(path, p.text)?
+    }
+    let checked: Vec<core.Page> = pages.clone()
+    if exists(a.static_dir)? {
+        let statics: Vec<str> = []
+        files_under(a.static_dir, "", mut statics)?
+        try { std.sys.Fs.make_dir_all("${a.out}/static")? } catch { e => fail io("creating ${a.out}/static", e) }
+        for f in statics {
+            let to = "${a.out}/static/$f"
+            try {
+                std.sys.Fs.make_dir_all(parent_of(to))?
+                std.sys.Fs.write(to, std.sys.Fs.read("${a.static_dir}/$f")?)?
+            } catch { e => fail io("copying ${a.static_dir}/$f", e) }
+            if f.ends_with(".html") { checked.push(core.Page { path: "static/$f", text: read_text(to)? }) }
+        }
+    }
+    let files: Vec<str> = []
+    files_under(a.out, "", mut files)?
+    let html: Vec<core.Page> = []
+    for p in checked { if p.path.ends_with(".html") || p.path.ends_with(".xml") { html.push(p.clone()) } }
+    let broken = core.broken_links(core.base_path(a.site_url), html, files)
+    if !broken.is_empty() { fail BuildError { msg: "build failed: ${broken.len()} broken internal links\n${std.text.join(broken, "\n")}" } }
+    "built ${pages.len()} pages for ${site.listings.len()} listings into ${a.out}\n"
+}
+
+pub fn main() {
+    provide { std.sys.Host } {
+        let summary = try { run(std.os.args())? } catch {
+            BuildError { msg } => {
+                std.sys.Stdio.eprintln(msg)
+                std.sys.Process.exit(1)
+                ""
+            },
+        }
+        try { std.sys.Stdio.write_out(std.bytes.of_str(summary))? } catch {
+            e => {
+                std.sys.Stdio.eprintln(io("writing the summary", e).msg)
+                std.sys.Process.exit(1)
+            },
+        }
+    }
 }

@@ -256,6 +256,20 @@ pub fn pr_edits_two(a: str, b: str) needs { World, std.sys.Env, std.sys.Fs, std.
     sh(dir, "printf '[[package]]\\ndescription = \"x\"\\n' > '$a' && printf 'y\\n' > '$b' && git add -A && git commit -qm head")?
 }
 
+/// @step a pull request that also changes the workflow and the checker
+pub fn pr_changes_checker() needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } {
+    let dir = new_repo()?
+    // Both files would leave a `pwned` marker in the repo if anything ran them.
+    sh(dir, "mkdir -p .github/workflows check_claim && printf 'on: pull_request_target\\njobs:\\n  x:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: touch pwned\\n' > .github/workflows/check-claim.yml && printf '// touch pwned\\n' > check_claim/check.blood && printf '[[package]]\\ndescription = \"x\"\\n' > data/claims/alice/csv_plus.toml && git add -A && git commit -qm head")?
+}
+
+/// @step the pull request's checker did not run
+pub fn checker_did_not_run() needs { World, std.sys.Fs } fails { bdd.Failed } {
+    let marker = "${World.get().dir}/pwned"
+    let there = try { std.sys.Fs.exists(marker)? } catch { e => fail bdd.Failed { msg: "checking $marker: ${std.text.show(e)}" } }
+    bdd.check(!there, "nothing from the pull request ran (no $marker)")?
+}
+
 /// @step a pull request that edits {string}
 pub fn pr_edits_one(a: str) needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } {
     let dir = new_repo()?

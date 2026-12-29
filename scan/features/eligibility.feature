@@ -40,6 +40,19 @@ Feature: Which packages are listed
     When it is judged
     Then it is excluded as "fixture"
 
+  @ID-DISC-20
+  Scenario: Experiments folder
+    Given a genuine package "arena" at "owner/repo/experiments/arena"
+    And the listing has a tagged repo
+    When it is judged
+    Then it is excluded as "fixture"
+
+  Scenario: A package named like a scratch folder is still listed
+    Given a genuine package "bench" at "owner/repo/pkgs/bench"
+    And the listing has a tagged repo
+    When it is judged
+    Then it is listed
+
   Scenario: Claimed test fixture
     Given a genuine package "demo" at "owner/repo/tests/fixtures/demo"
     And the listing is claimed

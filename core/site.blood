@@ -1,0 +1,505 @@
+namespace core
+
+// The static site (design D6): every page as a path and its text. String templates with `html`
+// escaping; no template engine. Every internal link starts with the site's base path (SITE-17).
+
+pub const ISSUES_URL: str = "https://github.com/nickhartjes/blood-bank/issues/new"
+pub const CONTRIBUTING_URL: str = "https://github.com/nickhartjes/blood-bank/blob/main/CONTRIBUTING.md"
+pub const LIST_SIZE: u64 = 12
+pub const FEED_SIZE: u64 = 50
+pub const EXCERPT_CHARS: u64 = 300
+
+@derive(Eq, Show)
+pub struct Site {
+    /// The public URL of the site's root, ending in `/`: `https://nickhartjes.github.io/blood-bank/`.
+    url: str,
+    listings: Vec<Shown>,
+    /// Lower-cased `owner/repo` of every repo with a claim file.
+    claimed_repos: Vec<str>,
+    now: u64,
+}
+
+@derive(Eq, Show)
+pub struct Page { path: str, text: str }
+
+fn esc(s: str) -> str { html.escape_text(s) }
+fn attr(s: str) -> str { html.escape_attr(s) }
+
+/// The path part of the site URL, `/blood-bank/` (or `/`).
+pub fn base_path(site_url: str) -> str {
+    let s = site_url.clone()
+    let i: u64 = 0
+    if s.starts_with("https://") { i = 8 } else if s.starts_with("http://") { i = 7 }
+    let rest = s[i..s.len()].clone()
+    let slash = rest.len()
+    for k in 0..rest.len() { if rest.byte(k) == 47 { slash = k; break } }
+    let p = if slash >= rest.len() { "/" } else { rest[slash..rest.len()].clone() }
+    if p.ends_with("/") { p } else { "$p/" }
+}
+
+fn seg(s: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let plain = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 || b == 126
+        if plain { out.push(s[i..i + 1].clone()) } else {
+            out.push("%")
+            out.push(hex[(b / 16).to_u64()..(b / 16).to_u64() + 1].clone())
+            out.push(hex[(b % 16).to_u64()..(b % 16).to_u64() + 1].clone())
+        }
+    }
+    out
+}
+
+/// The page's folder under the site root: `p/<owner>/<repo>/[<path>/]`.
+pub fn package_dir(r: ListingRecord) -> str {
+    let d = "p/${std.text.lower(r.owner)}/${std.text.lower(r.repo)}/"
+    if !r.path.is_empty() { d.push("${r.path}/") }
+    d
+}
+
+pub fn package_href(base: str, r: ListingRecord) -> str {
+    let d = "${base}p/${seg(std.text.lower(r.owner))}/${seg(std.text.lower(r.repo))}/"
+    if !r.path.is_empty() { for s in r.path.split("/") { d.push("${seg(s)}/") } }
+    d
+}
+
+pub fn tag_href(base: str, tag: str) -> str { "${base}t/${seg(tag)}/" }
+
+// ---- dates -----------------------------------------------------------------------------
+
+fn pad2(v: u64) -> str { if v < 10 { "0$v" } else { "$v" } }
+
+/// `YYYY-MM-DD` for seconds since the epoch (Howard Hinnant's civil_from_days).
+pub fn date_of(t: u64) -> str {
+    let z = (t / 86400).to_i64() + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400 + (if m <= 2 { 1 } else { 0 })
+    "$y-${pad2(m.to_u64())}-${pad2(d.to_u64())}"
+}
+
+pub fn timestamp_of(t: u64) -> str {
+    let s = t % 86400
+    "${date_of(t)}T${pad2(s / 3600)}:${pad2((s % 3600) / 60)}:${pad2(s % 60)}Z"
+}
+
+// ---- layout ----------------------------------------------------------------------------
+
+pub const CSP: str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+
+/// The footer every page carries (SITE-14).
+pub fn footer() -> str {
+    let f = "<footer>\n<p>Blood Bank is a community project. It is not affiliated with Anomaly or the Blood project.</p>\n<p>"
+    f.push("<a href=\"$CONTRIBUTING_URL#claiming-a-listing\">Claim a listing</a> · ")
+    f.push("<a href=\"$CONTRIBUTING_URL#adding-a-package\">Add a package</a> · ")
+    f.push("<a href=\"$ISSUES_URL?template=opt-out.yml\">Opt out</a> · ")
+    f.push("<a href=\"$ISSUES_URL?template=report-listing.yml\">Report a problem</a> · ")
+    f.push("<a href=\"https://github.com/nickhartjes/blood-bank\">Source</a></p>\n</footer>\n")
+    f
+}
+
+pub fn layout(base: str, title: str, body: str, scripts: bool) -> str {
+    let h = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+    h.push("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+    h.push("<meta http-equiv=\"Content-Security-Policy\" content=\"$CSP\">\n")
+    h.push("<title>${esc(title)}</title>\n")
+    h.push("<link rel=\"stylesheet\" href=\"${base}static/style.css\">\n")
+    h.push("<link rel=\"alternate\" type=\"application/atom+xml\" title=\"New Blood packages\" href=\"${base}feed.xml\">\n")
+    if scripts { h.push("<script src=\"${base}static/search.js\" defer></script>\n") }
+    h.push("</head>\n<body>\n<header><a class=\"brand\" href=\"$base\">Blood Bank</a> <span class=\"tagline\">a community directory of Blood packages</span></header>\n<main>\n")
+    h.push(body)
+    h.push("</main>\n")
+    h.push(footer())
+    h.push("</body>\n</html>\n")
+    h
+}
+
+// ---- package page ----------------------------------------------------------------------
+
+fn location(r: ListingRecord) -> str { if r.path.is_empty() { "${r.owner}/${r.repo}" } else { "${r.owner}/${r.repo}/${r.path}" } }
+
+fn row(label: str, value_html: str) -> str { "<tr><th scope=\"row\">${esc(label)}</th><td>$value_html</td></tr>\n" }
+
+fn caps_text(caps: Option<Vec<str>>) -> str {
+    match caps {
+        .None => "not declared (all access)",
+        .Some(c) => if c.is_empty() { "none" } else { std.text.join(c, ", ") },
+    }
+}
+
+fn hint(missing: str) -> str {
+    if missing == "README" { return "Adding a README would raise this listing's score by 25." }
+    if missing == "license" { return "Adding a license would raise this listing's score by 25." }
+    if missing == "version" { return "Tagging a version (such as v0.1.0) would raise this listing's score by 20." }
+    if missing == "recent commit" { return "A commit in the last 180 days would raise this listing's score by 20." }
+    if missing == "claim" { return "Claiming this listing would raise its score by 10." }
+    ""
+}
+
+/// The key of the listing a dependency points at, when it is listed.
+fn dep_target(r: ListingRecord, d: DepRecord, keys: Set<str>) -> Option<str> {
+    let k = if d.source == "blood" { listing_key("anomalyco", "blood", "pkg/${d.name}") }
+        else if d.source == "git" {
+            let .Some((o, rp)) = github_repo_of_url(d.url ?? "") else { return .None }
+            listing_key(o, rp, d.path ?? "")
+        }
+        else if d.source == "path" {
+            let .Some(p) = join_path(r.path, d.path ?? "") else { return .None }
+            listing_key(r.owner, r.repo, p)
+        }
+        else { return .None }
+    if keys.contains(k) { .Some(k) } else { .None }
+}
+
+/// The text of a new claim file for a listing (SITE-15).
+pub fn claim_template(r: ListingRecord) -> str {
+    let t = "# Claim for ${r.owner}/${r.repo}. See CONTRIBUTING.md for every field.\n[[package]]\n"
+    if !r.path.is_empty() { t.push("path = \"${r.path}\"\n") }
+    t.push("description = \"\"\ntags = []\n")
+    t
+}
+
+fn query_escape(s: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let plain = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 || b == 126 || b == 47
+        if plain { out.push(s[i..i + 1].clone()) } else {
+            out.push("%")
+            out.push(hex[(b / 16).to_u64()..(b / 16).to_u64() + 1].clone())
+            out.push(hex[(b % 16).to_u64()..(b % 16).to_u64() + 1].clone())
+        }
+    }
+    out
+}
+
+/// "Claim this listing" opens a new pre-filled claim file; "Edit this listing" opens the
+/// repo's existing one (SITE-15, SITE-16).
+pub fn claim_link(r: ListingRecord, claimed_repos: Vec<str>) -> (str, str) {
+    let file = "data/claims/${std.text.lower(r.owner)}/${std.text.lower(r.repo)}.toml"
+    if claimed_repos.contains(listing_key(r.owner, r.repo, "")) {
+        return ("Edit this listing", "https://github.com/$SELF_REPO/edit/main/$file")
+    }
+    ("Claim this listing", "https://github.com/$SELF_REPO/new/main?filename=${query_escape(file)}&value=${query_escape(claim_template(r))}")
+}
+
+pub fn report_link(r: ListingRecord) -> str {
+    "$ISSUES_URL?template=report-listing.yml&title=${query_escape("Report: ${location(r)}")}&listing=${query_escape(location(r))}"
+}
+
+/// The description to show. Nested packages have no description of their own until claimed, so
+/// the repo's is shown, saying it is the repo's.
+pub fn description_of(s: Shown) -> Option<str> {
+    let d = s.description.clone() ?? return .None
+    if s.record.path.is_empty() || s.description != s.record.description { return .Some(d) }
+    .Some("Part of ${s.record.owner}/${s.record.repo}: $d")
+}
+
+pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>) -> str {
+    let r = s.record.clone()
+    let b = "<article class=\"package\">\n<h1>${esc(r.name)}</h1>\n"
+    b.push("<p class=\"location\"><a href=\"${attr(folder_url(r))}\">${esc(location(r))}</a>")
+    if r.first_party { b.push(" <span class=\"badge\">first-party</span>") }
+    if r.archived { b.push(" <span class=\"badge\">archived</span>") }
+    b.push("</p>\n")
+    if description_of(s) is .Some(d) { b.push("<p class=\"description\">${esc(d)}</p>\n") }
+    if !s.tags.is_empty() {
+        b.push("<ul class=\"tags\">")
+        for t in s.tags { b.push("<li><a href=\"${tag_href(base, t)}\">${esc(t)}</a></li>") }
+        b.push("</ul>\n")
+    }
+    b.push("<pre class=\"install\"><code>${esc(install_command(r))}</code></pre>\n")
+    b.push("<table class=\"facts\">\n")
+    b.push(row("Versions", if r.versions.is_empty() { "none tagged" } else { esc(std.text.join(r.versions, ", ")) }))
+    b.push(row("License", esc(r.license ?? "none detected")))
+    b.push(row("Toolchain", esc(r.toolchain ?? "not pinned")))
+    b.push(row("Capabilities", esc(caps_text(r.caps))))
+    b.push(row("FFI", if r.has_ffi { "yes" } else { "no" }))
+    b.push(row("Last commit", if r.latest_commit == 0 { "unknown" } else { date_of(r.latest_commit) }))
+    b.push(row("Stars", "${r.stars}"))
+    if s.homepage is .Some(h) { b.push(row("Homepage", "<a href=\"${attr(h)}\">${esc(h)}</a>")) }
+    b.push(row("Score", "${r.score} / 100"))
+    b.push("</table>\n")
+    if !r.missing.is_empty() {
+        b.push("<ul class=\"hints\">")
+        for m in r.missing { b.push("<li>${esc(hint(m))}</li>") }
+        b.push("</ul>\n")
+    }
+    b.push("<h2>Dependencies</h2>\n")
+    if r.deps.is_empty() { b.push("<p>None.</p>\n") } else {
+        b.push("<ul class=\"deps\">")
+        for d in r.deps {
+            match dep_target(r, d, keys) {
+                .Some(k) => {
+                    let href = for_key(site, base, k)
+                    b.push("<li><a href=\"$href\">${esc(d.name)}</a></li>")
+                },
+                .None => b.push("<li>${esc(d.name)}</li>"),
+            }
+        }
+        b.push("</ul>\n")
+    }
+    b.push("<h2>Used by</h2>\n")
+    if r.dependents.is_empty() { b.push("<p>No listed package depends on this one yet.</p>\n") } else {
+        b.push("<ul class=\"deps\">")
+        for k in r.dependents {
+            if keys.contains(k) { b.push("<li><a href=\"${for_key(site, base, k)}\">${esc(k)}</a></li>") } else { b.push("<li>${esc(k)}</li>") }
+        }
+        b.push("</ul>\n")
+    }
+    let (claim_label, claim_url) = claim_link(r, site.claimed_repos)
+    b.push("<p class=\"actions\"><a href=\"${attr(claim_url)}\">${esc(claim_label)}</a> · <a href=\"${attr(report_link(r))}\">Report this listing</a></p>\n")
+    b.push("<h2>README</h2>\n")
+    let v = render_readme(r)
+    match v.html {
+        .Some(h) => {
+            b.push("<div class=\"readme\">\n$h</div>\n")
+            if v.truncated { b.push("<p>This README is cut short. <a href=\"${attr(v.link)}\">Read all of it on GitHub</a>.</p>\n") }
+        },
+        .None => {
+            if r.readme.is_some() { b.push("<p>This repo has no detected license, so its README isn't copied here. <a href=\"${attr(v.link)}\">Read it on GitHub</a>.</p>\n") }
+            else { b.push("<p>No README. <a href=\"${attr(v.link)}\">See the code on GitHub</a>.</p>\n") }
+        },
+    }
+    b.push("</article>\n")
+    layout(base, "${r.name} · Blood Bank", b, false)
+}
+
+fn for_key(site: Site, base: str, key: str) -> str {
+    for s in site.listings { if s.record.key == key { return package_href(base, s.record) } }
+    base.clone()
+}
+
+// ---- lists, home, tags -----------------------------------------------------------------
+
+fn by_score(xs: Vec<Shown>) -> Vec<Shown> {
+    let out = xs.clone()
+    out.sort_by { (a: Shown, b: Shown) -> std.Ordering =>
+        if a.record.score != b.record.score { b.record.score.cmp(a.record.score) } else { a.record.key.cmp(b.record.key) }
+    }
+    out
+}
+
+fn list_html(base: str, xs: Vec<Shown>, limit: u64) -> str {
+    if xs.is_empty() { return "<p>Nothing here yet.</p>\n" }
+    let h = "<ul class=\"listings\">\n"
+    let n: u64 = 0
+    for s in xs {
+        if n == limit { break }
+        n = n + 1
+        h.push("<li><a href=\"${package_href(base, s.record)}\">${esc(s.record.name)}</a> <span class=\"where\">${esc(location(s.record))}</span>")
+        if description_of(s) is .Some(d) { h.push("<br><span class=\"description\">${esc(d)}</span>") }
+        h.push("</li>\n")
+    }
+    h.push("</ul>\n")
+    h
+}
+
+pub fn home_page(site: Site, base: str) -> str {
+    let fp: Vec<Shown> = []
+    let others: Vec<Shown> = []
+    for s in site.listings { if s.record.first_party { fp.push(s.clone()) } else { others.push(s.clone()) } }
+    let newest = others.clone()
+    newest.sort_by { (a: Shown, b: Shown) -> std.Ordering => if a.record.first_seen != b.record.first_seen { b.record.first_seen.cmp(a.record.first_seen) } else { a.record.key.cmp(b.record.key) } }
+    let recent = others.clone()
+    recent.sort_by { (a: Shown, b: Shown) -> std.Ordering => if a.record.latest_commit != b.record.latest_commit { b.record.latest_commit.cmp(a.record.latest_commit) } else { a.record.key.cmp(b.record.key) } }
+    let used = site.listings.clone()
+    used.sort_by { (a: Shown, b: Shown) -> std.Ordering => if a.record.dependents.len() != b.record.dependents.len() { b.record.dependents.len().cmp(a.record.dependents.len()) } else { a.record.key.cmp(b.record.key) } }
+    let b = "<section class=\"search\">\n<h1>Find a Blood package</h1>\n"
+    b.push("<input id=\"search\" type=\"search\" placeholder=\"Search names, descriptions, tags and READMEs\" aria-label=\"Search packages\" data-index=\"${base}search-index.json\" data-base=\"$base\">\n")
+    b.push("<ul id=\"results\" class=\"listings\"></ul>\n<p>${others.len()} community packages and ${fp.len()} first-party packages.</p>\n</section>\n")
+    b.push("<section><h2>First-party packages</h2>\n${list_html(base, by_score(fp), 1000)}</section>\n")
+    b.push("<section><h2>New packages</h2>\n${list_html(base, newest, LIST_SIZE)}</section>\n")
+    b.push("<section><h2>Recently updated</h2>\n${list_html(base, recent, LIST_SIZE)}</section>\n")
+    b.push("<section><h2>Most depended on</h2>\n${list_html(base, used, LIST_SIZE)}</section>\n")
+    b.push("<section><h2>Get your package listed</h2>\n<p>Blood Bank finds public repos with a <code>package.blood</code> on GitHub by itself, every day. ")
+    b.push("If yours is missing, <a href=\"$CONTRIBUTING_URL#adding-a-package\">add it to the seed list</a>. ")
+    b.push("To set its description and tags, <a href=\"$CONTRIBUTING_URL#claiming-a-listing\">claim it</a>.</p>\n</section>\n")
+    layout(base, "Blood Bank: Blood packages", b, true)
+}
+
+/// Every tag in use, sorted.
+pub fn tags_in(listings: Vec<Shown>) -> Vec<str> {
+    let set: Set<str> = Set.new<str>()
+    let out: Vec<str> = []
+    for s in listings { for t in s.tags { if !set.contains(t) { set.insert(t.clone()); out.push(t.clone()) } } }
+    out.sort_by { (a: str, b: str) -> std.Ordering => a.cmp(b) }
+    out
+}
+
+pub fn tag_page(site: Site, base: str, tag: str) -> str {
+    let xs: Vec<Shown> = []
+    for s in site.listings { if s.tags.contains(tag) { xs.push(s.clone()) } }
+    let b = "<h1>Tagged <em>${esc(tag)}</em></h1>\n${list_html(base, by_score(xs), 100000)}"
+    layout(base, "$tag · Blood Bank", b, false)
+}
+
+// ---- feed and search index -------------------------------------------------------------
+
+fn xml(s: str) -> str { html.escape_text(s) }
+
+/// The Atom feed of the newest listings by first-seen time (SITE-12).
+pub fn feed(site: Site, base: str) -> str {
+    let xs = site.listings.clone()
+    xs.sort_by { (a: Shown, b: Shown) -> std.Ordering => if a.record.first_seen != b.record.first_seen { b.record.first_seen.cmp(a.record.first_seen) } else { a.record.key.cmp(b.record.key) } }
+    let origin = site.url[0..site.url.len() - base.len()].clone()
+    let updated = if xs.is_empty() { site.now } else { xs[0].record.first_seen }
+    let f = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n"
+    f.push("<title>New on Blood Bank</title>\n<id>${xml(site.url)}</id>\n<link rel=\"self\" href=\"${xml(site.url)}feed.xml\"/>\n<link href=\"${xml(site.url)}\"/>\n")
+    f.push("<updated>${timestamp_of(updated)}</updated>\n<author><name>Blood Bank</name></author>\n")
+    let n: u64 = 0
+    for s in xs {
+        if n == FEED_SIZE { break }
+        n = n + 1
+        let href = "$origin${package_href(base, s.record)}"
+        f.push("<entry>\n<title>${xml(s.record.name)} (${xml(location(s.record))})</title>\n<id>${xml(href)}</id>\n<link href=\"${xml(href)}\"/>\n")
+        f.push("<updated>${timestamp_of(s.record.first_seen)}</updated>\n")
+        if description_of(s) is .Some(d) { f.push("<summary>${xml(d)}</summary>\n") }
+        f.push("</entry>\n")
+    }
+    f.push("</feed>\n")
+    f
+}
+
+/// Plain text from Markdown, for search: markup characters dropped, whitespace collapsed. `_`
+/// stays: it is part of snake_case names far more often than it is emphasis.
+pub fn plain_excerpt(text: str, max_chars: u64) -> str {
+    let out = ""
+    let chars: u64 = 0
+    let space = true
+    let i: u64 = 0
+    while i < text.len() && chars < max_chars {
+        let b = text.byte(i)
+        let skip = b == 35 || b == 42 || b == 96 || b == 62 || b == 91 || b == 93 || b == 124 || b == 60 || b == 126
+        if b == 10 || b == 13 || b == 9 || b == 32 || skip {
+            if !space && !skip { out.push(" "); chars = chars + 1; space = true }
+            i = i + 1
+            continue
+        }
+        // Copy one whole UTF-8 character.
+        let len: u64 = if b < 128 { 1 } else if b >= 240 { 4 } else if b >= 224 { 3 } else if b >= 192 { 2 } else { 1 }
+        let end = std.num.min(text.len(), i + len)
+        out.push(text[i..end].clone())
+        chars = chars + 1
+        space = false
+        i = end
+    }
+    out.trim()
+}
+
+@derive(std.Json, Eq, Show)
+pub struct SearchEntry { key: str, name: str, location: str, description: str, tags: Vec<str>, excerpt: str, score: u64, first_party: bool, url: str }
+
+pub fn search_index(site: Site, base: str) -> str {
+    let xs = site.listings.clone()
+    xs.sort_by { (a: Shown, b: Shown) -> std.Ordering => a.record.key.cmp(b.record.key) }
+    let entries: Vec<SearchEntry> = []
+    for s in xs {
+        entries.push(SearchEntry {
+            key: s.record.key.clone(), name: s.record.name.clone(), location: location(s.record), description: description_of(s) ?? "",
+            tags: s.tags.clone(), excerpt: plain_excerpt(s.record.readme.clone() ?? "", EXCERPT_CHARS), score: s.record.score,
+            first_party: s.record.first_party, url: package_href(base, s.record),
+        })
+    }
+    std.json.encode(entries)
+}
+
+/// Every page of the site.
+pub fn build_pages(site: Site) -> Vec<Page> {
+    let base = base_path(site.url)
+    let keys: Set<str> = Set.new<str>()
+    for s in site.listings { keys.insert(s.record.key.clone()) }
+    let pages: Vec<Page> = [Page { path: "index.html", text: home_page(site, base) }]
+    for s in site.listings { pages.push(Page { path: "${package_dir(s.record)}index.html", text: package_page(site, base, s, keys) }) }
+    for t in tags_in(site.listings) { pages.push(Page { path: "t/$t/index.html", text: tag_page(site, base, t) }) }
+    pages.push(Page { path: "feed.xml", text: feed(site, base) })
+    pages.push(Page { path: "search-index.json", text: search_index(site, base) })
+    pages
+}
+
+/// Drops listings whose owner or repo is on the blocklist (CLAIM-14).
+pub fn without_blocked(xs: Vec<Shown>, blocked: Vec<str>) -> Vec<Shown> {
+    let out: Vec<Shown> = []
+    for s in xs {
+        let o = std.text.lower(s.record.owner)
+        let full = listing_key(s.record.owner, s.record.repo, "")
+        let hit = false
+        for b in blocked { let e = std.text.lower(b.trim()); if e == o || e == full { hit = true } }
+        if !hit { out.push(s.clone()) }
+    }
+    out
+}
+
+// ---- link checking (SITE-18) -----------------------------------------------------------
+
+fn percent_decode(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 37 && i + 2 < s.len() {
+            let h = s[i + 1..i + 3].clone()
+            let v: Option<u64> = try { .Some(std.num.parse_u64_radix(h, 16)?) } catch { std.Malformed { .. } | std.Overflow { .. } => Option<u64>.None }
+            if v is .Some(n) { out.push_byte(n.to_u8()); i = i + 3; continue }
+        }
+        out.push_byte(b)
+        i = i + 1
+    }
+    try { out.into_str()? } catch { std.Malformed { .. } => s.clone() }
+}
+
+fn bytes_at(text: str, i: u64, pat: str) -> bool {
+    if i + pat.len() > text.len() { return false }
+    for j in 0..pat.len() { if text.byte(i + j) != pat.byte(j) { return false } }
+    true
+}
+
+/// The `href` and `src` values in a page, in order.
+pub fn links_in(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        // Compare bytes: slicing at `i` could split a multi-byte character.
+        let k: u64 = if bytes_at(text, i, " href=\"") { 7 } else if bytes_at(text, i, " src=\"") { 6 } else { 0 }
+        if k == 0 { i = i + 1; continue }
+        let vs = i + k
+        let ve = vs
+        while ve < n && text.byte(ve) != 34 { ve = ve + 1 }
+        let raw = text[vs..ve].clone()
+        out.push(html.decode_entities(raw))
+        i = ve
+    }
+    out
+}
+
+/// Internal links that do not resolve to a file of the site, as `page links to target, ...`.
+/// External (`scheme:`), protocol-relative and fragment-only links are not checked.
+pub fn broken_links(base: str, pages: Vec<Page>, files: Vec<str>) -> Vec<str> {
+    let have: Set<str> = Set.new<str>()
+    for f in files { have.insert(f.clone()) }
+    let out: Vec<str> = []
+    for p in pages {
+        for l in links_in(p.text) {
+            if l.starts_with("#") || l.starts_with("//") || l.contains("://") || l.starts_with("mailto:") { continue }
+            if !l.starts_with("/") { out.push("${p.path} links to $l; internal links must start with $base"); continue }
+            if !l.starts_with(base) { out.push("${p.path} links to $l, which is outside the site's base path $base"); continue }
+            let target = l[base.len()..l.len()].clone()
+            let cut = target.len()
+            for i in 0..target.len() { let b = target.byte(i); if b == 63 || b == 35 { cut = i; break } }
+            let path_part = target[0..cut].clone()
+            let file = percent_decode(path_part)
+            if file.is_empty() || file.ends_with("/") { file.push("index.html") }
+            if !have.contains(file) { out.push("${p.path} links to $l, which was not generated") }
+        }
+    }
+    out
+}

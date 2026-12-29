@@ -1,0 +1,54 @@
+namespace core
+
+fn search_site(order: Vec<u64>) -> Site {
+    let rs: Vec<ListingRecord> = [
+        ListingRecord.minimal("alice", "csv_plus", "", 1, "csv_plus"),
+        ListingRecord.minimal("mizchi", "blood_libs", "pkgs/aes", 2, "aes"),
+        ListingRecord.minimal("anomalyco", "blood", "pkg/http", 3, "http"),
+    ]
+    rs[0].description = .Some("Fast CSV")
+    rs[0].topics = ["csv", "parsing"]
+    rs[0].readme = .Some("# csv_plus\n\n${"word ".repeat(200)}")
+    rs[0].score = 80
+    rs[2].first_party = true
+    let listings: Vec<Shown> = []
+    for i in order {
+        let r = rs[i].clone()
+        listings.push(Shown { record: r.clone(), description: r.description.clone(), tags: r.topics.clone(), homepage: .None, claim_file: .None })
+    }
+    Site { url: "https://example.github.io/bb/", listings, claimed_repos: [], now: 1798502400 }
+}
+
+fn entries_of(s: Site) -> Vec<SearchEntry> {
+    try { std.json.decode<Vec<SearchEntry>>(search_index(s, "/bb/"))? } catch { e => { assert false; [] } }
+}
+
+test "the search index has an entry per listing with every field search.js reads" {
+    let es = entries_of(search_site([0, 1, 2]))
+    assert es.len() == 3
+    let a = es[0].clone()
+    assert a.key == "alice/csv_plus"
+    assert a.name == "csv_plus"
+    assert a.location == "alice/csv_plus"
+    assert a.description == "Fast CSV"
+    assert a.tags == ["csv", "parsing"]
+    assert a.score == 80
+    assert !a.first_party
+    assert a.url == "/bb/p/alice/csv_plus/"
+    let n = es[2].clone()
+    assert n.key == "mizchi/blood_libs/pkgs/aes"
+    assert n.location == "mizchi/blood_libs/pkgs/aes"
+    assert n.url == "/bb/p/mizchi/blood_libs/pkgs/aes/"
+    assert n.description == ""
+    assert es[1].first_party
+}
+
+test "search excerpts are cut at 300 characters" {
+    let es = entries_of(search_site([0]))
+    assert es[0].excerpt.len() <= 300
+    assert es[0].excerpt.starts_with("csv_plus word word")
+}
+
+test "the search index does not depend on listing order" {
+    assert search_index(search_site([0, 1, 2]), "/bb/") == search_index(search_site([2, 0, 1]), "/bb/")
+}

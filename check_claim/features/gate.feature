@@ -22,3 +22,12 @@ Feature: Pull requests touch data only
     When the claim check program runs for "alice"
     Then the program fails
     And its output says "could not check"
+
+  @ID-CLAIM-15
+  Scenario: Malicious pull request from a fork
+    Given a pull request that also changes the workflow and the checker
+    When the claim check program runs for "mallory"
+    Then the program fails
+    And its output says ".github/workflows/check-claim.yml is outside data/claims/ and data/seeds.toml"
+    And its output says "check_claim/check.blood is outside data/claims/ and data/seeds.toml"
+    And the pull request's checker did not run
