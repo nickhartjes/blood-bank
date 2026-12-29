@@ -56,7 +56,7 @@ A README SHALL be shown only for repos with a detected license; otherwise the pa
 - **THEN** the page shows no README content, only a link to it on GitHub
 
 ### Requirement: Home and browse pages
-The site SHALL have a home page (search, first-party packages, newly listed, recently updated, most depended on, how to get listed), a page per tag used by listings from at least two repos, and an Atom feed of newly listed repos. Lists SHALL be ordered by quality score unless stated otherwise.
+The site SHALL have a home page (search, first-party packages, newly listed, recently updated, most starred, most depended on, how to get listed), a page per tag used by listings from at least two repos, and an Atom feed of newly listed repos. Lists SHALL be ordered by quality score unless stated otherwise.
 
 #### Scenario: SITE-11 Browse a tag
 - **WHEN** a visitor opens the `http` tag page
@@ -175,6 +175,13 @@ Every list row outside a category page, and every search result, SHALL link to t
 #### Scenario: SITE-40 Category in a home list
 - **WHEN** `bob/fetch` is in the `web` category
 - **THEN** its row in the home page's lists links to the `web` category by name, and its row on the `web` page does not
+
+### Requirement: Most starred
+The home page SHALL list the community repos with the most GitHub stars, most first, leaving out repos with none and first-party packages.
+
+#### Scenario: SITE-41 Most starred
+- **WHEN** `bob/zeta` has 40 stars, `carol/mid` has 7 and `bob/alpha` has none
+- **THEN** the home page's most starred list is `bob/zeta`, then `carol/mid`, without `bob/alpha`
 
 ### Requirement: Tags
 Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown. First-party packages SHALL NOT show the Blood repo's topics as their tags. A tag without a page SHALL be shown unlinked.

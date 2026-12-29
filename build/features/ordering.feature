@@ -67,3 +67,18 @@ Feature: Ties in lists
     When the site is built
     Then the category page "web" shows no stars for "anomalyco/blood/pkg/http"
     And the category page "web" shows 'data-stars="0"'
+
+  @ID-SITE-41
+  Scenario: Most starred
+    Given the listings "bob/alpha" and "bob/zeta"
+    And the listing "carol/mid"
+    And the first-party package "http"
+    And the listing "bob/zeta" has 40 stars
+    And the listing "carol/mid" has 7 stars
+    And the listing "bob/alpha" has 0 stars
+    When the site is built
+    Then the home page's "Most starred" list is, in order:
+      """
+      bob/zeta
+      carol/mid
+      """
