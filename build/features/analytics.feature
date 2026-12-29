@@ -11,6 +11,7 @@ Feature: Page view counts
     And the built "index.html" mentions '<script data-goatcounter="https://bloodbank.goatcounter.com/count" async src="/blood-bank/static/vendor/goatcounter.js"></script>'
     And the built "index.html" mentions "connect-src 'self' https://bloodbank.goatcounter.com;"
     And the built "p/alice/csv_plus/index.html" mentions "Page views are counted with GoatCounter"
+    And the built "p/alice/csv_plus/index.html" mentions '<a href="https://bloodbank.goatcounter.com">Site stats</a>'
 
   @ID-SITE-43
   Scenario: Not counted without a code

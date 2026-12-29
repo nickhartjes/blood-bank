@@ -184,11 +184,11 @@ The home page SHALL list the community repos with the most GitHub stars, most fi
 - **THEN** the home page's most starred list is `bob/zeta`, then `carol/mid`, without `bob/alpha`
 
 ### Requirement: Page view counts
-When the build is given a GoatCounter code, every page SHALL load a self-hosted copy of GoatCounter's script that sends only the page path (never the query string, so search terms stay on the site), the CSP SHALL allow only that code's endpoint, and the footer SHALL say page views are counted. Without a code nothing SHALL be counted. A code that is not lowercase letters, digits and hyphens SHALL be refused.
+When the build is given a GoatCounter code, every page SHALL load a self-hosted copy of GoatCounter's script that sends only the page path (never the query string, so search terms stay on the site), the CSP SHALL allow only that code's endpoint, and the footer SHALL say page views are counted and link to the GoatCounter stats. Without a code nothing SHALL be counted. A code that is not lowercase letters, digits and hyphens SHALL be refused.
 
 #### Scenario: SITE-42 Counted with a GoatCounter code
 - **WHEN** the site is built with GoatCounter code `bloodbank`
-- **THEN** pages load the script with endpoint `https://bloodbank.goatcounter.com/count`, the CSP allows that host, and the footer says page views are counted
+- **THEN** pages load the script with endpoint `https://bloodbank.goatcounter.com/count`, the CSP allows that host, and the footer says page views are counted and links to `https://bloodbank.goatcounter.com`
 
 #### Scenario: SITE-43 Not counted without a code
 - **WHEN** the site is built without a code
