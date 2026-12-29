@@ -56,7 +56,7 @@ A README SHALL be shown only for repos with a detected license; otherwise the pa
 - **THEN** the page shows no README content, only a link to it on GitHub
 
 ### Requirement: Home and browse pages
-The site SHALL have a home page (search, first-party packages, new packages, recently updated, most depended on, how to get listed), a page per tag used by listings from at least two repos, and an Atom feed of newly listed packages. Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown, and first-party packages SHALL NOT show the Blood repo's topics as their tags. Lists SHALL be ordered by quality score unless stated otherwise.
+The site SHALL have a home page (search, first-party packages, new packages, recently updated, most depended on, how to get listed), a page per tag used by listings from at least two repos, and an Atom feed of newly listed packages. Lists SHALL be ordered by quality score unless stated otherwise.
 
 #### Scenario: SITE-11 Browse a tag
 - **WHEN** a visitor opens the `http` tag page
@@ -65,6 +65,17 @@ The site SHALL have a home page (search, first-party packages, new packages, rec
 #### Scenario: SITE-12 New packages feed
 - **WHEN** a scan lists a package for the first time
 - **THEN** the next build's Atom feed includes it
+
+### Requirement: Tags
+Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown. First-party packages SHALL NOT show the Blood repo's topics as their tags. A tag without a page SHALL be shown unlinked.
+
+#### Scenario: SITE-19 Tag used by one repo
+- **WHEN** only the packages of `mizchi/blood_libs` are tagged `crypto`
+- **THEN** there is no `crypto` tag page, and their pages show `crypto` unlinked
+
+#### Scenario: SITE-20 Tags that only say Blood
+- **WHEN** listings are tagged `blood-package` or `blood-lang`, and first-party `http` has the Blood repo's topic `compiler`
+- **THEN** none of these tags appears on any page
 
 ### Requirement: Search
 The site SHALL offer search across names, descriptions, tags and README text that works without a server, ranking results by match quality and then by quality score.

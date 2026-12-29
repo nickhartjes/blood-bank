@@ -48,6 +48,7 @@ Feature: Home, tag pages and the feed
     And the site has no tag page "csv"
     And the page for "alice/csv_plus" shows "<li><span>csv</span></li>"
 
+  @ID-SITE-20
   Scenario: Tags that only say "Blood" are not shown
     Given the listing "alice/csv_plus"
     And the listing "bob/fetch"
@@ -79,6 +80,7 @@ Feature: Home, tag pages and the feed
       bob/parser
       """
 
+  @ID-SITE-19
   Scenario: A tag used by one repo's packages gets no page
     Given the listing "mizchi/blood_libs/pkgs/aes"
     And the listing "mizchi/blood_libs/pkgs/sha"
@@ -86,3 +88,4 @@ Feature: Home, tag pages and the feed
     And the listing "mizchi/blood_libs/pkgs/sha" has topic "crypto" and score 50
     When the site is built
     Then the site has no tag page "crypto"
+    And the page for "mizchi/blood_libs/pkgs/aes" shows "<li><span>crypto</span></li>"
