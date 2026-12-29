@@ -20,6 +20,10 @@ pub struct WorldState {
     score: Option<core.Score>,
     files: Vec<str>,
     readme: Option<str>,
+    index: Vec<core.ListingRecord>,
+    index_state: core.IndexState,
+    removed: Vec<str>,
+    encodings: Vec<str>,
 }
 
 pub service World {
@@ -32,6 +36,7 @@ pub layer World.Memory: World {
         found: [], merged: [], policy: core.Policy.default(), facts: .None, verdict: .None,
         manifest_text: "", manifest: .None, manifest_refused: false, tags: [], versions: [],
         nodes: [], dependents: [], score_in: .None, score: .None, files: [], readme: .None,
+        index: [], index_state: core.IndexState.empty(), removed: [], encodings: [],
     })
     fn get() -> WorldState { std.sync.Shared.with_mutex(state, { s => s.clone() }) }
     fn put(s: WorldState) { std.sync.Shared.with_mutex(state, { mut cur => { cur = s.clone() } }) }
@@ -428,4 +433,122 @@ pub fn readme_is(want: str) needs { World } fails { bdd.Failed } {
 /// @step there is no README
 pub fn no_readme() needs { World } fails { bdd.Failed } {
     bdd.expect_eq("README", World.get().readme ?? "<none>", "<none>")?
+}
+
+// ---- index.feature ---------------------------------------------------------------------
+
+fn record(full: str, id: u64, name: str) -> core.ListingRecord fails { bdd.Failed } {
+    let parts = full.split("/")
+    bdd.check(parts.len() >= 2, "location is owner/repo[/path]")?
+    core.ListingRecord.minimal(parts[0], parts[1], std.text.join(parts.slice(2, parts.len()), "/"), id, name)
+}
+
+/// @step the scan found listing {string} with ID {int} named {string}
+pub fn scan_found(full: str, id: u64, name: str) needs { World } fails { bdd.Failed } {
+    let r = record(full, id, name)?
+    let s = World.get()
+    s.index.push(r)
+    World.put(s)
+}
+
+/// @step the index is encoded twice
+pub fn encode_twice() needs { World } fails { bdd.Failed } {
+    let s = World.get()
+    s.encodings = try { [core.encode_index(s.index)?, core.encode_index(s.index)?] } catch { std.Malformed { .. } => fail bdd.Failed { msg: "the index does not encode" } }
+    World.put(s)
+}
+
+/// @step both encodings are byte-identical
+pub fn encodings_identical() needs { World } fails { bdd.Failed } {
+    let e = World.get().encodings
+    bdd.check(e.len() == 2, "two encodings")?
+    bdd.expect_eq("encoding", e[0].clone(), e[1].clone())?
+}
+
+/// @step the encoding decodes to the same listings
+pub fn encoding_decodes() needs { World } fails { bdd.Failed } {
+    let s = World.get()
+    let back = try { core.decode_index(s.encodings[0])? } catch { std.json.Bad { .. } => fail bdd.Failed { msg: "the encoding does not decode" } }
+    bdd.check(back == s.index, "decoded listings equal the originals")?
+}
+
+/// @step the previous index has listing {string} with ID {int}
+pub fn previous_has(full: str, id: u64) needs { World } fails { bdd.Failed } {
+    let r = record(full, id, "pkg")?
+    let s = World.get()
+    s.index.push(r)
+    World.put(s)
+}
+
+/// @step the previous index has listing {string} with ID {int}, claim file {string}, first seen {string}
+pub fn previous_has_claimed(full: str, id: u64, claim: str, first_seen: str) needs { World } fails { bdd.Failed } {
+    let r = record(full, id, "pkg")?
+    r.claim_file = .Some(claim.clone())
+    r.first_seen = time(first_seen)?
+    let s = World.get()
+    s.index.push(r)
+    World.put(s)
+}
+
+fn run_scan(fresh: Vec<core.ListingRecord>, absent: Vec<core.Absence>) needs { World } {
+    let s = World.get()
+    let u = core.next_index(s.index, fresh, absent, s.index_state)
+    s.index = u.records
+    s.index_state = u.state
+    for k in u.removed { s.removed.push(k.clone()) }
+    World.put(s)
+}
+
+/// @step a scan confirms ID {int} is missing
+pub fn scan_missing(id: u64) needs { World } { run_scan([], [core.Absence { repo_id: id, path: "", fetch: .Missing }]) }
+
+/// @step another scan confirms ID {int} is missing
+pub fn scan_missing_again(id: u64) needs { World } { scan_missing(id) }
+
+/// @step a scan gets a server error for ID {int}
+pub fn scan_error(id: u64) needs { World } { run_scan([], [core.Absence { repo_id: id, path: "", fetch: .Error }]) }
+
+/// @step a scan finds listing {string} with ID {int} named {string}
+pub fn scan_finds(full: str, id: u64, name: str) needs { World } fails { bdd.Failed } {
+    run_scan([record(full, id, name)?], [])
+}
+
+fn in_index(key: str) -> Option<core.ListingRecord> needs { World } {
+    for r in World.get().index { if r.key == key { return .Some(r.clone()) } }
+    .None
+}
+
+/// @step {string} is in the index
+pub fn is_in_index(key: str) needs { World } fails { bdd.Failed } {
+    bdd.check(in_index(key).is_some(), "$key is in the index")?
+}
+
+/// @step {string} is not in the index
+pub fn not_in_index(key: str) needs { World } fails { bdd.Failed } {
+    bdd.check(in_index(key).is_none(), "$key is not in the index")?
+}
+
+/// @step {string} was removed
+pub fn was_removed(key: str) needs { World } fails { bdd.Failed } {
+    bdd.check(World.get().removed.contains(key), "$key was removed")?
+}
+
+/// @step nothing was removed
+pub fn nothing_removed() needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("removed", std.text.join(World.get().removed, ", "), "")?
+}
+
+/// @step ID {int} has {int} miss
+pub fn has_miss(id: u64, n: u64) needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("misses for $id", World.get().index_state.misses_for(id, ""), n)?
+}
+
+/// @step ID {int} has {int} misses
+pub fn has_misses(id: u64, n: u64) needs { World } fails { bdd.Failed } { has_miss(id, n)? }
+
+/// @step {string} keeps claim file {string} and first seen {string}
+pub fn keeps_claim(key: str, claim: str, first_seen: str) needs { World } fails { bdd.Failed } {
+    let r = in_index(key) ?? fail bdd.Failed { msg: "$key is not in the index" }
+    bdd.expect_eq("claim file", r.claim_file ?? "<none>", claim)?
+    bdd.expect_eq("first seen", r.first_seen, time(first_seen)?)?
 }

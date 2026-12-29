@@ -48,10 +48,10 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 
 ## 5. Index storage (core)
 
-- [ ] 5.1 Scenario META-11; property test encode → decode → encode is byte-stable
-- [ ] 5.2 Implement deterministic JSON for listings and `state.json`
-- [ ] 5.3 Scenarios META-12, META-13, DISC-06
-- [ ] 5.4 Implement two-strike removal keyed by repo ID
+- [x] 5.1 Scenario META-11; property test encode → decode → encode is byte-stable
+- [x] 5.2 Implement deterministic JSON for listings and `state.json`
+- [x] 5.3 Scenarios META-12, META-13, DISC-06
+- [x] 5.4 Implement two-strike removal keyed by repo ID
 
 ## 6. GitHub adapter (github)
 

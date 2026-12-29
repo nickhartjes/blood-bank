@@ -1,0 +1,48 @@
+namespace core
+
+fn draw_s(mut t: std.Tape) -> str {
+    let parts: Vec<str> = ["a", "/", "\"", "\\", "\n", "é", "😀", "{", " ", "0", "\u{1}", "</script>"]
+    let out: str = ""
+    for _i in 0..t.pick(6) { out.push(parts[t.pick(parts.len())]) }
+    out
+}
+
+fn draw_os(mut t: std.Tape) -> Option<str> { if t.bool() { .Some(draw_s(mut t)) } else { .None } }
+
+fn draw_record(mut t: std.Tape) -> ListingRecord {
+    let r = ListingRecord.minimal(draw_s(mut t), draw_s(mut t), draw_s(mut t), t.uint_span(0, 1_000_000_000_000), draw_s(mut t))
+    r.version = draw_os(mut t)
+    r.caps = if t.bool() { .Some(t.vec(3) { mut t => draw_s(mut t) }) } else { .None }
+    r.deps = t.vec(3) { mut t => DepRecord { name: draw_s(mut t), source: "git", url: draw_os(mut t), tag: draw_os(mut t), branch: .None, rev: draw_os(mut t), path: draw_os(mut t), caps: .None, allow_ffi: t.bool() } }
+    r.description = draw_os(mut t)
+    r.topics = t.vec(3) { mut t => draw_s(mut t) }
+    r.latest_commit = t.uint_span(0, 4_000_000_000)
+    r.stars = t.uint_span(0, 100_000)
+    r.readme = draw_os(mut t)
+    r.score = t.uint_span(0, 100)
+    r
+}
+
+test "listing JSON is byte-stable through decode and encode" {
+    verify.property(seed: 51, trials: 400) { mut t =>
+        let r = draw_record(mut t)
+        try {
+            let once = encode_listing(r)?
+            let back = decode_listing(once)?
+            back == r && encode_listing(back)? == once
+        } catch { e => { let _ = dbg(e); false } }
+    }
+}
+
+test "index order does not depend on input order" {
+    let a = ListingRecord.minimal("a", "x", "", 1, "x")
+    let b = ListingRecord.minimal("b", "y", "", 2, "y")
+    assert encode_index([a.clone(), b.clone()])? == encode_index([b, a])?
+}
+
+test "a listing file looks like this" {
+    let r = ListingRecord.minimal("Alice", "csv", "pkgs/x", 7, "x")
+    let text = encode_listing(r)?
+    assert text.starts_with("{\n  \"key\": \"alice/csv/pkgs/x\",\n  \"owner\": \"Alice\",")
+    assert text.ends_with("}\n")
+}

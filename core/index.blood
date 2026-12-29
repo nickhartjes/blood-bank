@@ -1,0 +1,184 @@
+namespace core
+
+// The index on the `index` branch (design D4, D5; spec: package-metadata "Stored as deterministic
+// data", "Removal of vanished packages"; package-discovery DISC-06).
+
+/// A dependency as stored: the `DepSource` enum flattened into plain fields.
+@derive(std.Json, Eq, Show)
+pub struct DepRecord {
+    name: str,
+    /// `none`, `blood`, `path` or `git`.
+    source: str,
+    url: Option<str>,
+    tag: Option<str>,
+    branch: Option<str>,
+    rev: Option<str>,
+    path: Option<str>,
+    caps: Option<Vec<str>>,
+    allow_ffi: bool,
+}
+
+pub fn DepRecord.of(d: Dep) -> DepRecord {
+    let r = DepRecord { name: d.name.clone(), source: "none", url: .None, tag: .None, branch: .None, rev: .None, path: .None, caps: d.caps.clone(), allow_ffi: d.allow_ffi }
+    match d.source {
+        .Unspecified => {},
+        .Blood => { r.source = "blood" },
+        .Path { path } => { r.source = "path"; r.path = .Some(path.clone()) },
+        .Git { url, tag, branch, rev, path } => { r.source = "git"; r.url = .Some(url.clone()); r.tag = tag.clone(); r.branch = branch.clone(); r.rev = rev.clone(); r.path = path.clone() },
+    }
+    r
+}
+
+pub fn DepRecord.to_dep(r: DepRecord) -> Dep {
+    let source = if r.source == "blood" { DepSource.Blood }
+        else if r.source == "path" { DepSource.Path { path: r.path.clone() ?? "" } }
+        else if r.source == "git" { DepSource.Git { url: r.url.clone() ?? "", tag: r.tag.clone(), branch: r.branch.clone(), rev: r.rev.clone(), path: r.path.clone() } }
+        else { DepSource.Unspecified }
+    Dep { name: r.name.clone(), source, caps: r.caps.clone(), allow_ffi: r.allow_ffi }
+}
+
+/// Everything the site shows about one listing. Field order is the file's field order.
+@derive(std.Json, Eq, Show)
+pub struct ListingRecord {
+    key: str,
+    owner: str,
+    repo: str,
+    path: str,
+    repo_id: u64,
+    first_party: bool,
+    name: str,
+    version: Option<str>,
+    toolchain: Option<str>,
+    caps: Option<Vec<str>>,
+    entry: Option<str>,
+    has_ffi: bool,
+    deps: Vec<DepRecord>,
+    test_deps: Vec<DepRecord>,
+    description: Option<str>,
+    topics: Vec<str>,
+    default_branch: str,
+    latest_sha: str,
+    latest_commit: u64,
+    versions: Vec<str>,
+    license: Option<str>,
+    stars: u64,
+    archived: bool,
+    fork: bool,
+    readme_path: Option<str>,
+    readme: Option<str>,
+    claim_file: Option<str>,
+    first_seen: u64,
+    dependents: Vec<str>,
+    score: u64,
+    missing: Vec<str>,
+}
+
+/// A record with only identity set; everything else empty. For fixtures and tests.
+pub fn ListingRecord.minimal(owner: str, repo: str, path: str, repo_id: u64, name: str) -> ListingRecord {
+    ListingRecord {
+        key: listing_key(owner, repo, path), owner: owner.clone(), repo: repo.clone(), path: path.clone(), repo_id,
+        first_party: false, name: name.clone(), version: .None, toolchain: .None, caps: .None, entry: .None,
+        has_ffi: false, deps: [], test_deps: [], description: .None, topics: [], default_branch: "main",
+        latest_sha: "", latest_commit: 0, versions: [], license: .None, stars: 0, archived: false, fork: false,
+        readme_path: .None, readme: .None, claim_file: .None, first_seen: 0, dependents: [], score: 0, missing: [],
+    }
+}
+
+@derive(std.Json, Eq, Show)
+struct IndexFile { listings: Vec<ListingRecord> }
+
+/// The JSON for one listing's file, pretty-printed with a final newline.
+pub fn encode_listing(r: ListingRecord) -> str fails { std.Malformed } {
+    let b = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(r, std.json.PrettyOptions { indent: 2, max_output: 0 }, mut b)
+    let s = b.to_str()?
+    s.push("\n")
+    s
+}
+
+pub fn decode_listing(text: str) -> ListingRecord fails { std.json.Bad } { std.json.decode<ListingRecord>(text)? }
+
+/// The whole index as one JSON document, in key order (used by `build` and for tests).
+pub fn encode_index(records: Vec<ListingRecord>) -> str fails { std.Malformed } {
+    let sorted = records.clone()
+    sorted.sort_by { (a: ListingRecord, b: ListingRecord) -> std.Ordering => a.key.cmp(b.key) }
+    let b = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(IndexFile { listings: sorted }, std.json.PrettyOptions { indent: 2, max_output: 0 }, mut b)
+    let s = b.to_str()?
+    s.push("\n")
+    s
+}
+
+pub fn decode_index(text: str) -> Vec<ListingRecord> fails { std.json.Bad } {
+    std.json.decode<IndexFile>(text)?.listings
+}
+
+// ---- removal ---------------------------------------------------------------------------
+
+/// Consecutive confirmed misses for one package (a repo ID and folder).
+@derive(std.Json, Eq, Show)
+pub struct Miss { repo_id: u64, path: str, count: u64 }
+
+/// `state.json`: only non-zero miss counters, no timestamps (so an unchanged scan writes nothing).
+@derive(std.Json, Eq, Show)
+pub struct IndexState { misses: Vec<Miss> }
+
+pub fn IndexState.empty() -> IndexState { IndexState { misses: [] } }
+
+pub fn IndexState.misses_for(s: IndexState, repo_id: u64, path: str) -> u64 {
+    for m in s.misses { if m.repo_id == repo_id && m.path == path { return m.count } }
+    0
+}
+
+/// What a scan learned about a previously indexed package it did not find again.
+@derive(Copy, Eq, Show)
+pub enum Fetch {
+    /// The repo or its `package.blood` answered 404.
+    Missing,
+    /// Anything else: 5xx, rate limit, timeout.
+    Error,
+}
+
+@derive(Eq, Show)
+pub struct Absence { repo_id: u64, path: str, fetch: Fetch }
+
+@derive(Eq, Show)
+pub struct IndexUpdate { records: Vec<ListingRecord>, state: IndexState, removed: Vec<str> }
+
+/// Folds one scan into the index. Fresh records replace their previous version, matched by repo ID
+/// and folder so a renamed repo keeps its claim and first-seen time (DISC-06). A previous record
+/// not found again is removed only after two consecutive confirmed misses (META-12); errors leave
+/// it and its count unchanged (META-13). A previous record with no news is kept as it was.
+pub fn next_index(previous: Vec<ListingRecord>, fresh: Vec<ListingRecord>, absent: Vec<Absence>, state: IndexState) -> IndexUpdate {
+    let records: Vec<ListingRecord> = []
+    let misses: Vec<Miss> = []
+    let removed: Vec<str> = []
+    let seen: Set<str> = Set.new<str>()
+    for f in fresh {
+        let r = f.clone()
+        for p in previous {
+            if p.repo_id == f.repo_id && p.path == f.path {
+                r.first_seen = p.first_seen
+                if r.claim_file.is_none() { r.claim_file = p.claim_file.clone() }
+            }
+        }
+        seen.insert("${f.repo_id}/${f.path}")
+        records.push(r)
+    }
+    for p in previous {
+        if seen.contains("${p.repo_id}/${p.path}") { continue }
+        let fetch: Option<Fetch> = .None
+        for a in absent { if a.repo_id == p.repo_id && a.path == p.path { fetch = .Some(a.fetch) } }
+        let count = state.misses_for(p.repo_id, p.path)
+        if fetch is .Some(.Missing) {
+            if count + 1 >= 2 { removed.push(p.key.clone()); continue }
+            misses.push(Miss { repo_id: p.repo_id, path: p.path.clone(), count: count + 1 })
+        } else if count > 0 {
+            misses.push(Miss { repo_id: p.repo_id, path: p.path.clone(), count })
+        }
+        records.push(p.clone())
+    }
+    records.sort_by { (a: ListingRecord, b: ListingRecord) -> std.Ordering => a.key.cmp(b.key) }
+    misses.sort_by { (a: Miss, b: Miss) -> std.Ordering => if a.repo_id != b.repo_id { a.repo_id.cmp(b.repo_id) } else { a.path.cmp(b.path) } }
+    IndexUpdate { records, state: IndexState { misses }, removed }
+}
