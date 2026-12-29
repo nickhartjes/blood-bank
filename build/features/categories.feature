@@ -60,3 +60,11 @@ Feature: Categories
       """
       mizchi/blood_libs
       """
+
+  @ID-SITE-40
+  Scenario: Category in a home list
+    Given the listing "bob/fetch"
+    And the listing "bob/fetch" has topic "http" and score 50
+    When the site is built
+    Then the home page shows '<a class="cat" href="/blood-bank/c/web/">Web &amp; networking</a>'
+    And the category page "web" does not show 'class="cat"'

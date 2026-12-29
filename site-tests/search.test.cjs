@@ -67,3 +67,10 @@ test("a hit through a package name says which package", () => {
   assert.equal(matchedPackage(e, "json"), "json");
   assert.equal(matchedPackage(entry("bob/csv", { packages: ["csv", "csv_extra"] }), "csv"), null);
 });
+
+const { categoryLink } = require(path.join(__dirname, "..", "static", "search.js"));
+
+test("SITE-40: a result links to its category", () => {
+  assert.deepEqual(categoryLink(entry("bob/fetch", { category: "Web & networking", category_url: "/c/web/" })), { text: "Web & networking", href: "/c/web/" });
+  assert.equal(categoryLink(entry("bob/none")), null);
+});

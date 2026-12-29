@@ -247,7 +247,7 @@ fn count_html(n: u64) -> str { "<p>${plural(n, "entry")}, <span class=\"order\">
 pub fn category_page(base: str, entries: Vec<Entry>, slug: str) -> str {
     let xs: Vec<Entry> = []
     for e in entries { if e.category == slug { xs.push(e.clone()) } }
-    let b = band("", "<h1>${esc(category_title(slug))}</h1>", count_html(xs.len()), list_html(base, by_score(xs), 100000))
+    let b = band("", "<h1>${esc(category_title(slug))}</h1>", count_html(xs.len()), list_html(base, by_score(xs), 100000, false))
     layout(base, "${category_title(slug)} · Blood Bank", b, false, "categories", "${category_href(base, slug)}index.json")
 }
 
@@ -526,7 +526,8 @@ fn by_first_seen(xs: Vec<Entry>) -> Vec<Entry> {
     out
 }
 
-fn list_html(base: str, xs: Vec<Entry>, limit: u64) -> str {
+/// `with_category` adds each row's category link (SITE-40); a category page leaves it out.
+fn list_html(base: str, xs: Vec<Entry>, limit: u64, with_category: bool) -> str {
     if xs.is_empty() { return "<p>Nothing here yet.</p>\n" }
     let h = "<ul class=\"listings\">\n"
     let n: u64 = 0
@@ -539,6 +540,7 @@ fn list_html(base: str, xs: Vec<Entry>, limit: u64) -> str {
         if e.lead.record.first_party { h.push(" <span class=\"badge\">first-party</span>") }
         if is_group(e) { h.push(" <span class=\"count\">${e.members.len()} packages</span>") }
         if entry_stars(e) > 0 { h.push(" <span class=\"stars\">${plural(entry_stars(e), "star")}</span>") }
+        if with_category { h.push(" <a class=\"cat\" href=\"${category_href(base, e.category)}\">${esc(category_title(e.category))}</a>") }
         if entry_description(e) is .Some(d) { h.push(" <span class=\"description\">${esc(d)}</span>") }
         h.push("</li>\n")
     }
@@ -564,10 +566,10 @@ pub fn home_page(site: Site, base: str, entries: Vec<Entry>) -> str {
     for (slug, n) in used_categories(entries) { cats.push("<li><a href=\"${category_href(base, slug)}\">${esc(category_title(slug))}</a> <span class=\"count\">$n</span></li>") }
     cats.push("</ul>\n")
     b.push(band("categories", "<h2>Categories</h2>", "<p>Picked from each repo's topics and description. Owners can set their own.</p>", cats))
-    b.push(band("", "<h2>Newly listed</h2>", "<p>First seen by the daily scan.</p>", list_html(base, newest, LIST_SIZE)))
-    b.push(band("", "<h2>Recently updated</h2>", "<p>Latest commit first.</p>", list_html(base, recent, LIST_SIZE)))
-    b.push(band("", "<h2>Most depended on</h2>", "<p>By how many other listed repos use it.</p>", list_html(base, used, LIST_SIZE)))
-    b.push(band("", "<h2>First-party</h2>", "<p>Packages that ship with Blood itself.</p>", list_html(base, by_score(fp), 1000)))
+    b.push(band("", "<h2>Newly listed</h2>", "<p>First seen by the daily scan.</p>", list_html(base, newest, LIST_SIZE, true)))
+    b.push(band("", "<h2>Recently updated</h2>", "<p>Latest commit first.</p>", list_html(base, recent, LIST_SIZE, true)))
+    b.push(band("", "<h2>Most depended on</h2>", "<p>By how many other listed repos use it.</p>", list_html(base, used, LIST_SIZE, true)))
+    b.push(band("", "<h2>First-party</h2>", "<p>Packages that ship with Blood itself.</p>", list_html(base, by_score(fp), 1000, true)))
     let listed = "<p>Blood Bank finds public repos with a <code>package.blood</code> on GitHub by itself, every day. "
     listed.push("If yours is missing, <a href=\"$CONTRIBUTING_URL#adding-a-package\">add it to the seed list</a>. ")
     listed.push("To set its description, tags and category, <a href=\"$CONTRIBUTING_URL#claiming-a-listing\">claim it</a>.</p>\n")
@@ -602,7 +604,7 @@ pub fn tags_in(listings: Vec<Shown>) -> Vec<str> {
 pub fn tag_page(base: str, entries: Vec<Entry>, tag: str) -> str {
     let xs: Vec<Entry> = []
     for e in entries { if entry_tags(e).contains(tag) { xs.push(e.clone()) } }
-    let b = band("", "<h1>Tagged <em>${esc(tag)}</em></h1>", count_html(xs.len()), list_html(base, by_score(xs), 100000))
+    let b = band("", "<h1>Tagged <em>${esc(tag)}</em></h1>", count_html(xs.len()), list_html(base, by_score(xs), 100000, true))
     layout(base, "$tag · Blood Bank", b, false, "", "")
 }
 
@@ -659,7 +661,7 @@ pub fn plain_excerpt(text: str, max_chars: u64) -> str {
 }
 
 @derive(std.Json, Eq, Show)
-pub struct SearchEntry { key: str, name: str, location: str, kind: str, description: str, tags: Vec<str>, packages: Vec<str>, excerpt: str, score: u64, stars: u64, first_party: bool, url: str }
+pub struct SearchEntry { key: str, name: str, location: str, kind: str, description: str, tags: Vec<str>, packages: Vec<str>, excerpt: str, score: u64, stars: u64, first_party: bool, url: str, category: str, category_url: str }
 
 /// Package names kept per repo in the search index, so a huge monorepo can't bloat it.
 pub const SEARCH_PACKAGES: u64 = 200
@@ -676,6 +678,7 @@ pub fn search_index(base: str, entries: Vec<Entry>) -> str {
             key: e.key.clone(), name: entry_title(e), location: entry_where(e), kind: entry_kind(e), description: entry_description(e) ?? "",
             tags: entry_tags(e), packages: names, excerpt: plain_excerpt(e.lead.record.readme.clone() ?? "", EXCERPT_CHARS), score: e.score, stars: entry_stars(e),
             first_party: e.lead.record.first_party, url: entry_href(base, e),
+            category: category_title(e.category), category_url: category_href(base, e.category),
         })
     }
     std.json.encode(out)

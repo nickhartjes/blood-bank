@@ -68,7 +68,7 @@
   }
 
   if (typeof module === "object" && module.exports) {
-    module.exports = { rank: rank, termScore: termScore, matchedPackage: matchedPackage };
+    module.exports = { rank: rank, termScore: termScore, matchedPackage: matchedPackage, categoryLink: categoryLink };
     return;
   }
 
@@ -106,6 +106,11 @@
     for (var j = 0; j < pkgs.length; j++) for (var k = 0; k < ts.length; k++) if (norm(pkgs[j]) === ts[k]) return pkgs[j];
     for (var m = 0; m < pkgs.length; m++) for (var q = 0; q < ts.length; q++) if (norm(pkgs[m]).indexOf(ts[q]) >= 0) return pkgs[m];
     return null;
+  }
+
+  // The category a result links to (SITE-40), or null when the index has none.
+  function categoryLink(e) {
+    return e.category && e.category_url ? { text: e.category, href: e.category_url } : null;
   }
 
   function show(list, results, query) {
@@ -165,6 +170,15 @@
         st.textContent = e.stars === 1 ? "1 star" : e.stars + " stars";
         li.appendChild(document.createTextNode(" "));
         li.appendChild(st);
+      }
+      var cat = categoryLink(e);
+      if (cat) {
+        var ca = document.createElement("a");
+        ca.className = "cat";
+        ca.href = cat.href;
+        ca.textContent = cat.text;
+        li.appendChild(document.createTextNode(" "));
+        li.appendChild(ca);
       }
       if (e.description) {
         var d = document.createElement("span");

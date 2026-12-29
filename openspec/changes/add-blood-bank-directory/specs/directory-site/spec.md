@@ -169,6 +169,13 @@ Beside every category page and repo page the site SHALL publish `index.json` lis
 - **WHEN** `bob/fetch` is in the `web` category
 - **THEN** `c/web/index.json` lists `bob/fetch` with the absolute URL of its JSON
 
+### Requirement: Category in lists
+Every list row outside a category page, and every search result, SHALL link to the entry's category. Rows on a category page SHALL NOT repeat it.
+
+#### Scenario: SITE-40 Category in a home list
+- **WHEN** `bob/fetch` is in the `web` category
+- **THEN** its row in the home page's lists links to the `web` category by name, and its row on the `web` page does not
+
 ### Requirement: Tags
 Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown. First-party packages SHALL NOT show the Blood repo's topics as their tags. A tag without a page SHALL be shown unlinked.
 
