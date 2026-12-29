@@ -1,0 +1,113 @@
+namespace github
+
+// Response bodies below are trimmed copies of real GitHub API responses (2026-12-29).
+
+fn code_search_body() -> str {
+    r#"{"total_count":10,"incomplete_results":false,"items":[{"name":"package.blood","path":"bdd/package.blood","sha":"3e63135760315962035ac8296535051317d5f1d5","repository":{"id":1513664587,"node_id":"MDEwOlJlcG9zaXRvcnkxNTEzNjY0NTg3","name":"blood-bdd","full_name":"donvargax/blood-bdd","fork":false,"owner":{"login":"donvargax","type":"User"}}},{"name":"package.blood","path":"package.blood","repository":{"id":2,"node_id":"x","name":"csv","full_name":"Alice/csv","fork":true,"owner":{"login":"Alice","type":"User"},"extra":{"a":[1,2]}}}]}"#
+}
+
+fn graphql_body() -> str {
+    r#"{"data":{"r0":{"databaseId":1513664587,"description":"Gherkin scenarios as Blood tests.","stargazerCount":3,"isArchived":false,"isFork":false,"repositoryTopics":{"nodes":[{"topic":{"name":"blood-lang"}}]},"licenseInfo":{"spdxId":"MIT"},"defaultBranchRef":{"name":"main","target":{"oid":"5e8aa59a3de3eddff103ab6b6491d9f1f17cae9c","committedDate":"2026-12-28T15:56:43Z"}},"refs":{"nodes":[{"name":"v0.5.1"},{"name":"v0.5.0"}]},"f0":{"text":"Package {\n    name: \"bdd\"\n}\n","byteSize":28},"t0":{"entries":[{"name":"README.md","type":"blob"},{"name":"package.blood","type":"blob"},{"name":"src","type":"tree"}]}},"r1":null},"errors":[{"type":"NOT_FOUND","path":["r1"],"message":"Could not resolve to a Repository with the name 'nickhartjes/does-not-exist'."}]}"#
+}
+
+// ---- recorded layer (6.1) --------------------------------------------------------------
+
+test "the recorded layer replays a fixture by request key" {
+    provide { Api.Recorded([Fixture { key: "GET /repos/a/b", status: 200, body: "{}" }]) } {
+        let r = Api.get("/repos/a/b")?
+        assert r.status == 200
+        assert r.body == "{}"
+    }
+}
+
+test "the recorded layer fails clearly when a fixture is missing" {
+    provide { Api.Recorded([]) } {
+        let msg = try { let _ = Api.get("/repos/a/b")?; "" } catch { GitHubError.Network { what } => what, e => std.text.show(e) }
+        assert msg == "no recorded response for GET /repos/a/b"
+    }
+}
+
+test "graphql requests are keyed by their body" {
+    provide { Api.Recorded([Fixture { key: "POST /graphql {\"query\":\"q\"}", status: 200, body: "{\"data\":{}}" }]) } {
+        assert Api.graphql("{\"query\":\"q\"}")?.body == "{\"data\":{}}"
+    }
+}
+
+// ---- decoding (6.3) --------------------------------------------------------------------
+
+test "code search hits decode, ignoring unknown fields" {
+    let p = decode_code_search(Reply { status: 200, body: code_search_body(), retry_after_s: .None })?
+    assert p.total == 10
+    assert !p.incomplete
+    assert p.hits.len() == 2
+    assert p.hits[0] == CodeHit { owner: "donvargax", repo: "blood-bdd", repo_id: 1513664587, path: "bdd/package.blood", fork: false }
+    assert p.hits[1].owner == "Alice" && p.hits[1].fork
+}
+
+test "repo search hits decode" {
+    let body = r#"{"total_count":2,"incomplete_results":false,"items":[{"archived":true,"fork":false,"full_name":"ray/blood-frontmatter","id":1508157234,"name":"blood-frontmatter","node_id":"R_kgDOWeSnMg","owner":{"login":"ray","type":"User"}}]}"#
+    let p = decode_repo_search(Reply { status: 200, body, retry_after_s: .None })?
+    assert p.total == 2
+    assert p.repos == [RepoHit { owner: "ray", repo: "blood-frontmatter", repo_id: 1508157234, fork: false, archived: true }]
+}
+
+test "a GraphQL batch decodes found and missing repos" {
+    let reqs: Vec<FactsRequest> = [FactsRequest { owner: "donvargax", repo: "blood-bdd", folders: ["bdd"] }, FactsRequest { owner: "nickhartjes", repo: "does-not-exist", folders: [""] }]
+    let facts = decode_facts(reqs, Reply { status: 200, body: graphql_body(), retry_after_s: .None })?
+    assert facts.len() == 2
+    let a = facts[0].clone()
+    assert a.found && a.repo_id == 1513664587 && a.stars == 3
+    assert a.description == .Some("Gherkin scenarios as Blood tests.")
+    assert a.topics == ["blood-lang"]
+    assert a.license == .Some("MIT")
+    assert a.default_branch == "main"
+    assert a.latest_sha == "5e8aa59a3de3eddff103ab6b6491d9f1f17cae9c"
+    assert a.latest_commit == "2026-12-28T15:56:43Z"
+    assert a.tags == ["v0.5.1", "v0.5.0"]
+    assert a.folders[0].folder == "bdd"
+    assert a.folders[0].manifest == .Some("Package {\n    name: \"bdd\"\n}\n")
+    assert a.folders[0].files == ["README.md", "package.blood"]
+    assert !facts[1].found
+}
+
+test "NOASSERTION is not a detected license" {
+    let body = graphql_body().replace("\"spdxId\":\"MIT\"", "\"spdxId\":\"NOASSERTION\"")
+    let facts = decode_facts([FactsRequest { owner: "a", repo: "b", folders: ["bdd"] }], Reply { status: 200, body, retry_after_s: .None })?
+    assert facts[0].license == .None
+}
+
+test "status codes become typed errors" {
+    let nf = try { let _ = decode_code_search(Reply { status: 404, body: r#"{"message":"Not Found"}"#, retry_after_s: .None })?; "" } catch { GitHubError.NotFound { .. } => "not found", e => std.text.show(e) }
+    assert nf == "not found"
+    let rl = try { let _ = decode_code_search(Reply { status: 429, body: r#"{"message":"try again"}"#, retry_after_s: .Some(42) })?; 0 } catch { GitHubError.RateLimited { retry_after_s } => retry_after_s, e => fail e }
+    assert rl == 42
+    let rl403 = try { let _ = decode_code_search(Reply { status: 403, body: r#"{"message":"API rate limit exceeded for 1.2.3.4."}"#, retry_after_s: .None })?; "" } catch { GitHubError.RateLimited { .. } => "rate limited", e => std.text.show(e) }
+    assert rl403 == "rate limited"
+    let other = try { let _ = decode_code_search(Reply { status: 502, body: "bad gateway", retry_after_s: .None })?; 0 } catch { GitHubError.Status { status, .. } => status.to_u64(), e => fail e }
+    assert other == 502
+}
+
+test "the facts query names every repo and folder" {
+    let q = facts_query([FactsRequest { owner: "a", repo: "b", folders: ["", "pkgs/aes"] }])
+    assert q.contains("r0: repository(owner: \\\"a\\\", name: \\\"b\\\")")
+    assert q.contains("f0: object(expression: \\\"HEAD:package.blood\\\")")
+    assert q.contains("f1: object(expression: \\\"HEAD:pkgs/aes/package.blood\\\")")
+    assert q.contains("t1: object(expression: \\\"HEAD:pkgs/aes\\\")")
+    assert q.starts_with("{\"query\":\"")
+}
+
+test "public membership is a 204, not a 404" {
+    provide { Api.Recorded([
+        Fixture { key: "GET /orgs/acme/public_members/bob", status: 204, body: "" },
+        Fixture { key: "GET /orgs/acme/public_members/mallory", status: 404, body: "" },
+    ]) } {
+        assert is_public_member("acme", "bob")?
+        assert !is_public_member("acme", "mallory")?
+    }
+}
+
+test "repo owner type is read from the repo" {
+    provide { Api.Recorded([Fixture { key: "GET /repos/acme/http_extra", status: 200, body: r#"{"id":5,"owner":{"login":"acme","type":"Organization"}}"# }]) } {
+        assert repo_owner("acme", "http_extra")? == RepoOwner { login: "acme", is_org: true }
+    }
+}

@@ -55,12 +55,12 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 
 ## 6. GitHub adapter (github)
 
-- [ ] 6.1 Unit tests: the `Recorded` layer replays fixtures by request key and fails clearly on a missing fixture
-- [ ] 6.2 Implement the `GitHub` service and the `Recorded` layer
-- [ ] 6.3 Unit tests: decode recorded code-search, repo-search, GraphQL batch, org-membership, rate-limit and 404 responses
-- [ ] 6.4 Implement response decoding
-- [ ] 6.5 Unit tests against `http.Client.Stub`: auth header, throttling, `Retry-After` handling, retry budget exhausted
-- [ ] 6.6 Implement the `Live` layer on `http.Client.Host` using `execute_with_retry`
+- [x] 6.1 Unit tests: the `Recorded` layer replays fixtures by request key and fails clearly on a missing fixture
+- [x] 6.2 Implement the `GitHub` service and the `Recorded` layer
+- [x] 6.3 Unit tests: decode recorded code-search, repo-search, GraphQL batch, org-membership, rate-limit and 404 responses
+- [x] 6.4 Implement response decoding
+- [x] 6.5 Unit tests against `http.Client.Stub`: auth header, throttling, `Retry-After` handling, retry budget exhausted
+- [x] 6.6 Implement the `Live` layer on `http.Client.Host` using `execute_with_retry`
 - [ ] 6.7 Add a `--record` mode; record and scrub the initial fixture set (needs `SCAN_TOKEN` locally)
 
 ## 7. Scan app (scan)

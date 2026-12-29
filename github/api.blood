@@ -1,0 +1,402 @@
+namespace github
+
+// GitHub behind one service (design D1): `Api.Live` talks to api.github.com over Blood's `http`,
+// `Api.Recorded` replays fixtures. Everything above the transport (decoding, query building) is
+// plain functions, tested against real recorded bodies.
+
+@derive(Eq, Show)
+pub enum GitHubError {
+    /// 429, or a 403 that says the rate limit was hit. `retry_after_s` is 0 when unknown.
+    RateLimited { retry_after_s: u64 },
+    NotFound { what: str },
+    Status { status: u16, what: str },
+    Network { what: str },
+    Decode { what: str },
+}
+
+/// One HTTP answer, reduced to what decoding needs.
+@derive(Eq, Show)
+pub struct Reply { status: u16, body: str, retry_after_s: Option<u64> }
+
+/// A recorded answer, keyed by `GET <path>` or `POST /graphql <body>`.
+@derive(std.Json, Eq, Show)
+pub struct Fixture { key: str, status: u16, body: str }
+
+pub service Api {
+    /// `path` starts with `/` and includes any query string.
+    fn get(path: str) -> Reply fails { GitHubError }
+    /// `body` is the JSON request body, `{"query": ...}`.
+    fn graphql(body: str) -> Reply fails { GitHubError }
+    /// What a recording layer has captured so far (empty otherwise).
+    fn recorded() -> Vec<Fixture>
+}
+
+pub fn get_key(path: str) -> str { "GET $path" }
+pub fn graphql_key(body: str) -> str { "POST /graphql $body" }
+
+pub layer Api.Recorded(move fixtures: Vec<Fixture>): Api {
+    fn get(path: str) -> Reply fails { GitHubError } { replay(fixtures, get_key(path))? }
+    fn graphql(body: str) -> Reply fails { GitHubError } { replay(fixtures, graphql_key(body))? }
+    fn recorded() -> Vec<Fixture> { [] }
+}
+
+fn replay(fixtures: Vec<Fixture>, key: str) -> Reply fails { GitHubError } {
+    for f in fixtures { if f.key == key { return Reply { status: f.status, body: f.body.clone(), retry_after_s: .None } } }
+    fail GitHubError.Network { what: "no recorded response for $key" }
+}
+
+// ---- live ------------------------------------------------------------------------------
+
+pub const API_BASE: str = "https://api.github.com"
+/// Code search allows 10 requests a minute per user; stay under it (design D3).
+pub const CODE_SEARCH_GAP_NS: u64 = 6_700_000_000
+
+/// The live API. `token` is a GitHub token; with `record`, every answer is also kept for
+/// `Api.recorded()` so a run can save fixtures (task 6.7).
+pub layer Api.Live(move token: str, record: bool): Api needs { http.Client, std.sys.Clock } {
+    let last_search: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    let log: std.sync.Shared<std.sync.Mutex<Vec<Fixture>>> = std.sync.Shared.new_mutex<Vec<Fixture>>([])
+
+    fn get(path: str) -> Reply fails { GitHubError } {
+        if path.starts_with("/search/code") { throttle(last_search) }
+        let reply = send(http.ClientRequest.get("$API_BASE$path"), token)?
+        if record { keep(log, get_key(path), reply) }
+        reply
+    }
+
+    fn graphql(body: str) -> Reply fails { GitHubError } {
+        let reply = send(http.ClientRequest.post("$API_BASE/graphql").with_text_body(body), token)?
+        if record { keep(log, graphql_key(body), reply) }
+        reply
+    }
+
+    fn recorded() -> Vec<Fixture> { std.sync.Shared.with_mutex(log, { l => l.clone() }) }
+}
+
+fn keep(log: std.sync.Shared<std.sync.Mutex<Vec<Fixture>>>, key: str, r: Reply) {
+    std.sync.Shared.with_mutex(log, { mut l => l.push(Fixture { key: key.clone(), status: r.status, body: r.body.clone() }) })
+}
+
+/// Waits until at least `CODE_SEARCH_GAP_NS` has passed since the previous code search.
+fn throttle(last: std.sync.Shared<std.sync.Mutex<u64>>) needs { std.sys.Clock } {
+    let prev = std.sync.Shared.with_mutex(last, { l => l })
+    let now = std.sys.Clock.now()
+    if prev > 0 && now < prev + CODE_SEARCH_GAP_NS {
+        std.sys.Clock.sleep(std.time.Duration { ns: (prev + CODE_SEARCH_GAP_NS - now).to_i64() })
+    }
+    let at = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(last, { mut l => { l = at } })
+}
+
+fn retry_config() -> http.RetryConfig {
+    let s = try { schedule.exponential(1_000_000_000).with_recurs(4)? } catch { schedule.Error { .. } => schedule.recurs(4) }
+    http.RetryConfig { schedule: s, retry_non_idempotent: true }
+}
+
+fn send(move req: http.ClientRequest, token: str) -> Reply needs { http.Client, std.sys.Clock } fails { GitHubError } {
+    let r = try {
+        req.with_header("Authorization", "Bearer $token")?
+            .with_header("User-Agent", "blood-bank")?
+            .with_header("Accept", "application/vnd.github+json")?
+            .with_header("X-GitHub-Api-Version", "2022-11-28")?
+    } catch { http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => fail GitHubError.Network { what: "the token is not a valid header value" } }
+    let resp = try { http.execute_with_retry(r, retry_config())? } catch {
+        http.ClientError.Response { status, body, headers, .. } => {
+            let text = try { std.text.from_utf8(body.clone())? } catch { std.Malformed { .. } => "(body is not UTF-8)" }
+            return Reply { status, body: text, retry_after_s: retry_after(headers) }
+        },
+        http.ClientError.Request { url, kind, .. } => fail GitHubError.Network { what: "$url: ${std.text.show(kind)}" },
+    }
+    let text = try { resp.text()? } catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => fail GitHubError.Decode { what: "response body is not UTF-8" } }
+    Reply { status: resp.status, body: text, retry_after_s: resp.retry_after_secs() }
+}
+
+fn retry_after(h: http.ClientHeaders) -> Option<u64> {
+    let .Some(v) = h.get("retry-after") else { return .None }
+    try { .Some(std.num.parse_u64(v.trim())?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+// ---- status handling -------------------------------------------------------------------
+
+/// Turns a non-2xx reply into the matching error.
+pub fn check_status(r: Reply, what: str) fails { GitHubError } {
+    if r.status >= 200 && r.status < 300 { return }
+    if r.status == 429 || (r.status == 403 && std.text.lower(r.body).contains("rate limit")) {
+        fail GitHubError.RateLimited { retry_after_s: r.retry_after_s ?? 0 }
+    }
+    if r.status == 404 { fail GitHubError.NotFound { what: what.clone() } }
+    fail GitHubError.Status { status: r.status, what: what.clone() }
+}
+
+fn bad(e: std.json.Bad, what: str) -> GitHubError { GitHubError.Decode { what: "$what: ${e.format()}" } }
+
+// ---- code and repo search --------------------------------------------------------------
+
+@derive(std.Json)
+struct RawOwner { login: str, type_name: Option<str> = .None }
+
+@derive(std.Json)
+struct RawCodeRepo { id: u64, name: str, fork: bool, owner: RawOwner }
+
+@derive(std.Json)
+struct RawCodeItem { path: str, repository: RawCodeRepo }
+
+@derive(std.Json)
+struct RawCodeSearch { total_count: u64, incomplete_results: bool, items: Vec<RawCodeItem> }
+
+@derive(Eq, Show)
+pub struct CodeHit { owner: str, repo: str, repo_id: u64, path: str, fork: bool }
+
+@derive(Eq, Show)
+pub struct CodeSearchPage { total: u64, incomplete: bool, hits: Vec<CodeHit> }
+
+pub fn decode_code_search(r: Reply) -> CodeSearchPage fails { GitHubError } {
+    check_status(r, "code search")?
+    let raw = try { std.json.decode<RawCodeSearch>(r.body)? } catch { e => fail bad(e, "code search") }
+    let hits: Vec<CodeHit> = []
+    for i in raw.items {
+        hits.push(CodeHit { owner: i.repository.owner.login.clone(), repo: i.repository.name.clone(), repo_id: i.repository.id, path: i.path.clone(), fork: i.repository.fork })
+    }
+    CodeSearchPage { total: raw.total_count, incomplete: raw.incomplete_results, hits }
+}
+
+@derive(std.Json)
+struct RawRepoItem { id: u64, name: str, fork: bool, archived: bool, owner: RawOwner }
+
+@derive(std.Json)
+struct RawRepoSearch { total_count: u64, incomplete_results: bool, items: Vec<RawRepoItem> }
+
+@derive(Eq, Show)
+pub struct RepoHit { owner: str, repo: str, repo_id: u64, fork: bool, archived: bool }
+
+@derive(Eq, Show)
+pub struct RepoSearchPage { total: u64, incomplete: bool, repos: Vec<RepoHit> }
+
+pub fn decode_repo_search(r: Reply) -> RepoSearchPage fails { GitHubError } {
+    check_status(r, "repo search")?
+    let raw = try { std.json.decode<RawRepoSearch>(r.body)? } catch { e => fail bad(e, "repo search") }
+    let repos: Vec<RepoHit> = []
+    for i in raw.items { repos.push(RepoHit { owner: i.owner.login.clone(), repo: i.name.clone(), repo_id: i.id, fork: i.fork, archived: i.archived }) }
+    RepoSearchPage { total: raw.total_count, incomplete: raw.incomplete_results, repos }
+}
+
+/// URL query encoding for search terms (`:` and `/` kept readable).
+pub fn url_encode(s: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let plain = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 || b == 126 || b == 58 || b == 47
+        if plain { out.push(s[i..i + 1].clone()) } else {
+            out.push("%")
+            out.push(hex[(b / 16).to_u64()..(b / 16).to_u64() + 1].clone())
+            out.push(hex[(b % 16).to_u64()..(b % 16).to_u64() + 1].clone())
+        }
+    }
+    out
+}
+
+pub fn code_search(query: str, page: u64) -> CodeSearchPage needs { Api } fails { GitHubError } {
+    decode_code_search(Api.get("/search/code?q=${url_encode(query)}&per_page=100&page=$page")?)?
+}
+
+pub fn repo_search(query: str, page: u64) -> RepoSearchPage needs { Api } fails { GitHubError } {
+    decode_repo_search(Api.get("/search/repositories?q=${url_encode(query)}&per_page=100&page=$page")?)?
+}
+
+// ---- ownership -------------------------------------------------------------------------
+
+@derive(Eq, Show)
+pub struct RepoOwner { login: str, is_org: bool }
+
+pub fn repo_owner(owner: str, repo: str) -> RepoOwner needs { Api } fails { GitHubError } {
+    let r = Api.get("/repos/$owner/$repo")?
+    check_status(r, "repo $owner/$repo")?
+    let c = std.json.Cursor.new(std.bytes.of_str(r.body))
+    try {
+        let o = c.field("owner")?
+        RepoOwner { login: o.field("login")?.as_str()?, is_org: o.str_or("type", "User")? == "Organization" }
+    } catch { e => fail bad(e, "repo $owner/$repo") }
+}
+
+/// Whether `user` is a public member of `org` (204 yes, 404 no).
+pub fn is_public_member(org: str, user: str) -> bool needs { Api } fails { GitHubError } {
+    let r = Api.get("/orgs/$org/public_members/$user")?
+    if r.status == 404 { return false }
+    check_status(r, "membership of $user in $org")?
+    r.status == 204
+}
+
+// ---- GraphQL facts batches -------------------------------------------------------------
+
+/// One repo and the folders whose `package.blood` and file list to fetch.
+@derive(Eq, Show)
+pub struct FactsRequest { owner: str, repo: str, folders: Vec<str> }
+
+@derive(Eq, Show)
+pub struct FolderFacts {
+    folder: str,
+    /// The `package.blood` text, when it exists.
+    manifest: Option<str>,
+    manifest_bytes: u64,
+    /// Names of the files (not folders) directly in the folder.
+    files: Vec<str>,
+}
+
+@derive(Eq, Show)
+pub struct RepoFacts {
+    owner: str,
+    repo: str,
+    /// False when GitHub answered that the repo does not exist.
+    found: bool,
+    repo_id: u64,
+    description: Option<str>,
+    stars: u64,
+    archived: bool,
+    fork: bool,
+    topics: Vec<str>,
+    license: Option<str>,
+    default_branch: str,
+    latest_sha: str,
+    latest_commit: str,
+    tags: Vec<str>,
+    folders: Vec<FolderFacts>,
+}
+
+/// Repos per GraphQL request (design D3).
+pub const FACTS_BATCH: u64 = 50
+
+fn gql_str(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+fn file_expr(folder: str, file: str) -> str {
+    if folder.is_empty() { "HEAD:$file" } else { "HEAD:$folder/$file" }
+}
+
+@derive(std.Json)
+struct QueryBody { query: str }
+
+/// The JSON body of one facts query: alias `r<i>` per repo, and `f<j>`/`t<j>` per folder
+/// (numbered across the batch so aliases never repeat).
+pub fn facts_query(reqs: Vec<FactsRequest>) -> str {
+    let q = "query {"
+    let j: u64 = 0
+    for i in 0..reqs.len() {
+        let r = reqs[i].clone()
+        q.push(" r$i: repository(owner: ${gql_str(r.owner)}, name: ${gql_str(r.repo)}) {")
+        q.push(" databaseId description stargazerCount isArchived isFork")
+        q.push(" repositoryTopics(first: 20) { nodes { topic { name } } }")
+        q.push(" licenseInfo { spdxId }")
+        q.push(" defaultBranchRef { name target { ... on Commit { oid committedDate } } }")
+        q.push(" refs(refPrefix: \"refs/tags/\", first: 100, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) { nodes { name } }")
+        for f in r.folders {
+            q.push(" f$j: object(expression: ${gql_str(file_expr(f, "package.blood"))}) { ... on Blob { text byteSize } }")
+            let tree = if f.is_empty() { "HEAD:" } else { "HEAD:$f" }
+            q.push(" t$j: object(expression: ${gql_str(tree)}) { ... on Tree { entries { name type } } }")
+            j = j + 1
+        }
+        q.push(" }")
+    }
+    q.push(" }")
+    std.json.encode(QueryBody { query: q })
+}
+
+fn opt_str_at(c: std.json.Cursor, path: Vec<str>) -> Option<str> fails { std.json.Bad } {
+    let cur = c
+    for i in 0..path.len() {
+        let .Some(next) = cur.opt_field(path[i])? else { return .None }
+        cur = next
+    }
+    if cur.kind()? is .Null { return .None }
+    .Some(cur.as_str()?)
+}
+
+/// The strings at `key` in each element of the array at `path` (missing or null → empty).
+fn strs_at(c: std.json.Cursor, path: Vec<str>, key: Vec<str>) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let cur = c
+    for i in 0..path.len() {
+        let .Some(next) = cur.opt_field(path[i])? else { return out }
+        cur = next
+    }
+    loop {
+        let .Some(e) = cur.next_elem()? else { break }
+        if opt_str_at(e, key)? is .Some(v) { out.push(v) }
+    }
+    out
+}
+
+fn blob_names(tree: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let .Some(entries) = tree.opt_field("entries")? else { return out }
+    let cur = entries
+    loop {
+        let .Some(e) = cur.next_elem()? else { break }
+        if opt_str_at(e, ["type"])? == .Some("blob") {
+            if opt_str_at(e, ["name"])? is .Some(n) { out.push(n) }
+        }
+    }
+    out
+}
+
+fn decode_repo(req: FactsRequest, node: std.json.Cursor, first_alias: u64) -> RepoFacts fails { std.json.Bad } {
+    let lic = opt_str_at(node, ["licenseInfo", "spdxId"])?
+    let f = RepoFacts {
+        owner: req.owner.clone(), repo: req.repo.clone(), found: true,
+        repo_id: node.field("databaseId")?.as_u64()?,
+        description: opt_str_at(node, ["description"])?,
+        stars: node.u64_or("stargazerCount", 0)?,
+        archived: node.bool_or("isArchived", false)?,
+        fork: node.bool_or("isFork", false)?,
+        topics: strs_at(node, ["repositoryTopics", "nodes"], ["topic", "name"])?,
+        license: if lic == .Some("NOASSERTION") { .None } else { lic },
+        default_branch: opt_str_at(node, ["defaultBranchRef", "name"])? ?? "",
+        latest_sha: opt_str_at(node, ["defaultBranchRef", "target", "oid"])? ?? "",
+        latest_commit: opt_str_at(node, ["defaultBranchRef", "target", "committedDate"])? ?? "",
+        tags: strs_at(node, ["refs", "nodes"], ["name"])?,
+        folders: [],
+    }
+    for k in 0..req.folders.len() {
+        let j = first_alias + k
+        let ff = FolderFacts { folder: req.folders[k].clone(), manifest: .None, manifest_bytes: 0, files: [] }
+        if node.opt_field("f$j")? is .Some(blob) {
+            ff.manifest = blob.opt_str("text")?
+            ff.manifest_bytes = blob.u64_or("byteSize", 0)?
+        }
+        if node.opt_field("t$j")? is .Some(tree) { ff.files = blob_names(tree)? }
+        f.folders.push(ff)
+    }
+    f
+}
+
+fn missing_repo(req: FactsRequest) -> RepoFacts {
+    RepoFacts {
+        owner: req.owner.clone(), repo: req.repo.clone(), found: false, repo_id: 0, description: .None, stars: 0,
+        archived: false, fork: false, topics: [], license: .None, default_branch: "", latest_sha: "", latest_commit: "",
+        tags: [], folders: [],
+    }
+}
+
+/// Decodes a facts batch in request order. A repo GitHub could not resolve comes back with
+/// `found: false` (a confirmed miss, META-12); other GraphQL errors fail the batch.
+pub fn decode_facts(reqs: Vec<FactsRequest>, r: Reply) -> Vec<RepoFacts> fails { GitHubError } {
+    check_status(r, "facts batch")?
+    let c = std.json.Cursor.new(std.bytes.of_str(r.body))
+    try {
+        let data = c.field("data")?
+        let out: Vec<RepoFacts> = []
+        let alias: u64 = 0
+        for i in 0..reqs.len() {
+            let req = reqs[i].clone()
+            match data.opt_field("r$i")? {
+                .None => out.push(missing_repo(req)),
+                .Some(node) => out.push(decode_repo(req, node, alias)?),
+            }
+            alias = alias + req.folders.len()
+        }
+        out
+    } catch { e => fail bad(e, "facts batch") }
+}
+
+pub fn fetch_facts(reqs: Vec<FactsRequest>) -> Vec<RepoFacts> needs { Api } fails { GitHubError } {
+    decode_facts(reqs, Api.graphql(facts_query(reqs))?)?
+}

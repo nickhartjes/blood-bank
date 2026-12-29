@@ -1,0 +1,102 @@
+namespace github
+
+// Tests for the `Api.Live` layer over `http.Client.Stub` and a test clock (task 6.5). Retry
+// timing itself is the http package's job and is tested there; these cover what the layer adds.
+
+fn header_of(r: http.ClientRequest, name: str) -> str { r.headers.get(name) ?? "" }
+
+test "live requests carry the token, a user agent and the API version" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("tok123", false) } {
+        http.ClientStubCtrl.on_get("/repos/a/b", 200, r#"{"owner":{"login":"a","type":"User"}}"#)
+        let o = repo_owner("a", "b")?
+        assert o == RepoOwner { login: "a", is_org: false }
+        let req = http.ClientStubCtrl.requests()[0].clone()
+        assert req.url == "https://api.github.com/repos/a/b"
+        assert header_of(req, "authorization") == "Bearer tok123"
+        assert header_of(req, "user-agent") == "blood-bank"
+        assert header_of(req, "x-github-api-version") == "2022-11-28"
+    }
+}
+
+test "graphql posts the query body" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", false) } {
+        http.ClientStubCtrl.on_post("/graphql", 200, r#"{"data":{"r0":null}}"#)
+        let reqs: Vec<FactsRequest> = [FactsRequest { owner: "x", repo: "y", folders: [""] }]
+        let facts = fetch_facts(reqs)?
+        assert !facts[0].found
+        let req = http.ClientStubCtrl.requests()[0].clone()
+        assert req.method == http.Method.Post
+        assert req.url == "https://api.github.com/graphql"
+    }
+}
+
+test "code searches are spaced out, other requests are not" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", false) } {
+        http.ClientStubCtrl.on_get("/search/code", 200, r#"{"total_count":0,"incomplete_results":false,"items":[]}"#)
+        http.ClientStubCtrl.on_get("/orgs/o/public_members/u", 204, "")
+        std.sys.Clock.Test.advance(std.time.Duration { ns: 1_000_000_000 })
+        let t0 = std.sys.Clock.Test.reading()
+        code_search("filename:package.blood", 1)?
+        assert is_public_member("o", "u")?
+        assert is_public_member("o", "u")?
+        assert std.sys.Clock.Test.reading() == t0
+        code_search("filename:package.blood", 2)?
+        assert std.sys.Clock.Test.reading() >= t0 + CODE_SEARCH_GAP_NS
+        assert http.ClientStubCtrl.request_count() == 4
+    }
+}
+
+test "a rate limit that outlasts the retry budget surfaces as RateLimited" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", false) } {
+        let h = http.ClientHeaders.new()
+        h.set("Retry-After", "30")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(http.Method.Get, http.StubMatch.Prefix { prefix: "/search/repositories" }, 429, h, std.bytes.of_str("slow down")))
+        let got = try {
+            repo_search("topic:blood-lang", 1)?
+            GitHubError.Network { what: "no failure" }
+        } catch { e => e }
+        assert got == GitHubError.RateLimited { retry_after_s: 30 }
+        assert http.ClientStubCtrl.request_count() == 5
+    }
+}
+
+test "a 403 secondary rate limit is RateLimited, a plain 403 is not" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", false) } {
+        http.ClientStubCtrl.on_get("/repos/a/limited", 403, r#"{"message":"You have exceeded a secondary rate limit."}"#)
+        http.ClientStubCtrl.on_get("/repos/a/private", 403, r#"{"message":"Resource not accessible"}"#)
+        let a = try {
+            repo_owner("a", "limited")?
+            GitHubError.Network { what: "no failure" }
+        } catch { e => e }
+        assert a == GitHubError.RateLimited { retry_after_s: 0 }
+        let b = try {
+            repo_owner("a", "private")?
+            GitHubError.Network { what: "no failure" }
+        } catch { e => e }
+        assert b == GitHubError.Status { status: 403, what: "repo a/private" }
+    }
+}
+
+test "a transport failure is a Network error" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", false) } {
+        let got = try {
+            repo_owner("a", "b")?
+            GitHubError.Network { what: "no failure" }
+        } catch { e => e }
+        assert got is .Network { .. }
+        assert got != GitHubError.Network { what: "no failure" }
+    }
+}
+
+test "record mode keeps every answer as a fixture that Recorded replays" {
+    let kept: Vec<Fixture> = []
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", true) } {
+        http.ClientStubCtrl.on_get("/repos/a/b", 200, r#"{"owner":{"login":"acme","type":"Organization"}}"#)
+        repo_owner("a", "b")?
+        kept = Api.recorded()
+    }
+    assert kept == [Fixture { key: "GET /repos/a/b", status: 200, body: r#"{"owner":{"login":"acme","type":"Organization"}}"# }]
+    provide { Api.Recorded(kept) } {
+        assert repo_owner("a", "b")? == RepoOwner { login: "acme", is_org: true }
+    }
+}
