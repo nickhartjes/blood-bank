@@ -12,8 +12,8 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 ## 1. Workspace and CI
 
 - [x] 1.0 Add `mise.toml` pinning blood, clang, openspec, node and gh, with tasks gen, gen:check, bins, test, lint, spec:validate and ci
-- [ ] 1.1 Create `workspace.blood` (toolchain 0.0.25) with members `core`, `github`, `scan`, `build`, `check-claim` and the three `*.gen` generators, each with explicit `caps`; one trivial passing test per member
-- [ ] 1.2 Add `test.yml`: `jdx/mise-action`, mise and Blood caches, `mise run ci`
+- [x] 1.1 Create `workspace.blood` (toolchain 0.0.25) with members `core`, `github`, `scan`, `build`, `check-claim` and the three `*.gen` generators, each with explicit `caps`; one trivial passing test per member
+- [x] 1.2 Add `test.yml`: `jdx/mise-action`, mise and Blood caches, `mise run ci`
 - [ ] 1.3 Write a failing test: every scenario ID in `openspec/**/spec.md` has a matching `@ID-…` Gherkin scenario
 - [ ] 1.4 Implement the spec-ID coverage check (it lists the missing IDs; it starts failing and goes green as later tasks land)
 
