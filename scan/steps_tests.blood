@@ -33,6 +33,8 @@ pub struct WorldState {
     exit_code: i64,
     out: str,
     err: str,
+    /// `seed owner/repo` and `claim owner/repo` entries of the data folder, in order.
+    extra: Vec<str>,
 }
 
 /// A repo the binary scenarios' fake GitHub serves.
@@ -53,7 +55,7 @@ pub layer World.Memory: World {
         manifest_text: "", manifest: .None, manifest_refused: false, tags: [], versions: [],
         nodes: [], dependents: [], score_in: .None, score: .None, files: [], readme: .None,
         index: [], index_state: core.IndexState.empty(), removed: [], encodings: [],
-        fixtures: [], sweep: .None, gh: [], facts_status: 200, dir: "", before: "", exit_code: -1, out: "", err: "",
+        fixtures: [], sweep: .None, gh: [], facts_status: 200, dir: "", before: "", exit_code: -1, out: "", err: "", extra: [],
     })
     fn get() -> WorldState { std.sync.Shared.with_mutex(state, { s => s.clone() }) }
     fn put(s: WorldState) { std.sync.Shared.with_mutex(state, { mut cur => { cur = s.clone() } }) }
@@ -752,6 +754,14 @@ fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
         out.push(github.Fixture { key: "GET /search/code*", status: 200, body: search_page_body(hits.len(), hits) })
         out.push(github.Fixture { key: "GET /search/repositories*", status: 200, body: search_page_body(0, []) })
     }
+    for kind in ["seed", "claim"] {
+        for e in w.extra {
+            if !e.starts_with("$kind ") { continue }
+            let rest = e[kind.len() + 1..e.len()].clone()
+            let parts: Vec<str> = rest.split("/")
+            cands.push(core.Candidate.found(parts[0], parts[1], "", if kind == "seed" { core.Source.Seed } else { core.Source.Claim }))
+        }
+    }
     for r in w.index { cands.push(core.Candidate { owner: r.owner.clone(), repo: r.repo.clone(), path: r.path.clone(), sources: [] }) }
     for batch in plan_batches(core.merge_candidates(cands)) {
         let parts: Vec<str> = []
@@ -820,7 +830,7 @@ fn run_scan_program(discover: bool) needs { World, std.sys.Env, std.sys.Fs, std.
     w.before = std.text.join(snapshot("$dir/index", true)?, "\n---\n")
     let bin = std.sys.Env.var("SCAN_BIN") ?? fail bdd.Failed { msg: "SCAN_BIN is not set (run through `mise run test`)" }
     let cmd = std.sys.command(bin)
-    let args: Vec<str> = ["--index", "$dir/index", "--fixtures", "$dir/fixtures.json", "--now", "$SCAN_NOW"]
+    let args: Vec<str> = ["--index", "$dir/index", "--fixtures", "$dir/fixtures.json", "--now", "$SCAN_NOW", "--data", "$dir/data"]
     if discover { args.push("--discover") }
     for a in args { std.sys.arg(mut cmd, a) }
     let o = try { std.sys.Process.run_status(cmd)? } catch { e => fail fs_fail("running $bin", e) }
@@ -888,4 +898,48 @@ pub fn listing_versions(key: str, versions: str) needs { World, std.sys.Fs } fai
 pub fn summary_says(text: str) needs { World } fails { bdd.Failed } {
     let w = World.get()
     bdd.check(w.out.contains(text), "summary contains \"$text\":\n${w.out}")?
+}
+
+// ---- the data folder ---------------------------------------------------------------------
+
+fn data_dir() -> str needs { World, std.sys.Env, std.sys.Fs } fails { bdd.Failed } {
+    let d = "${scenario_dir()?}/data"
+    try { std.sys.Fs.make_dir_all("$d/claims")? } catch { e => fail fs_fail("creating $d", e) }
+    d
+}
+
+fn append(path: str, text: str) needs { std.sys.Fs } fails { bdd.Failed } {
+    let old = try { if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" } } catch { std.Malformed { .. } => fail bdd.Failed { msg: "$path is not UTF-8" }, e => fail fs_fail("reading $path", e) }
+    try { std.sys.Fs.write(path, std.bytes.of_str("$old$text"))? } catch { e => fail fs_fail("writing $path", e) }
+}
+
+fn model_extra(kind: str, full: str) needs { World } {
+    let w = World.get()
+    w.extra.push("$kind $full")
+    World.put(w)
+}
+
+/// @step the data folder seeds {string}
+pub fn data_seeds(full: str) needs { World, std.sys.Env, std.sys.Fs } fails { bdd.Failed } {
+    append("${data_dir()?}/seeds.toml", "[[seed]]\nrepo = \"$full\"\n\n")?
+    model_extra("seed", full)
+}
+
+/// @step the data folder has a claim for {string}
+pub fn data_claim(full: str) needs { World, std.sys.Env, std.sys.Fs } fails { bdd.Failed } {
+    let (owner, repo) = repo_parts(full)?
+    let d = data_dir()?
+    try { std.sys.Fs.make_dir_all("$d/claims/$owner")? } catch { e => fail fs_fail("creating claims", e) }
+    append("$d/claims/$owner/$repo.toml", "[[package]]\ndescription = \"Claimed\"\n")?
+    model_extra("claim", full)
+}
+
+/// @step the data folder blocks {string}
+pub fn data_blocks(entry: str) needs { World, std.sys.Env, std.sys.Fs } fails { bdd.Failed } {
+    append("${data_dir()?}/blocklist.toml", "blocked = [\"$entry\"]\n")?
+}
+
+/// @step listing {string} has claim file {string}
+pub fn listing_claim_file(key: str, file: str) needs { World, std.sys.Fs } fails { bdd.Failed } {
+    bdd.expect_eq("claim file", listed(key)?.claim_file ?? "<none>", file)?
 }

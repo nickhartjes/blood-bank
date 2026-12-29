@@ -1,13 +1,133 @@
 namespace check_claim
 
-pub fn greet() -> str {
-    "hello from check_claim\n"
+// The `check_claim` program, run by check-claim.yml from the base branch:
+//
+//   check_claim --base REV --head REV --author LOGIN [--repo DIR] [--fixtures FILE] [--summary FILE]
+//
+// It lists the changes with `git diff --raw --no-renames`, refuses anything but regular claim
+// and seed files before reading any content, then reads files with `git show` (no checkout, so
+// symlinks are never followed). GitHub is asked without a token. Exit status: 0 pass, 1 fail,
+// 2 needs maintainer review.
+
+pub const USAGE: str = "usage: check_claim --base REV --head REV --author LOGIN [--repo DIR] [--fixtures FILE] [--summary FILE]"
+
+@derive(Eq, Show)
+pub struct CheckError { msg: str }
+
+@derive(Eq, Show)
+pub struct Args { repo: str, base: str, head: str, author: str, fixtures: Option<str>, summary: Option<str> }
+
+pub fn parse_args(args: Vec<str>) -> Args fails { CheckError } {
+    let a = Args { repo: ".", base: "", head: "", author: "", fixtures: .None, summary: .None }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i].clone()
+        if i + 1 >= args.len() { fail CheckError { msg: "$flag needs a value\n$USAGE" } }
+        let v = args[i + 1].clone()
+        if flag == "--repo" { a.repo = v }
+        else if flag == "--base" { a.base = v }
+        else if flag == "--head" { a.head = v }
+        else if flag == "--author" { a.author = v }
+        else if flag == "--fixtures" { a.fixtures = .Some(v) }
+        else if flag == "--summary" { a.summary = .Some(v) }
+        else { fail CheckError { msg: "unknown argument \"$flag\"\n$USAGE" } }
+        i = i + 2
+    }
+    if a.base.is_empty() || a.head.is_empty() || a.author.is_empty() { fail CheckError { msg: "--base, --head and --author are required\n$USAGE" } }
+    a
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
+fn git(repo: str, args: Vec<str>) -> str needs { std.sys.Process } fails { CheckError } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, repo)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let o = try { std.sys.Process.run_status(cmd)? } catch { e => fail CheckError { msg: "running git: ${std.text.show(e)}" } }
+    if o.status != (std.sys.Exit.Code { code: 0 }) { fail CheckError { msg: "git ${std.text.join(args, " ")} failed: ${o.stderr.trim()}" } }
+    o.stdout.clone()
 }
 
-test "greets" {
-    assert greet() == "hello from check_claim\n"
+fn kind_of(mode: str) -> Kind {
+    if mode == "100644" || mode == "100755" { return .File }
+    if mode == "120000" { return .Symlink }
+    if mode == "160000" { return .Submodule }
+    .Other
+}
+
+/// Parses `git diff --raw -z` output: `:old new oldsha newsha S\0path\0` per change.
+pub fn parse_raw_diff(out: str) -> Vec<Change> fails { CheckError } {
+    let parts: Vec<str> = out.split("\u{0}")
+    let changes: Vec<Change> = []
+    let i: u64 = 0
+    while i + 1 < parts.len() {
+        let meta = parts[i].trim()
+        if meta.is_empty() { i = i + 1; continue }
+        let fields: Vec<str> = meta.split(" ")
+        if fields.len() < 5 || !meta.starts_with(":") { fail CheckError { msg: "unexpected git diff output: $meta" } }
+        let status = fields[4][0..1].clone()
+        let mode = if status == "D" { fields[0][1..fields[0].len()].clone() } else { fields[1].clone() }
+        changes.push(Change { status, path: parts[i + 1].clone(), kind: kind_of(mode), text: "", base_text: "" })
+        i = i + 2
+    }
+    changes
+}
+
+fn show(repo: str, rev: str, path: str) -> str needs { std.sys.Process } fails { CheckError } {
+    git(repo, ["show", "$rev:$path"])?
+}
+
+/// The changes between `base` and `head`, with contents read only when the gate allows it.
+pub fn read_changes(a: Args) -> Vec<Change> needs { std.sys.Process } fails { CheckError } {
+    let changes = parse_raw_diff(git(a.repo, ["diff", "--raw", "--no-renames", "-z", a.base.clone(), a.head.clone()])?)?
+    if !gate(changes).is_empty() { return changes }
+    let out: Vec<Change> = []
+    for c in changes {
+        let r = c.clone()
+        if c.status != "D" { r.text = show(a.repo, a.head, c.path)? }
+        if c.status != "A" { r.base_text = show(a.repo, a.base, c.path)? }
+        out.push(r)
+    }
+    out
+}
+
+fn read_text(path: str) -> str needs { std.sys.Fs } fails { CheckError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail CheckError { msg: "$path is not UTF-8" },
+        e => fail CheckError { msg: "reading $path: ${std.text.show(e)}" },
+    }
+}
+
+fn load_fixtures(path: str) -> Vec<github.Fixture> needs { std.sys.Fs } fails { CheckError } {
+    let text = read_text(path)?
+    try { std.json.decode<Vec<github.Fixture>>(text)? } catch { e => fail CheckError { msg: "$path: ${e.format()}" } }
+}
+
+pub fn run(args: Vec<str>) -> Report needs { std.sys.Fs, std.sys.Process, std.sys.Clock, http.Client } fails { CheckError } {
+    let a = parse_args(args)?
+    let changes = read_changes(a)?
+    let report = match a.fixtures {
+        .Some(path) => { let f = load_fixtures(path)?; provide { github.Api.Recorded(f) } { evaluate(changes, a.author) } },
+        .None => provide { github.Api.Live("", "", false) } { evaluate(changes, a.author) },
+    }
+    if a.summary is .Some(path) {
+        let present = try { std.sys.Fs.exists(path)? } catch { e => fail CheckError { msg: "checking $path: ${std.text.show(e)}" } }
+        let existing = if present { read_text(path)? } else { "" }
+        let text = "$existing\n### Claim check\n\n```\n${report.text()}```\n"
+        try { std.sys.Fs.write(path, std.bytes.of_str(text))? } catch { e => fail CheckError { msg: "writing $path: ${std.text.show(e)}" } }
+    }
+    report
+}
+
+pub fn main() {
+    provide { http.Client.Host } {
+        let code: u8 = try {
+            let r = run(std.os.args())?
+            std.sys.Stdio.write_out(std.bytes.of_str(r.text()))?
+            match r.outcome { .Pass => 0, .Fail => 1, .Review => 2 }
+        } catch {
+            CheckError { msg } => { std.sys.Stdio.eprintln(msg); 1 },
+            e => { std.sys.Stdio.eprintln("writing the report: ${std.text.show(e)}"); 1 },
+        }
+        if code != 0 { std.sys.Process.exit(code) }
+    }
 }

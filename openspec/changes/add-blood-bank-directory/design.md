@@ -63,9 +63,9 @@ See proposal.md (Why). Greenfield repo. Facts that shape the design, checked on 
 Shown only when the repo has a detected license (SITE-10); otherwise the page links to it. Rendering uses `md` with its defaults (raw HTML escaped, safe link schemes only). Relative links and images are rewritten through `md`'s event stream before rendering, not by editing HTML strings. Accepted cost: READMEs that use `<p align="center"><img …>` show that markup as text. An allowlist HTML parser is future work, not part of this change. READMEs larger than 128 KB are truncated with a link to GitHub.
 
 ### D8. Checking claims safely
-- `check-claim.yml` runs on `pull_request`, with `permissions: contents: read`, no secrets, and code checked out from the **base** branch.
+- `check-claim.yml` runs on `pull_request_target`, with `permissions: contents: read`, no secrets, and code checked out from the **base** branch. (Changed from `pull_request` during implementation: on `pull_request` GitHub takes the workflow file from the pull request's merge commit, so a fork could rewrite its own check, breaking CLAIM-15. `pull_request_target` always runs the base branch's workflow. It is safe here only because the job never checks out or runs anything from the pull request. It fetches the PR's commits and reads data files with `git show`.)
 - First it fails if any changed path is outside `data/claims/**` and `data/seeds.toml`, or is a symlink, non-regular file or contains `..` (CLAIM-03/04). The changed-file list comes from `git diff --name-status --no-renames` between base and head, and files are read with `git show` (no checkout, so symlinks are never followed).
-- Ownership (CLAIM-05..09) uses unauthenticated public API calls: repo owner type and login, and public org membership. Any failure or rate limit means "needs maintainer review", never a pass.
+- Ownership (CLAIM-05..09) uses unauthenticated public API calls: repo owner type and login, and public org membership. Any failure or rate limit means "needs maintainer review", never a pass. Unauthenticated calls share a 60-per-hour limit per runner IP, so "needs maintainer review" from a rate limit will happen sometimes; that is the safe failure.
 - Results go to the job summary. Maintainers merge; nothing auto-merges.
 
 ### D9. Tools in mise; CI, toolchain and keeping it alive

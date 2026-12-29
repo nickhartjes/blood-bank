@@ -1,0 +1,300 @@
+namespace check_claim
+
+// Steps for check_claim's features. In-process scenarios call `evaluate` over recorded GitHub
+// answers; binary scenarios build a git repo in a temp dir and run the built program.
+
+pub struct WorldState {
+    author: str,
+    changes: Vec<Change>,
+    base_seeds: str,
+    fixtures: Vec<github.Fixture>,
+    report: Option<Report>,
+    records: Vec<core.ListingRecord>,
+    claims: Vec<core.ClaimFile>,
+    shown: Vec<core.Shown>,
+    dir: str,
+    exit_code: i64,
+    out: str,
+}
+
+pub service World {
+    fn get() -> WorldState
+    fn put(s: WorldState)
+}
+
+pub layer World.Memory: World {
+    let state: std.sync.Shared<std.sync.Mutex<WorldState>> = std.sync.Shared.new_mutex<WorldState>(WorldState {
+        author: "", changes: [], base_seeds: "", fixtures: [], report: .None, records: [], claims: [], shown: [],
+        dir: "", exit_code: -1, out: "",
+    })
+    fn get() -> WorldState { std.sync.Shared.with_mutex(state, { s => s.clone() }) }
+    fn put(s: WorldState) { std.sync.Shared.with_mutex(state, { mut cur => { cur = s.clone() } }) }
+}
+
+// @driver in-process
+// provide { World.Memory }
+// @end
+
+// @driver binary
+// provide { std.sys.Host, World.Memory }
+// @end
+
+fn repo_parts(full: str) -> (str, str) fails { bdd.Failed } {
+    let parts: Vec<str> = full.split("/")
+    if parts.len() != 2 { fail bdd.Failed { msg: "\"$full\" is not owner/repo" } }
+    (parts[0].clone(), parts[1].clone())
+}
+
+fn add_fixture(key: str, status: u16, body: str) needs { World } {
+    let w = World.get()
+    w.fixtures.push(github.Fixture { key: key.clone(), status, body: body.clone() })
+    World.put(w)
+}
+
+fn add_change(c: Change) needs { World } {
+    let w = World.get()
+    w.changes.push(c.clone())
+    World.put(w)
+}
+
+// ---- overrides (CLAIM-01, 02) ------------------------------------------------------------
+
+/// @step the index has {string} with description {string}
+pub fn index_has(full: str, description: str) needs { World } fails { bdd.Failed } {
+    let (owner, repo) = repo_parts(full)?
+    let r = core.ListingRecord.minimal(owner, repo, "", 1, repo)
+    r.description = .Some(description.clone())
+    let w = World.get()
+    w.records.push(r)
+    World.put(w)
+}
+
+/// @step the claim file {string} says:
+pub fn claim_file_says(file: str, text: str) needs { World } fails { bdd.Failed } {
+    let c = try { core.parse_claim(file, text)? } catch {
+        core.ClaimErrors { errors } => fail bdd.Failed { msg: "the claim does not parse: ${errors[0].text()}" },
+    }
+    let w = World.get()
+    w.claims.push(c)
+    World.put(w)
+}
+
+/// @step the site's listings are prepared
+pub fn listings_prepared() needs { World } {
+    let w = World.get()
+    w.shown = core.apply_claims(w.records, w.claims)
+    World.put(w)
+}
+
+fn shown(key: str) -> Option<core.Shown> needs { World } {
+    for s in World.get().shown { if s.record.key == key { return .Some(s.clone()) } }
+    .None
+}
+
+/// @step {string} is shown with description {string}
+pub fn shown_with_description(key: str, d: str) needs { World } fails { bdd.Failed } {
+    let s = shown(key) ?? fail bdd.Failed { msg: "$key is not shown" }
+    bdd.expect_eq("description", s.description ?? "<none>", d)?
+}
+
+/// @step {string} is shown with tags {string}
+pub fn shown_with_tags(key: str, tags: str) needs { World } fails { bdd.Failed } {
+    let s = shown(key) ?? fail bdd.Failed { msg: "$key is not shown" }
+    bdd.expect_eq("tags", std.text.join(s.tags, ", "), tags)?
+}
+
+/// @step {string} is not shown
+pub fn not_shown(key: str) needs { World } fails { bdd.Failed } {
+    bdd.check(shown(key).is_none(), "$key is not shown")?
+}
+
+// ---- GitHub answers ----------------------------------------------------------------------
+
+/// @step user {string} opens a pull request
+pub fn opens_pr(user: str) needs { World } {
+    let w = World.get()
+    w.author = user.clone()
+    World.put(w)
+}
+
+/// @step GitHub says {string} is owned by user {string}
+pub fn owned_by_user(full: str, login: str) needs { World } {
+    add_fixture("GET /repos/$full", 200, "{\"owner\":{\"login\":\"$login\",\"type\":\"User\"}}")
+}
+
+/// @step GitHub says {string} is owned by org {string}
+pub fn owned_by_org(full: str, login: str) needs { World } {
+    add_fixture("GET /repos/$full", 200, "{\"owner\":{\"login\":\"$login\",\"type\":\"Organization\"}}")
+}
+
+/// @step GitHub has no repo {string}
+pub fn no_repo(full: str) needs { World } {
+    add_fixture("GET /repos/$full", 404, "{\"message\":\"Not Found\"}")
+    add_fixture("GET /repos/$full/contents/package.blood", 404, "{\"message\":\"Not Found\"}")
+}
+
+/// @step {string} is a public member of {string}
+pub fn public_member(user: str, org: str) needs { World } { add_fixture("GET /orgs/$org/public_members/$user", 204, "") }
+
+/// @step {string} is not a public member of {string}
+pub fn not_public_member(user: str, org: str) needs { World } { add_fixture("GET /orgs/$org/public_members/$user", 404, "") }
+
+fn contents_body(text: str) -> str {
+    "{\"type\":\"file\",\"encoding\":\"base64\",\"content\":\"${core.base64_encode(std.bytes.of_str(text))}\"}"
+}
+
+/// @step {string} has a Blood package at the root
+pub fn has_root_package(full: str) needs { World } fails { bdd.Failed } {
+    let (_owner, repo) = repo_parts(full)?
+    add_fixture("GET /repos/$full/contents/package.blood", 200, contents_body("Package {\n    name: \"$repo\"\n}\n"))
+}
+
+/// @step {string} has no Blood package at the root
+pub fn no_root_package(full: str) needs { World } {
+    add_fixture("GET /repos/$full/contents/package.blood", 404, "{\"message\":\"Not Found\"}")
+}
+
+/// @step {string} has no Blood package at {string}
+pub fn no_package_at(full: str, path: str) needs { World } {
+    add_fixture("GET /repos/$full/contents/$path/package.blood", 404, "{\"message\":\"Not Found\"}")
+}
+
+/// @step GitHub is rate-limited
+pub fn rate_limited() needs { World } {
+    add_fixture("GET *", 403, "{\"message\":\"API rate limit exceeded for 1.2.3.4.\"}")
+}
+
+// ---- the pull request --------------------------------------------------------------------
+
+/// @step the pull request changes {string}:
+pub fn pr_changes(path: str, text: str) needs { World } {
+    let base = if path == SEEDS_FILE { World.get().base_seeds } else { "" }
+    add_change(Change { status: "M", path: path.clone(), kind: .File, text: "$text\n", base_text: base })
+}
+
+/// @step the pull request changes {string} with a description of {int} characters
+pub fn pr_long_description(path: str, n: u64) needs { World } {
+    add_change(Change { status: "M", path: path.clone(), kind: .File, text: "[[package]]\ndescription = \"${"x".repeat(n)}\"\n", base_text: "" })
+}
+
+/// @step the pull request changes the claim for {string}
+pub fn pr_changes_claim(full: str) needs { World } {
+    add_change(Change { status: "M", path: "data/claims/$full.toml", kind: .File, text: "[[package]]\ndescription = \"Claimed\"\n", base_text: "" })
+}
+
+/// @step the pull request deletes {string}
+pub fn pr_deletes(path: str) needs { World } {
+    add_change(Change { status: "D", path: path.clone(), kind: .File, text: "", base_text: "[[package]]\n" })
+}
+
+/// @step the seed list on the base branch is:
+pub fn base_seed_list(text: str) needs { World } {
+    let w = World.get()
+    w.base_seeds = "$text\n"
+    World.put(w)
+}
+
+/// @step the claim check runs
+pub fn check_runs() needs { World } {
+    let w = World.get()
+    w.report = .Some(provide { github.Api.Recorded(w.fixtures.clone()) } { evaluate(w.changes, w.author) })
+    World.put(w)
+}
+
+fn report() -> Report needs { World } fails { bdd.Failed } { World.get().report ?? fail bdd.Failed { msg: "the check did not run" } }
+
+/// @step the check passes
+pub fn check_passes() needs { World } fails { bdd.Failed } {
+    let r = report()?
+    bdd.check(r.outcome == Outcome.Pass, "the check passes:\n${r.text()}")?
+}
+
+/// @step the check fails
+pub fn check_fails() needs { World } fails { bdd.Failed } {
+    let r = report()?
+    bdd.check(r.outcome == Outcome.Fail, "the check fails:\n${r.text()}")?
+}
+
+/// @step the check fails, explaining that a maintainer must review
+pub fn check_needs_review() needs { World } fails { bdd.Failed } {
+    let r = report()?
+    bdd.check(r.outcome == Outcome.Review, "the check needs maintainer review:\n${r.text()}")?
+    bdd.check(r.text().contains("A maintainer must review"), "the report explains a maintainer must review:\n${r.text()}")?
+}
+
+/// @step the report says {string}
+pub fn report_says(text: str) needs { World } fails { bdd.Failed } {
+    let r = report()?
+    bdd.check(r.text().contains(text), "the report says \"$text\":\n${r.text()}")?
+}
+
+// ---- the program (binary driver) ---------------------------------------------------------
+
+fn sh(dir: str, script: str) needs { std.sys.Process } fails { bdd.Failed } {
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "cd '$dir' && $script")
+    let o = try { std.sys.Process.run_status(cmd)? } catch { e => fail bdd.Failed { msg: "running sh: ${std.text.show(e)}" } }
+    if o.status != (std.sys.Exit.Code { code: 0 }) { fail bdd.Failed { msg: "setup failed: $script\n${o.stderr}" } }
+}
+
+const GIT_INIT: str = "git init -q -b main && git config user.email t@example.invalid && git config user.name t && git config commit.gpgsign false && mkdir -p data/claims/alice core && printf '[[package]]\\n' > data/claims/alice/csv_plus.toml && printf 'x\\n' > core/score.blood && git add -A && git commit -qm base && git branch base"
+
+fn new_repo() -> str needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } {
+    let t = try { std.test.TempDir.with_prefix("check-claim")? } catch { e => fail bdd.Failed { msg: "temp dir: ${std.text.show(e)}" } }
+    let dir = t.keep()
+    sh(dir, GIT_INIT)?
+    let w = World.get()
+    w.dir = dir.clone()
+    World.put(w)
+    dir
+}
+
+/// @step a pull request that edits {string} and {string}
+pub fn pr_edits_two(a: str, b: str) needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } {
+    let dir = new_repo()?
+    sh(dir, "printf '[[package]]\\ndescription = \"x\"\\n' > '$a' && printf 'y\\n' > '$b' && git add -A && git commit -qm head")?
+}
+
+/// @step a pull request that edits {string}
+pub fn pr_edits_one(a: str) needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } {
+    let dir = new_repo()?
+    sh(dir, "printf '[[package]]\\ndescription = \"x\"\\n' > '$a' && git add -A && git commit -qm head")?
+}
+
+/// @step a pull request that adds {string} as a symlink
+pub fn pr_adds_symlink(a: str) needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } {
+    let dir = new_repo()?
+    sh(dir, "ln -s ../../../core/score.blood '$a' && git add -A && git commit -qm head")?
+}
+
+/// @step the claim check program runs for {string}
+pub fn program_runs(author: str) needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } {
+    let w = World.get()
+    let bin = std.sys.Env.var("CHECK_CLAIM_BIN") ?? fail bdd.Failed { msg: "CHECK_CLAIM_BIN is not set (run through `mise run test`)" }
+    try { std.sys.Fs.write("${w.dir}/../fixtures-${author}.json", std.bytes.of_str("[]"))? } catch { e => fail bdd.Failed { msg: "fixtures: ${std.text.show(e)}" } }
+    let cmd = std.sys.command(bin)
+    let args: Vec<str> = ["--repo", w.dir.clone(), "--base", "base", "--head", "HEAD", "--author", author.clone(), "--fixtures", "${w.dir}/../fixtures-${author}.json"]
+    for a in args { std.sys.arg(mut cmd, a) }
+    let o = try { std.sys.Process.run_status(cmd)? } catch { e => fail bdd.Failed { msg: "running $bin: ${std.text.show(e)}" } }
+    w.exit_code = match o.status { .Code { code } => code.to_i64(), .Signal { .. } | .Unknown => -1 }
+    w.out = "${o.stdout}${o.stderr}"
+    World.put(w)
+}
+
+/// @step the program fails
+pub fn program_fails() needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    bdd.check(w.exit_code != 0 && w.exit_code != -1, "the program exits non-zero (got ${w.exit_code}):\n${w.out}")?
+}
+
+/// @step its output says {string}
+pub fn output_says(text: str) needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    bdd.check(w.out.contains(text), "the output says \"$text\":\n${w.out}")?
+}
+
+/// @step GitHub can't say who owns {string}
+pub fn owner_lookup_fails(full: str) needs { World } {
+    add_fixture("GET /repos/$full", 502, "bad gateway")
+}

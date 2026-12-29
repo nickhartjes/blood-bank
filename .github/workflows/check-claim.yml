@@ -1,0 +1,40 @@
+name: check-claim
+# Checks pull requests that change claims or seeds (design D8).
+#
+# This uses pull_request_target so that the workflow and the checker always come from the base
+# branch: a pull request can't change how it is checked (CLAIM-15). That is safe only because
+# nothing from the pull request is ever checked out or run. Its commits are fetched, and its
+# data files are read with `git show`. The token is read-only and no secrets are used.
+on:
+  pull_request_target:
+    paths: ["data/**"]
+permissions: { contents: read }
+concurrency: { group: "check-claim-${{ github.event.pull_request.number }}", cancel-in-progress: true }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the base branch (never the pull request)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the pull request's commits without checking them out
+        run: git fetch --no-tags https://github.com/${{ github.repository }} "+refs/pull/${{ github.event.pull_request.number }}/head:refs/remotes/pr/head"
+      - uses: jdx/mise-action@v2
+        with: { cache: true }
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/blood
+          key: blood-${{ runner.os }}-${{ hashFiles('mise.toml', '**/package.lock', 'workspace.blood') }}
+          restore-keys: blood-${{ runner.os }}-
+      - name: Build the checker from the base branch
+        run: mise run bins
+      - name: Check the claim
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          base=$(git merge-base "${{ github.event.pull_request.base.sha }}" refs/remotes/pr/head)
+          target/bin/check_claim --base "$base" --head refs/remotes/pr/head --author "$AUTHOR" --summary "$GITHUB_STEP_SUMMARY"

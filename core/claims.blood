@@ -1,0 +1,283 @@
+namespace core
+
+// Human-maintained data on `main` (design D4): claim files, the seed list and the blocklist.
+// Parsing reports every problem with its file and line, so the claim check can show them all.
+
+pub const MAX_TAGS: u64 = 8
+pub const MAX_DESCRIPTION_CHARS: u64 = 200
+pub const MAX_TAG_CHARS: u64 = 32
+pub const MAX_HOMEPAGE_CHARS: u64 = 300
+
+@derive(Eq, Show)
+pub struct ClaimError { file: str, line: u64, msg: str }
+
+pub fn ClaimError.text(e: ClaimError) -> str { "${e.file}:${e.line}: ${e.msg}" }
+
+@derive(Eq, Show)
+pub struct ClaimErrors { errors: Vec<ClaimError> }
+
+/// One `[[package]]` table: overrides for the listing at `path` (`""` is the repo root).
+@derive(Eq, Show)
+pub struct ClaimPackage { path: str, description: Option<str>, tags: Option<Vec<str>>, homepage: Option<str>, hidden: bool }
+
+@derive(Eq, Show)
+pub struct ClaimFile { owner: str, repo: str, file: str, packages: Vec<ClaimPackage> }
+
+/// A repo (and optional folder) added by hand to the scan (CLAIM-12).
+@derive(Eq, Show)
+pub struct Seed { owner: str, repo: str, path: str, line: u64 }
+
+/// `owner` and `repo` from `data/claims/<owner>/<repo>.toml`.
+pub fn claim_repo_of_file(file: str) -> Option<(str, str)> {
+    let prefix = "data/claims/"
+    if !file.starts_with(prefix) || !file.ends_with(".toml") { return .None }
+    let rest = file[prefix.len()..file.len() - 5].clone()
+    let parts: Vec<str> = rest.split("/")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return .None }
+    .Some((parts[0].clone(), parts[1].clone()))
+}
+
+/// Characters, not bytes: UTF-8 continuation bytes are not counted.
+fn char_count(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { let b = s.byte(i); if b < 128 || b >= 192 { n = n + 1 } }
+    n
+}
+
+/// The 1-based line of the first occurrence of `needle` at or after line `from`, else `from`.
+fn line_of(text: str, needle: str, from: u64) -> u64 {
+    let lines: Vec<str> = text.split("\n")
+    for i in 0..lines.len() {
+        if i + 1 >= from && lines[i].contains(needle) { return i + 1 }
+    }
+    from
+}
+
+/// Lines where each `[[name]]` header starts, in order.
+fn table_lines(text: str, name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let lines: Vec<str> = text.split("\n")
+    for i in 0..lines.len() {
+        let t = lines[i].trim()
+        if t.starts_with("[[") && t.ends_with("]]") && t[2..t.len() - 2].trim() == name { out.push(i + 1) }
+    }
+    out
+}
+
+fn is_kebab(s: str) -> bool {
+    if s.is_empty() { return false }
+    let prev_hyphen = true
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let alnum = (b >= 97 && b <= 122) || (b >= 48 && b <= 57)
+        if b == 45 {
+            if prev_hyphen { return false }
+            prev_hyphen = true
+        } else if alnum { prev_hyphen = false } else { return false }
+    }
+    !prev_hyphen
+}
+
+fn is_http_url(s: str) -> bool {
+    let rest = if s.starts_with("https://") { s[8..s.len()].clone() } else if s.starts_with("http://") { s[7..s.len()].clone() } else { return false }
+    if rest.is_empty() || rest.starts_with("/") { return false }
+    for i in 0..s.len() { let b = s.byte(i); if b <= 32 || b == 127 || b == 34 || b == 60 || b == 62 || b == 92 { return false } }
+    true
+}
+
+/// A folder inside the repo: relative, no `.`/`..` segments, no empty segments.
+pub fn is_repo_folder(path: str) -> bool {
+    if path.is_empty() { return true }
+    if path.starts_with("/") || path.ends_with("/") { return false }
+    for seg in path.split("/") { if seg.is_empty() || seg == "." || seg == ".." || seg.contains("\\") { return false } }
+    true
+}
+
+fn parse_toml(file: str, text: str) -> toml.Value fails { ClaimErrors } {
+    try { toml.parse(text)? } catch {
+        toml.Error { line, msg, .. } => fail ClaimErrors { errors: [ClaimError { file: file.clone(), line, msg: "invalid TOML: $msg" }] },
+    }
+}
+
+fn string_value(v: toml.Value) -> Option<str> { if v is .Str { v: s } { .Some(s.clone()) } else { .None } }
+
+fn add_err(mut errs: Vec<ClaimError>, file: str, line: u64, msg: str) {
+    errs.push(ClaimError { file: file.clone(), line, msg: msg.clone() })
+}
+
+fn read_package(file: str, text: str, entries: Vec<toml.Entry>, at: u64, mut errs: Vec<ClaimError>) -> ClaimPackage {
+    let p = ClaimPackage { path: "", description: .None, tags: .None, homepage: .None, hidden: false }
+    for e in entries {
+        let line = line_of(text, e.key, at)
+        if e.key == "path" {
+            match string_value(e.value) {
+                .Some(s) => { if is_repo_folder(s) { p.path = s } else { add_err(mut errs, file, line, "path \"$s\" must be a folder inside the repo") } },
+                .None => add_err(mut errs, file, line, "path must be a string"),
+            }
+        } else if e.key == "description" {
+            match string_value(e.value) {
+                .Some(s) => {
+                    let n = char_count(s)
+                    if n > MAX_DESCRIPTION_CHARS { add_err(mut errs, file, line, "description is $n characters; the limit is $MAX_DESCRIPTION_CHARS") }
+                    else if s.trim().is_empty() { add_err(mut errs, file, line, "description is empty") }
+                    else { p.description = .Some(s) }
+                },
+                .None => add_err(mut errs, file, line, "description must be a string"),
+            }
+        } else if e.key == "tags" {
+            let .Array { items } = e.value else { add_err(mut errs, file, line, "tags must be a list of strings"); continue }
+            if items.len() > MAX_TAGS { add_err(mut errs, file, line, "at most $MAX_TAGS tags, found ${items.len()}"); continue }
+            let tags: Vec<str> = []
+            let ok = true
+            for it in items {
+                let .Some(t) = string_value(it) else { add_err(mut errs, file, line, "tags must be a list of strings"); ok = false; break }
+                let tline = line_of(text, "\"$t\"", line)
+                if !is_kebab(t) { add_err(mut errs, file, tline, "tag \"$t\" must be lowercase kebab-case (a-z, 0-9 and single hyphens)"); ok = false }
+                else if char_count(t) > MAX_TAG_CHARS { add_err(mut errs, file, tline, "tag \"$t\" is longer than $MAX_TAG_CHARS characters"); ok = false }
+                else if tags.contains(t) { add_err(mut errs, file, tline, "tag \"$t\" is listed twice"); ok = false }
+                else { tags.push(t) }
+            }
+            if ok { p.tags = .Some(tags) }
+        } else if e.key == "homepage" {
+            match string_value(e.value) {
+                .Some(s) => {
+                    if !s.starts_with("https://") && !s.starts_with("http://") { add_err(mut errs, file, line, "homepage must start with https:// or http://") }
+                    else if !is_http_url(s) || char_count(s) > MAX_HOMEPAGE_CHARS { add_err(mut errs, file, line, "homepage is not a valid URL") }
+                    else { p.homepage = .Some(s) }
+                },
+                .None => add_err(mut errs, file, line, "homepage must be a string"),
+            }
+        } else if e.key == "hidden" {
+            if e.value is .Bool { v } { p.hidden = v } else { add_err(mut errs, file, line, "hidden must be true or false") }
+        } else {
+            add_err(mut errs, file, line, "unknown key \"${e.key}\" (allowed: path, description, tags, homepage, hidden)")
+        }
+    }
+    p
+}
+
+/// Parses and validates a claim file. Fails with every error found.
+pub fn parse_claim(file: str, text: str) -> ClaimFile fails { ClaimErrors } {
+    let .Some((owner, repo)) = claim_repo_of_file(file) else {
+        fail ClaimErrors { errors: [ClaimError { file: file.clone(), line: 1, msg: "claim files live at data/claims/<owner>/<repo>.toml" }] }
+    }
+    let doc = parse_toml(file, text)?
+    let errs: Vec<ClaimError> = []
+    let packages: Vec<ClaimPackage> = []
+    let headers = table_lines(text, "package")
+    let .Table { entries } = doc else { fail ClaimErrors { errors: [ClaimError { file: file.clone(), line: 1, msg: "a claim must be a TOML table" }] } }
+    for e in entries {
+        if e.key != "package" {
+            errs.push(ClaimError { file: file.clone(), line: line_of(text, e.key, 1), msg: "unknown key \"${e.key}\"; a claim holds only [[package]] tables" })
+            continue
+        }
+        let .Array { items } = e.value else {
+            errs.push(ClaimError { file: file.clone(), line: line_of(text, "package", 1), msg: "package must be written as [[package]] tables" })
+            continue
+        }
+        for i in 0..items.len() {
+            let at = if i < headers.len() { headers[i] } else { 1 }
+            let .Table { entries: pe } = items[i] else {
+                errs.push(ClaimError { file: file.clone(), line: at, msg: "package must be written as [[package]] tables" })
+                continue
+            }
+            let p = read_package(file, text, pe, at, mut errs)
+            let dup = false
+            for q in packages { if q.path == p.path { dup = true } }
+            if dup { errs.push(ClaimError { file: file.clone(), line: at, msg: "path \"${p.path}\" is claimed twice" }) } else { packages.push(p) }
+        }
+    }
+    if packages.is_empty() && errs.is_empty() {
+        errs.push(ClaimError { file: file.clone(), line: 1, msg: "a claim needs at least one [[package]] table" })
+    }
+    if !errs.is_empty() { fail ClaimErrors { errors: errs } }
+    ClaimFile { owner, repo, file: file.clone(), packages }
+}
+
+/// Parses `data/seeds.toml`: `[[seed]]` tables with `repo = "owner/repo"` and an optional `path`.
+pub fn parse_seeds(file: str, text: str) -> Vec<Seed> fails { ClaimErrors } {
+    let doc = parse_toml(file, text)?
+    let errs: Vec<ClaimError> = []
+    let seeds: Vec<Seed> = []
+    let headers = table_lines(text, "seed")
+    let .Table { entries } = doc else { return [] }
+    for e in entries {
+        let .Array { items } = e.value else {
+            errs.push(ClaimError { file: file.clone(), line: line_of(text, e.key, 1), msg: "unknown key \"${e.key}\"; seeds are [[seed]] tables" })
+            continue
+        }
+        if e.key != "seed" {
+            errs.push(ClaimError { file: file.clone(), line: line_of(text, e.key, 1), msg: "unknown key \"${e.key}\"; seeds are [[seed]] tables" })
+            continue
+        }
+        for i in 0..items.len() {
+            let at = if i < headers.len() { headers[i] } else { 1 }
+            let .Table { entries: se } = items[i] else { continue }
+            let s = Seed { owner: "", repo: "", path: "", line: at }
+            for f in se {
+                let line = line_of(text, f.key, at)
+                let v = string_value(f.value)
+                if f.key == "repo" {
+                    let full = v ?? ""
+                    let parts: Vec<str> = full.split("/")
+                    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
+                        errs.push(ClaimError { file: file.clone(), line, msg: "repo \"$full\" must be owner/repo" })
+                    } else { s.owner = parts[0].clone(); s.repo = parts[1].clone(); s.line = line }
+                } else if f.key == "path" {
+                    let p = v ?? ""
+                    if is_repo_folder(p) { s.path = p } else { errs.push(ClaimError { file: file.clone(), line, msg: "path \"$p\" must be a folder inside the repo" }) }
+                } else {
+                    errs.push(ClaimError { file: file.clone(), line, msg: "unknown key \"${f.key}\" (allowed: repo, path)" })
+                }
+            }
+            if s.owner.is_empty() { if errs.is_empty() { errs.push(ClaimError { file: file.clone(), line: at, msg: "a seed needs repo = \"owner/repo\"" }) } ; continue }
+            let dup = false
+            for q in seeds { if listing_key(q.owner, q.repo, q.path) == listing_key(s.owner, s.repo, s.path) { dup = true } }
+            if dup { errs.push(ClaimError { file: file.clone(), line: s.line, msg: "${s.owner}/${s.repo} is seeded twice" }) } else { seeds.push(s) }
+        }
+    }
+    if !errs.is_empty() { fail ClaimErrors { errors: errs } }
+    seeds
+}
+
+/// Parses `data/blocklist.toml`: `blocked = ["owner", "owner/repo", ...]`.
+pub fn parse_blocklist(file: str, text: str) -> Vec<str> fails { ClaimErrors } {
+    let doc = parse_toml(file, text)?
+    let out: Vec<str> = []
+    let .Some(v) = doc.get("blocked") else { return out }
+    let .Array { items } = v else { fail ClaimErrors { errors: [ClaimError { file: file.clone(), line: line_of(text, "blocked", 1), msg: "blocked must be a list of strings" }] } }
+    for it in items {
+        let .Some(s) = string_value(it) else { fail ClaimErrors { errors: [ClaimError { file: file.clone(), line: line_of(text, "blocked", 1), msg: "blocked must be a list of strings" }] } }
+        out.push(s)
+    }
+    out
+}
+
+/// A listing as the site shows it: claim overrides applied (CLAIM-01).
+@derive(Eq, Show)
+pub struct Shown {
+    record: ListingRecord,
+    description: Option<str>,
+    tags: Vec<str>,
+    homepage: Option<str>,
+    claim_file: Option<str>,
+}
+
+/// Applies claims to scanned records and drops hidden listings (CLAIM-02).
+pub fn apply_claims(records: Vec<ListingRecord>, claims: Vec<ClaimFile>) -> Vec<Shown> {
+    let by_key: Map<str, (ClaimPackage, str)> = Map.new<str, (ClaimPackage, str)>()
+    for c in claims { for p in c.packages { by_key.insert(listing_key(c.owner, c.repo, p.path), (p.clone(), c.file.clone())) } }
+    let out: Vec<Shown> = []
+    for r in records {
+        let s = Shown { record: r.clone(), description: r.description.clone(), tags: r.topics.clone(), homepage: .None, claim_file: r.claim_file.clone() }
+        if by_key.lookup(r.key) is .Some((p, file)) {
+            if p.hidden { continue }
+            if p.description is .Some(d) { s.description = .Some(d.clone()) }
+            if p.tags is .Some(t) { s.tags = t.clone() }
+            s.homepage = p.homepage.clone()
+            s.claim_file = .Some(file.clone())
+        }
+        out.push(s)
+    }
+    out
+}

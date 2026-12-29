@@ -40,3 +40,21 @@ Feature: Running a scan
     When the scan runs with discovery
     Then the scan fails naming "rate limit"
     And the index is unchanged
+
+  Scenario: Seeds, claims and the blocklist come from the data folder
+    Given the data folder seeds "carol/yaml"
+    And the data folder has a claim for "carol/yaml"
+    And the data folder blocks "spam"
+    And GitHub has repo "carol/yaml" with ID 3 and tags "v2.0.0"
+    And "carol/yaml" has package "yaml" at the root
+    And GitHub has repo "spam/junk" with ID 4 and tags ""
+    And "spam/junk" has package "junk" at the root
+    When the scan runs with discovery
+    Then the scan succeeds
+    And listing "carol/yaml" has claim file "data/claims/carol/yaml.toml"
+    And the index holds:
+      """
+      packages/carol/yaml/@root.json
+      state.json
+      """
+    And the scan summary says "excluded blocked: 1"

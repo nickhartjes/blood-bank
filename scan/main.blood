@@ -3,12 +3,14 @@ namespace scan
 // The `scan` program: reads the index branch checkout, runs one scan, and writes the new index
 // only when the whole scan succeeded (design D5, DISC-19).
 //
-//   scan --index DIR [--discover] [--fixtures FILE] [--record FILE] [--now SECONDS]
+//   scan --index DIR [--data DIR] [--discover] [--fixtures FILE] [--record FILE] [--now SECONDS]
 //        [--first-party-tag TAG] [--max-size BYTES]
+//
+// `--data` is main's data folder: seeds.toml, blocklist.toml and claims/<owner>/<repo>.toml.
 //
 // Live runs read GITHUB_TOKEN (everything) and SCAN_TOKEN (code search, needed by --discover).
 
-pub const USAGE: str = "usage: scan --index DIR [--discover] [--fixtures FILE] [--record FILE] [--now SECONDS] [--first-party-tag TAG] [--max-size BYTES]"
+pub const USAGE: str = "usage: scan --index DIR [--data DIR] [--discover] [--fixtures FILE] [--record FILE] [--now SECONDS] [--first-party-tag TAG] [--max-size BYTES]"
 
 @derive(Eq, Show)
 pub struct ScanError { msg: str }
@@ -16,6 +18,7 @@ pub struct ScanError { msg: str }
 @derive(Eq, Show)
 pub struct Args {
     index: str,
+    data: Option<str>,
     discover: bool,
     fixtures: Option<str>,
     record: Option<str>,
@@ -31,7 +34,7 @@ fn number(flag: str, v: str) -> u64 fails { ScanError } {
 }
 
 pub fn parse_args(args: Vec<str>) -> Args fails { ScanError } {
-    let a = Args { index: "", discover: false, fixtures: .None, record: .None, now: .None, first_party_tag: "", max_size: core.MAX_MANIFEST_BYTES }
+    let a = Args { index: "", data: .None, discover: false, fixtures: .None, record: .None, now: .None, first_party_tag: "", max_size: core.MAX_MANIFEST_BYTES }
     let i: u64 = 0
     while i < args.len() {
         let flag = args[i].clone()
@@ -39,6 +42,7 @@ pub fn parse_args(args: Vec<str>) -> Args fails { ScanError } {
         if i + 1 >= args.len() { fail usage("$flag needs a value") }
         let v = args[i + 1].clone()
         if flag == "--index" { a.index = v }
+        else if flag == "--data" { a.data = .Some(v) }
         else if flag == "--fixtures" { a.fixtures = .Some(v) }
         else if flag == "--record" { a.record = .Some(v) }
         else if flag == "--now" { a.now = .Some(number(flag, v)?) }
@@ -141,6 +145,47 @@ pub fn write_index(dir: str, update: core.IndexUpdate) needs { std.sys.Fs } fail
     } catch { e => fail io("replacing the index in $dir", e) }
 }
 
+// ---- the data folder -------------------------------------------------------------------
+
+@derive(Eq, Show)
+pub struct Data { seeds: Vec<core.Candidate>, claims: Vec<Claim>, blocked: Vec<str> }
+
+fn claim_failure(errors: Vec<core.ClaimError>) -> ScanError {
+    let lines: Vec<str> = []
+    for e in errors { lines.push(e.text()) }
+    ScanError { msg: "the data folder has errors:\n${std.text.join(lines, "\n")}" }
+}
+
+/// Reads seeds, claims and the blocklist. Missing files are empty; invalid ones fail the scan.
+pub fn read_data(dir: str) -> Data needs { std.sys.Fs } fails { ScanError } {
+    let d = Data { seeds: [], claims: [], blocked: [] }
+    let seeds = "$dir/seeds.toml"
+    if exists(seeds)? {
+        let text = read_text(seeds)?
+        let list = try { core.parse_seeds("data/seeds.toml", text)? } catch { core.ClaimErrors { errors } => fail claim_failure(errors) }
+        for s in list { d.seeds.push(core.Candidate.found(s.owner, s.repo, s.path, .Seed)) }
+    }
+    let block = "$dir/blocklist.toml"
+    if exists(block)? {
+        let text = read_text(block)?
+        d.blocked = try { core.parse_blocklist("data/blocklist.toml", text)? } catch { core.ClaimErrors { errors } => fail claim_failure(errors) }
+    }
+    let claims = "$dir/claims"
+    if exists(claims)? {
+        for o in list(claims)? {
+            if o.kind != std.sys.FileKind.Dir { continue }
+            for f in list("$claims/${o.name}")? {
+                if f.kind != std.sys.FileKind.File || !f.name.ends_with(".toml") { continue }
+                let file = "data/claims/${o.name}/${f.name}"
+                let text = read_text("$claims/${o.name}/${f.name}")?
+                let c = try { core.parse_claim(file, text)? } catch { core.ClaimErrors { errors } => fail claim_failure(errors) }
+                for p in c.packages { d.claims.push(Claim { owner: c.owner.clone(), repo: c.repo.clone(), path: p.path.clone(), file: file.clone() }) }
+            }
+        }
+    }
+    d
+}
+
 // ---- running ---------------------------------------------------------------------------
 
 fn load_fixtures(path: str) -> Vec<github.Fixture> needs { std.sys.Fs } fails { ScanError } {
@@ -159,8 +204,11 @@ pub fn scrub(fixtures: Vec<github.Fixture>, secrets: Vec<str>) -> Vec<github.Fix
     out
 }
 
-fn input_for(a: Args, previous: Vec<core.ListingRecord>, state: core.IndexState, now: u64) -> ScanInput {
+fn input_for(a: Args, data: Data, previous: Vec<core.ListingRecord>, state: core.IndexState, now: u64) -> ScanInput {
     let input = ScanInput.new(now)
+    input.seeds = data.seeds.clone()
+    input.claims = data.claims.clone()
+    input.blocked = data.blocked.clone()
     input.discover = a.discover
     input.search = github.SearchSlice.all(0, a.max_size)
     input.first_party_tag = a.first_party_tag.clone()
@@ -185,7 +233,8 @@ pub fn run(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock
     let a = parse_args(args)?
     let (previous, state) = read_index(a.index)?
     let now = a.now ?? (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
-    let input = input_for(a, previous, state, now)
+    let data = match a.data { .Some(d) => read_data(d)?, .None => Data { seeds: [], claims: [], blocked: [] } }
+    let input = input_for(a, data, previous, state, now)
     let result: ScanResult = match a.fixtures {
         .Some(path) => {
             let fixtures = load_fixtures(path)?

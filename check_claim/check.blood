@@ -1,0 +1,154 @@
+namespace check_claim
+
+// Deciding a claim pull request (design D8). The order matters: the file gate runs first, and
+// when it fails nothing from the pull request is read further (CLAIM-03, 04, 15).
+
+/// What a changed path is on the pull request's side (the old side for a deletion).
+@derive(Copy, Eq, Show)
+pub enum Kind { File, Symlink, Submodule, Other }
+
+/// One changed file. `text` is the pull request's content (empty for a deletion), `base_text`
+/// the base branch's (empty for an addition).
+@derive(Eq, Show)
+pub struct Change { status: str, path: str, kind: Kind, text: str, base_text: str }
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Pass, Fail, Review }
+
+@derive(Eq, Show)
+pub struct Report { outcome: Outcome, lines: Vec<str> }
+
+pub const SEEDS_FILE: str = "data/seeds.toml"
+pub const CLAIMS_DIR: str = "data/claims/"
+
+fn has_dot_dot(path: str) -> bool {
+    for seg in path.split("/") { if seg == ".." || seg == "." { return true } }
+    path.starts_with("/") || path.contains("\\")
+}
+
+/// CLAIM-03 and CLAIM-04: only regular claim and seed files may change.
+pub fn gate(changes: Vec<Change>) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in changes {
+        if has_dot_dot(c.path) { out.push("${c.path} has a \"..\" or \".\" segment"); continue }
+        let allowed = c.path == SEEDS_FILE || (c.path.starts_with(CLAIMS_DIR) && c.path.ends_with(".toml"))
+        if !allowed { out.push("${c.path} is outside data/claims/ and data/seeds.toml"); continue }
+        if c.status != "D" {
+            match c.kind {
+                .File => {},
+                .Symlink => out.push("${c.path} is a symlink"),
+                .Submodule => out.push("${c.path} is a submodule"),
+                .Other => out.push("${c.path} is not a regular file"),
+            }
+        }
+        if c.status != "A" && c.status != "M" && c.status != "D" { out.push("${c.path}: unsupported change \"${c.status}\"") }
+    }
+    out
+}
+
+fn manifest_path(path: str) -> str { if path.is_empty() { "package.blood" } else { "$path/package.blood" } }
+
+fn where_of(owner: str, repo: str, path: str) -> str { if path.is_empty() { "$owner/$repo" } else { "$owner/$repo/$path" } }
+
+/// Whether `owner/repo` has a genuine `package.blood` in `path`.
+fn has_package(owner: str, repo: str, path: str) -> bool needs { github.Api } fails { github.GitHubError } {
+    let .Some(text) = github.fetch_file(owner, repo, manifest_path(path))? else { return false }
+    try { let _ = core.parse_manifest(text)?; true } catch { core.ManifestError { .. } => false }
+}
+
+fn api_problem(e: github.GitHubError) -> str {
+    match e {
+        .RateLimited { .. } => "GitHub's rate limit was reached",
+        .NotFound { what } => "not found: $what",
+        .Status { status, what } => "GitHub answered $status for $what",
+        .Network { what } => "network: $what",
+        .Decode { what } => "unexpected response: $what",
+    }
+}
+
+/// Whether `author` may change claims for `owner/repo`: they own it, or they are a public
+/// member of the organisation that does (CLAIM-05..09).
+fn ownership(author: str, owner: str, repo: str) -> Option<str> needs { github.Api } fails { github.GitHubError } {
+    let o = github.repo_owner(owner, repo)?
+    let me = std.text.lower(author)
+    if !o.is_org {
+        if std.text.lower(o.login) == me { return .None }
+        return .Some("$author does not own $owner/$repo")
+    }
+    if github.is_public_member(o.login, author)? { return .None }
+    .Some("$author is not a public member of ${o.login}, which owns $owner/$repo")
+}
+
+fn seeds_of(file: str, text: str, mut fails: Vec<str>) -> Vec<core.Seed> {
+    if text.trim().is_empty() { return [] }
+    try { core.parse_seeds(file, text)? } catch {
+        core.ClaimErrors { errors } => { for e in errors { fails.push(e.text()) }; [] },
+    }
+}
+
+/// Decides a pull request by `author` with the given changes.
+pub fn evaluate(changes: Vec<Change>, author: str) -> Report needs { github.Api } {
+    let gated = gate(changes)
+    if !gated.is_empty() {
+        let lines: Vec<str> = ["Only claim files (data/claims/<owner>/<repo>.toml) and data/seeds.toml may change in this pull request:"]
+        for g in gated { lines.push("  $g") }
+        return Report { outcome: .Fail, lines }
+    }
+    let fails: Vec<str> = []
+    let reviews: Vec<str> = []
+    let notes: Vec<str> = []
+    for c in changes {
+        if c.path == SEEDS_FILE { continue }
+        let .Some((owner, repo)) = core.claim_repo_of_file(c.path) else { fails.push("${c.path}: claim files live at data/claims/<owner>/<repo>.toml"); continue }
+        if c.status != "D" {
+            let claim: Option<core.ClaimFile> = try { .Some(core.parse_claim(c.path, c.text)?) } catch {
+                core.ClaimErrors { errors } => { for e in errors { fails.push(e.text()) }; Option<core.ClaimFile>.None },
+            }
+            if claim is .Some(cf) {
+                for p in cf.packages {
+                    let found = try { has_package(owner, repo, p.path)? } catch {
+                        e => { reviews.push("could not check ${where_of(owner, repo, p.path)}: ${api_problem(e)}"); true },
+                    }
+                    if !found { fails.push("${c.path}: no Blood package at ${where_of(owner, repo, p.path)}") }
+                }
+            }
+        }
+        let owned = try { ownership(author, owner, repo)? } catch {
+            github.GitHubError.NotFound { .. } => Option<str>.Some("$owner/$repo does not exist"),
+            e => Option<str>.Some("could not check who owns $owner/$repo: ${api_problem(e)}"),
+        }
+        if owned is .Some(why) { reviews.push(why) } else { notes.push("$author may change the claim for $owner/$repo") }
+    }
+    for c in changes {
+        if c.path != SEEDS_FILE || c.status == "D" { continue }
+        let before = seeds_of(SEEDS_FILE, c.base_text, mut fails)
+        let after = seeds_of(SEEDS_FILE, c.text, mut fails)
+        for s in after {
+            let key = core.listing_key(s.owner, s.repo, s.path)
+            let old = false
+            for b in before { if core.listing_key(b.owner, b.repo, b.path) == key { old = true } }
+            if old { continue }
+            let w = where_of(s.owner, s.repo, s.path)
+            let found: Option<bool> = try { .Some(has_package(s.owner, s.repo, s.path)?) } catch {
+                e => { reviews.push("could not check $w: ${api_problem(e)}"); Option<bool>.None },
+            }
+            if found == .Some(true) { notes.push("$w: Blood package found") }
+            else if found == .Some(false) { fails.push("$SEEDS_FILE:${s.line}: no Blood package found in $w") }
+        }
+    }
+    let lines: Vec<str> = []
+    for f in fails { lines.push("✗ $f") }
+    for r in reviews { lines.push("? $r") }
+    for n in notes { lines.push("✓ $n") }
+    if !fails.is_empty() { return Report { outcome: .Fail, lines } }
+    if !reviews.is_empty() {
+        lines.push("A maintainer must review this pull request.")
+        return Report { outcome: .Review, lines }
+    }
+    Report { outcome: .Pass, lines }
+}
+
+pub fn Report.text(r: Report) -> str {
+    let head = match r.outcome { .Pass => "Claim check passed.", .Fail => "Claim check failed.", .Review => "Claim check: needs maintainer review." }
+    "$head\n${std.text.join(r.lines, "\n")}\n"
+}

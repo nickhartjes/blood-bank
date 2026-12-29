@@ -1,0 +1,116 @@
+namespace core
+
+// Claim, seed and blocklist files (CLAIM-01, 02, 10..13).
+
+fn claim_errors(file: str, text: str) -> Vec<str> {
+    try {
+        let _ = parse_claim(file, text)?
+        []
+    } catch { ClaimErrors { errors } => { let out: Vec<str> = []; for e in errors { out.push(e.text()) }; out } }
+}
+
+test "claim files are named after their repo" {
+    assert claim_repo_of_file("data/claims/alice/csv_plus.toml") == .Some(("alice", "csv_plus"))
+    assert claim_repo_of_file("data/claims/alice/csv_plus.txt") == .None
+    assert claim_repo_of_file("data/claims/alice.toml") == .None
+    assert claim_repo_of_file("data/claims/a/b/c.toml") == .None
+    assert claim_repo_of_file("data/seeds.toml") == .None
+}
+
+test "a claim sets overrides per package path" {
+    let text = "# Claim for alice/csv_plus\n[[package]]\ndescription = \"Fast CSV parsing\"\ntags = [\"csv\", \"parsing\"]\nhomepage = \"https://csv.example\"\n\n[[package]]\npath = \"pkgs/extra\"\nhidden = true\n"
+    let c = parse_claim("data/claims/alice/csv_plus.toml", text)?
+    assert c.owner == "alice"
+    assert c.repo == "csv_plus"
+    assert c.packages.len() == 2
+    assert c.packages[0] == ClaimPackage { path: "", description: .Some("Fast CSV parsing"), tags: .Some(["csv", "parsing"]), homepage: .Some("https://csv.example"), hidden: false }
+    assert c.packages[1].path == "pkgs/extra"
+    assert c.packages[1].hidden
+}
+
+test "a bad tag is named with its line and the rule it breaks (CLAIM-10)" {
+    let text = "[[package]]\ntags = [\n  \"csv\",\n  \"Web Stuff!\",\n]\n"
+    assert claim_errors("data/claims/a/b.toml", text) == ["data/claims/a/b.toml:4: tag \"Web Stuff!\" must be lowercase kebab-case (a-z, 0-9 and single hyphens)"]
+}
+
+test "a homepage must be http or https (CLAIM-11)" {
+    let errs = claim_errors("data/claims/a/b.toml", "[[package]]\nhomepage = \"javascript:alert(1)\"\n")
+    assert errs == ["data/claims/a/b.toml:2: homepage must start with https:// or http://"]
+    assert claim_errors("data/claims/a/b.toml", "[[package]]\nhomepage = \"https://ok.example/x\"\n") == []
+    assert claim_errors("data/claims/a/b.toml", "[[package]]\nhomepage = \"https://ok example\"\n").len() == 1
+}
+
+test "field rules: tag count, description length, unknown keys, duplicate paths, types" {
+    let nine = "[[package]]\ntags = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \"i\"]\n"
+    assert claim_errors("data/claims/a/b.toml", nine) == ["data/claims/a/b.toml:2: at most 8 tags, found 9"]
+    let long = "[[package]]\ndescription = \"${"é".repeat(201)}\"\n"
+    assert claim_errors("data/claims/a/b.toml", long) == ["data/claims/a/b.toml:2: description is 201 characters; the limit is 200"]
+    assert claim_errors("data/claims/a/b.toml", "[[package]]\ndescription = \"${"é".repeat(200)}\"\n") == []
+    assert claim_errors("data/claims/a/b.toml", "[[package]]\nstars = 5\n") == ["data/claims/a/b.toml:2: unknown key \"stars\" (allowed: path, description, tags, homepage, hidden)"]
+    assert claim_errors("data/claims/a/b.toml", "owner = \"x\"\n") == ["data/claims/a/b.toml:1: unknown key \"owner\"; a claim holds only [[package]] tables"]
+    assert claim_errors("data/claims/a/b.toml", "[[package]]\n[[package]]\n") == ["data/claims/a/b.toml:2: path \"\" is claimed twice"]
+    assert claim_errors("data/claims/a/b.toml", "[[package]]\nhidden = \"yes\"\n") == ["data/claims/a/b.toml:2: hidden must be true or false"]
+    assert claim_errors("data/claims/a/b.toml", "") == ["data/claims/a/b.toml:1: a claim needs at least one [[package]] table"]
+    assert claim_errors("data/claims/a/b.toml", "[[package]]\npath = \"../x\"\n") == ["data/claims/a/b.toml:2: path \"../x\" must be a folder inside the repo"]
+}
+
+test "several errors are all reported" {
+    assert claim_errors("data/claims/a/b.toml", "[[package]]\ntags = [\"OK\"]\nhomepage = \"ftp://x\"\n").len() == 2
+}
+
+test "invalid TOML reports the parser's line" {
+    let errs = claim_errors("data/claims/a/b.toml", "[[package]]\ndescription = \"unterminated\n")
+    assert errs.len() == 1
+    assert errs[0].starts_with("data/claims/a/b.toml:2: invalid TOML")
+}
+
+test "a claim file in the wrong place is refused" {
+    assert claim_errors("data/claims/x.toml", "[[package]]\n") == ["data/claims/x.toml:1: claim files live at data/claims/<owner>/<repo>.toml"]
+}
+
+test "seeds name repos and optional folders" {
+    let s = parse_seeds("data/seeds.toml", "[[seed]]\nrepo = \"carol/blood_yaml\"\n\n[[seed]]\nrepo = \"dave/mono\"\npath = \"pkgs/x\"\n")?
+    assert s == [Seed { owner: "carol", repo: "blood_yaml", path: "", line: 2 }, Seed { owner: "dave", repo: "mono", path: "pkgs/x", line: 5 }]
+    let bad = try { let _ = parse_seeds("data/seeds.toml", "[[seed]]\nrepo = \"nope\"\n")?; "" } catch { ClaimErrors { errors } => errors[0].text() }
+    assert bad == "data/seeds.toml:2: repo \"nope\" must be owner/repo"
+}
+
+test "the blocklist is a list of owners and repos" {
+    assert parse_blocklist("data/blocklist.toml", "blocked = [\"spam\", \"alice/csv_plus\"]\n")? == ["spam", "alice/csv_plus"]
+    assert parse_blocklist("data/blocklist.toml", "")? == []
+}
+
+fn rec(owner: str, repo: str, path: str) -> ListingRecord {
+    let r = ListingRecord.minimal(owner, repo, path, 1, repo)
+    r.description = .Some("from GitHub")
+    r.topics = ["github-topic"]
+    r
+}
+
+test "claims override scanned values and hide listings (CLAIM-01, CLAIM-02)" {
+    let claim = ClaimFile { owner: "Alice", repo: "CSV_Plus", file: "data/claims/alice/csv_plus.toml", packages: [
+        ClaimPackage { path: "", description: .Some("Fast CSV parsing"), tags: .Some(["csv"]), homepage: .Some("https://csv.example"), hidden: false },
+        ClaimPackage { path: "pkgs/hidden", description: .None, tags: .None, homepage: .None, hidden: true },
+    ] }
+    let shown = apply_claims([rec("alice", "csv_plus", ""), rec("alice", "csv_plus", "pkgs/hidden"), rec("bob", "x", "")], [claim])
+    assert shown.len() == 2
+    assert shown[0].record.key == "alice/csv_plus"
+    assert shown[0].description == .Some("Fast CSV parsing")
+    assert shown[0].tags == ["csv"]
+    assert shown[0].homepage == .Some("https://csv.example")
+    assert shown[0].claim_file == .Some("data/claims/alice/csv_plus.toml")
+    assert shown[1].record.key == "bob/x"
+    assert shown[1].description == .Some("from GitHub")
+    assert shown[1].tags == ["github-topic"]
+    assert shown[1].claim_file == .None
+}
+
+test "claim parsing never traps" {
+    verify.property(seed: 5, trials: 300) { mut t =>
+        let alphabet: Vec<str> = ["[[package]]\n", "path = ", "tags = [", "]", "\"", "a-b", "Web!", ",", "\n", "description = ", "hidden = true", "homepage = \"https://x\"", "é", "=", "[", "#"]
+        let text = ""
+        for _i in 0..t.uint_span(0, 25) { text.push(alphabet[t.pick(alphabet.len())]) }
+        let _ = claim_errors("data/claims/a/b.toml", text)
+        true
+    }
+}

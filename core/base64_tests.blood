@@ -1,0 +1,29 @@
+namespace core
+
+test "base64 encodes and decodes the RFC 4648 vectors" {
+    let vectors: Vec<(str, str)> = [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")]
+    for (plain, enc) in vectors {
+        assert base64_encode(std.bytes.of_str(plain)) == enc
+        assert base64_decode(enc)? == std.bytes.of_str(plain)
+    }
+}
+
+test "base64 decoding skips the line breaks GitHub inserts" {
+    assert base64_decode("Zm9v\nYmFy\n")? == std.bytes.of_str("foobar")
+}
+
+test "base64 decoding refuses bad input" {
+    for bad in ["Zm9", "Zm9v!", "Z===", "Zg=a"] {
+        let refused = try { let _ = base64_decode(bad)?; false } catch { std.Malformed { .. } => true }
+        assert refused
+    }
+}
+
+test "base64 round-trips any bytes" {
+    verify.property(seed: 3, trials: 300) { mut t =>
+        let bytes: Vec<u8> = []
+        for _i in 0..t.uint_span(0, 40) { bytes.push(t.uint_span(0, 255).to_u8()) }
+        let back = try { base64_decode(base64_encode(bytes))? } catch { std.Malformed { .. } => [] }
+        back == bytes
+    }
+}

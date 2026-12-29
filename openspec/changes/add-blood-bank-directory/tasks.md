@@ -77,18 +77,18 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 
 ## 8. Claims (core + check-claim)
 
-- [ ] 8.1 Scenarios CLAIM-01, CLAIM-02
-- [ ] 8.2 Implement the claim TOML schema and override merge
-- [ ] 8.3 Scenarios CLAIM-10, CLAIM-11 (plus unknown repo/path, more than 8 tags, a description over 200 characters)
-- [ ] 8.4 Implement claim validation with file and line errors
-- [ ] 8.5 Scenarios CLAIM-03, CLAIM-04 (binary driver, fixture git repo)
-- [ ] 8.6 Implement the changed-files gate (`git diff --name-status --no-renames`, `git show`)
-- [ ] 8.7 Scenarios CLAIM-05, CLAIM-06, CLAIM-07, CLAIM-08, CLAIM-09
-- [ ] 8.8 Implement the ownership check (unauthenticated; any failure means maintainer review)
-- [ ] 8.9 Scenarios CLAIM-12, CLAIM-13
-- [ ] 8.10 Implement seed validation
-- [ ] 8.11 Add `check-claim.yml` (read-only, no secrets, base-branch code); verify CLAIM-15 with a real pull request from a fork
-- [ ] 8.12 Add issue forms for opt-out (CLAIM-14), reporting a listing, and adding a package
+- [x] 8.1 Scenarios CLAIM-01, CLAIM-02
+- [x] 8.2 Implement the claim TOML schema and override merge
+- [x] 8.3 Scenarios CLAIM-10, CLAIM-11 (plus unknown repo/path, more than 8 tags, a description over 200 characters)
+- [x] 8.4 Implement claim validation with file and line errors
+- [x] 8.5 Scenarios CLAIM-03, CLAIM-04 (binary driver, fixture git repo)
+- [x] 8.6 Implement the changed-files gate (`git diff --name-status --no-renames`, `git show`)
+- [x] 8.7 Scenarios CLAIM-05, CLAIM-06, CLAIM-07, CLAIM-08, CLAIM-09
+- [x] 8.8 Implement the ownership check (unauthenticated; any failure means maintainer review)
+- [x] 8.9 Scenarios CLAIM-12, CLAIM-13
+- [x] 8.10 Implement seed validation
+- [ ] 8.11 Add `check-claim.yml` (read-only, no secrets, base-branch code); verify CLAIM-15 with a real pull request from a fork (workflow added; the fork test needs a second GitHub account)
+- [x] 8.12 Add issue forms for opt-out (CLAIM-14), reporting a listing, and adding a package
 
 ## 9. Rendering (core)
 
