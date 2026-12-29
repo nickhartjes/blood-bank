@@ -7,65 +7,97 @@ The public Blood Bank website, where people browse and search Blood packages and
 ## ADDED Requirements
 
 ### Requirement: Package page
-Each visible listing SHALL have a page showing its name, location (`owner/repo` and path), kind, description, tags, versions, license, last commit, stars, quality score, dependencies (linked when indexed), dependents and rendered README.
+Each visible listing SHALL have a page showing its name, location (`owner/repo` and path), description, tags, versions, license, toolchain, capabilities, FFI use, last commit, stars, quality score with hints for missing signals, dependencies (linked when listed), dependents, and its README.
 
-#### Scenario: Visit a package
+#### Scenario: SITE-01 Visit a package
 - **WHEN** a visitor opens the page for `alice/csv_plus`
 - **THEN** they see all of these fields, with any claim overrides applied
 
-### Requirement: Install command
-Each package page SHALL show a copyable `blood pkg add` command pinned to the newest tag, or to the latest commit SHA if there are no tags, and SHALL include `--path` for packages that aren't at the repo root.
+#### Scenario: SITE-02 Score hints
+- **WHEN** a listing has no license
+- **THEN** its page says that adding a license would raise its score
 
-#### Scenario: Tagged root package
-- **WHEN** `alice/csv_plus` has newest tag `v0.2.0` at the root
+### Requirement: Install command
+Each page SHALL show a copyable command: `blood pkg add <name>` for first-party packages; otherwise `blood pkg add github:owner/repo@<ref>`, plus `--path <folder>` for a nested package. `<ref>` is the newest version containing the package's folder, or the latest commit's full 40-character SHA.
+
+#### Scenario: SITE-03 Tagged root package
+- **WHEN** `alice/csv_plus` has newest version `v0.2.0` and its package is at the root
 - **THEN** the command is `blood pkg add github:alice/csv_plus@v0.2.0`
 
-#### Scenario: Nested untagged package
-- **WHEN** `mizchi/blood_libs/pkgs/aes` has no tags and its latest commit is `<sha>`
-- **THEN** the command is `blood pkg add github:mizchi/blood_libs@<sha> --path pkgs/aes`
+#### Scenario: SITE-04 Nested untagged package
+- **WHEN** `mizchi/blood_libs/pkgs/aes` has no versions and its latest commit SHA is `<40-hex>`
+- **THEN** the command is `blood pkg add github:mizchi/blood_libs@<40-hex> --path pkgs/aes`
 
-### Requirement: Safe README rendering
-The README SHALL be rendered from Markdown with raw HTML, scripts and event handlers removed, and relative links and images rewritten to absolute GitHub URLs for the listing's default branch.
+#### Scenario: SITE-05 Package added after the newest tag
+- **WHEN** the newest tag `v1.0.0` predates the folder `pkgs/aes`
+- **THEN** the command uses the latest commit's full SHA
 
-#### Scenario: Script in README
+#### Scenario: SITE-06 First-party package
+- **WHEN** a visitor opens first-party `http`
+- **THEN** the command is `blood pkg add http`
+
+### Requirement: README display
+A README SHALL be shown only for repos with a detected license; otherwise the page links to the README on GitHub. Rendered READMEs SHALL show raw HTML as text, never as markup, SHALL allow only `http`, `https`, `mailto` and relative link targets, and SHALL rewrite relative links and images to absolute GitHub URLs.
+
+#### Scenario: SITE-07 Script in README
 - **WHEN** a README contains `<script>alert(1)</script>`
-- **THEN** the rendered page contains no script element
+- **THEN** the page contains no script element, and the text shows escaped
 
-#### Scenario: Relative image
-- **WHEN** a README for `alice/csv_plus` contains `![logo](docs/logo.png)`
-- **THEN** the image source points to `https://raw.githubusercontent.com/alice/csv_plus/<branch>/docs/logo.png`
+#### Scenario: SITE-08 Hostile markup and links
+- **WHEN** a README contains `<svg onload=x>`, `<base href=//evil>`, `<meta http-equiv=refresh>`, `<form>`, or a link to `&#106;avascript:x`
+- **THEN** none of them appears as an element or a live link in the page
 
-### Requirement: Browse and home pages
-The site SHALL have a home page (new packages, recently updated, most depended on, how to get listed) and browse pages by tag, showing libraries by default with a filter to include apps.
+#### Scenario: SITE-09 Relative image
+- **WHEN** a README for `alice/csv_plus` at the root contains `![logo](docs/logo.png)`
+- **THEN** the image source is `https://raw.githubusercontent.com/alice/csv_plus/<branch>/docs/logo.png`
 
-#### Scenario: Browse a tag
+#### Scenario: SITE-10 Unlicensed repo
+- **WHEN** a listing's repo has no detected license
+- **THEN** the page shows no README content, only a link to it on GitHub
+
+### Requirement: Home and browse pages
+The site SHALL have a home page (search, first-party packages, new packages, recently updated, most depended on, how to get listed), a page per tag, and an Atom feed of newly listed packages. Lists SHALL be ordered by quality score unless stated otherwise.
+
+#### Scenario: SITE-11 Browse a tag
 - **WHEN** a visitor opens the `http` tag page
-- **THEN** they see libraries tagged `http`, ordered by quality score
+- **THEN** they see listings tagged `http`, ordered by quality score
+
+#### Scenario: SITE-12 New packages feed
+- **WHEN** a scan lists a package for the first time
+- **THEN** the next build's Atom feed includes it
 
 ### Requirement: Search
-The site SHALL offer search across names, descriptions, tags and README text that works without a server, ranking results by match and then by quality score.
+The site SHALL offer search across names, descriptions, tags and README text that works without a server, ranking results by match quality and then by quality score.
 
-#### Scenario: Search by name
+#### Scenario: SITE-13 Search by name
 - **WHEN** a visitor searches for `csv`
 - **THEN** `alice/csv_plus` appears among the results
 
 ### Requirement: Non-affiliation and contribution notice
-Every page SHALL state that Blood Bank is a community project, not affiliated with Anomaly, and link to how to claim a listing, add a package, and report a problem.
+Every page SHALL say that Blood Bank is a community project, not affiliated with Anomaly, and link to how to claim a listing, add a package, opt out, and report a problem.
 
-#### Scenario: Footer on every page
+#### Scenario: SITE-14 Footer on every page
 - **WHEN** any page is rendered
-- **THEN** its footer contains the non-affiliation statement and the contribution links
+- **THEN** its footer contains the non-affiliation statement and those links
 
 ### Requirement: Edit links
-Each package page SHALL link to a pre-filled pull request that creates or edits that repo's claim file, and to a pre-filled issue for reporting the listing.
+Each package page SHALL link to GitHub's file editor in the Blood Bank repo: creating a pre-filled claim file if none exists, or editing it if one does. It SHALL also link to a pre-filled issue for reporting the listing.
 
-#### Scenario: Claim link
-- **WHEN** a visitor clicks "Claim / edit this listing" on `alice/csv_plus`
-- **THEN** GitHub opens the editor for `data/claims/alice/csv_plus.toml` in the Blood Bank repo
+#### Scenario: SITE-15 Claim an unclaimed listing
+- **WHEN** a visitor clicks "Claim this listing" on unclaimed `alice/csv_plus`
+- **THEN** GitHub opens a new file `data/claims/alice/csv_plus.toml` pre-filled with a claim template
+
+#### Scenario: SITE-16 Edit a claimed listing
+- **WHEN** a visitor clicks "Edit this listing" on claimed `alice/csv_plus`
+- **THEN** GitHub opens the existing claim file for editing
 
 ### Requirement: Valid static output
-The build SHALL produce a static site in which every internal link resolves, and SHALL fail if any does not.
+The build SHALL produce a static site that works under a configurable base path, and SHALL fail if any internal link or asset reference does not resolve.
 
-#### Scenario: Broken internal link
-- **WHEN** a generated page links to a package page that wasn't generated
+#### Scenario: SITE-17 Served under a sub-path
+- **WHEN** the site is built with base path `/blood-bank/`
+- **THEN** every internal link and asset starts with `/blood-bank/` and resolves
+
+#### Scenario: SITE-18 Broken internal link
+- **WHEN** a generated page links to a page that was not generated
 - **THEN** the build fails, naming the page and the link

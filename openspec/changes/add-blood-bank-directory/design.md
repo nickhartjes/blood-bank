@@ -2,78 +2,97 @@
 
 ## Context
 
-See proposal.md (Why). Greenfield repo. Facts that shape the design, checked on 2026-12-29 against Blood 0.0.25:
+See proposal.md (Why). Greenfield repo. Facts that shape the design, checked on 2026-12-29 against Blood 0.0.25 and reviewed independently by two agents (Fable, Neon):
 
-- `blood pkg add github:owner/repo@<tag|sha> [--path DIR]` is the install form. There is no registry, and `.Git { url, tag|branch|rev, path? }` is the Git dependency source.
-- `package.blood` is a Blood literal, not JSON or TOML: `Package { name, version, entry?, ffi?, deps: [Dep { name, caps?, allow_ffi?, source? }] }`.
-- Blood ships `std.json` (derive-based encode and decode), `http` + `http.tls` (clients), `md` (GFM to HTML), `html` (escaping, early), `toml` (keeps comments), `yaml` (early) and `regex`. Tests use `test "..." { }` blocks in `*_tests.blood`, `provide { std.sys.MemFs }`, `std.sys.Clock.Fixed` and `pkg/verify` property tests.
-- GitHub code search: about 10 requests/min, 1,000 results per query. One unpartitioned query gave 1,000 files across 390 repos, so the real count is higher.
-- Blood is pre-alpha and its std changes between releases.
+- **Install forms.** `blood pkg add <name>` (first-party) and `blood pkg add github:owner/repo@<tag|40-hex sha> [--path DIR]`. The Git dependency source is `.Git { url, tag|branch|rev, path? }`.
+- **`package.blood` is a Blood literal**: `Package { name, version?, toolchain?, caps?, test_caps?, entry?, ffi?, src?, deps, test_deps?, grants?, … }`, with `//` and `///` comments and optional commas. `entry` is only the default program and does not mark an app.
+- **Scale.** Code search reports about 22,000 `package.blood` files (about 1,600 at a repo's root), capped at 1,000 results per query and about 10 requests a minute. Size-bucket counts are approximate, and `-repo:` qualifiers didn't change the total. Many repos vendor copies of first-party packages (`pkg/http` appears in 27).
+- **Blood's libraries.** `http.Client.Host` does HTTPS itself (TLS 1.3 only, unaudited, IPv4 only, no gzip). `http` also has `Client.Stub`, `execute_with_retry` (honours `Retry-After`) and `.json<T>()`. `md` escapes raw HTML by default and only allows relative, `http(s)` and `mailto` targets, and exposes an event stream. `md`, `html` and `toml` declare `caps: []`. `std.sys.Clock.Fixed` always returns 0. `caps: []` on a package doesn't stop its functions from declaring `needs { std.sys.* }`; it limits what can be granted.
+- **blood-bdd v0.5.1.** Gherkin `.feature` files plus `/// @step` functions become a generated `scenarios_tests.blood`. Each scenario runs under an in-process driver (layers and fakes) and a binary driver (the built program), and `only` can choose one. The generator lives in its own package; the program needs `bdd` only in `test_deps`. It's experimental, has one maintainer, and is tested on 0.0.24 and 0.0.25 on Linux.
+- **GitHub Actions.** The default `GITHUB_TOKEN` is repo-scoped (about 1,000 requests an hour), and some cross-repo search and org endpoints refuse it. Fork pull requests get no secrets, and first-time contributors need "approve and run". Scheduled workflows are disabled after 60 days without repo activity. Dispatching one workflow from another needs `actions: write`.
 
 ## Goals / Non-Goals
 
-**Goals:** pure, testable core logic with every side effect behind thin adapters; reproducible builds pinned to one toolchain; a scanner that never destroys data on failure; site output that can be checked mechanically (links, sanitising).
+**Goals:** behaviour specified once (OpenSpec scenario), tested once (the same scenario in Gherkin); pure core logic; a scanner that never destroys data on failure and stays within API budgets; mechanically checkable output (links, sanitising); safe handling of pull requests from strangers.
 
-**Non-Goals:** incremental per-page rebuilds (full rebuilds are fine at this scale); running the Blood compiler on indexed packages; any server-side runtime.
+**Non-Goals:** incremental page rebuilds; running the Blood compiler on indexed packages; any server-side runtime; rendering inline HTML in READMEs.
 
 ## Decisions
 
-### D1. Written in Blood, as one workspace with several members
-`workspace.blood` with members:
-- `core`: a library with no host capabilities (`caps: []`). It holds the `package.blood` parser, listing model, merge and de-dup, exclusions, dependents, scoring, install command, claim validation, README link rewriting and sanitising, and the HTML templates. Nearly all tests live here.
-- `github`: a library. It defines a `GitHub` interface (code search, repo search, repo facts via GraphQL, file contents, org membership) with two implementations: a live one on `http` + `http.tls`, and a fixture one that replays recorded JSON from a folder.
-- `scan`: an app. It runs discovery and refresh and writes `data/packages/**`.
-- `build`: an app. It reads `data/` and writes `dist/`.
-- `check-claim`: an app. Given a list of changed files, it validates claims and seeds and checks ownership.
+### D1. A Blood workspace with explicit caps on every member
+`workspace.blood` with `toolchain: "0.0.25"` and these members:
+- `core` (lib, `caps: []`): the manifest parser, listing model and identity, eligibility and exclusion rules, version ordering, dependents, score, install command, claim schema and validation, README link rewriting, HTML templates, and the search index. No function takes host services. Time comes in as a `now` value.
+- `github` (lib): a `GitHub` service (code search, repo search, batched repo facts via GraphQL, file contents, org membership) with a `Live` layer on `http.Client.Host` and a `Recorded` layer that replays scrubbed JSON fixtures.
+- `scan`, `build`, `check-claim` (apps): thin programs over `core` and `github`, each with its `caps` declared and nothing more.
+- `scan.gen`, `build.gen`, `check-claim.gen` (apps): blood-bdd generators. They keep `bdd` out of the apps' runtime deps.
 
-*Why:* dogfooding Blood is part of the community goal. It produces a real, public example of Blood code, and it surfaces bugs to report upstream. Keeping `core` at `caps: []` means the compiler enforces purity, so the TDD loop is fast and needs no network.
-*Alternative:* TypeScript/Bun is far more mature. Rejected as the main language because the user asked for Blood. Kept as a fallback for the browser search script only (D6).
+*Why Blood:* the user asked for it, and dogfooding produces a public example and upstream bug reports. *Alternative kept in reserve:* if `http` can't talk to GitHub reliably (spike S1), the workflow fetches with `gh api` into a fixture folder and `scan` replays it through the `Recorded` layer. The rest of the design is unchanged.
 
-### D2. Test-driven, with three test layers
-1. **Unit tests** in `core/*_tests.blood`, written before each function. Each spec scenario maps to at least one named test, using the scenario name as the test name.
-2. **Property tests** (`pkg/verify`) for the parser (it never panics on arbitrary bytes, and a pretty-printed `Package` re-parses to the same value), the sanitiser (output never contains `<script` or `on*=`), and determinism (encode → decode → encode gives the same bytes).
-3. **Adapter tests** that run `scan` and `build` end to end against the fixture `GitHub` and `provide { std.sys.MemFs }`, with `Clock.Fixed`. Fixtures are real API responses recorded once by a `--record` flag on the live client, then scrubbed.
-Live API calls are never made in `blood test`. CI runs `blood test` and `blood lint` on every PR.
+### D2. Spec-to-test traceability with blood-bdd
+- Every OpenSpec scenario has an ID (`DISC-01`, `META-04`, `CLAIM-03`, `SITE-08`, …). The same scenario is written in Gherkin, tagged `@ID-DISC-01`, under the member that owns it (`scan/features/`, `build/features/`, `check-claim/features/`). A failing test names the feature line, and the ID points to the requirement.
+- **In-process driver:** steps call `core` directly and provide `github.Recorded`, `std.sys.MemFs` and a fixed `now`. This is the fast loop and covers almost every scenario.
+- **Binary driver:** runs the built `scan`/`build`/`check-claim` against a fixture directory. It covers exit codes, arguments and what is left on disk (DISC-19, CLAIM-03, SITE-17/18).
+- **Plain `blood test` blocks** in `core/*_tests.blood` for unit details, and `pkg/verify` properties: the parser never traps on arbitrary bytes, a printed manifest re-parses equal, encoding is stable, rendered READMEs never produce disallowed elements or attributes (checked by tokenising the output with `html`, not by substring search), and score stays in 0..100.
+- CI fails if a generated `scenarios_tests.blood` is out of date, or if a spec scenario ID has no Gherkin scenario (a small check in `core`'s test suite that reads the spec files).
+- Workflow per task: write the Gherkin scenario, then generate, watch it fail, write the steps, make it pass, refactor.
 
-### D3. Data layout and formats
-- `data/packages/<owner>/<repo>/<path-slug>.json`: one file per listing (root is `_root.json`). JSON via `std.json` with fixed field order and pretty-printing, so diffs stay readable and the output is deterministic.
-- `data/claims/<owner>/<repo>.toml`: written by people. TOML, because `toml` is stable and keeps comments, while `yaml` is marked early.
-- `data/seeds.toml`, `data/blocklist.toml`.
-- `data/state.json`: miss counters for the two-strike removal, and the last scan time.
+### D3. Which packages get listed, and the API budget
+- **Eligible** (DISC-07..09, 14): root packages; nested packages that are tagged, seeded, claimed or depended on; never test fixtures or vendored first-party copies unless claimed. This brings ~22k files down to roughly the 1,600 roots plus a smaller set of nested packages, which fits the budget.
+- **First-party:** `anomalyco/blood`'s `pkg/*` read from the release tag matching the pinned toolchain. Listed as their own group.
+- **Fetching:** code search is used only to find (owner, repo, path) triples. Manifests, READMEs and repo facts are fetched in GraphQL batches (about 50 repos per query, using `object(expression:)` for file contents), not per-file REST calls.
+- **Splitting the search:** by `size:` ranges, bisecting by results actually fetched (counts are approximate). If a single-byte range still returns 1,000 results (identical `blood new` manifests), split further with content qualifiers (`deps` / `-deps`). If that still isn't enough, report it under DISC-18. `anomalyco/blood` is filtered out of search results on our side.
+- **Budget:** a fine-grained, read-only, public-repos token in the `SCAN_TOKEN` secret, used only by scheduled and manual workflows, never by pull-request workflows. Throttle code search to about 9 a minute and honour `Retry-After` via `execute_with_retry`. Full discovery runs daily; a refresh of known repos (GraphQL only) runs every 6 hours.
 
-### D4. Getting past the code search cap
-Partition `filename:package.blood -repo:anomalyco/blood` by `size:` byte ranges, starting from coarse buckets and bisecting any bucket that returns ≥ 1,000 results, down to a minimum width; then log a warning. Add `topic:blood-package` repo search and seeds. Throttle to about 9 req/min, with a retry budget that honours `Retry-After`. The full scan runs daily. The refresh of known repos uses GraphQL batches (about 50 repos per query) every 6 hours.
+### D4. Two branches: human data on `main`, scanned data on `index`
+- `main`: code, `data/claims/<owner>/<repo>.toml`, `data/seeds.toml`, `data/blocklist.toml`. Every change is a reviewed pull request.
+- `index` (an orphan branch, written only by `scan`): `packages/<owner>/<repo>/<path-slug>.json` and `state.json` (miss counters only, no timestamps). Volatile facts (stars, latest SHA) live here, so churn doesn't clutter `main` history. Deterministic JSON (fixed field order, pretty-printed) keeps diffs readable and META-11 testable.
+- `build` reads `main`'s data plus `index` and writes `dist/`.
 
 ### D5. Writing data safely
-The scanner builds the complete new data set in memory, then writes it only if the run finished without errors. A failed run writes nothing and exits non-zero. A removal needs two consecutive confirmed 404s, tracked in `data/state.json`. The workflow commits only when `git diff` is non-empty.
+`scan` builds the complete new index in memory and writes it only after a run finishes without errors (DISC-19). Removal needs two consecutive confirmed 404s (META-12), tracked by repo ID so renames don't count as removals (DISC-06). The workflow commits to `index` only when the content changed, under `concurrency: scan`.
 
-### D6. Static site and search
-`build` renders HTML with `core` templates (plain string building with `html` escaping; no template engine), writes `dist/`, then runs an internal link checker that fails the build on a dangling link. Search: `build` writes a compact `search-index.json` (name, location, description, tags, README excerpt, score), and a small hand-written JavaScript file in `site/static/search.js` does client-side matching and ranking. *Alternatives:* Pagefind (adds a non-Blood build tool, which is overkill at this size), or Blood compiled to WebAssembly for search (an appealing follow-up once the WebAssembly target is proven).
+### D6. Static site, search and feed
+- HTML is built with string templates in `core` using `html` escaping, with no template engine. A configurable `base_url` is applied to every link and asset (SITE-17).
+- A link checker in `build` walks `dist/` and fails on any unresolved internal reference (SITE-18).
+- `search-index.json` holds name, location, description, tags, a README excerpt of up to 300 characters, and score. A small hand-written `static/search.js` does client-side matching. It is tested by a small Node script run in CI against a fixture index, since JS can't be tested in Blood.
+- An Atom feed of first-listed packages (SITE-12) uses a `first_seen` date stored in the index.
+- Minimal hand-written CSS with no framework.
+- A strict CSP via `<meta>`: scripts only from our own origin, no inline script, no `base-uri`, and `form-action 'none'`.
 
-### D7. README safety
-Markdown → HTML via `md`, then a `core` sanitiser that only lets through allowed tags and attributes, drops raw HTML blocks, `<script>`, `<style>`, `<iframe>` and `on*` attributes, and allows only `http(s)` and `mailto` links. Relative links and images are rewritten to `github.com/<o>/<r>/blob/<branch>/…` and `raw.githubusercontent.com/<o>/<r>/<branch>/…`. Pages also send a strict CSP via a `<meta>` tag (no inline script, scripts only from our own origin).
+### D7. README handling
+Shown only when the repo has a detected license (SITE-10); otherwise the page links to it. Rendering uses `md` with its defaults (raw HTML escaped, safe link schemes only). Relative links and images are rewritten through `md`'s event stream before rendering, not by editing HTML strings. Accepted cost: READMEs that use `<p align="center"><img …>` show that markup as text. An allowlist HTML parser is future work, not part of this change. READMEs larger than 128 KB are truncated with a link to GitHub.
 
 ### D8. Checking claims safely
-`check-claim.yml` runs on `pull_request` (not `pull_request_target`) with read-only permissions and no secrets. It checks out the **base** branch for code, copies only `data/claims/**` and `data/seeds.toml` from the PR head, and runs the base build of `check-claim`. Ownership uses public API data only: repo owner type and login, and public org membership. A failure posts a summary as a step summary, not a comment (no write permission needed).
+- `check-claim.yml` runs on `pull_request`, with `permissions: contents: read`, no secrets, and code checked out from the **base** branch.
+- First it fails if any changed path is outside `data/claims/**` and `data/seeds.toml`, or is a symlink, non-regular file or contains `..` (CLAIM-03/04). The changed-file list comes from `git diff --name-status --no-renames` between base and head, and files are read with `git show` (no checkout, so symlinks are never followed).
+- Ownership (CLAIM-05..09) uses unauthenticated public API calls: repo owner type and login, and public org membership. Any failure or rate limit means "needs maintainer review", never a pass.
+- Results go to the job summary. Maintainers merge; nothing auto-merges.
 
-### D9. Toolchain pinning and CI
-Pin the toolchain version in the repo (e.g. via `blood toolchain` or a `.tool-versions`/mise entry). Workflows: `test.yml` (PR: test + lint), `check-claim.yml` (PR touching `data/`), `scan.yml` (schedule + manual: scan → commit → dispatch build), `deploy.yml` (push to main or dispatch: build → Pages). Scans use the default `GITHUB_TOKEN`; search API limits per token apply.
+### D9. CI, toolchain and keeping it alive
+- Workflows:
+  - `test.yml` (pull requests and main): toolchain from cache, `BLOOD_TOOLCHAIN_AUTO=1`, Clang 16+ for native builds; `blood test`, `blood lint`, generated-file check and spec-ID coverage check.
+  - `check-claim.yml` (pull requests touching `data/`).
+  - `scan.yml` (schedule and manual, `concurrency: scan`, `contents: write`, `actions: write`): scan, then commit to `index`, then dispatch the deploy.
+  - `deploy.yml` (push to main, dispatch): build, then deploy to Pages.
+- To keep schedules from being disabled after 60 days without activity, `scan.yml` warns in its summary when the repo has had no human commits for 45 days.
+- blood-bdd and the toolchain are pinned. Upgrades go through one pull request that runs the full suite.
 
 ## Risks / Trade-offs
 
-- [Blood is pre-alpha; std or package APIs break] → pin the toolchain, upgrade on purpose with `blood update` and the full test suite, and record upstream bugs as issues.
-- [`html`/`yaml`/`http` packages are early and may lack features] → only `toml`, `json`, `md`, `http` are on the critical path. The sanitiser is our own code with property tests.
-- [Code search misses packages or changes behaviour] → topic search, seeds and dependency edges cover gaps. A partition at the cap logs a warning, and a scan summary is published in the workflow log.
-- [`entry` might not reliably mean "app"] → kind is shown and filterable but doesn't exclude anything. Revisit after sampling.
-- [Spam claims or seeds] → automated checks and maintainer review. The blocklist removes listings. No code is hosted.
-- [Search index grows large] → cap README excerpts. At thousands of listings, move to sharded indexes or Pagefind.
-- [Being seen as official or unwelcome by Anomaly] → a non-affiliation notice on every page, and a heads-up issue on `anomalyco/blood` before launch.
+- [Blood `http`/TLS can't reach GitHub reliably] → spike S1 first; fall back to `gh api` fetching plus the `Recorded` replay (D1).
+- [blood-bdd is experimental with one maintainer] → pin v0.5.1; behaviour lives in OpenSpec scenarios, so we can fall back to plain `blood test` blocks with the same IDs; contribute fixes upstream.
+- [Blood std or packages break between releases] → pin the toolchain, upgrade on purpose, file upstream issues.
+- [Eligibility rule hides real packages] → seeds, claims and dependents surface them; the scan summary reports counts dropped per rule.
+- [Token budget is exceeded as Blood grows] → GraphQL batching, daily rather than hourly discovery, and per-rule counts in the summary to spot growth early.
+- [Spam claims or seeds] → automated checks, maintainer merge, blocklist. No code is hosted.
+- [Inline-HTML READMEs look broken] → accepted for now (D7).
+- [Seen as official, or unwelcome] → a heads-up issue on `anomalyco/blood` before building (task 0.1); the non-affiliation notice on every page.
 
 ## Migration Plan
 
-Greenfield. Launch: run the first scan manually, review the data PR, deploy to Pages, then announce. Rollback: revert the data commit, or redeploy the previous Pages build.
+Greenfield. Launch: run the first scan by hand and review a sample of 20 listings; deploy to Pages; announce. Rollback: reset `index` to its previous commit, or redeploy the previous Pages build.
 
 ## Open Questions
 
-- The custom domain (`bloodpkgs.dev` and `bloodbank-pkg.dev` looked free) can be added later without changing anything.
-- Whether to add `topic:blood-lang` as a source, after sampling it for relevance (it changes only the discovery source list).
+- The custom domain (`bloodpkgs.dev` and `bloodbank-pkg.dev` looked free) only changes `base_url`.
+- Whether `topic:blood-lang` is worth adding as a discovery source, after sampling it.

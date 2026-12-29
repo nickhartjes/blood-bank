@@ -2,64 +2,109 @@
 
 ## Purpose
 
-Finds Blood packages on GitHub without anyone having to register them, and keeps out anything that is not a genuine Blood package.
+Finds Blood packages on GitHub without anyone having to register them, lists the ones worth listing, and keeps out anything that is not a genuine, original Blood package.
 
 ## ADDED Requirements
 
 ### Requirement: Discover packages from multiple sources
-The scanner SHALL collect candidate packages from GitHub code search for `package.blood` files, from repos with the `blood-package` topic, from the manual seed list, and from Git dependencies declared in already-indexed packages, and SHALL merge them without duplicates.
+The scanner SHALL collect candidates from GitHub code search for `package.blood` files, from repos with the `blood-package` topic, from the seed list, from repos named in claim files, and from Git dependencies declared in indexed packages, and SHALL merge them without duplicates.
 
-#### Scenario: Same package found by two sources
+#### Scenario: DISC-01 Same package found by two sources
 - **WHEN** a repo is returned by code search and is also listed in the seed list
 - **THEN** it appears exactly once among the candidates
 
-#### Scenario: Package found through a dependency
+#### Scenario: DISC-02 Package found through a dependency
 - **WHEN** an indexed package declares `Dep { source: .Git { url: "https://github.com/a/b" } }` and `a/b` has not been seen
 - **THEN** `a/b` becomes a candidate on the next scan
 
-### Requirement: Listing identity is repo plus path
-Each package SHALL be identified by its host, owner, repo and the folder containing its `package.blood`, so one repo can yield several listings and no short name can be squatted.
+#### Scenario: DISC-03 Claimed fork is discovered
+- **WHEN** a claim file names a fork, which code search never returns
+- **THEN** the fork becomes a candidate
 
-#### Scenario: Monorepo with nested packages
-- **WHEN** a repo contains `package.blood`, `engine/package.blood` and `pkgs/aes/package.blood`
-- **THEN** three listings exist, identified as `owner/repo`, `owner/repo/engine` and `owner/repo/pkgs/aes`
+### Requirement: Listing identity
+Each listing SHALL be identified by host, lower-cased owner and repo, and the folder containing its `package.blood`, and SHALL also record the repo's stable GitHub ID so a renamed or transferred repo keeps its listing and claim.
 
-### Requirement: Search beyond the per-query result cap
-Discovery SHALL split code searches so that no single query exceeds the search API's result cap, and SHALL report when any partition still hits the cap.
+#### Scenario: DISC-04 Monorepo with nested packages
+- **WHEN** a listed repo contains `package.blood` and `pkgs/aes/package.blood`, both eligible
+- **THEN** two listings exist: `owner/repo` and `owner/repo/pkgs/aes`
 
-#### Scenario: Partition hits the cap
-- **WHEN** a partitioned query returns the maximum result count
-- **THEN** the scan splits that partition further, or logs a warning naming the partition if it can't
+#### Scenario: DISC-05 Case-insensitive identity
+- **WHEN** code search returns `Alice/CSV_Plus` and a seed names `alice/csv_plus`
+- **THEN** they are the same listing
+
+#### Scenario: DISC-06 Renamed repo
+- **WHEN** a listed repo with GitHub ID 42 is renamed from `alice/csv` to `alice/csv_plus`
+- **THEN** the listing moves to `alice/csv_plus`, keeps its claim, and is not removed
+
+### Requirement: Which packages are listed
+A genuine package SHALL be listed if it is at its repo's root, or if it is nested and has at least one of: a tag on its repo, a seed entry, a claim, or a dependent among listed packages. Nested packages under `test`, `tests`, `fixtures`, `testdata` or `examples` folders SHALL be listed only when claimed.
+
+#### Scenario: DISC-07 Untagged nested package
+- **WHEN** a repo with no tags has `engine/package.blood` that nothing depends on, and the repo is not seeded or claimed
+- **THEN** `engine` is not listed
+
+#### Scenario: DISC-08 Nested package someone depends on
+- **WHEN** listed package X depends on `.Git { url: "https://github.com/a/b", path: "pkgs/aes" }`
+- **THEN** `a/b/pkgs/aes` is listed
+
+#### Scenario: DISC-09 Test fixture
+- **WHEN** a repo contains `tests/fixtures/demo/package.blood`
+- **THEN** it is not listed unless claimed
 
 ### Requirement: Accept only genuine Blood packages
-A candidate SHALL be accepted only if its `package.blood` parses as a Blood `Package { ... }` literal with a valid `name`.
+A candidate SHALL be accepted only if its `package.blood` is at most 64 KB and parses as a Blood `Package { ... }` literal whose `name` follows Blood's package-name rule.
 
-#### Scenario: Unrelated file with the same name
-- **WHEN** a candidate's `package.blood` doesn't parse as a Blood `Package` literal
-- **THEN** it is rejected and is not listed
+#### Scenario: DISC-10 Unrelated file with the same name
+- **WHEN** a candidate's `package.blood` does not parse as a Blood `Package` literal
+- **THEN** it is rejected and not listed
 
-#### Scenario: Valid package
+#### Scenario: DISC-11 Valid package
 - **WHEN** a candidate's `package.blood` is `Package { name: "csv_plus" version: "0.1.0" }`
 - **THEN** it is accepted with name `csv_plus`
 
-### Requirement: Exclusions
-Discovery SHALL exclude the `anomalyco/blood` repo itself, anything matching the blocklist, and forks that have not been claimed. It SHALL flag archived repos rather than drop them.
+#### Scenario: DISC-12 Oversized manifest
+- **WHEN** a candidate's `package.blood` is larger than 64 KB
+- **THEN** it is rejected
 
-#### Scenario: Blocklisted owner
+### Requirement: First-party packages
+Blood's own packages in `anomalyco/blood` SHALL be listed in a separate first-party group, marked as first-party, with the `blood pkg add <name>` install form, and SHALL resolve dependencies that use a Blood-repo source.
+
+#### Scenario: DISC-13 First-party package listed
+- **WHEN** `anomalyco/blood` contains `pkg/http/package.blood` named `http`
+- **THEN** a first-party listing `http` exists, and searching for "http" finds it
+
+### Requirement: Vendored copies excluded
+A package outside `anomalyco/blood` whose name and folder path match a first-party package SHALL NOT be listed unless claimed.
+
+#### Scenario: DISC-14 Vendored first-party package
+- **WHEN** a non-fork repo contains `pkg/md/package.blood` named `md`
+- **THEN** it is not listed
+
+### Requirement: Exclusions
+Discovery SHALL exclude the Blood Bank repo itself, anything on the blocklist, and unclaimed forks. Archived repos SHALL be listed and marked archived.
+
+#### Scenario: DISC-15 Blocklisted owner
 - **WHEN** a candidate's owner is on the blocklist
 - **THEN** none of that owner's packages are listed
 
-#### Scenario: Unclaimed fork
-- **WHEN** a candidate repo is a fork and has no claim file
+#### Scenario: DISC-16 Unclaimed fork
+- **WHEN** a candidate repo is a fork with no claim file
 - **THEN** it is not listed
 
-#### Scenario: Archived repo
+#### Scenario: DISC-17 Archived repo
 - **WHEN** a candidate repo is archived
 - **THEN** it is listed and marked archived
 
-### Requirement: Resilience to API failure
-A failing or rate-limited discovery run SHALL never remove existing listings.
+### Requirement: Complete discovery reporting
+Each scan SHALL report how many candidate files it fetched, and SHALL warn whenever any query may have returned incomplete results.
 
-#### Scenario: Rate limit mid-scan
-- **WHEN** the GitHub API returns a rate-limit error partway through a scan
-- **THEN** the scan stops, keeps all existing listings unchanged, and exits with a non-zero status naming the cause
+#### Scenario: DISC-18 Incomplete query
+- **WHEN** a search query returns the maximum number of results and can't be narrowed further
+- **THEN** the scan summary lists that query as possibly incomplete
+
+### Requirement: Resilience to API failure
+A failing or rate-limited scan SHALL never remove or alter existing listings.
+
+#### Scenario: DISC-19 Rate limit mid-scan
+- **WHEN** the GitHub API returns a rate-limit error partway through a scan and the retry budget is spent
+- **THEN** the scan writes nothing and exits non-zero, naming the cause
