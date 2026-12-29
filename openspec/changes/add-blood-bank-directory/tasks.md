@@ -5,9 +5,9 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 ## 0. Before building
 
 - [ ] 0.1 Open a heads-up issue on `anomalyco/blood` describing Blood Bank (unofficial directory, scans public repos, opt-out by issue); note any response in design.md
-- [ ] 0.2 Spike S1: a throwaway Blood program that fetches one GitHub REST and one GraphQL response with `http.Client.Host` and decodes it with `std.json` (unknown and null fields included); record findings in design.md
+- [x] 0.2 Spike S1: a throwaway Blood program that fetches one GitHub REST and one GraphQL response with `http.Client.Host` and decodes it with `std.json` (unknown and null fields included); record findings in design.md
 - [ ] 0.3 Spike S2: a throwaway Actions run checking what `GITHUB_TOKEN` and a fine-grained read-only token can do with code search, GraphQL across repos, and public org membership; record findings in design.md
-- [ ] 0.4 Spike S3: a blood-bdd v0.5.1 hello-world (in-process + binary drivers) inside a workspace member, with the generator as its own package; record findings in design.md
+- [x] 0.4 Spike S3: a blood-bdd v0.5.1 hello-world (in-process + binary drivers) inside a workspace member, with the generator as its own package; record findings in design.md
 
 ## 1. Workspace and CI
 

@@ -88,6 +88,32 @@ Shown only when the repo has a detected license (SITE-10); otherwise the page li
 - [Inline-HTML READMEs look broken] → accepted for now (D7).
 - [Seen as official, or unwelcome] → a heads-up issue on `anomalyco/blood` before building (task 0.1); the non-affiliation notice on every page.
 
+## Spike findings (2026-12-29)
+
+**S1: Blood `http` against GitHub. Passed.**
+- **Calls made:** `http.Client.Host` made authenticated REST (`/repos/...`), code search and GraphQL calls to `api.github.com` over TLS 1.3, all returning 200.
+- **Batched lookups:** one aliased GraphQL query returned two repos' `databaseId` and `licenseInfo.spdxId`, plus a file's `text` and `byteSize` via `object(expression: "HEAD:<path>")`, which confirms D3's batching.
+- **JSON decoding:** `std.json.decode` with `@derive(std.Json)` ignores unknown fields, and maps `null` or missing fields to `None` for `Option<T>` fields.
+- **API details:**
+  - `with_header` fails with `http.InvalidHeader`, so it needs `?`.
+  - Request bodies use `with_text_body` / `with_json_body`.
+  - `Option` has no `unwrap`; use `.get()?` or `??`.
+- **Package setup:** using `http` needs the `Dep` caps `[.Clock, .Fs, .Net, .Process, .Random, .Scheduler]` and three `Grant`s (`http→schedule: Clock`, `http→tls: Fs`, `http→tls.io: Fs, Net`), as printed by `blood pkg add http`.
+- **Builds need a C compiler.** Native builds need `clang` on `PATH`; locally `mise exec … conda:clang@23.1.7`. CI must install Clang 16+.
+- **Unrelated finding:** code search with a `size:0..60` range reported 1,288 files, so tiny (`blood new`-sized) manifests alone exceed the 1,000 cap. D3's content-qualifier fallback is needed in practice.
+
+**S3: blood-bdd v0.5.1 in a workspace. Passed.**
+- **Layout:** workspace (`toolchain: "0.0.25"`), member `scan` with `bdd` only in `test_deps`, and generator member `scangen` with `bdd` in `deps`. `blood run scangen.main` generates `scan/scenarios_tests.blood`, and `-- --check` exits 0 when it's current.
+- **Both drivers ran.** A scenario tagged `@ID-DISC-05` ran under the in-process driver and the binary driver (`SCAN_BIN` set to a built `scan.main`), and both passed.
+- **Failures point at the feature line.** With the code broken on purpose, both failed, naming `scan/features/identity.feature:7` and the got/want values.
+- **Sharing state between steps:** blood-bdd has no built-in shared state. A small per-scenario service backed by `std.sync.Shared<std.sync.Mutex<…>>`, provided in each driver block, works; use that pattern for every feature.
+- **API details:**
+  - Process arguments go through `std.sys.arg(mut cmd, a)`.
+  - `Process.run_status` returns `Output { status, stdout, stderr }`.
+  - Lowercasing is `std.text.lower`.
+
+**S2: GitHub token scopes in Actions.** Not run yet; it needs the public repo to exist.
+
 ## Migration Plan
 
 Greenfield. Launch: run the first scan by hand and review a sample of 20 listings; deploy to Pages; announce. Rollback: reset `index` to its previous commit, or redeploy the previous Pages build.
