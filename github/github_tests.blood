@@ -155,3 +155,49 @@ test "a file is read through the contents API, and a missing one is None" {
         assert fetch_file("a", "b", "dir")? == .None
     }
 }
+
+// ---- cut-off answers ---------------------------------------------------------------------
+
+fn facts_fixture(reqs: Vec<FactsRequest>, move body: str) -> Fixture {
+    Fixture { key: graphql_key(facts_query(reqs)), status: 200, body }
+}
+
+test "a cut-off facts answer is split in half and asked again" {
+    let a = FactsRequest { owner: "donvargax", repo: "blood-bdd", folders: ["bdd"] }
+    let b = FactsRequest { owner: "nickhartjes", repo: "does-not-exist", folders: [""] }
+    let both: Vec<FactsRequest> = [a.clone(), b.clone()]
+    let whole = graphql_body()
+    let fixtures: Vec<Fixture> = [
+        facts_fixture(both, whole[0..300].clone()),
+        facts_fixture([a.clone()], whole.clone()),
+        facts_fixture([b.clone()], r#"{"data":{"r0":null}}"#),
+    ]
+    provide { Api.Recorded(fixtures) } {
+        let facts = fetch_facts(both)?
+        assert facts.len() == 2
+        assert facts[0].found && facts[0].repo_id == 1513664587
+        assert !facts[1].found
+    }
+}
+
+test "a cut-off answer for one repo fails with its size" {
+    let a = FactsRequest { owner: "donvargax", repo: "blood-bdd", folders: ["bdd"] }
+    provide { Api.Recorded([facts_fixture([a.clone()], graphql_body()[0..300].clone())]) } {
+        let msg = try { let _ = fetch_facts([a.clone()])?; "" } catch { GitHubError.Decode { what } => what, e => std.text.show(e) }
+        assert msg.starts_with("facts batch of 300 bytes:")
+    }
+}
+
+test "a cut-off texts answer is split in half and asked again" {
+    let a = TextRequest { owner: "a", repo: "b", paths: ["README.md"] }
+    let b = TextRequest { owner: "c", repo: "d", paths: ["README.md"] }
+    let both: Vec<TextRequest> = [a.clone(), b.clone()]
+    let fixtures: Vec<Fixture> = [
+        Fixture { key: graphql_key(texts_query(both)), status: 200, body: r#"{"data":{"r0":{"f0":{"te"# },
+        Fixture { key: graphql_key(texts_query([a.clone()])), status: 200, body: r#"{"data":{"r0":{"f0":{"text":"A"}}}}"# },
+        Fixture { key: graphql_key(texts_query([b.clone()])), status: 200, body: r#"{"data":{"r0":{"f0":{"text":"B"}}}}"# },
+    ]
+    provide { Api.Recorded(fixtures) } {
+        assert fetch_texts(both)? == [[.Some("A")], [.Some("B")]]
+    }
+}
