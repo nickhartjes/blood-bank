@@ -56,15 +56,38 @@ A README SHALL be shown only for repos with a detected license; otherwise the pa
 - **THEN** the page shows no README content, only a link to it on GitHub
 
 ### Requirement: Home and browse pages
-The site SHALL have a home page (search, first-party packages, new packages, recently updated, most depended on, how to get listed), a page per tag used by listings from at least two repos, and an Atom feed of newly listed packages. Lists SHALL be ordered by quality score unless stated otherwise.
+The site SHALL have a home page (search, first-party packages, newly listed, recently updated, most depended on, how to get listed), a page per tag used by listings from at least two repos, and an Atom feed of newly listed repos. Lists SHALL be ordered by quality score unless stated otherwise.
 
 #### Scenario: SITE-11 Browse a tag
 - **WHEN** a visitor opens the `http` tag page
 - **THEN** they see listings tagged `http`, ordered by quality score
 
 #### Scenario: SITE-12 New packages feed
-- **WHEN** a scan lists a package for the first time
-- **THEN** the next build's Atom feed includes it
+- **WHEN** a scan lists a repo's first package
+- **THEN** the next build's Atom feed includes the repo
+
+### Requirement: Repos in lists
+Lists, tag pages, the feed and search SHALL show each community repo once, however many packages it has; a repo with one package is shown as that package. A repo with several SHALL have a page listing them all: its root package's page when it has one. Each of its packages SHALL link back to that page. First-party packages SHALL be listed one by one.
+
+#### Scenario: SITE-21 Repo with several packages
+- **WHEN** `mizchi/blood_libs` has the packages `pkgs/aes` and `pkgs/sha`, tagged `crypto` like `alice/crypto_box`
+- **THEN** the `crypto` tag page and the feed show `mizchi/blood_libs` once, and the home page counts 3 packages in 2 repos
+
+#### Scenario: SITE-22 Repo page
+- **WHEN** a visitor opens the page for `mizchi/blood_libs`, which has no root package
+- **THEN** it links to the pages of `pkgs/aes` and `pkgs/sha`, and each of those says it is one of 2 packages in `mizchi/blood_libs`
+
+#### Scenario: SITE-23 Root package with others
+- **WHEN** `alice/tools` has a root package and the package `pkgs/extra`
+- **THEN** the root package's page lists `pkgs/extra`
+
+#### Scenario: SITE-24 Search finds a package in a repo
+- **WHEN** a visitor searches for `sha`, the name of a package in `mizchi/blood_libs`
+- **THEN** `mizchi/blood_libs` appears among the results
+
+#### Scenario: SITE-25 First-party packages one by one
+- **WHEN** first-party `http` and `json` are listed
+- **THEN** the home page links to each of their pages
 
 ### Requirement: Tags
 Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown. First-party packages SHALL NOT show the Blood repo's topics as their tags. A tag without a page SHALL be shown unlinked.

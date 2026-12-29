@@ -47,3 +47,10 @@ test("owner and README text are searchable", () => {
 test("an empty query finds nothing", () => {
   assert.deepEqual(rank(entries, "   "), []);
 });
+
+test("a repo is found by the name of a package inside it (SITE-24)", () => {
+  const repo = entry("mizchi/blood_libs", { packages: ["aes", "sha256"], score: 40 });
+  const other = entry("frank/aesthetics", { score: 99 });
+  assert.deepEqual(rank([other, repo], "aes").map((e) => e.key), ["mizchi/blood_libs", "frank/aesthetics"]);
+  assert.deepEqual(rank([repo], "sha").map((e) => e.key), ["mizchi/blood_libs"]);
+});

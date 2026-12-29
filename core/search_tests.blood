@@ -19,12 +19,14 @@ fn search_site(order: Vec<u64>) -> Site {
     Site { url: "https://example.github.io/bb/", listings, claimed_repos: [], now: 1798502400 }
 }
 
-fn entries_of(s: Site) -> Vec<SearchEntry> {
-    try { std.json.decode<Vec<SearchEntry>>(search_index(s, "/bb/"))? } catch { e => { assert false; [] } }
+fn index_text(s: Site) -> str { search_index("/bb/", entries_of(s.listings)) }
+
+fn index_of(s: Site) -> Vec<SearchEntry> {
+    try { std.json.decode<Vec<SearchEntry>>(index_text(s))? } catch { e => { assert false; [] } }
 }
 
 test "the search index has an entry per listing with every field search.js reads" {
-    let es = entries_of(search_site([0, 1, 2]))
+    let es = index_of(search_site([0, 1, 2]))
     assert es.len() == 3
     let a = es[0].clone()
     assert a.key == "alice/csv_plus"
@@ -44,11 +46,27 @@ test "the search index has an entry per listing with every field search.js reads
 }
 
 test "search excerpts are cut at 300 characters" {
-    let es = entries_of(search_site([0]))
+    let es = index_of(search_site([0]))
     assert es[0].excerpt.len() <= 300
     assert es[0].excerpt.starts_with("csv_plus word word")
 }
 
 test "the search index does not depend on listing order" {
-    assert search_index(search_site([0, 1, 2]), "/bb/") == search_index(search_site([2, 0, 1]), "/bb/")
+    assert index_text(search_site([0, 1, 2])) == index_text(search_site([2, 0, 1]))
+}
+
+test "a repo with several packages is one entry that names them all" {
+    let site = search_site([0, 1])
+    let r = ListingRecord.minimal("mizchi", "blood_libs", "pkgs/sha", 4, "sha")
+    site.listings.push(Shown { record: r.clone(), description: .None, tags: [], homepage: .None, claim_file: .None })
+    let es = index_of(site)
+    assert es.len() == 2
+    let g = es[1].clone()
+    assert g.key == "mizchi/blood_libs"
+    assert g.name == "blood_libs"
+    assert g.location == "mizchi/blood_libs"
+    assert g.packages == ["aes", "sha"]
+    assert g.url == "/bb/p/mizchi/blood_libs/"
+    let empty: Vec<str> = []
+    assert es[0].packages == empty
 }

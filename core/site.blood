@@ -126,6 +126,124 @@ pub fn layout(base: str, title: str, body: str, scripts: bool) -> str {
     h
 }
 
+// ---- repos in lists ---------------------------------------------------------------------
+
+/// One line in a list: a community repo with every listed package in it, or one first-party
+/// package (SITE-21, SITE-25). `lead` is the root package, or else the best-scored one.
+@derive(Eq, Show)
+pub struct Entry { key: str, lead: Shown, members: Vec<Shown>, score: u64, first_seen: u64, used_by: u64 }
+
+/// `owner/repo` of a listing key.
+fn repo_of_key(key: str) -> str {
+    let parts = key.split("/")
+    if parts.len() < 2 { return key.clone() }
+    "${parts[0]}/${parts[1]}"
+}
+
+fn group_key(s: Shown) -> str {
+    if s.record.first_party { s.record.key.clone() } else { listing_key(s.record.owner, s.record.repo, "") }
+}
+
+/// The listings grouped into entries, in the order their first listing appears.
+pub fn entries_of(listings: Vec<Shown>) -> Vec<Entry> {
+    let order: Vec<str> = []
+    let groups: Map<str, Vec<Shown>> = Map.new<str, Vec<Shown>>()
+    for s in listings {
+        let k = group_key(s)
+        let g: Vec<Shown> = groups.lookup(k) ?? []
+        if g.is_empty() { order.push(k.clone()) }
+        g.push(s.clone())
+        groups.insert(k.clone(), g)
+    }
+    let out: Vec<Entry> = []
+    for k in order {
+        let members: Vec<Shown> = groups.lookup(k) ?? []
+        members.sort_by { (a: Shown, b: Shown) -> std.Ordering => a.record.path.cmp(b.record.path) }
+        let lead = members[0].clone()
+        let score: u64 = 0
+        let first_seen = lead.record.first_seen
+        let own = repo_of_key(lead.record.key)
+        let users: Set<str> = Set.new<str>()
+        for m in members {
+            if score < m.record.score { score = m.record.score }
+            if m.record.first_seen < first_seen { first_seen = m.record.first_seen }
+            for d in m.record.dependents { let rk = repo_of_key(d); if rk != own { users.insert(rk) } }
+            let better = m.record.score > lead.record.score || (m.record.score == lead.record.score && m.record.key < lead.record.key)
+            if !lead.record.path.is_empty() && better { lead = m.clone() }
+        }
+        let key = if members.len() == 1 { lead.record.key.clone() } else { k.clone() }
+        out.push(Entry { key, lead, members, score, first_seen, used_by: users.len() })
+    }
+    out
+}
+
+fn is_group(e: Entry) -> bool { e.members.len() > 1 }
+
+fn repo_href(base: str, r: ListingRecord) -> str { "${base}p/${seg(std.text.lower(r.owner))}/${seg(std.text.lower(r.repo))}/" }
+
+fn entry_title(e: Entry) -> str { if is_group(e) { e.lead.record.repo.clone() } else { e.lead.record.name.clone() } }
+
+fn entry_where(e: Entry) -> str { if is_group(e) { "${e.lead.record.owner}/${e.lead.record.repo}" } else { location(e.lead.record) } }
+
+pub fn entry_href(base: str, e: Entry) -> str { if is_group(e) { repo_href(base, e.lead.record) } else { package_href(base, e.lead.record) } }
+
+/// A group shows its root package's description, or else the repo's.
+fn entry_description(e: Entry) -> Option<str> {
+    if !is_group(e) { return description_of(e.lead) }
+    if e.lead.record.path.is_empty() { e.lead.description.clone() } else { e.lead.record.description.clone() }
+}
+
+fn entry_tags(e: Entry) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in e.members { for t in shown_tags(m) { if !out.contains(t) { out.push(t.clone()) } } }
+    out
+}
+
+fn plural(n: u64, word: str) -> str { if n == 1 { "1 $word" } else { "$n ${word}s" } }
+
+/// The other packages of a group, for its repo page (SITE-22, SITE-23).
+fn members_html(base: str, e: Entry, skip_root: bool) -> str {
+    let h = "<ul class=\"listings\">\n"
+    for m in e.members {
+        if skip_root && m.record.path.is_empty() { continue }
+        h.push("<li><a href=\"${package_href(base, m.record)}\">${esc(m.record.name)}</a> <span class=\"path\">${esc(if m.record.path.is_empty() { "(root)" } else { m.record.path })}</span>")
+        if m.description != m.record.description && m.description is .Some(d) { h.push("<br><span class=\"description\">${esc(d)}</span>") }
+        h.push("</li>\n")
+    }
+    h.push("</ul>\n")
+    h
+}
+
+/// The page for a repo with several packages and none at its root (SITE-22).
+pub fn repo_page(site: Site, base: str, e: Entry, tag_pages: Set<str>) -> str {
+    let r = e.lead.record.clone()
+    let b = "<article class=\"package repo\">\n<h1>${esc(r.owner)}/${esc(r.repo)}</h1>\n"
+    b.push("<p class=\"location\"><a href=\"${attr(repo_url(r))}\">github.com/${esc(r.owner)}/${esc(r.repo)}</a>")
+    if r.archived { b.push(" <span class=\"badge\">archived</span>") }
+    b.push("</p>\n")
+    if r.description is .Some(d) { b.push("<p class=\"description\">${esc(d)}</p>\n") }
+    b.push(tags_html(base, entry_tags(e), tag_pages))
+    b.push("<h2>Packages in this repo</h2>\n<p>${plural(e.members.len(), "package")}.</p>\n${members_html(base, e, false)}")
+    let root = r.clone()
+    root.path = ""
+    let (claim_label, claim_url) = claim_link(root, site.claimed_repos)
+    b.push("<p class=\"actions\"><a href=\"${attr(claim_url)}\">${esc(claim_label)}</a> · <a href=\"${attr(report_link(root))}\">Report this listing</a></p>\n")
+    b.push("</article>\n")
+    layout(base, "${r.owner}/${r.repo} · Blood Bank", b, false)
+}
+
+fn tags_html(base: str, tags: Vec<str>, tag_pages: Set<str>) -> str {
+    if tags.is_empty() { return "" }
+    let b = "<ul class=\"tags\">"
+    for t in tags {
+        // Only tags shared by enough repos have a page to link to.
+        if tag_pages.contains(t) { b.push("<li><a href=\"${tag_href(base, t)}\">${esc(t)}</a></li>") }
+        else { b.push("<li><span>${esc(t)}</span></li>") }
+    }
+    b.push("</ul>\n")
+    b
+}
+
 // ---- package page ----------------------------------------------------------------------
 
 fn location(r: ListingRecord) -> str { if r.path.is_empty() { "${r.owner}/${r.repo}" } else { "${r.owner}/${r.repo}/${r.path}" } }
@@ -222,24 +340,18 @@ pub fn shown_tags(s: Shown) -> Vec<str> {
     out
 }
 
-pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>, tag_pages: Set<str>) -> str {
+pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>, tag_pages: Set<str>, e: Entry) -> str {
     let r = s.record.clone()
     let b = "<article class=\"package\">\n<h1>${esc(r.name)}</h1>\n"
     b.push("<p class=\"location\"><a href=\"${attr(folder_url(r))}\">${esc(location(r))}</a>")
     if r.first_party { b.push(" <span class=\"badge\">first-party</span>") }
     if r.archived { b.push(" <span class=\"badge\">archived</span>") }
     b.push("</p>\n")
-    if description_of(s) is .Some(d) { b.push("<p class=\"description\">${esc(d)}</p>\n") }
-    let tags = shown_tags(s)
-    if !tags.is_empty() {
-        b.push("<ul class=\"tags\">")
-        for t in tags {
-            // Only tags shared by enough listings have a page to link to.
-            if tag_pages.contains(t) { b.push("<li><a href=\"${tag_href(base, t)}\">${esc(t)}</a></li>") }
-            else { b.push("<li><span>${esc(t)}</span></li>") }
-        }
-        b.push("</ul>\n")
+    if is_group(e) && !r.path.is_empty() {
+        b.push("<p class=\"repo\">One of ${e.members.len()} packages in <a href=\"${repo_href(base, r)}\">${esc(r.owner)}/${esc(r.repo)}</a>.</p>\n")
     }
+    if description_of(s) is .Some(d) { b.push("<p class=\"description\">${esc(d)}</p>\n") }
+    b.push(tags_html(base, shown_tags(s), tag_pages))
     b.push("<pre class=\"install\"><code>${esc(install_command(r))}</code></pre>\n")
     b.push("<table class=\"facts\">\n")
     b.push(row("Versions", if r.versions.is_empty() { "none tagged" } else { esc(std.text.join(r.versions, ", ")) }))
@@ -279,6 +391,9 @@ pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>, tag_pages: 
         }
         b.push("</ul>\n")
     }
+    if is_group(e) && r.path.is_empty() {
+        b.push("<h2>Packages in this repo</h2>\n<p>This repo has ${e.members.len() - 1} more: </p>\n${members_html(base, e, true)}")
+    }
     let (claim_label, claim_url) = claim_link(r, site.claimed_repos)
     b.push("<p class=\"actions\"><a href=\"${attr(claim_url)}\">${esc(claim_label)}</a> · <a href=\"${attr(report_link(r))}\">Report this listing</a></p>\n")
     b.push("<h2>README</h2>\n")
@@ -304,44 +419,50 @@ fn for_key(site: Site, base: str, key: str) -> str {
 
 // ---- lists, home, tags -----------------------------------------------------------------
 
-fn by_score(xs: Vec<Shown>) -> Vec<Shown> {
+fn by_score(xs: Vec<Entry>) -> Vec<Entry> {
     let out = xs.clone()
-    out.sort_by { (a: Shown, b: Shown) -> std.Ordering =>
-        if a.record.score != b.record.score { b.record.score.cmp(a.record.score) } else { a.record.key.cmp(b.record.key) }
-    }
+    out.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.score != b.score { b.score.cmp(a.score) } else { a.key.cmp(b.key) } }
     out
 }
 
-fn list_html(base: str, xs: Vec<Shown>, limit: u64) -> str {
+fn by_first_seen(xs: Vec<Entry>) -> Vec<Entry> {
+    let out = xs.clone()
+    out.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.first_seen != b.first_seen { b.first_seen.cmp(a.first_seen) } else { a.key.cmp(b.key) } }
+    out
+}
+
+fn list_html(base: str, xs: Vec<Entry>, limit: u64) -> str {
     if xs.is_empty() { return "<p>Nothing here yet.</p>\n" }
     let h = "<ul class=\"listings\">\n"
     let n: u64 = 0
-    for s in xs {
+    for e in xs {
         if n == limit { break }
         n = n + 1
-        h.push("<li><a href=\"${package_href(base, s.record)}\">${esc(s.record.name)}</a> <span class=\"where\">${esc(location(s.record))}</span>")
-        if description_of(s) is .Some(d) { h.push("<br><span class=\"description\">${esc(d)}</span>") }
+        h.push("<li><a href=\"${entry_href(base, e)}\">${esc(entry_title(e))}</a> <span class=\"where\">${esc(entry_where(e))}</span>")
+        if is_group(e) { h.push(" <span class=\"count\">${e.members.len()} packages</span>") }
+        if entry_description(e) is .Some(d) { h.push("<br><span class=\"description\">${esc(d)}</span>") }
         h.push("</li>\n")
     }
     h.push("</ul>\n")
     h
 }
 
-pub fn home_page(site: Site, base: str) -> str {
-    let fp: Vec<Shown> = []
-    let others: Vec<Shown> = []
-    for s in site.listings { if s.record.first_party { fp.push(s.clone()) } else { others.push(s.clone()) } }
-    let newest = others.clone()
-    newest.sort_by { (a: Shown, b: Shown) -> std.Ordering => if a.record.first_seen != b.record.first_seen { b.record.first_seen.cmp(a.record.first_seen) } else { a.record.key.cmp(b.record.key) } }
+pub fn home_page(site: Site, base: str, entries: Vec<Entry>) -> str {
+    let fp: Vec<Entry> = []
+    let others: Vec<Entry> = []
+    let packages: u64 = 0
+    for e in entries { if e.lead.record.first_party { fp.push(e.clone()) } else { packages = packages + e.members.len(); others.push(e.clone()) } }
+    let newest = by_first_seen(others)
     let recent = others.clone()
-    recent.sort_by { (a: Shown, b: Shown) -> std.Ordering => if a.record.latest_commit != b.record.latest_commit { b.record.latest_commit.cmp(a.record.latest_commit) } else { a.record.key.cmp(b.record.key) } }
-    let used = site.listings.clone()
-    used.sort_by { (a: Shown, b: Shown) -> std.Ordering => if a.record.dependents.len() != b.record.dependents.len() { b.record.dependents.len().cmp(a.record.dependents.len()) } else { a.record.key.cmp(b.record.key) } }
+    recent.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.lead.record.latest_commit != b.lead.record.latest_commit { b.lead.record.latest_commit.cmp(a.lead.record.latest_commit) } else { a.key.cmp(b.key) } }
+    let used: Vec<Entry> = []
+    for e in entries { if e.used_by > 0 { used.push(e.clone()) } }
+    used.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.used_by != b.used_by { b.used_by.cmp(a.used_by) } else { a.key.cmp(b.key) } }
     let b = "<section class=\"search\">\n<h1>Find a Blood package</h1>\n"
     b.push("<input id=\"search\" type=\"search\" placeholder=\"Search names, descriptions, tags and READMEs\" aria-label=\"Search packages\" data-index=\"${base}search-index.json\" data-base=\"$base\">\n")
-    b.push("<ul id=\"results\" class=\"listings\"></ul>\n<p>${others.len()} community packages and ${fp.len()} first-party packages.</p>\n</section>\n")
+    b.push("<ul id=\"results\" class=\"listings\"></ul>\n<p>${plural(packages, "community package")} in ${plural(others.len(), "repo")}, and ${plural(fp.len(), "first-party package")}.</p>\n</section>\n")
     b.push("<section><h2>First-party packages</h2>\n${list_html(base, by_score(fp), 1000)}</section>\n")
-    b.push("<section><h2>New packages</h2>\n${list_html(base, newest, LIST_SIZE)}</section>\n")
+    b.push("<section><h2>Newly listed</h2>\n${list_html(base, newest, LIST_SIZE)}</section>\n")
     b.push("<section><h2>Recently updated</h2>\n${list_html(base, recent, LIST_SIZE)}</section>\n")
     b.push("<section><h2>Most depended on</h2>\n${list_html(base, used, LIST_SIZE)}</section>\n")
     b.push("<section><h2>Get your package listed</h2>\n<p>Blood Bank finds public repos with a <code>package.blood</code> on GitHub by itself, every day. ")
@@ -374,9 +495,9 @@ pub fn tags_in(listings: Vec<Shown>) -> Vec<str> {
     out
 }
 
-pub fn tag_page(site: Site, base: str, tag: str) -> str {
-    let xs: Vec<Shown> = []
-    for s in site.listings { if shown_tags(s).contains(tag) { xs.push(s.clone()) } }
+pub fn tag_page(base: str, entries: Vec<Entry>, tag: str) -> str {
+    let xs: Vec<Entry> = []
+    for e in entries { if entry_tags(e).contains(tag) { xs.push(e.clone()) } }
     let b = "<h1>Tagged <em>${esc(tag)}</em></h1>\n${list_html(base, by_score(xs), 100000)}"
     layout(base, "$tag · Blood Bank", b, false)
 }
@@ -386,22 +507,21 @@ pub fn tag_page(site: Site, base: str, tag: str) -> str {
 fn xml(s: str) -> str { html.escape_text(s) }
 
 /// The Atom feed of the newest listings by first-seen time (SITE-12).
-pub fn feed(site: Site, base: str) -> str {
-    let xs = site.listings.clone()
-    xs.sort_by { (a: Shown, b: Shown) -> std.Ordering => if a.record.first_seen != b.record.first_seen { b.record.first_seen.cmp(a.record.first_seen) } else { a.record.key.cmp(b.record.key) } }
+pub fn feed(site: Site, base: str, entries: Vec<Entry>) -> str {
+    let xs = by_first_seen(entries)
     let origin = site.url[0..site.url.len() - base.len()].clone()
-    let updated = if xs.is_empty() { site.now } else { xs[0].record.first_seen }
+    let updated = if xs.is_empty() { site.now } else { xs[0].first_seen }
     let f = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n"
     f.push("<title>New on Blood Bank</title>\n<id>${xml(site.url)}</id>\n<link rel=\"self\" href=\"${xml(site.url)}feed.xml\"/>\n<link href=\"${xml(site.url)}\"/>\n")
     f.push("<updated>${timestamp_of(updated)}</updated>\n<author><name>Blood Bank</name></author>\n")
     let n: u64 = 0
-    for s in xs {
+    for e in xs {
         if n == FEED_SIZE { break }
         n = n + 1
-        let href = "$origin${package_href(base, s.record)}"
-        f.push("<entry>\n<title>${xml(s.record.name)} (${xml(location(s.record))})</title>\n<id>${xml(href)}</id>\n<link href=\"${xml(href)}\"/>\n")
-        f.push("<updated>${timestamp_of(s.record.first_seen)}</updated>\n")
-        if description_of(s) is .Some(d) { f.push("<summary>${xml(d)}</summary>\n") }
+        let href = "$origin${entry_href(base, e)}"
+        f.push("<entry>\n<title>${xml(entry_title(e))} (${xml(entry_where(e))})</title>\n<id>${xml(href)}</id>\n<link href=\"${xml(href)}\"/>\n")
+        f.push("<updated>${timestamp_of(e.first_seen)}</updated>\n")
+        if entry_description(e) is .Some(d) { f.push("<summary>${xml(d)}</summary>\n") }
         f.push("</entry>\n")
     }
     f.push("</feed>\n")
@@ -435,20 +555,26 @@ pub fn plain_excerpt(text: str, max_chars: u64) -> str {
 }
 
 @derive(std.Json, Eq, Show)
-pub struct SearchEntry { key: str, name: str, location: str, description: str, tags: Vec<str>, excerpt: str, score: u64, first_party: bool, url: str }
+pub struct SearchEntry { key: str, name: str, location: str, description: str, tags: Vec<str>, packages: Vec<str>, excerpt: str, score: u64, first_party: bool, url: str }
 
-pub fn search_index(site: Site, base: str) -> str {
-    let xs = site.listings.clone()
-    xs.sort_by { (a: Shown, b: Shown) -> std.Ordering => a.record.key.cmp(b.record.key) }
-    let entries: Vec<SearchEntry> = []
-    for s in xs {
-        entries.push(SearchEntry {
-            key: s.record.key.clone(), name: s.record.name.clone(), location: location(s.record), description: description_of(s) ?? "",
-            tags: shown_tags(s), excerpt: plain_excerpt(s.record.readme.clone() ?? "", EXCERPT_CHARS), score: s.record.score,
-            first_party: s.record.first_party, url: package_href(base, s.record),
+/// Package names kept per repo in the search index, so a huge monorepo can't bloat it.
+pub const SEARCH_PACKAGES: u64 = 200
+
+/// One search entry per list entry (SITE-24): a repo's package names are searchable with it.
+pub fn search_index(base: str, entries: Vec<Entry>) -> str {
+    let xs = entries.clone()
+    xs.sort_by { (a: Entry, b: Entry) -> std.Ordering => a.key.cmp(b.key) }
+    let out: Vec<SearchEntry> = []
+    for e in xs {
+        let names: Vec<str> = []
+        if is_group(e) { for m in e.members { if names.len() < SEARCH_PACKAGES { names.push(m.record.name.clone()) } } }
+        out.push(SearchEntry {
+            key: e.key.clone(), name: entry_title(e), location: entry_where(e), description: entry_description(e) ?? "",
+            tags: entry_tags(e), packages: names, excerpt: plain_excerpt(e.lead.record.readme.clone() ?? "", EXCERPT_CHARS), score: e.score,
+            first_party: e.lead.record.first_party, url: entry_href(base, e),
         })
     }
-    std.json.encode(entries)
+    std.json.encode(out)
 }
 
 /// Every page of the site.
@@ -456,14 +582,21 @@ pub fn build_pages(site: Site) -> Vec<Page> {
     let base = base_path(site.url)
     let keys: Set<str> = Set.new<str>()
     for s in site.listings { keys.insert(s.record.key.clone()) }
-    let pages: Vec<Page> = [Page { path: "index.html", text: home_page(site, base) }]
+    let entries = entries_of(site.listings)
+    let pages: Vec<Page> = [Page { path: "index.html", text: home_page(site, base, entries) }]
     let tags = tags_in(site.listings)
     let tag_pages: Set<str> = Set.new<str>()
     for t in tags { tag_pages.insert(t.clone()) }
-    for s in site.listings { pages.push(Page { path: "${package_dir(s.record)}index.html", text: package_page(site, base, s, keys, tag_pages) }) }
-    for t in tags { pages.push(Page { path: "t/$t/index.html", text: tag_page(site, base, t) }) }
-    pages.push(Page { path: "feed.xml", text: feed(site, base) })
-    pages.push(Page { path: "search-index.json", text: search_index(site, base) })
+    for e in entries {
+        for s in e.members { pages.push(Page { path: "${package_dir(s.record)}index.html", text: package_page(site, base, s, keys, tag_pages, e) }) }
+        if is_group(e) && !e.lead.record.path.is_empty() {
+            let r = e.lead.record
+            pages.push(Page { path: "p/${std.text.lower(r.owner)}/${std.text.lower(r.repo)}/index.html", text: repo_page(site, base, e, tag_pages) })
+        }
+    }
+    for t in tags { pages.push(Page { path: "t/$t/index.html", text: tag_page(base, entries, t) }) }
+    pages.push(Page { path: "feed.xml", text: feed(site, base, entries) })
+    pages.push(Page { path: "search-index.json", text: search_index(base, entries) })
     pages
 }
 

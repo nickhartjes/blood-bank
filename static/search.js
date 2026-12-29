@@ -27,6 +27,14 @@
       if (tag === t) best = Math.max(best, 40);
       else if (tag.indexOf(t) >= 0) best = Math.max(best, 25);
     }
+    // A repo's packages: its entry is found by the name of any of them (SITE-24).
+    var pkgs = e.packages || [];
+    for (var k = 0; k < pkgs.length; k++) {
+      var p = norm(pkgs[k]);
+      if (p === t) best = Math.max(best, 90);
+      else if (p.indexOf(t) === 0) best = Math.max(best, 60);
+      else if (p.indexOf(t) >= 0) best = Math.max(best, 45);
+    }
     if (norm(e.location).indexOf(t) >= 0) best = Math.max(best, 30);
     if (norm(e.description).indexOf(t) >= 0) best = Math.max(best, 20);
     if (norm(e.excerpt).indexOf(t) >= 0) best = Math.max(best, 10);

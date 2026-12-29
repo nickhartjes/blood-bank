@@ -19,7 +19,7 @@ Feature: Home, tag pages and the feed
       """
 
   @ID-SITE-12
-  Scenario: New packages feed
+  Scenario: New repos feed
     Given the listing "alice/csv_plus"
     And the listing "bob/fresh"
     And the listing "bob/fresh" was first seen 0 days ago

@@ -80,3 +80,13 @@ Feature: The build program
     And a visitor searches the built site for "csv"
     Then the results start with "alice/csv_plus"
     And the results include "alice/csv_plus" but not "bob/text"
+
+  @ID-SITE-24
+  Scenario: Search finds a package in a repo
+    Given the listing "mizchi/blood_libs/pkgs/aes"
+    And the listing "mizchi/blood_libs/pkgs/sha"
+    And the listing "bob/text"
+    When the build program runs with site URL "https://example.github.io/blood-bank/"
+    And a visitor searches the built site for "sha"
+    Then the results start with "mizchi/blood_libs"
+    And the results include "mizchi/blood_libs" but not "bob/text"
