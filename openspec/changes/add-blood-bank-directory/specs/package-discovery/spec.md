@@ -112,3 +112,14 @@ A failing or rate-limited scan SHALL never remove or alter existing listings.
 #### Scenario: DISC-19 Rate limit mid-scan
 - **WHEN** the GitHub API returns a rate-limit error partway through a scan and the retry budget is spent
 - **THEN** the scan writes nothing and exits non-zero, naming the cause
+
+### Requirement: Refetch only what changed
+A scan SHALL first fetch each candidate repo's details without its folders. A listing whose repo's latest commit matches the index SHALL be rebuilt from the index (manifest facts, README, checked versions) plus the fresh repo details, without fetching its folder or README again. New folders, and every folder of a repo with a new commit, SHALL be fetched in full; a new newest version SHALL be checked again.
+
+#### Scenario: DISC-21 Unchanged repo
+- **WHEN** the index holds `alice/csv` at the commit GitHub reports as latest
+- **THEN** the scan refreshes its stars, keeps its README from the index, and asks GitHub for nothing else about it
+
+#### Scenario: DISC-22 Repo with a new commit
+- **WHEN** the index holds `alice/csv` at an older commit
+- **THEN** the scan fetches its folder and README again

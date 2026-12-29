@@ -50,6 +50,8 @@ pub struct Summary {
     incomplete: Vec<str>,
     removed: Vec<str>,
     searches: u64,
+    /// Listings rebuilt from the index because their repo has no new commit (DISC-21).
+    reused: u64 = 0,
 }
 
 @derive(Eq, Show)
@@ -59,9 +61,57 @@ pub struct ScanResult { update: core.IndexUpdate, summary: Summary }
 @derive(Eq, Show)
 struct Found { cand: core.Candidate, repo: github.RepoFacts, folder: github.FolderFacts }
 
-/// A package whose manifest parsed.
+/// A package whose manifest parsed. `prev` is set when it was rebuilt from the index.
 @derive(Eq, Show)
-struct Parsed { found: Found, manifest: core.Manifest }
+struct Parsed { found: Found, manifest: core.Manifest, prev: Option<core.ListingRecord> = .None }
+
+/// A folder whose repo has no new commit since the index recorded it (DISC-21).
+@derive(Eq, Show)
+struct Kept { found: Found, prev: core.ListingRecord }
+
+/// Asks GitHub for each repo's details without folders, `BATCH_HEADS` repos at a time.
+/// `reqs` holds one request per repo.
+fn fetch_heads(reqs: Vec<github.FactsRequest>) -> Vec<github.RepoFacts> needs { github.Api } fails { github.GitHubError } {
+    let out: Vec<github.RepoFacts> = []
+    let start: u64 = 0
+    while start < reqs.len() {
+        let end = std.num.min(reqs.len(), start + BATCH_HEADS)
+        let batch: Vec<github.FactsRequest> = []
+        for i in start..end { batch.push(github.FactsRequest { owner: reqs[i].owner.clone(), repo: reqs[i].repo.clone(), folders: [] }) }
+        for f in github.fetch_facts(batch)? { out.push(f.clone()) }
+        start = end
+    }
+    out
+}
+
+/// Splits one round's candidates into folders to fetch in full and folders to rebuild from
+/// the index: a folder is kept when the index has its listing at the repo's current commit.
+fn split_changed(pending: Vec<core.Candidate>, prev: Map<str, core.ListingRecord>, mut kept: Vec<Kept>) -> Vec<core.Candidate> needs { github.Api } fails { github.GitHubError } {
+    let repos: Vec<github.FactsRequest> = []
+    let folders: Vec<Vec<core.Candidate>> = []
+    let at: Map<str, u64> = Map.new<str, u64>()
+    for c in core.merge_candidates(pending) {
+        let rk = repo_key(c.owner, c.repo)
+        if at.lookup(rk) is .Some(i) { folders[i].push(c.clone()) } else {
+            at.insert(rk, repos.len())
+            repos.push(github.FactsRequest { owner: c.owner.clone(), repo: c.repo.clone(), folders: [] })
+            folders.push([c.clone()])
+        }
+    }
+    let heads = fetch_heads(repos)?
+    let full: Vec<core.Candidate> = []
+    for i in 0..repos.len() {
+        let h = heads[i].clone()
+        for c in folders[i] {
+            let p = prev.lookup(c.key())
+            if h.found && p is .Some(r) && !r.latest_sha.is_empty() && r.latest_sha == h.latest_sha {
+                let ff = github.FolderFacts { folder: c.path.clone(), manifest: .None, manifest_bytes: 0, files: [], dirs: [] }
+                kept.push(Kept { found: Found { cand: c.clone(), repo: h.clone(), folder: ff }, prev: r.clone() })
+            } else { full.push(c.clone()) }
+        }
+    }
+    full
+}
 
 fn repo_key(owner: str, repo: str) -> str { core.listing_key(owner, repo, "") }
 
@@ -189,12 +239,13 @@ pub fn manifest_path_of(folder: str) -> str { join_folder(folder, "package.blood
 
 /// Drops the versions of a listing whose newest version tag does not contain its package, so
 /// the install command falls back to the latest commit (SITE-05).
-fn check_versions(mut fresh: Vec<core.ListingRecord>) needs { github.Api } fails { github.GitHubError } {
+/// Listings in `checked` keep the versions the index already checked (DISC-21).
+fn check_versions(mut fresh: Vec<core.ListingRecord>, checked: Set<str>) needs { github.Api } fails { github.GitHubError } {
     let reqs: Vec<github.TextRequest> = []
     let at: Vec<u64> = []
     for i in 0..fresh.len() {
         let r = fresh[i].clone()
-        if r.first_party || r.versions.is_empty() || r.versions[0].contains(":") { continue }
+        if r.first_party || r.versions.is_empty() || r.versions[0].contains(":") || checked.contains(r.key) { continue }
         reqs.push(github.TextRequest { owner: r.owner.clone(), repo: r.repo.clone(), paths: [manifest_path_of(r.path)], rev: r.versions[0].clone() })
         at.push(i)
     }
@@ -222,6 +273,9 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
     for s in input.seeds { cands.push(s.clone()) }
     for c in input.claims { cands.push(core.Candidate.found(c.owner, c.repo, c.path, .Claim)) }
     for p in input.previous { if !p.first_party { cands.push(core.Candidate { owner: p.owner.clone(), repo: p.repo.clone(), path: p.path.clone(), sources: [] }) } }
+    let prev: Map<str, core.ListingRecord> = Map.new<str, core.ListingRecord>()
+    for p in input.previous { if !p.first_party { prev.insert(p.key.clone(), p.clone()) } }
+    let kept: Vec<Kept> = []
     let seen: Set<str> = Set.new<str>()
     let pending: Vec<core.Candidate> = []
     for c in core.merge_candidates(cands) {
@@ -234,12 +288,18 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
         let by_key: Map<str, core.Candidate> = Map.new<str, core.Candidate>()
         for c in pending { by_key.insert(c.key(), c.clone()) }
         let start = found.len()
-        for batch in plan_batches(pending) { collect(mut found, batch, github.fetch_facts(batch)?, by_key) }
+        let kstart = kept.len()
+        let full = split_changed(pending, prev, mut kept)?
+        for batch in plan_batches(full) { collect(mut found, batch, github.fetch_facts(batch)?, by_key) }
         pending = []
+        let manifests: Vec<core.Manifest> = []
         for i in start..found.len() {
             let .Some(text) = found[i].folder.manifest else { continue }
             let m: Option<core.Manifest> = try { .Some(core.parse_manifest(text)?) } catch { core.ManifestError { .. } => Option<core.Manifest>.None }
-            let .Some(mm) = m else { continue }
+            if m is .Some(mm) { manifests.push(mm.clone()) }
+        }
+        for i in kstart..kept.len() { manifests.push(kept[i].prev.manifest()) }
+        for mm in manifests {
             for d in core.dependency_candidates(mm) {
                 let k = d.key()
                 if seen.contains(k) || is_first_party_repo(d.owner, d.repo) { continue }
@@ -249,7 +309,8 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
         }
         round = round + 1
     }
-    summary.candidates = found.len()
+    summary.candidates = found.len() + kept.len()
+    summary.reused = kept.len()
 
     // Parse manifests; folders without one are not packages.
     let parsed: Vec<Parsed> = []
@@ -270,6 +331,11 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
         let .Some(mm) = m else { continue }
         nodes.push(core.DepNode.new(f.repo.owner, f.repo.repo, f.folder.folder, mm.name, mm.deps))
         parsed.push(Parsed { found: f.clone(), manifest: mm })
+    }
+    for k in kept {
+        let mm = k.prev.manifest()
+        nodes.push(core.DepNode.new(k.found.repo.owner, k.found.repo.repo, k.found.folder.folder, mm.name, mm.deps))
+        parsed.push(Parsed { found: k.found.clone(), manifest: mm, prev: .Some(k.prev.clone()) })
     }
     let dependents: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
     for d in core.compute_dependents(nodes) { dependents.insert(d.key.clone(), d.by.clone()) }
@@ -317,15 +383,23 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
         start = end
     }
     let fresh: Vec<core.ListingRecord> = []
+    let checked: Set<str> = Set.new<str>()
     for i in 0..listed.len() {
         let p = listed[i].clone()
         let key = core.listing_key(p.found.repo.owner, p.found.repo.repo, p.found.folder.folder)
         let claim = claim_of(input.claims, key)
         let r = record_of(p, listed_fp[i], dependents.lookup(key) ?? [], claim, input.now)
         if readmes.lookup(key) is .Some((path, text)) { r.readme_path = .Some(path.clone()); r.readme = .Some(text.clone()) }
+        if p.prev is .Some(old) {
+            // Same commit: the README is the one the index holds, and versions the index already
+            // checked stay checked; a new newest version is checked below.
+            r.readme_path = old.readme_path.clone()
+            r.readme = old.readme.clone()
+            if r.versions == old.versions { checked.insert(key.clone()) }
+        }
         fresh.push(r)
     }
-    check_versions(mut fresh)?
+    check_versions(mut fresh, checked)?
     for i in 0..fresh.len() {
         let r = fresh[i].clone()
         let s = core.score(core.ScoreInput {
@@ -363,5 +437,6 @@ pub fn Summary.text(s: Summary) -> str {
     for r in s.refused { out.push("  refused $r\n") }
     for q in s.incomplete { out.push("  possibly incomplete: $q\n") }
     for k in s.removed { out.push("  removed $k\n") }
+    out.push("  ${s.reused} unchanged ${if s.reused == 1 { "listing" } else { "listings" }} reused\n")
     out
 }

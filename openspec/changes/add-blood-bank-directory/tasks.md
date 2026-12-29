@@ -119,8 +119,9 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 ## 11. Deploy and launch
 
 - [x] 11.1 Add `deploy.yml` (build → Pages on push to main and on dispatch). Pushes deploy only once the repo variable `PAGES_ENABLED` is "true", after Pages is set to "GitHub Actions" in Settings
-- [ ] 11.2 Create `SCAN_TOKEN` (fine-grained, read-only, public repos) and run the first scan by hand
+- [x] 11.2 Create `SCAN_TOKEN` (fine-grained, read-only, public repos) and run the first scan by hand
 - [x] 11.3 Review a sample of 20 listings for the wrong Blood, vendored copies or broken pages; fix the rules if needed (reviewed from the live smoke scan: no wrong-language or vendored copies; experiment/benchmark/demo folders were 43 of 135 community listings, now excluded unless claimed (DISC-20); nested packages now say their description is the repo's)
 - [x] 11.4 Switch CI from `spec:coverage` to `spec:coverage:strict` and get it green
 - [x] 11.5 Write README.md and CONTRIBUTING.md (claiming, seeding, opting out, reporting) and pull-request templates
 - [ ] 11.6 Check #11805 for replies and act on them; announce, linking back to it
+- [x] 11.7 Refetch only repos with a new commit (DISC-21, 22): details-only query first, rebuild unchanged listings from the index

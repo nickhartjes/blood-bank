@@ -46,3 +46,25 @@ test "a listing file looks like this" {
     assert text.starts_with("{\n  \"key\": \"alice/csv/pkgs/x\",\n  \"owner\": \"Alice\",")
     assert text.ends_with("}\n")
 }
+
+test "a record's dependencies turn back into the manifest's (DISC-21)" {
+    let deps: Vec<Dep> = [
+        Dep { name: "a", source: .Unspecified, caps: .None, allow_ffi: false },
+        Dep { name: "b", source: .Blood, caps: .Some(["Fs"]), allow_ffi: false },
+        Dep { name: "c", source: .Path { path: "../c" }, caps: .None, allow_ffi: true },
+        Dep { name: "d", source: .Git { url: "https://github.com/x/d", tag: .Some("v1"), branch: .None, rev: .Some("abc"), path: .Some("pkg/d") }, caps: .None, allow_ffi: false },
+    ]
+    for d in deps { assert DepRecord.of(d).to_dep() == d }
+    let r = ListingRecord.minimal("o", "r", "", 1, "pkg")
+    r.version = .Some("0.1.0")
+    r.entry = .Some("pkg.main")
+    r.caps = .Some([])
+    r.has_ffi = true
+    for d in deps { r.deps.push(DepRecord.of(d)) }
+    let m = r.manifest()
+    assert m.name == "pkg"
+    assert m.entry == .Some("pkg.main")
+    assert m.caps == .Some([])
+    assert m.has_ffi
+    assert m.deps == deps
+}

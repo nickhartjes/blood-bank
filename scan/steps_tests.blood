@@ -704,6 +704,24 @@ pub fn index_holds_listing(full: str, id: u64) needs { World, std.sys.Env, std.s
     } catch { e => fail fs_fail("writing $file", e) }
 }
 
+/// @step the index holds listing {string} with ID {int} at commit {string}, with README {string}
+pub fn index_holds_at(full: str, id: u64, commit: str, readme: str) needs { World, std.sys.Env, std.sys.Fs } fails { bdd.Failed } {
+    let (owner, repo) = repo_parts(full)?
+    let dir = scenario_dir()?
+    let r = core.ListingRecord.minimal(owner, repo, "", id, repo)
+    r.first_seen = SCAN_NOW - 86400
+    // "current" is the commit the model's GitHub reports; anything else is an older one.
+    r.latest_sha = if commit == "current" { MODEL_SHA } else { "ffffffffffffffffffffffffffffffffffffffff" }
+    r.readme_path = .Some("README.md")
+    r.readme = .Some("$readme\n")
+    let file = "$dir/index/${listing_file(r)}"
+    let text = try { core.encode_listing(r)? } catch { std.Malformed { .. } => fail bdd.Failed { msg: "listing does not encode" } }
+    try {
+        std.sys.Fs.make_dir_all("$dir/index/packages/${std.text.lower(owner)}/${std.text.lower(repo)}")?
+        std.sys.Fs.write(file, std.bytes.of_str(text))?
+    } catch { e => fail fs_fail("writing $file", e) }
+}
+
 fn jstr(s: str) -> str { std.json.encode(s) }
 
 fn manifest_of(p: ModelPkg) -> str { "Package {\n    name: \"${p.name}\"\n}\n" }
@@ -764,7 +782,36 @@ fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
         }
     }
     for r in w.index { cands.push(core.Candidate { owner: r.owner.clone(), repo: r.repo.clone(), path: r.path.clone(), sources: [] }) }
+    // The repo details without folders, for every candidate repo (DISC-21).
+    let repos: Vec<github.FactsRequest> = []
+    let seen_repos: Set<str> = Set.new<str>()
     for batch in plan_batches(core.merge_candidates(cands)) {
+        for req in batch {
+            let k = core.listing_key(req.owner, req.repo, "")
+            if seen_repos.contains(k) { continue }
+            seen_repos.insert(k)
+            repos.push(github.FactsRequest { owner: req.owner.clone(), repo: req.repo.clone(), folders: [] })
+        }
+    }
+    let hstart: u64 = 0
+    while hstart < repos.len() {
+        let hend = std.num.min(repos.len(), hstart + BATCH_HEADS)
+        let hb: Vec<github.FactsRequest> = []
+        for i in hstart..hend { hb.push(repos[i].clone()) }
+        let parts: Vec<str> = []
+        for i in 0..hb.len() {
+            let body = match model_repo(w, hb[i].owner, hb[i].repo) { .None => "null", .Some(r) => repo_json(r, [], 0) }
+            parts.push("\"r$i\":$body")
+        }
+        out.push(github.Fixture { key: github.graphql_key(github.facts_query(hb)), status: 200, body: "{\"data\":{${std.text.join(parts, ",")}}}" })
+        hstart = hend
+    }
+    // Listings the index holds at the model's commit are rebuilt, not fetched.
+    let reused: Map<str, core.ListingRecord> = Map.new<str, core.ListingRecord>()
+    for r in w.index { if r.latest_sha == MODEL_SHA && model_repo(w, r.owner, r.repo).is_some() { reused.insert(r.key.clone(), r.clone()) } }
+    let changed: Vec<core.Candidate> = []
+    for c in core.merge_candidates(cands) { if reused.lookup(c.key()).is_none() { changed.push(c.clone()) } }
+    for batch in plan_batches(changed) {
         let parts: Vec<str> = []
         let alias: u64 = 0
         for i in 0..batch.len() {
@@ -782,7 +829,10 @@ fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
         let paths: Vec<str> = []
         let sorted = r.pkgs.clone()
         sorted.sort_by { (a: ModelPkg, b: ModelPkg) -> std.Ordering => a.path.cmp(b.path) }
-        for p in sorted { if p.readme { paths.push(if p.path.is_empty() { "README.md" } else { "${p.path}/README.md" }) } }
+        for p in sorted {
+            if reused.lookup(core.listing_key(r.owner, r.repo, p.path)).is_some() { continue }
+            if p.readme { paths.push(if p.path.is_empty() { "README.md" } else { "${p.path}/README.md" }) }
+        }
         if paths.is_empty() { continue }
         let fs: Vec<str> = []
         for path in paths { fs.push("\"f${texts.len() + fs.len()}\":{\"text\":${jstr("# ${r.repo}\n")}}") }
@@ -806,6 +856,7 @@ fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
             if !(core.judge(core.Policy { blocked: blocked.clone(), first_party: [] }, f) is .Listed { .. }) { continue }
             let versions = core.versions_for(p.name, !p.path.is_empty(), r.tags)
             if versions.is_empty() { continue }
+            if reused.lookup(core.listing_key(r.owner, r.repo, p.path)) is .Some(prev) { if prev.versions == versions { continue } }
             let file = manifest_path_of(p.path)
             let answer = if p.after_tags { "null" } else { "{\"text\":${jstr(manifest_of(p))}}" }
             vparts.push("\"r${vreqs.len()}\":{\"f${vreqs.len()}\":$answer}")
@@ -920,6 +971,13 @@ pub fn listing_score_readme(key: str, score: u64, readme: str) needs { World, st
 /// @step listing {string} has score {int} and no README
 pub fn listing_score_no_readme(key: str, score: u64) needs { World, std.sys.Fs } fails { bdd.Failed } {
     listing_score_readme(key, score, "<none>")?
+}
+
+/// @step listing {string} has {int} stars and README text {string}
+pub fn listing_stars_readme(key: str, stars: u64, text: str) needs { World, std.sys.Fs } fails { bdd.Failed } {
+    let r = listed(key)?
+    bdd.expect_eq("stars", r.stars, stars)?
+    bdd.expect_eq("README text", r.readme ?? "<none>", "$text\n")?
 }
 
 /// @step listing {string} has versions {string}

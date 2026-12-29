@@ -69,3 +69,32 @@ Feature: Running a scan
     Then the scan succeeds
     And listing "bob/mono" installs with "blood pkg add github:bob/mono@v1.0.0"
     And listing "bob/mono/pkgs/aes" installs with "blood pkg add github:bob/mono@0123456789abcdef0123456789abcdef01234567 --path pkgs/aes"
+
+  @ID-DISC-21
+  Scenario: Unchanged repo
+    Given the index holds listing "alice/csv" with ID 1 at commit "current", with README "# kept"
+    And GitHub has repo "alice/csv" with ID 1 and tags ""
+    And "alice/csv" has package "csv" at the root with a README
+    When the scan runs without discovery
+    Then the scan succeeds
+    And listing "alice/csv" has 3 stars and README text "# kept"
+    And the scan summary says "1 unchanged listing reused"
+
+  @ID-DISC-22
+  Scenario: Repo with a new commit
+    Given the index holds listing "alice/csv" with ID 1 at commit "older", with README "# kept"
+    And GitHub has repo "alice/csv" with ID 1 and tags ""
+    And "alice/csv" has package "csv" at the root with a README
+    When the scan runs without discovery
+    Then the scan succeeds
+    And listing "alice/csv" has 3 stars and README text "# csv"
+    And the scan summary says "0 unchanged listings reused"
+
+  Scenario: Unchanged repo with a new version tag
+    Given the index holds listing "alice/csv" with ID 1 at commit "current", with README "# kept"
+    And GitHub has repo "alice/csv" with ID 1 and tags "v1.0.0"
+    And "alice/csv" has package "csv" at the root with a README
+    When the scan runs without discovery
+    Then the scan succeeds
+    And listing "alice/csv" has versions "v1.0.0"
+    And listing "alice/csv" has 3 stars and README text "# kept"
