@@ -40,8 +40,14 @@ pub layer Api.Recorded(move fixtures: Vec<Fixture>): Api {
     fn recorded() -> Vec<Fixture> { [] }
 }
 
+/// Exact keys win; a key ending in `*` answers any request it prefixes.
 fn replay(fixtures: Vec<Fixture>, key: str) -> Reply fails { GitHubError } {
     for f in fixtures { if f.key == key { return Reply { status: f.status, body: f.body.clone(), retry_after_s: .None } } }
+    for f in fixtures {
+        if f.key.ends_with("*") && key.starts_with(f.key[0..f.key.len() - 1]) {
+            return Reply { status: f.status, body: f.body.clone(), retry_after_s: .None }
+        }
+    }
     fail GitHubError.Network { what: "no recorded response for $key" }
 }
 
@@ -51,15 +57,18 @@ pub const API_BASE: str = "https://api.github.com"
 /// Code search allows 10 requests a minute per user; stay under it (design D3).
 pub const CODE_SEARCH_GAP_NS: u64 = 6_700_000_000
 
-/// The live API. `token` is a GitHub token; with `record`, every answer is also kept for
-/// `Api.recorded()` so a run can save fixtures (task 6.7).
-pub layer Api.Live(move token: str, record: bool): Api needs { http.Client, std.sys.Clock } {
+/// The live API. `token` is used for everything but code search, which uses `search_token` when
+/// it is set (design D3: the Actions token can't search code). With `record`, every answer is
+/// also kept for `Api.recorded()` so a run can save fixtures (task 6.7).
+pub layer Api.Live(move token: str, move search_token: str, record: bool): Api needs { http.Client, std.sys.Clock } {
     let last_search: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
     let log: std.sync.Shared<std.sync.Mutex<Vec<Fixture>>> = std.sync.Shared.new_mutex<Vec<Fixture>>([])
 
     fn get(path: str) -> Reply fails { GitHubError } {
-        if path.starts_with("/search/code") { throttle(last_search) }
-        let reply = send(http.ClientRequest.get("$API_BASE$path"), token)?
+        let is_code_search = path.starts_with("/search/code")
+        if is_code_search { throttle(last_search) }
+        let auth = if is_code_search && !search_token.is_empty() { search_token } else { token }
+        let reply = send(http.ClientRequest.get("$API_BASE$path"), auth)?
         if record { keep(log, get_key(path), reply) }
         reply
     }
@@ -197,7 +206,7 @@ pub fn url_encode(s: str) -> str {
 }
 
 pub fn code_search(query: str, page: u64) -> CodeSearchPage needs { Api } fails { GitHubError } {
-    decode_code_search(Api.get("/search/code?q=${url_encode(query)}&per_page=100&page=$page")?)?
+    decode_code_search(Api.get(code_search_path(query, page))?)?
 }
 
 pub fn repo_search(query: str, page: u64) -> RepoSearchPage needs { Api } fails { GitHubError } {
@@ -231,7 +240,7 @@ pub fn is_public_member(org: str, user: str) -> bool needs { Api } fails { GitHu
 
 /// One repo and the folders whose `package.blood` and file list to fetch.
 @derive(Eq, Show)
-pub struct FactsRequest { owner: str, repo: str, folders: Vec<str> }
+pub struct FactsRequest { owner: str, repo: str, folders: Vec<str>, rev: str = "HEAD" }
 
 @derive(Eq, Show)
 pub struct FolderFacts {
@@ -239,8 +248,10 @@ pub struct FolderFacts {
     /// The `package.blood` text, when it exists.
     manifest: Option<str>,
     manifest_bytes: u64,
-    /// Names of the files (not folders) directly in the folder.
+    /// Names of the files directly in the folder.
     files: Vec<str>,
+    /// Names of the folders directly in it.
+    dirs: Vec<str>,
 }
 
 @derive(Eq, Show)
@@ -268,8 +279,8 @@ pub const FACTS_BATCH: u64 = 50
 
 fn gql_str(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
 
-fn file_expr(folder: str, file: str) -> str {
-    if folder.is_empty() { "HEAD:$file" } else { "HEAD:$folder/$file" }
+fn file_expr(rev: str, folder: str, file: str) -> str {
+    if folder.is_empty() { "$rev:$file" } else { "$rev:$folder/$file" }
 }
 
 @derive(std.Json)
@@ -283,14 +294,14 @@ pub fn facts_query(reqs: Vec<FactsRequest>) -> str {
     for i in 0..reqs.len() {
         let r = reqs[i].clone()
         q.push(" r$i: repository(owner: ${gql_str(r.owner)}, name: ${gql_str(r.repo)}) {")
-        q.push(" databaseId description stargazerCount isArchived isFork")
+        q.push(" nameWithOwner databaseId description stargazerCount isArchived isFork")
         q.push(" repositoryTopics(first: 20) { nodes { topic { name } } }")
         q.push(" licenseInfo { spdxId }")
         q.push(" defaultBranchRef { name target { ... on Commit { oid committedDate } } }")
         q.push(" refs(refPrefix: \"refs/tags/\", first: 100, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) { nodes { name } }")
         for f in r.folders {
-            q.push(" f$j: object(expression: ${gql_str(file_expr(f, "package.blood"))}) { ... on Blob { text byteSize } }")
-            let tree = if f.is_empty() { "HEAD:" } else { "HEAD:$f" }
+            q.push(" f$j: object(expression: ${gql_str(file_expr(r.rev, f, "package.blood"))}) { ... on Blob { text byteSize } }")
+            let tree = "${r.rev}:$f"
             q.push(" t$j: object(expression: ${gql_str(tree)}) { ... on Tree { entries { name type } } }")
             j = j + 1
         }
@@ -325,13 +336,13 @@ fn strs_at(c: std.json.Cursor, path: Vec<str>, key: Vec<str>) -> Vec<str> fails 
     out
 }
 
-fn blob_names(tree: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+fn entry_names(tree: std.json.Cursor, kind: str) -> Vec<str> fails { std.json.Bad } {
     let out: Vec<str> = []
     let .Some(entries) = tree.opt_field("entries")? else { return out }
     let cur = entries
     loop {
         let .Some(e) = cur.next_elem()? else { break }
-        if opt_str_at(e, ["type"])? == .Some("blob") {
+        if opt_str_at(e, ["type"])? == .Some(kind.clone()) {
             if opt_str_at(e, ["name"])? is .Some(n) { out.push(n) }
         }
     }
@@ -340,8 +351,15 @@ fn blob_names(tree: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
 
 fn decode_repo(req: FactsRequest, node: std.json.Cursor, first_alias: u64) -> RepoFacts fails { std.json.Bad } {
     let lic = opt_str_at(node, ["licenseInfo", "spdxId"])?
+    // GraphQL follows renames; `nameWithOwner` is where the repo lives now (DISC-06).
+    let owner = req.owner.clone()
+    let repo = req.repo.clone()
+    if opt_str_at(node, ["nameWithOwner"])? is .Some(full) {
+        let parts: Vec<str> = full.split("/")
+        if parts.len() == 2 { owner = parts[0].clone(); repo = parts[1].clone() }
+    }
     let f = RepoFacts {
-        owner: req.owner.clone(), repo: req.repo.clone(), found: true,
+        owner, repo, found: true,
         repo_id: node.field("databaseId")?.as_u64()?,
         description: opt_str_at(node, ["description"])?,
         stars: node.u64_or("stargazerCount", 0)?,
@@ -357,12 +375,15 @@ fn decode_repo(req: FactsRequest, node: std.json.Cursor, first_alias: u64) -> Re
     }
     for k in 0..req.folders.len() {
         let j = first_alias + k
-        let ff = FolderFacts { folder: req.folders[k].clone(), manifest: .None, manifest_bytes: 0, files: [] }
+        let ff = FolderFacts { folder: req.folders[k].clone(), manifest: .None, manifest_bytes: 0, files: [], dirs: [] }
         if node.opt_field("f$j")? is .Some(blob) {
             ff.manifest = blob.opt_str("text")?
             ff.manifest_bytes = blob.u64_or("byteSize", 0)?
         }
-        if node.opt_field("t$j")? is .Some(tree) { ff.files = blob_names(tree)? }
+        if node.opt_field("t$j")? is .Some(tree) {
+            ff.files = entry_names(tree, "blob")?
+            ff.dirs = entry_names(tree, "tree")?
+        }
         f.folders.push(ff)
     }
     f
@@ -399,4 +420,56 @@ pub fn decode_facts(reqs: Vec<FactsRequest>, r: Reply) -> Vec<RepoFacts> fails {
 
 pub fn fetch_facts(reqs: Vec<FactsRequest>) -> Vec<RepoFacts> needs { Api } fails { GitHubError } {
     decode_facts(reqs, Api.graphql(facts_query(reqs))?)?
+}
+
+// ---- file texts ------------------------------------------------------------------------
+
+/// Files to read from one repo, by path from its root.
+@derive(Eq, Show)
+pub struct TextRequest { owner: str, repo: str, paths: Vec<str>, rev: str = "HEAD" }
+
+/// The JSON body of one texts query: alias `r<i>` per repo, `f<j>` per file across the batch.
+pub fn texts_query(reqs: Vec<TextRequest>) -> str {
+    let q = "query {"
+    let j: u64 = 0
+    for i in 0..reqs.len() {
+        let r = reqs[i].clone()
+        q.push(" r$i: repository(owner: ${gql_str(r.owner)}, name: ${gql_str(r.repo)}) {")
+        for p in r.paths {
+            q.push(" f$j: object(expression: ${gql_str("${r.rev}:$p")}) { ... on Blob { text } }")
+            j = j + 1
+        }
+        q.push(" }")
+    }
+    q.push(" }")
+    std.json.encode(QueryBody { query: q })
+}
+
+/// Texts in request order; `.None` for a missing repo, a missing file or a binary file.
+pub fn decode_texts(reqs: Vec<TextRequest>, r: Reply) -> Vec<Vec<Option<str>>> fails { GitHubError } {
+    check_status(r, "texts batch")?
+    let c = std.json.Cursor.new(std.bytes.of_str(r.body))
+    try {
+        let data = c.field("data")?
+        let out: Vec<Vec<Option<str>>> = []
+        let j: u64 = 0
+        for i in 0..reqs.len() {
+            let node = data.opt_field("r$i")?
+            let texts: Vec<Option<str>> = []
+            for _p in reqs[i].paths {
+                let t: Option<str> = match node {
+                    .None => .None,
+                    .Some(n) => opt_str_at(n, ["f$j", "text"])?,
+                }
+                texts.push(t)
+                j = j + 1
+            }
+            out.push(texts)
+        }
+        out
+    } catch { e => fail bad(e, "texts batch") }
+}
+
+pub fn fetch_texts(reqs: Vec<TextRequest>) -> Vec<Vec<Option<str>>> needs { Api } fails { GitHubError } {
+    decode_texts(reqs, Api.graphql(texts_query(reqs))?)?
 }

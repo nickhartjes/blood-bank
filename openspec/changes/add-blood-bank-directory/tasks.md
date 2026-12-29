@@ -65,14 +65,14 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 
 ## 7. Scan app (scan)
 
-- [ ] 7.1 Scenario DISC-18 (search splitting by size, then content qualifiers; incomplete-query report)
-- [ ] 7.2 Implement search planning
-- [ ] 7.3 Unit tests: GraphQL batch planning (≤50 repos, file expressions per path)
-- [ ] 7.4 Implement batch planning
-- [ ] 7.5 Binary-driver scenario: a full scan over fixtures produces the expected index tree
-- [ ] 7.6 Implement the scan pipeline wiring
-- [ ] 7.7 Scenario DISC-19 (binary driver: nothing written, non-zero exit naming the cause)
-- [ ] 7.8 Implement all-or-nothing writes and the scan summary (counts per rule)
+- [x] 7.1 Scenario DISC-18 (search splitting by size, then content qualifiers; incomplete-query report)
+- [x] 7.2 Implement search planning
+- [x] 7.3 Unit tests: GraphQL batch planning (≤50 repos, file expressions per path)
+- [x] 7.4 Implement batch planning
+- [x] 7.5 Binary-driver scenario: a full scan over fixtures produces the expected index tree
+- [x] 7.6 Implement the scan pipeline wiring
+- [x] 7.7 Scenario DISC-19 (binary driver: nothing written, non-zero exit naming the cause)
+- [x] 7.8 Implement all-or-nothing writes and the scan summary (counts per rule)
 - [ ] 7.9 Add `scan.yml` (daily discovery, 6-hourly refresh, manual; `concurrency: scan`; commit to `index` on change; dispatch deploy; inactivity warning)
 
 ## 8. Claims (core + check-claim)

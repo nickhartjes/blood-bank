@@ -1,0 +1,53 @@
+namespace scan
+
+// Turning candidates into GraphQL facts batches (design D3).
+
+pub const BATCH_REPOS: u64 = 50
+pub const BATCH_FOLDERS: u64 = 150
+
+/// Groups candidates by repo (case-insensitive, first spelling wins), with each repo's folders
+/// sorted, then packs them into batches of at most `BATCH_REPOS` repos and `BATCH_FOLDERS` folders.
+/// Only a repo with more folders than one batch holds is split.
+pub fn plan_batches(cands: Vec<core.Candidate>) -> Vec<Vec<github.FactsRequest>> {
+    let repos: Vec<github.FactsRequest> = []
+    let at: Map<str, u64> = Map.new<str, u64>()
+    for c in cands {
+        let k = core.listing_key(c.owner, c.repo, "")
+        if at.lookup(k) is .Some(i) {
+            if !repos[i].folders.contains(c.path) { repos[i].folders.push(c.path.clone()) }
+        } else {
+            at.insert(k, repos.len())
+            repos.push(github.FactsRequest { owner: c.owner.clone(), repo: c.repo.clone(), folders: [c.path.clone()] })
+        }
+    }
+    let batches: Vec<Vec<github.FactsRequest>> = []
+    let cur: Vec<github.FactsRequest> = []
+    let cur_folders: u64 = 0
+    for r in repos {
+        let folders = r.folders.clone()
+        folders.sort_by { (a: str, b: str) -> std.Ordering => a.cmp(b) }
+        // A repo that fits in one batch is never split across two.
+        if !cur.is_empty() && (cur.len() == BATCH_REPOS || cur_folders + folders.len() > BATCH_FOLDERS) {
+            batches.push(cur)
+            cur = []
+            cur_folders = 0
+        }
+        let start: u64 = 0
+        while start < folders.len() {
+            if cur.len() == BATCH_REPOS || cur_folders == BATCH_FOLDERS {
+                batches.push(cur)
+                cur = []
+                cur_folders = 0
+            }
+            let room = BATCH_FOLDERS - cur_folders
+            let end = std.num.min(folders.len(), start + room)
+            let part: Vec<str> = []
+            for i in start..end { part.push(folders[i].clone()) }
+            cur.push(github.FactsRequest { owner: r.owner.clone(), repo: r.repo.clone(), folders: part })
+            cur_folders = cur_folders + (end - start)
+            start = end
+        }
+    }
+    if !cur.is_empty() { batches.push(cur) }
+    batches
+}

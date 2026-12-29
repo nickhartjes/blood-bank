@@ -1,0 +1,87 @@
+namespace github
+
+// Code-search planning (design D3, DISC-18): split by size, then by content, then report.
+
+fn hit_json(owner: str, repo: str, path: str) -> str {
+    "{\"path\":\"$path\",\"repository\":{\"id\":7,\"name\":\"$repo\",\"fork\":false,\"owner\":{\"login\":\"$owner\"}}}"
+}
+
+fn search_body(total: u64, hits: Vec<str>) -> str {
+    "{\"total_count\":$total,\"incomplete_results\":false,\"items\":[${std.text.join(hits, ",")}]}"
+}
+
+fn search_fixture(slice: SearchSlice, page: u64, total: u64, hits: Vec<str>) -> Fixture {
+    Fixture { key: get_key(code_search_path(slice.query(), page)), status: 200, body: search_body(total, hits) }
+}
+
+fn n_hits(owner: str, n: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..n { out.push(hit_json(owner, "r$i", "package.blood")) }
+    out
+}
+
+test "slices print as code-search queries" {
+    assert SearchSlice.all(0, 65536).query() == "filename:package.blood size:0..65536"
+    assert SearchSlice { lo: 10, hi: 10, content: .WithDeps }.query() == "filename:package.blood size:10..10 deps"
+    assert SearchSlice { lo: 10, hi: 10, content: .WithoutDeps }.query() == "filename:package.blood size:10..10 NOT deps"
+}
+
+test "slices split by size first, then by content, then not at all" {
+    assert SearchSlice.all(0, 9).split() == [SearchSlice.all(0, 4), SearchSlice.all(5, 9)]
+    assert SearchSlice.all(3, 4).split() == [SearchSlice.all(3, 3), SearchSlice.all(4, 4)]
+    assert SearchSlice.all(3, 3).split() == [SearchSlice { lo: 3, hi: 3, content: .WithDeps }, SearchSlice { lo: 3, hi: 3, content: .WithoutDeps }]
+    assert SearchSlice { lo: 3, hi: 3, content: .WithDeps }.split() == []
+}
+
+test "a slice under the cap is paged through" {
+    let s = SearchSlice.all(0, 100)
+    let fixtures: Vec<Fixture> = [search_fixture(s, 1, 150, n_hits("a", 100)), search_fixture(s, 2, 150, n_hits("b", 50))]
+    provide { Api.Recorded(fixtures) } {
+        let r = sweep(s)?
+        assert r.hits.len() == 150
+        assert r.incomplete == []
+        assert r.queries == 2
+    }
+}
+
+test "a slice over the cap is split and its halves searched instead" {
+    let s = SearchSlice.all(0, 1)
+    let fixtures: Vec<Fixture> = [
+        search_fixture(s, 1, 1200, n_hits("x", 100)),
+        search_fixture(SearchSlice.all(0, 0), 1, 2, [hit_json("a", "one", "package.blood"), hit_json("a", "two", "lib/package.blood")]),
+        search_fixture(SearchSlice.all(1, 1), 1, 1, [hit_json("b", "three", "package.blood")]),
+    ]
+    provide { Api.Recorded(fixtures) } {
+        let r = sweep(s)?
+        assert r.hits.len() == 3
+        assert r.hits[1].path == "lib/package.blood"
+        assert r.incomplete == []
+        assert r.queries == 3
+    }
+}
+
+test "a slice that can't be narrowed is reported as possibly incomplete" {
+    let s = SearchSlice { lo: 5, hi: 5, content: .WithDeps }
+    provide { Api.Recorded([search_fixture(s, 1, 4000, n_hits("a", 3))]) } {
+        let r = sweep(s)?
+        assert r.hits.len() == 3
+        assert r.incomplete == ["filename:package.blood size:5..5 deps"]
+    }
+}
+
+test "first-party copies and look-alike file names are dropped" {
+    let s = SearchSlice.all(0, 1)
+    let hits: Vec<str> = [hit_json("anomalyco", "blood", "pkg/http/package.blood"), hit_json("a", "b", "old.package.blood"), hit_json("a", "b", "package.blood")]
+    provide { Api.Recorded([search_fixture(s, 1, 3, hits)]) } {
+        let r = sweep(s)?
+        assert r.hits.len() == 1
+        assert r.hits[0].repo == "b"
+    }
+}
+
+test "a wildcard fixture answers every key it prefixes" {
+    let f = Fixture { key: "GET /search/code*", status: 200, body: search_body(0, []) }
+    provide { Api.Recorded([f]) } {
+        assert sweep(SearchSlice.all(0, 10))?.hits == []
+    }
+}

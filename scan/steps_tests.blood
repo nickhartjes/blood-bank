@@ -24,7 +24,23 @@ pub struct WorldState {
     index_state: core.IndexState,
     removed: Vec<str>,
     encodings: Vec<str>,
+    fixtures: Vec<github.Fixture>,
+    sweep: Option<github.Sweep>,
+    gh: Vec<ModelRepo>,
+    facts_status: u16,
+    dir: str,
+    before: str,
+    exit_code: i64,
+    out: str,
+    err: str,
 }
+
+/// A repo the binary scenarios' fake GitHub serves.
+@derive(Eq, Show)
+pub struct ModelRepo { owner: str, repo: str, id: u64, tags: Vec<str>, pkgs: Vec<ModelPkg> }
+
+@derive(Eq, Show)
+pub struct ModelPkg { name: str, path: str, readme: bool }
 
 pub service World {
     fn get() -> WorldState
@@ -37,6 +53,7 @@ pub layer World.Memory: World {
         manifest_text: "", manifest: .None, manifest_refused: false, tags: [], versions: [],
         nodes: [], dependents: [], score_in: .None, score: .None, files: [], readme: .None,
         index: [], index_state: core.IndexState.empty(), removed: [], encodings: [],
+        fixtures: [], sweep: .None, gh: [], facts_status: 200, dir: "", before: "", exit_code: -1, out: "", err: "",
     })
     fn get() -> WorldState { std.sync.Shared.with_mutex(state, { s => s.clone() }) }
     fn put(s: WorldState) { std.sync.Shared.with_mutex(state, { mut cur => { cur = s.clone() } }) }
@@ -46,9 +63,9 @@ pub layer World.Memory: World {
 // provide { World.Memory }
 // @end
 
-// The binary driver runs the built `scan` (SCAN_BIN); its steps are added with the scan app.
+// The binary driver runs the built `scan` (SCAN_BIN) over fixture files in a temp dir.
 // @driver binary
-// provide { World.Memory }
+// provide { std.sys.Host, World.Memory }
 // @end
 
 fn split_list(s: str) -> Vec<str> {
@@ -490,7 +507,7 @@ pub fn previous_has_claimed(full: str, id: u64, claim: str, first_seen: str) nee
     World.put(s)
 }
 
-fn run_scan(fresh: Vec<core.ListingRecord>, absent: Vec<core.Absence>) needs { World } {
+fn fold_scan(fresh: Vec<core.ListingRecord>, absent: Vec<core.Absence>) needs { World } {
     let s = World.get()
     let u = core.next_index(s.index, fresh, absent, s.index_state)
     s.index = u.records
@@ -500,17 +517,17 @@ fn run_scan(fresh: Vec<core.ListingRecord>, absent: Vec<core.Absence>) needs { W
 }
 
 /// @step a scan confirms ID {int} is missing
-pub fn scan_missing(id: u64) needs { World } { run_scan([], [core.Absence { repo_id: id, path: "", fetch: .Missing }]) }
+pub fn scan_missing(id: u64) needs { World } { fold_scan([], [core.Absence { repo_id: id, path: "", fetch: .Missing }]) }
 
 /// @step another scan confirms ID {int} is missing
 pub fn scan_missing_again(id: u64) needs { World } { scan_missing(id) }
 
 /// @step a scan gets a server error for ID {int}
-pub fn scan_error(id: u64) needs { World } { run_scan([], [core.Absence { repo_id: id, path: "", fetch: .Error }]) }
+pub fn scan_error(id: u64) needs { World } { fold_scan([], [core.Absence { repo_id: id, path: "", fetch: .Error }]) }
 
 /// @step a scan finds listing {string} with ID {int} named {string}
 pub fn scan_finds(full: str, id: u64, name: str) needs { World } fails { bdd.Failed } {
-    run_scan([record(full, id, name)?], [])
+    fold_scan([record(full, id, name)?], [])
 }
 
 fn in_index(key: str) -> Option<core.ListingRecord> needs { World } {
@@ -551,4 +568,324 @@ pub fn keeps_claim(key: str, claim: str, first_seen: str) needs { World } fails 
     let r = in_index(key) ?? fail bdd.Failed { msg: "$key is not in the index" }
     bdd.expect_eq("claim file", r.claim_file ?? "<none>", claim)?
     bdd.expect_eq("first seen", r.first_seen, time(first_seen)?)?
+}
+
+// ---- code search (DISC-18) ---------------------------------------------------------------
+
+fn search_page_body(total: u64, items: Vec<str>) -> str {
+    "{\"total_count\":$total,\"incomplete_results\":false,\"items\":[${std.text.join(items, ",")}]}"
+}
+
+fn add_fixture(f: github.Fixture) needs { World } {
+    let w = World.get()
+    w.fixtures.push(f.clone())
+    World.put(w)
+}
+
+/// @step code search reports {int} results for every query
+pub fn search_reports_everywhere(total: u64) needs { World } {
+    add_fixture(github.Fixture { key: "GET /search/code*", status: 200, body: search_page_body(total, []) })
+}
+
+/// @step code search reports {int} results for sizes {int} to {int}
+pub fn search_reports(total: u64, lo: u64, hi: u64) needs { World } {
+    let path = github.code_search_path(github.SearchSlice.all(lo, hi).query(), 1)
+    add_fixture(github.Fixture { key: github.get_key(path), status: 200, body: search_page_body(total, []) })
+}
+
+/// @step code search finds {string} for sizes {int} to {int}
+pub fn search_finds(full: str, lo: u64, hi: u64) needs { World } fails { bdd.Failed } {
+    let (owner, repo) = repo_parts(full)?
+    let item = "{\"path\":\"package.blood\",\"repository\":{\"id\":1,\"name\":\"$repo\",\"fork\":false,\"owner\":{\"login\":\"$owner\"}}}"
+    let path = github.code_search_path(github.SearchSlice.all(lo, hi).query(), 1)
+    add_fixture(github.Fixture { key: github.get_key(path), status: 200, body: search_page_body(1, [item]) })
+}
+
+/// @step the scan searches sizes {int} to {int}
+pub fn searches_sizes(lo: u64, hi: u64) needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    let r = try {
+        provide { github.Api.Recorded(w.fixtures.clone()) } { github.sweep(github.SearchSlice.all(lo, hi))? }
+    } catch { e => fail bdd.Failed { msg: "search failed: ${std.text.show(e)}" } }
+    w.sweep = .Some(r)
+    World.put(w)
+}
+
+fn swept() -> github.Sweep needs { World } fails { bdd.Failed } {
+    World.get().sweep ?? fail bdd.Failed { msg: "no search ran" }
+}
+
+/// @step {int} queries are listed as possibly incomplete
+pub fn n_incomplete(n: u64) needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("possibly incomplete queries", swept()?.incomplete.len(), n)?
+}
+
+/// @step {string} is listed as possibly incomplete
+pub fn is_incomplete(q: str) needs { World } fails { bdd.Failed } {
+    let s = swept()?
+    bdd.check(s.incomplete.contains(q), "\"$q\" is among: ${std.text.join(s.incomplete, "; ")}")?
+}
+
+/// @step no query is listed as possibly incomplete
+pub fn none_incomplete() needs { World } fails { bdd.Failed } { n_incomplete(0)? }
+
+/// @step the search found {string}
+pub fn search_found(list: str) needs { World } fails { bdd.Failed } {
+    let got: Vec<str> = []
+    for h in swept()?.hits { got.push("${h.owner}/${h.repo}") }
+    bdd.expect_eq("found", std.text.join(got, ", "), list)?
+}
+
+// ---- the scan program (binary driver) --------------------------------------------------
+
+/// The scenarios' scan date: 2026-12-29; repos' last commit is 2026-12-01.
+pub const SCAN_NOW: u64 = 1798502400
+pub const COMMIT_DATE: str = "2026-12-01T00:00:00Z"
+
+fn fs_fail(what: str, e: std.sys.IoError) -> bdd.Failed { bdd.Failed { msg: "$what: ${std.text.show(e)}" } }
+
+fn scenario_dir() -> str needs { World, std.sys.Env, std.sys.Fs } fails { bdd.Failed } {
+    let w = World.get()
+    if !w.dir.is_empty() { return w.dir }
+    let t = try { std.test.TempDir.with_prefix("scan-run")? } catch { e => fail fs_fail("creating a temp dir", e) }
+    let path = t.keep()
+    try { std.sys.Fs.make_dir_all("$path/index")? } catch { e => fail fs_fail("creating the index dir", e) }
+    w.dir = path.clone()
+    World.put(w)
+    path
+}
+
+/// @step GitHub has repo {string} with ID {int} and tags {string}
+pub fn gh_repo(full: str, id: u64, tags: str) needs { World } fails { bdd.Failed } {
+    let (owner, repo) = repo_parts(full)?
+    let w = World.get()
+    w.gh.push(ModelRepo { owner: owner.clone(), repo: repo.clone(), id, tags: split_list(tags), pkgs: [] })
+    World.put(w)
+}
+
+fn add_pkg(full: str, p: ModelPkg) needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    for i in 0..w.gh.len() {
+        if "${w.gh[i].owner}/${w.gh[i].repo}" == full { w.gh[i].pkgs.push(p.clone()); World.put(w); return }
+    }
+    fail bdd.Failed { msg: "no repo $full; add it with \"GitHub has repo\" first" }
+}
+
+/// @step {string} has package {string} at the root with a README
+pub fn gh_root_readme(full: str, name: str) needs { World } fails { bdd.Failed } { add_pkg(full, ModelPkg { name: name.clone(), path: "", readme: true })? }
+
+/// @step {string} has package {string} at the root
+pub fn gh_root(full: str, name: str) needs { World } fails { bdd.Failed } { add_pkg(full, ModelPkg { name: name.clone(), path: "", readme: false })? }
+
+/// @step {string} has package {string} at {string}
+pub fn gh_nested(full: str, name: str, path: str) needs { World } fails { bdd.Failed } { add_pkg(full, ModelPkg { name: name.clone(), path: path.clone(), readme: false })? }
+
+/// @step GitHub answers the facts query with a rate limit
+pub fn gh_rate_limited() needs { World } {
+    let w = World.get()
+    w.facts_status = 429
+    World.put(w)
+}
+
+/// @step the index holds listing {string} with ID {int}
+pub fn index_holds_listing(full: str, id: u64) needs { World, std.sys.Env, std.sys.Fs } fails { bdd.Failed } {
+    let (owner, repo) = repo_parts(full)?
+    let dir = scenario_dir()?
+    let r = core.ListingRecord.minimal(owner, repo, "", id, repo)
+    r.first_seen = SCAN_NOW - 86400
+    let file = "$dir/index/${listing_file(r)}"
+    let text = try { core.encode_listing(r)? } catch { std.Malformed { .. } => fail bdd.Failed { msg: "listing does not encode" } }
+    try {
+        std.sys.Fs.make_dir_all("$dir/index/packages/${std.text.lower(owner)}/${std.text.lower(repo)}")?
+        std.sys.Fs.write(file, std.bytes.of_str(text))?
+    } catch { e => fail fs_fail("writing $file", e) }
+}
+
+fn jstr(s: str) -> str { std.json.encode(s) }
+
+fn manifest_of(p: ModelPkg) -> str { "Package {\n    name: \"${p.name}\"\n}\n" }
+
+fn repo_json(r: ModelRepo, folders: Vec<str>, first_alias: u64) -> str {
+    let tags: Vec<str> = []
+    for t in r.tags { tags.push("{\"name\":${jstr(t)}}") }
+    let o = "{\"nameWithOwner\":${jstr("${r.owner}/${r.repo}")},\"databaseId\":${r.id},\"description\":null,\"stargazerCount\":3,"
+    o.push("\"isArchived\":false,\"isFork\":false,\"repositoryTopics\":{\"nodes\":[]},\"licenseInfo\":null,")
+    o.push("\"defaultBranchRef\":{\"name\":\"main\",\"target\":{\"oid\":\"abc123\",\"committedDate\":\"$COMMIT_DATE\"}},")
+    o.push("\"refs\":{\"nodes\":[${std.text.join(tags, ",")}]}")
+    for k in 0..folders.len() {
+        let j = first_alias + k
+        let pkg: Option<ModelPkg> = .None
+        for p in r.pkgs { if p.path == folders[k] { pkg = .Some(p.clone()) } }
+        match pkg {
+            .None => o.push(",\"f$j\":null,\"t$j\":null"),
+            .Some(p) => {
+                let m = manifest_of(p)
+                o.push(",\"f$j\":{\"text\":${jstr(m)},\"byteSize\":${m.len()}}")
+                let entries = "{\"name\":\"package.blood\",\"type\":\"blob\"},{\"name\":\"src\",\"type\":\"tree\"}"
+                if p.readme { entries.push(",{\"name\":\"README.md\",\"type\":\"blob\"}") }
+                o.push(",\"t$j\":{\"entries\":[$entries]}")
+            },
+        }
+    }
+    o.push("}")
+    o
+}
+
+fn model_repo(w: WorldState, owner: str, repo: str) -> Option<ModelRepo> {
+    for r in w.gh { if core.listing_key(r.owner, r.repo, "") == core.listing_key(owner, repo, "") { return .Some(r.clone()) } }
+    .None
+}
+
+/// The fixtures a scan of the model makes, request by request.
+fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
+    let out: Vec<github.Fixture> = []
+    let cands: Vec<core.Candidate> = []
+    if discover {
+        let hits: Vec<str> = []
+        for r in w.gh {
+            for p in r.pkgs {
+                let path = if p.path.is_empty() { "package.blood" } else { "${p.path}/package.blood" }
+                hits.push("{\"path\":${jstr(path)},\"repository\":{\"id\":${r.id},\"name\":${jstr(r.repo)},\"fork\":false,\"owner\":{\"login\":${jstr(r.owner)}}}}")
+                cands.push(core.Candidate.found(r.owner, r.repo, p.path, .CodeSearch))
+            }
+        }
+        out.push(github.Fixture { key: "GET /search/code*", status: 200, body: search_page_body(hits.len(), hits) })
+        out.push(github.Fixture { key: "GET /search/repositories*", status: 200, body: search_page_body(0, []) })
+    }
+    for r in w.index { cands.push(core.Candidate { owner: r.owner.clone(), repo: r.repo.clone(), path: r.path.clone(), sources: [] }) }
+    for batch in plan_batches(core.merge_candidates(cands)) {
+        let parts: Vec<str> = []
+        let alias: u64 = 0
+        for i in 0..batch.len() {
+            let req = batch[i].clone()
+            let body = match model_repo(w, req.owner, req.repo) { .None => "null", .Some(r) => repo_json(r, req.folders, alias) }
+            parts.push("\"r$i\":$body")
+            alias = alias + req.folders.len()
+        }
+        let body = if w.facts_status == 200 { "{\"data\":{${std.text.join(parts, ",")}}}" } else { "{\"message\":\"API rate limit exceeded\"}" }
+        out.push(github.Fixture { key: github.graphql_key(github.facts_query(batch)), status: w.facts_status, body })
+    }
+    let treqs: Vec<github.TextRequest> = []
+    let texts: Vec<str> = []
+    for r in w.gh {
+        let paths: Vec<str> = []
+        let sorted = r.pkgs.clone()
+        sorted.sort_by { (a: ModelPkg, b: ModelPkg) -> std.Ordering => a.path.cmp(b.path) }
+        for p in sorted { if p.readme { paths.push(if p.path.is_empty() { "README.md" } else { "${p.path}/README.md" }) } }
+        if paths.is_empty() { continue }
+        let fs: Vec<str> = []
+        for path in paths { fs.push("\"f${texts.len() + fs.len()}\":{\"text\":${jstr("# ${r.repo}\n")}}") }
+        texts.push("\"r${treqs.len()}\":{${std.text.join(fs, ",")}}")
+        treqs.push(github.TextRequest { owner: r.owner.clone(), repo: r.repo.clone(), paths })
+    }
+    if !treqs.is_empty() {
+        out.push(github.Fixture { key: github.graphql_key(github.texts_query(treqs)), status: 200, body: "{\"data\":{${std.text.join(texts, ",")}}}" })
+    }
+    out
+}
+
+/// Every file under `dir`, relative, sorted, with its contents when `with_text`.
+fn snapshot(dir: str, with_text: bool) -> Vec<str> needs { std.sys.Fs } fails { bdd.Failed } {
+    let out: Vec<str> = []
+    let todo: Vec<str> = [""]
+    while !todo.is_empty() {
+        let rel = try { todo.pop()? } catch { std.NotFound { .. } => break }
+        let full = "$dir/$rel"
+        let entries = try { std.sys.Fs.list(full)? } catch { e => fail fs_fail("listing $full", e) }
+        for e in entries {
+            let r = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+            if e.kind == std.sys.FileKind.Dir { todo.push(r) } else {
+                if with_text {
+                    let t = try { std.sys.Fs.read_text("$dir/$r")? } catch { std.Malformed { .. } => "<binary>", e => fail fs_fail("reading $r", e) }
+                    out.push("$r\n$t")
+                } else { out.push(r) }
+            }
+        }
+    }
+    out.sort_by { (a: str, b: str) -> std.Ordering => a.cmp(b) }
+    out
+}
+
+fn read_index_records(dir: str) -> Vec<core.ListingRecord> needs { std.sys.Fs } fails { bdd.Failed } {
+    let (records, _state) = try { read_index("$dir/index")? } catch { ScanError { msg } => fail bdd.Failed { msg } }
+    records
+}
+
+fn run_scan_program(discover: bool) needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } {
+    let dir = scenario_dir()?
+    let w = World.get()
+    w.index = read_index_records(dir)?
+    let fixtures = model_fixtures(w, discover)
+    try { std.sys.Fs.write("$dir/fixtures.json", std.bytes.of_str(std.json.encode(fixtures)))? } catch { e => fail fs_fail("writing fixtures", e) }
+    w.before = std.text.join(snapshot("$dir/index", true)?, "\n---\n")
+    let bin = std.sys.Env.var("SCAN_BIN") ?? fail bdd.Failed { msg: "SCAN_BIN is not set (run through `mise run test`)" }
+    let cmd = std.sys.command(bin)
+    let args: Vec<str> = ["--index", "$dir/index", "--fixtures", "$dir/fixtures.json", "--now", "$SCAN_NOW"]
+    if discover { args.push("--discover") }
+    for a in args { std.sys.arg(mut cmd, a) }
+    let o = try { std.sys.Process.run_status(cmd)? } catch { e => fail fs_fail("running $bin", e) }
+    w.exit_code = match o.status { .Code { code } => code.to_i64(), .Signal { .. } | .Unknown => -1 }
+    w.out = o.stdout.clone()
+    w.err = o.stderr.clone()
+    World.put(w)
+}
+
+/// @step the scan runs with discovery
+pub fn scan_runs_discover() needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } { run_scan_program(true)? }
+
+/// @step the scan runs without discovery
+pub fn scan_runs_refresh() needs { World, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bdd.Failed } { run_scan_program(false)? }
+
+/// @step the scan succeeds
+pub fn scan_succeeds() needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    bdd.check(w.exit_code == 0, "scan exited ${w.exit_code}: ${w.err}")?
+}
+
+/// @step the scan fails naming {string}
+pub fn scan_fails_naming(what: str) needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    bdd.check(w.exit_code != 0, "scan should fail, but exited 0")?
+    bdd.check(w.err.contains(what), "stderr names \"$what\": ${w.err}")?
+}
+
+/// @step the index is unchanged
+pub fn index_unchanged() needs { World, std.sys.Fs } fails { bdd.Failed } {
+    let w = World.get()
+    bdd.expect_eq("index", std.text.join(snapshot("${w.dir}/index", true)?, "\n---\n"), w.before)?
+}
+
+/// @step the index holds:
+pub fn index_holds(files: str) needs { World, std.sys.Fs } fails { bdd.Failed } {
+    let want: Vec<str> = []
+    for l in files.split("\n") { let t = l.trim(); if !t.is_empty() { want.push(t) } }
+    bdd.expect_eq("index files", std.text.join(snapshot("${World.get().dir}/index", false)?, "\n"), std.text.join(want, "\n"))?
+}
+
+fn listed(key: str) -> core.ListingRecord needs { World, std.sys.Fs } fails { bdd.Failed } {
+    for r in read_index_records(World.get().dir)? { if r.key == key { return r.clone() } }
+    fail bdd.Failed { msg: "$key is not in the index" }
+}
+
+/// @step listing {string} has score {int} and README {string}
+pub fn listing_score_readme(key: str, score: u64, readme: str) needs { World, std.sys.Fs } fails { bdd.Failed } {
+    let r = listed(key)?
+    bdd.expect_eq("score", r.score, score)?
+    bdd.expect_eq("README", r.readme_path ?? "<none>", readme)?
+}
+
+/// @step listing {string} has score {int} and no README
+pub fn listing_score_no_readme(key: str, score: u64) needs { World, std.sys.Fs } fails { bdd.Failed } {
+    listing_score_readme(key, score, "<none>")?
+}
+
+/// @step listing {string} has versions {string}
+pub fn listing_versions(key: str, versions: str) needs { World, std.sys.Fs } fails { bdd.Failed } {
+    bdd.expect_eq("versions", std.text.join(listed(key)?.versions, ", "), versions)?
+}
+
+/// @step the scan summary says {string}
+pub fn summary_says(text: str) needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    bdd.check(w.out.contains(text), "summary contains \"$text\":\n${w.out}")?
 }

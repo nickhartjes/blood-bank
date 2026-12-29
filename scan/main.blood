@@ -1,13 +1,236 @@
 namespace scan
 
-pub fn greet() -> str {
-    "hello from scan\n"
+// The `scan` program: reads the index branch checkout, runs one scan, and writes the new index
+// only when the whole scan succeeded (design D5, DISC-19).
+//
+//   scan --index DIR [--discover] [--fixtures FILE] [--record FILE] [--now SECONDS]
+//        [--first-party-tag TAG] [--max-size BYTES]
+//
+// Live runs read GITHUB_TOKEN (everything) and SCAN_TOKEN (code search, needed by --discover).
+
+pub const USAGE: str = "usage: scan --index DIR [--discover] [--fixtures FILE] [--record FILE] [--now SECONDS] [--first-party-tag TAG] [--max-size BYTES]"
+
+@derive(Eq, Show)
+pub struct ScanError { msg: str }
+
+@derive(Eq, Show)
+pub struct Args {
+    index: str,
+    discover: bool,
+    fixtures: Option<str>,
+    record: Option<str>,
+    now: Option<u64>,
+    first_party_tag: str,
+    max_size: u64,
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
+fn usage(msg: str) -> ScanError { ScanError { msg: "$msg\n$USAGE" } }
+
+fn number(flag: str, v: str) -> u64 fails { ScanError } {
+    try { std.num.parse_u64(v)? } catch { std.Malformed { .. } | std.Overflow { .. } => fail usage("$flag needs a number, got \"$v\"") }
 }
 
-test "greets" {
-    assert greet() == "hello from scan\n"
+pub fn parse_args(args: Vec<str>) -> Args fails { ScanError } {
+    let a = Args { index: "", discover: false, fixtures: .None, record: .None, now: .None, first_party_tag: "", max_size: core.MAX_MANIFEST_BYTES }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i].clone()
+        if flag == "--discover" { a.discover = true; i = i + 1; continue }
+        if i + 1 >= args.len() { fail usage("$flag needs a value") }
+        let v = args[i + 1].clone()
+        if flag == "--index" { a.index = v }
+        else if flag == "--fixtures" { a.fixtures = .Some(v) }
+        else if flag == "--record" { a.record = .Some(v) }
+        else if flag == "--now" { a.now = .Some(number(flag, v)?) }
+        else if flag == "--first-party-tag" { a.first_party_tag = v }
+        else if flag == "--max-size" { a.max_size = number(flag, v)? }
+        else { fail usage("unknown argument \"$flag\"") }
+        i = i + 2
+    }
+    if a.index.is_empty() { fail usage("--index is required") }
+    a
+}
+
+// ---- reading and writing the index -----------------------------------------------------
+
+fn io(what: str, e: std.sys.IoError) -> ScanError { ScanError { msg: "$what: ${std.text.show(e)}" } }
+
+fn read_text(path: str) -> str needs { std.sys.Fs } fails { ScanError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail ScanError { msg: "$path is not UTF-8" },
+        e => fail io("reading $path", e),
+    }
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } fails { ScanError } {
+    try { std.sys.Fs.exists(path)? } catch { e => fail io("checking $path", e) }
+}
+
+fn list(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { ScanError } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { e => fail io("listing $dir", e) }
+    entries.sort_by { (a: std.sys.DirEntry, b: std.sys.DirEntry) -> std.Ordering => a.name.cmp(b.name) }
+    entries
+}
+
+/// Every listing under `<index>/packages/<owner>/<repo>/*.json`, and `state.json`.
+pub fn read_index(dir: str) -> (Vec<core.ListingRecord>, core.IndexState) needs { std.sys.Fs } fails { ScanError } {
+    let records: Vec<core.ListingRecord> = []
+    let state = core.IndexState.empty()
+    let pkgs = "$dir/packages"
+    if exists(pkgs)? {
+        for o in list(pkgs)? {
+            if o.kind != std.sys.FileKind.Dir { continue }
+            for r in list("$pkgs/${o.name}")? {
+                if r.kind != std.sys.FileKind.Dir { continue }
+                for f in list("$pkgs/${o.name}/${r.name}")? {
+                    if f.kind != std.sys.FileKind.File || !f.name.ends_with(".json") { continue }
+                    let path = "$pkgs/${o.name}/${r.name}/${f.name}"
+                    let text = read_text(path)?
+                    let rec = try { core.decode_listing(text)? } catch { e => fail ScanError { msg: "$path: ${e.format()}" } }
+                    records.push(rec)
+                }
+            }
+        }
+    }
+    let sp = "$dir/state.json"
+    if exists(sp)? {
+        let text = read_text(sp)?
+        state = try { std.json.decode<core.IndexState>(text)? } catch { e => fail ScanError { msg: "$sp: ${e.format()}" } }
+    }
+    (records, state)
+}
+
+/// `packages/<owner>/<repo>/<slug>.json` for one listing.
+pub fn listing_file(r: core.ListingRecord) -> str {
+    "packages/${std.text.lower(r.owner)}/${std.text.lower(r.repo)}/${core.path_slug(r.path)}.json"
+}
+
+fn encode_state(s: core.IndexState) -> str fails { ScanError } {
+    let b = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(s, std.json.PrettyOptions { indent: 2, max_output: 0 }, mut b)
+    let t = try { b.to_str()? } catch { std.Malformed { .. } => fail ScanError { msg: "state is not UTF-8" } }
+    t.push("\n")
+    t
+}
+
+fn write(path: str, text: str) needs { std.sys.Fs } fails { ScanError } {
+    try { std.sys.Fs.write(path, std.bytes.of_str(text))? } catch { e => fail io("writing $path", e) }
+}
+
+/// Writes the new index next to the old one, then swaps it in, so a failure while writing
+/// leaves the previous index as it was.
+pub fn write_index(dir: str, update: core.IndexUpdate) needs { std.sys.Fs } fails { ScanError } {
+    let next = "$dir/.scan-next"
+    try {
+        if std.sys.Fs.exists(next)? { std.sys.Fs.remove_tree(next)? }
+        std.sys.Fs.make_dir_all("$next/packages")?
+    } catch { e => fail io("preparing $next", e) }
+    for r in update.records {
+        let file = listing_file(r)
+        let text = try { core.encode_listing(r)? } catch { std.Malformed { .. } => fail ScanError { msg: "${r.key} does not encode" } }
+        let parent = file[0..file.len() - core.path_slug(r.path).len() - 6].clone()
+        try { std.sys.Fs.make_dir_all("$next/$parent")? } catch { e => fail io("creating $next/$parent", e) }
+        write("$next/$file", text)?
+    }
+    write("$next/state.json", encode_state(update.state)?)?
+    try {
+        if std.sys.Fs.exists("$dir/packages")? { std.sys.Fs.remove_tree("$dir/packages")? }
+        std.sys.Fs.rename("$next/packages", "$dir/packages")?
+        std.sys.Fs.rename("$next/state.json", "$dir/state.json")?
+        std.sys.Fs.remove_tree(next)?
+    } catch { e => fail io("replacing the index in $dir", e) }
+}
+
+// ---- running ---------------------------------------------------------------------------
+
+fn load_fixtures(path: str) -> Vec<github.Fixture> needs { std.sys.Fs } fails { ScanError } {
+    let text = read_text(path)?
+    try { std.json.decode<Vec<github.Fixture>>(text)? } catch { e => fail ScanError { msg: "$path: ${e.format()}" } }
+}
+
+/// Fixtures are scrubbed of the tokens before they are saved (task 6.7).
+pub fn scrub(fixtures: Vec<github.Fixture>, secrets: Vec<str>) -> Vec<github.Fixture> {
+    let out: Vec<github.Fixture> = []
+    for f in fixtures {
+        let g = f.clone()
+        for s in secrets { if !s.is_empty() { g.key = g.key.replace(s, "<token>"); g.body = g.body.replace(s, "<token>") } }
+        out.push(g)
+    }
+    out
+}
+
+fn input_for(a: Args, previous: Vec<core.ListingRecord>, state: core.IndexState, now: u64) -> ScanInput {
+    let input = ScanInput.new(now)
+    input.discover = a.discover
+    input.search = github.SearchSlice.all(0, a.max_size)
+    input.first_party_tag = a.first_party_tag.clone()
+    input.previous = previous.clone()
+    input.state = state.clone()
+    input
+}
+
+fn scan_failed(e: github.GitHubError) -> ScanError {
+    let why = match e {
+        .RateLimited { retry_after_s } => "GitHub rate limit reached (retry after ${retry_after_s}s)",
+        .NotFound { what } => "not found: $what",
+        .Status { status, what } => "GitHub answered $status for $what",
+        .Network { what } => "network: $what",
+        .Decode { what } => "unexpected response: $what",
+    }
+    ScanError { msg: "scan failed, nothing written: $why" }
+}
+
+/// Runs a scan with the given arguments; returns the summary text.
+pub fn run(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock, http.Client } fails { ScanError } {
+    let a = parse_args(args)?
+    let (previous, state) = read_index(a.index)?
+    let now = a.now ?? (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
+    let input = input_for(a, previous, state, now)
+    let result: ScanResult = match a.fixtures {
+        .Some(path) => {
+            let fixtures = load_fixtures(path)?
+            try { provide { github.Api.Recorded(fixtures) } { run_scan(input)? } } catch { e => fail scan_failed(e) }
+        },
+        .None => {
+            let token = std.sys.Env.var("GITHUB_TOKEN") ?? ""
+            let search_token = std.sys.Env.var("SCAN_TOKEN") ?? ""
+            if token.is_empty() { fail ScanError { msg: "GITHUB_TOKEN is not set" } }
+            if a.discover && search_token.is_empty() { fail ScanError { msg: "--discover needs SCAN_TOKEN for code search" } }
+            let recorded: Vec<github.Fixture> = []
+            let r = try {
+                provide { github.Api.Live(token.clone(), search_token.clone(), a.record.is_some()) } {
+                    let out = run_scan(input)?
+                    recorded = github.Api.recorded()
+                    out
+                }
+            } catch { e => fail scan_failed(e) }
+            if a.record is .Some(path) {
+                let clean = scrub(recorded, [token, search_token])
+                write(path, std.json.encode(clean))?
+            }
+            r
+        },
+    }
+    write_index(a.index, result.update)?
+    result.summary.text()
+}
+
+/// Prints the summary, or the error on stderr with exit status 1.
+pub fn main() {
+    provide { http.Client.Host } {
+        let args = std.os.args()
+        let summary = try { run(args)? } catch {
+            ScanError { msg } => {
+                std.sys.Stdio.eprintln(msg)
+                std.sys.Process.exit(1)
+                ""
+            },
+        }
+        try { std.sys.Stdio.write_out(std.bytes.of_str(summary))? } catch {
+            e => {
+                std.sys.Stdio.eprintln(io("writing the summary", e).msg)
+                std.sys.Process.exit(1)
+            },
+        }
+    }
 }

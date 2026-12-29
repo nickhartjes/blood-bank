@@ -1,0 +1,59 @@
+namespace scan
+
+// GraphQL batch planning (design D3): candidates grouped by repo, at most 50 repos and 150
+// folders a query.
+
+fn cand(owner: str, repo: str, path: str) -> core.Candidate { core.Candidate.found(owner, repo, path, .CodeSearch) }
+
+test "folders of one repo share a request, sorted, whatever the spelling" {
+    let cs: Vec<core.Candidate> = [cand("Alice", "Mono", "pkgs/b"), cand("bob", "x", ""), cand("alice", "mono", ""), cand("alice", "MONO", "pkgs/b")]
+    let batches = plan_batches(cs)
+    assert batches.len() == 1
+    assert batches[0] == [
+        github.FactsRequest { owner: "Alice", repo: "Mono", folders: ["", "pkgs/b"] },
+        github.FactsRequest { owner: "bob", repo: "x", folders: [""] },
+    ]
+}
+
+test "batches hold at most 50 repos" {
+    let cs: Vec<core.Candidate> = []
+    for i in 0..120 { cs.push(cand("o", "r$i", "")) }
+    let sizes: Vec<u64> = []
+    for b in plan_batches(cs) { sizes.push(b.len()) }
+    assert sizes == [50, 50, 20]
+}
+
+test "batches hold at most 150 folders" {
+    let cs: Vec<core.Candidate> = []
+    for r in 0..4 { for f in 0..60 { cs.push(cand("o", "r$r", "p$f")) } }
+    let sizes: Vec<u64> = []
+    for b in plan_batches(cs) { sizes.push(b.len()) }
+    assert sizes == [2, 2]
+}
+
+test "a repo with more folders than a batch allows is split across batches" {
+    let cs: Vec<core.Candidate> = []
+    for f in 0..200 { cs.push(cand("o", "big", "p$f")) }
+    let batches = plan_batches(cs)
+    assert batches.len() == 2
+    assert batches[0][0].folders.len() == 150
+    assert batches[1][0].folders.len() == 50
+}
+
+test "every candidate lands in exactly one request" {
+    verify.property(seed: 11, trials: 200) { mut t =>
+        let cs: Vec<core.Candidate> = []
+        let n = t.uint_span(0, 300)
+        for i in 0..n { cs.push(cand("o", "r${t.uint_span(0, 70)}", "p${t.uint_span(0, 5)}")) }
+        let want: Set<str> = Set.new<str>()
+        for c in cs { want.insert(c.key()) }
+        let got: Vec<str> = []
+        let ok = true
+        for b in plan_batches(cs) {
+            let folders: u64 = 0
+            for r in b { for f in r.folders { got.push(core.listing_key(r.owner, r.repo, f)); folders = folders + 1 } }
+            if b.len() > 50 || folders > 150 { ok = false }
+        }
+        ok && got.len() == want.len()
+    }
+}

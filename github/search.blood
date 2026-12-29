@@ -1,0 +1,93 @@
+namespace github
+
+// Finding every `package.blood` despite code search's 1,000-result cap (design D3, DISC-18).
+// A slice of the search is split by file size until each part fits under the cap; a single-byte
+// size that still doesn't fit is split once more by content; what still doesn't fit is reported.
+
+/// Code search returns at most this many results for one query.
+pub const SEARCH_CAP: u64 = 1000
+pub const SEARCH_PAGE: u64 = 100
+
+@derive(Copy, Eq, Show)
+pub enum Content { Any, WithDeps, WithoutDeps }
+
+@derive(Copy, Eq, Show)
+pub struct SearchSlice { lo: u64, hi: u64, content: Content }
+
+pub fn SearchSlice.all(lo: u64, hi: u64) -> SearchSlice { SearchSlice { lo, hi, content: .Any } }
+
+pub fn SearchSlice.query(s: SearchSlice) -> str {
+    let q = "filename:package.blood size:${s.lo}..${s.hi}"
+    match s.content {
+        .Any => q,
+        .WithDeps => "$q deps",
+        .WithoutDeps => "$q NOT deps",
+    }
+}
+
+/// The two halves to search instead, or none when the slice can't be narrowed.
+pub fn SearchSlice.split(s: SearchSlice) -> Vec<SearchSlice> {
+    if s.hi > s.lo {
+        let mid = s.lo + (s.hi - s.lo) / 2
+        return [SearchSlice { lo: s.lo, hi: mid, content: s.content }, SearchSlice { lo: mid + 1, hi: s.hi, content: s.content }]
+    }
+    if s.content is .Any {
+        return [SearchSlice { lo: s.lo, hi: s.hi, content: .WithDeps }, SearchSlice { lo: s.lo, hi: s.hi, content: .WithoutDeps }]
+    }
+    []
+}
+
+@derive(Eq, Show)
+pub struct Sweep {
+    hits: Vec<CodeHit>,
+    /// Queries that may have missed results (DISC-18).
+    incomplete: Vec<str>,
+    /// Code-search requests made.
+    queries: u64,
+}
+
+pub fn code_search_path(query: str, page: u64) -> str {
+    "/search/code?q=${url_encode(query)}&per_page=$SEARCH_PAGE&page=$page"
+}
+
+fn is_manifest_path(path: str) -> bool {
+    path == "package.blood" || path.ends_with("/package.blood")
+}
+
+fn keep_hit(h: CodeHit) -> bool {
+    is_manifest_path(h.path) && !(std.text.lower(h.owner) == "anomalyco" && std.text.lower(h.repo) == "blood")
+}
+
+/// Searches `start`, splitting slices that hit the cap, and returns every hit found.
+pub fn sweep(start: SearchSlice) -> Sweep needs { Api } fails { GitHubError } {
+    let out = Sweep { hits: [], incomplete: [], queries: 0 }
+    let todo: Vec<SearchSlice> = [start]
+    while !todo.is_empty() {
+        let s = try { todo.pop()? } catch { std.NotFound { .. } => break }
+        let first = code_search(s.query(), 1)?
+        out.queries = out.queries + 1
+        let parts = s.split()
+        if first.total > SEARCH_CAP && !parts.is_empty() {
+            // Searched in reverse so results come out in size order.
+            todo.push(parts[1])
+            todo.push(parts[0])
+            continue
+        }
+        let fetched: u64 = first.hits.len()
+        let incomplete = first.incomplete
+        for h in first.hits { if keep_hit(h) { out.hits.push(h.clone()) } }
+        let page: u64 = 1
+        let last_len: u64 = fetched
+        while last_len == SEARCH_PAGE && fetched < first.total && page * SEARCH_PAGE < SEARCH_CAP {
+            page = page + 1
+            let p = code_search(s.query(), page)?
+            out.queries = out.queries + 1
+            last_len = p.hits.len()
+            fetched = fetched + last_len
+            if p.incomplete { incomplete = true }
+            for h in p.hits { if keep_hit(h) { out.hits.push(h.clone()) } }
+        }
+        if fetched < first.total || incomplete { out.incomplete.push(s.query()) }
+    }
+    out
+}

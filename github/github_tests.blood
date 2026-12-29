@@ -67,6 +67,7 @@ test "a GraphQL batch decodes found and missing repos" {
     assert a.folders[0].folder == "bdd"
     assert a.folders[0].manifest == .Some("Package {\n    name: \"bdd\"\n}\n")
     assert a.folders[0].files == ["README.md", "package.blood"]
+    assert a.folders[0].dirs == ["src"]
     assert !facts[1].found
 }
 
@@ -110,4 +111,35 @@ test "repo owner type is read from the repo" {
     provide { Api.Recorded([Fixture { key: "GET /repos/acme/http_extra", status: 200, body: r#"{"id":5,"owner":{"login":"acme","type":"Organization"}}"# }]) } {
         assert repo_owner("acme", "http_extra")? == RepoOwner { login: "acme", is_org: true }
     }
+}
+
+test "a facts request can pin a revision" {
+    let reqs: Vec<FactsRequest> = [FactsRequest { owner: "anomalyco", repo: "blood", folders: ["pkg"], rev: "v0.0.25" }]
+    let body = facts_query(reqs)
+    assert body.contains("v0.0.25:pkg/package.blood")
+    assert body.contains("v0.0.25:pkg")
+    assert !body.contains("HEAD")
+}
+
+test "file texts are fetched by path and come back in request order" {
+    let reqs: Vec<TextRequest> = [TextRequest { owner: "a", repo: "b", paths: ["README.md", "lib/readme.txt"] }, TextRequest { owner: "c", repo: "gone", paths: ["README.md"] }]
+    let q = texts_query(reqs)
+    assert q.contains("r0: repository(owner: \\\"a\\\", name: \\\"b\\\")")
+    assert q.contains("f0: object(expression: \\\"HEAD:README.md\\\")")
+    assert q.contains("f1: object(expression: \\\"HEAD:lib/readme.txt\\\")")
+    assert q.contains("r1: repository(owner: \\\"c\\\", name: \\\"gone\\\")")
+    assert q.contains("f2: object(expression: \\\"HEAD:README.md\\\")")
+    let body = r#"{"data":{"r0":{"f0":{"text":"Hi\n"},"f1":null},"r1":null},"errors":[{"type":"NOT_FOUND"}]}"#
+    let texts = decode_texts(reqs, Reply { status: 200, body, retry_after_s: .None })?
+    assert texts == [[.Some("Hi\n"), .None], [.None]]
+}
+
+test "a renamed repo reports its current owner and name" {
+    let reqs: Vec<FactsRequest> = [FactsRequest { owner: "alice", repo: "csv", folders: [""] }]
+    assert facts_query(reqs).contains("nameWithOwner")
+    let body = r#"{"data":{"r0":{"nameWithOwner":"alice/csv_plus","databaseId":42}}}"#
+    let f = decode_facts(reqs, Reply { status: 200, body, retry_after_s: .None })?
+    assert f[0].owner == "alice"
+    assert f[0].repo == "csv_plus"
+    assert f[0].repo_id == 42
 }

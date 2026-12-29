@@ -1,0 +1,339 @@
+namespace scan
+
+// One scan, from candidates to the next index (design D3-D5). Everything here talks to GitHub
+// only through `github.Api`, so it runs the same over recorded fixtures and the live API. Any
+// GitHub failure fails the whole scan: nothing is returned to write (DISC-19).
+
+pub const DISCOVERY_TOPIC: str = "blood-package"
+/// READMEs are kept up to this size; longer ones are cut (design D7).
+pub const MAX_README_BYTES: u64 = 131_072
+/// Dependency rounds after the first fetch (DISC-02 finds packages through dependencies).
+pub const MAX_ROUNDS: u64 = 4
+
+/// A claim file naming a listing (group 8 reads and validates them).
+@derive(Eq, Show)
+pub struct Claim { owner: str, repo: str, path: str, file: str }
+
+@derive(Eq, Show)
+pub struct ScanInput {
+    /// Run code search and topic search; a refresh only re-reads known and named packages.
+    discover: bool,
+    search: github.SearchSlice,
+    seeds: Vec<core.Candidate>,
+    claims: Vec<Claim>,
+    blocked: Vec<str>,
+    /// The Blood release tag first-party packages are read from (`v0.0.25`); empty skips them.
+    first_party_tag: str,
+    previous: Vec<core.ListingRecord>,
+    state: core.IndexState,
+    now: u64,
+}
+
+pub fn ScanInput.new(now: u64) -> ScanInput {
+    ScanInput {
+        discover: false, search: github.SearchSlice.all(0, core.MAX_MANIFEST_BYTES), seeds: [], claims: [],
+        blocked: [], first_party_tag: "", previous: [], state: core.IndexState.empty(), now,
+    }
+}
+
+@derive(Eq, Show)
+pub struct Count { label: str, n: u64 }
+
+@derive(Eq, Show)
+pub struct Summary {
+    candidates: u64,
+    listed: u64,
+    first_party: u64,
+    /// Excluded packages per rule, in rule order.
+    excluded: Vec<Count>,
+    /// `key: reason` for manifests that could not be read.
+    refused: Vec<str>,
+    incomplete: Vec<str>,
+    removed: Vec<str>,
+    searches: u64,
+}
+
+@derive(Eq, Show)
+pub struct ScanResult { update: core.IndexUpdate, summary: Summary }
+
+/// One folder GitHub answered for, with its repo.
+@derive(Eq, Show)
+struct Found { cand: core.Candidate, repo: github.RepoFacts, folder: github.FolderFacts }
+
+/// A package whose manifest parsed.
+@derive(Eq, Show)
+struct Parsed { found: Found, manifest: core.Manifest }
+
+fn repo_key(owner: str, repo: str) -> str { core.listing_key(owner, repo, "") }
+
+fn is_first_party_repo(owner: str, repo: str) -> bool { repo_key(owner, repo) == core.FIRST_PARTY_REPO }
+
+fn join_folder(folder: str, name: str) -> str { if folder.is_empty() { name.clone() } else { "$folder/$name" } }
+
+fn add_count(mut counts: Vec<Count>, label: str) {
+    for i in 0..counts.len() { if counts[i].label == label { counts[i].n = counts[i].n + 1; return } }
+    counts.push(Count { label: label.clone(), n: 1 })
+}
+
+/// Cuts `s` to at most `max` bytes without splitting a character.
+fn cut(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let end = max
+    // UTF-8 continuation bytes are 0b10xxxxxx.
+    while end > 0 && s.byte(end) >= 128 && s.byte(end) < 192 { end = end - 1 }
+    s[0..end].clone()
+}
+
+/// Records what GitHub said about each requested folder. Folders of a missing repo come back
+/// with the repo marked not found.
+fn collect(mut out: Vec<Found>, batch: Vec<github.FactsRequest>, facts: Vec<github.RepoFacts>, by_key: Map<str, core.Candidate>) {
+    for i in 0..batch.len() {
+        let req = batch[i].clone()
+        let rf = facts[i].clone()
+        for k in 0..req.folders.len() {
+            let folder = req.folders[k].clone()
+            let key = core.listing_key(req.owner, req.repo, folder)
+            let cand = by_key.lookup(key) ?? core.Candidate { owner: req.owner.clone(), repo: req.repo.clone(), path: folder.clone(), sources: [] }
+            let ff = if k < rf.folders.len() { rf.folders[k].clone() } else {
+                github.FolderFacts { folder: folder.clone(), manifest: .None, manifest_bytes: 0, files: [], dirs: [] }
+            }
+            out.push(Found { cand: cand.clone(), repo: rf.clone(), folder: ff })
+        }
+    }
+}
+
+fn first_party(tag: str, mut found: Vec<Found>, mut policy: core.Policy) needs { github.Api } fails { github.GitHubError } {
+    if tag.is_empty() { return }
+    let top: Vec<github.FactsRequest> = [github.FactsRequest { owner: "anomalyco", repo: "blood", folders: ["pkg"], rev: tag.clone() }]
+    let listing = github.fetch_facts(top)?
+    if listing.is_empty() || listing[0].folders.is_empty() { return }
+    let folders: Vec<str> = []
+    for d in listing[0].folders[0].dirs { folders.push("pkg/$d") }
+    if folders.is_empty() { return }
+    let req: Vec<github.FactsRequest> = [github.FactsRequest { owner: "anomalyco", repo: "blood", folders, rev: tag.clone() }]
+    let facts = github.fetch_facts(req)?
+    collect(mut found, req, facts, Map.new<str, core.Candidate>())
+    for f in found {
+        if !is_first_party_repo(f.repo.owner, f.repo.repo) { continue }
+        let .Some(text) = f.folder.manifest else { continue }
+        let m: Option<core.Manifest> = try { .Some(core.parse_manifest(text)?) } catch { core.ManifestError { .. } => Option<core.Manifest>.None }
+        if m is .Some(mm) { policy.first_party.push(core.FirstParty { name: mm.name.clone(), path: f.folder.folder.clone() }) }
+    }
+}
+
+fn discover(input: ScanInput, mut cands: Vec<core.Candidate>, mut summary: Summary) needs { github.Api } fails { github.GitHubError } {
+    let sw = github.sweep(input.search)?
+    summary.searches = sw.queries
+    summary.incomplete = sw.incomplete.clone()
+    for h in sw.hits { cands.push(core.Candidate.found(h.owner, h.repo, core.folder_of(h.path), .CodeSearch)) }
+    let page: u64 = 1
+    loop {
+        let p = github.repo_search("topic:$DISCOVERY_TOPIC", page)?
+        for r in p.repos { cands.push(core.Candidate.found(r.owner, r.repo, "", .Topic)) }
+        if p.repos.len() < github.SEARCH_PAGE || page * github.SEARCH_PAGE >= github.SEARCH_CAP { break }
+        page = page + 1
+    }
+}
+
+fn claim_of(claims: Vec<Claim>, key: str) -> Option<str> {
+    for c in claims { if core.listing_key(c.owner, c.repo, c.path) == key { return .Some(c.file.clone()) } }
+    .None
+}
+
+/// One text request per repo, and the listing key of each path, in request order.
+fn readme_requests(listed: Vec<Parsed>) -> (Vec<github.TextRequest>, Vec<Vec<str>>) {
+    let reqs: Vec<github.TextRequest> = []
+    let keys: Vec<Vec<str>> = []
+    let at: Map<str, u64> = Map.new<str, u64>()
+    for p in listed {
+        let files: Vec<str> = []
+        for f in p.found.folder.files { files.push(join_folder(p.found.folder.folder, f)) }
+        let .Some(path) = core.choose_readme(files, p.found.folder.folder) else { continue }
+        let key = core.listing_key(p.found.repo.owner, p.found.repo.repo, p.found.folder.folder)
+        let rk = repo_key(p.found.repo.owner, p.found.repo.repo)
+        let rev = if is_first_party_repo(p.found.repo.owner, p.found.repo.repo) { p.found.repo.latest_sha.clone() } else { "HEAD" }
+        if at.lookup(rk) is .Some(i) {
+            reqs[i].paths.push(path)
+            keys[i].push(key)
+        } else {
+            at.insert(rk, reqs.len())
+            reqs.push(github.TextRequest { owner: p.found.repo.owner.clone(), repo: p.found.repo.repo.clone(), paths: [path], rev })
+            keys.push([key])
+        }
+    }
+    (reqs, keys)
+}
+
+fn record_of(p: Parsed, first_party: bool, by: Vec<str>, claim: Option<str>, now: u64) -> core.ListingRecord {
+    let f = p.found.clone()
+    let m = p.manifest.clone()
+    let nested = !f.folder.folder.is_empty()
+    let versions = core.versions_for(m.name, nested, f.repo.tags)
+    let commit = try { core.parse_time(f.repo.latest_commit)? } catch { std.Malformed { .. } => 0 }
+    let deps: Vec<core.DepRecord> = []
+    for d in m.deps { deps.push(core.DepRecord.of(d)) }
+    let test_deps: Vec<core.DepRecord> = []
+    for d in m.test_deps { test_deps.push(core.DepRecord.of(d)) }
+    core.ListingRecord {
+        key: core.listing_key(f.repo.owner, f.repo.repo, f.folder.folder), owner: f.repo.owner.clone(), repo: f.repo.repo.clone(),
+        path: f.folder.folder.clone(), repo_id: f.repo.repo_id, first_party, name: m.name.clone(), version: m.version.clone(),
+        toolchain: m.toolchain.clone(), caps: m.caps.clone(), entry: m.entry.clone(), has_ffi: m.has_ffi, deps, test_deps,
+        description: f.repo.description.clone(), topics: f.repo.topics.clone(), default_branch: f.repo.default_branch.clone(),
+        latest_sha: f.repo.latest_sha.clone(), latest_commit: commit, versions, license: f.repo.license.clone(),
+        stars: f.repo.stars, archived: f.repo.archived, fork: f.repo.fork, readme_path: .None, readme: .None,
+        claim_file: claim.clone(), first_seen: now, dependents: by.clone(), score: 0, missing: [],
+    }
+}
+
+/// Runs one scan. Fails, with nothing to write, on any GitHub failure.
+pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { github.GitHubError } {
+    let summary = Summary { candidates: 0, listed: 0, first_party: 0, excluded: [], refused: [], incomplete: [], removed: [], searches: 0 }
+    let policy = core.Policy { blocked: input.blocked.clone(), first_party: [] }
+    let found: Vec<Found> = []
+    first_party(input.first_party_tag, mut found, mut policy)?
+
+    // Candidates from every source (DISC-01..03), then rounds of fetching and following deps.
+    let cands: Vec<core.Candidate> = []
+    if input.discover { discover(input, mut cands, mut summary)? }
+    for s in input.seeds { cands.push(s.clone()) }
+    for c in input.claims { cands.push(core.Candidate.found(c.owner, c.repo, c.path, .Claim)) }
+    for p in input.previous { if !p.first_party { cands.push(core.Candidate { owner: p.owner.clone(), repo: p.repo.clone(), path: p.path.clone(), sources: [] }) } }
+    let seen: Set<str> = Set.new<str>()
+    let pending: Vec<core.Candidate> = []
+    for c in core.merge_candidates(cands) {
+        if is_first_party_repo(c.owner, c.repo) { continue }
+        seen.insert(c.key())
+        pending.push(c.clone())
+    }
+    let round: u64 = 0
+    while !pending.is_empty() && round < MAX_ROUNDS {
+        let by_key: Map<str, core.Candidate> = Map.new<str, core.Candidate>()
+        for c in pending { by_key.insert(c.key(), c.clone()) }
+        let start = found.len()
+        for batch in plan_batches(pending) { collect(mut found, batch, github.fetch_facts(batch)?, by_key) }
+        pending = []
+        for i in start..found.len() {
+            let .Some(text) = found[i].folder.manifest else { continue }
+            let m: Option<core.Manifest> = try { .Some(core.parse_manifest(text)?) } catch { core.ManifestError { .. } => Option<core.Manifest>.None }
+            let .Some(mm) = m else { continue }
+            for d in core.dependency_candidates(mm) {
+                let k = d.key()
+                if seen.contains(k) || is_first_party_repo(d.owner, d.repo) { continue }
+                seen.insert(k)
+                pending.push(d.clone())
+            }
+        }
+        round = round + 1
+    }
+    summary.candidates = found.len()
+
+    // Parse manifests; folders without one are not packages.
+    let parsed: Vec<Parsed> = []
+    let nodes: Vec<core.DepNode> = []
+    for f in found {
+        let .Some(text) = f.folder.manifest else { continue }
+        let key = core.listing_key(f.repo.owner, f.repo.repo, f.folder.folder)
+        if f.folder.manifest_bytes > core.MAX_MANIFEST_BYTES {
+            summary.refused.push("$key: package.blood is larger than ${core.MAX_MANIFEST_BYTES} bytes")
+            continue
+        }
+        let m: Option<core.Manifest> = try { .Some(core.parse_manifest(text)?) } catch {
+            core.ManifestError { line, msg } => {
+                summary.refused.push("$key: line $line: $msg")
+                Option<core.Manifest>.None
+            },
+        }
+        let .Some(mm) = m else { continue }
+        nodes.push(core.DepNode.new(f.repo.owner, f.repo.repo, f.folder.folder, mm.name, mm.deps))
+        parsed.push(Parsed { found: f.clone(), manifest: mm })
+    }
+    let dependents: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
+    for d in core.compute_dependents(nodes) { dependents.insert(d.key.clone(), d.by.clone()) }
+
+    // Judge each package (DISC-07..17).
+    let listed: Vec<Parsed> = []
+    let listed_fp: Vec<bool> = []
+    let dropped: Set<str> = Set.new<str>()
+    for p in parsed {
+        let f = p.found
+        let key = core.listing_key(f.repo.owner, f.repo.repo, f.folder.folder)
+        let by = dependents.lookup(key) ?? []
+        let facts = core.Facts {
+            owner: f.repo.owner.clone(), repo: f.repo.repo.clone(), path: f.folder.folder.clone(), name: p.manifest.name.clone(),
+            tagged: !f.repo.tags.is_empty(), seeded: f.cand.sources.contains(core.Source.Seed),
+            claimed: claim_of(input.claims, key).is_some(), has_dependents: !by.is_empty(),
+            fork: f.repo.fork, archived: f.repo.archived,
+        }
+        match core.judge(policy, facts) {
+            .Listed { first_party, .. } => {
+                listed.push(p.clone())
+                listed_fp.push(first_party)
+            },
+            .Excluded(e) => {
+                add_count(mut summary.excluded, e.label())
+                if e is .SelfRepo || e is .Blocked { dropped.insert(key) }
+            },
+        }
+    }
+
+    // READMEs for listed packages, then the records.
+    let readmes: Map<str, (str, str)> = Map.new<str, (str, str)>()
+    let (treqs, tkeys) = readme_requests(listed)
+    let start: u64 = 0
+    while start < treqs.len() {
+        let end = std.num.min(treqs.len(), start + BATCH_REPOS)
+        let batch: Vec<github.TextRequest> = []
+        for i in start..end { batch.push(treqs[i].clone()) }
+        let texts = github.fetch_texts(batch)?
+        for i in 0..batch.len() {
+            for k in 0..batch[i].paths.len() {
+                if texts[i][k] is .Some(t) { readmes.insert(tkeys[start + i][k].clone(), (batch[i].paths[k].clone(), cut(t, MAX_README_BYTES))) }
+            }
+        }
+        start = end
+    }
+    let fresh: Vec<core.ListingRecord> = []
+    for i in 0..listed.len() {
+        let p = listed[i].clone()
+        let key = core.listing_key(p.found.repo.owner, p.found.repo.repo, p.found.folder.folder)
+        let claim = claim_of(input.claims, key)
+        let r = record_of(p, listed_fp[i], dependents.lookup(key) ?? [], claim, input.now)
+        if readmes.lookup(key) is .Some((path, text)) { r.readme_path = .Some(path.clone()); r.readme = .Some(text.clone()) }
+        let s = core.score(core.ScoreInput {
+            has_readme: r.readme.is_some(), has_license: r.license.is_some(), has_version: !r.versions.is_empty() || r.version.is_some(),
+            claimed: r.claim_file.is_some(), last_commit: r.latest_commit,
+        }, input.now)
+        r.score = s.total
+        r.missing = s.missing.clone()
+        if r.first_party { summary.first_party = summary.first_party + 1 }
+        fresh.push(r)
+    }
+    summary.listed = fresh.len()
+
+    // Previous listings not found again: a confirmed miss counts towards removal (META-12).
+    let fresh_ids: Set<str> = Set.new<str>()
+    for r in fresh { fresh_ids.insert("${r.repo_id}/${r.path}"); fresh_ids.insert(r.key.clone()) }
+    let absent: Vec<core.Absence> = []
+    for p in input.previous {
+        if fresh_ids.contains("${p.repo_id}/${p.path}") || fresh_ids.contains(p.key) { continue }
+        absent.push(core.Absence { repo_id: p.repo_id, path: p.path.clone(), fetch: .Missing })
+    }
+    let update = core.next_index(input.previous, fresh, absent, input.state)
+    if !dropped.is_empty() {
+        let kept: Vec<core.ListingRecord> = []
+        for r in update.records { if dropped.contains(r.key) { update.removed.push(r.key.clone()) } else { kept.push(r.clone()) } }
+        update.records = kept
+    }
+    summary.removed = update.removed.clone()
+    ScanResult { update, summary }
+}
+
+/// The summary as printed at the end of a scan.
+pub fn Summary.text(s: Summary) -> str {
+    let out = "scan: ${s.candidates} candidates, ${s.listed} listed (${s.first_party} first-party), ${s.searches} code searches\n"
+    for c in s.excluded { out.push("  excluded ${c.label}: ${c.n}\n") }
+    for r in s.refused { out.push("  refused $r\n") }
+    for q in s.incomplete { out.push("  possibly incomplete: $q\n") }
+    for k in s.removed { out.push("  removed $k\n") }
+    out
+}

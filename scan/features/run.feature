@@ -1,0 +1,42 @@
+@only-binary
+Feature: Running a scan
+  The scan program reads the index, scans GitHub, and replaces the index only when the whole
+  scan succeeded.
+
+  Scenario: A discovery scan writes the index
+    Given GitHub has repo "alice/csv" with ID 1 and tags "v1.0.0"
+    And "alice/csv" has package "csv" at the root with a README
+    And GitHub has repo "bob/mono" with ID 2 and tags "v0.1.0"
+    And "bob/mono" has package "mono" at the root
+    And "bob/mono" has package "aes" at "pkgs/aes"
+    And "bob/mono" has package "fixture" at "tests/fixture"
+    When the scan runs with discovery
+    Then the scan succeeds
+    And the index holds:
+      """
+      packages/alice/csv/@root.json
+      packages/bob/mono/@root.json
+      packages/bob/mono/pkgs%2Faes.json
+      state.json
+      """
+    And listing "alice/csv" has score 65 and README "README.md"
+    And listing "bob/mono/pkgs/aes" has versions "v0.1.0"
+    And the scan summary says "excluded fixture: 1"
+
+  Scenario: A refresh keeps listings that are still there
+    Given the index holds listing "alice/csv" with ID 1
+    And GitHub has repo "alice/csv" with ID 1 and tags "v1.0.0"
+    And "alice/csv" has package "csv" at the root
+    When the scan runs without discovery
+    Then the scan succeeds
+    And listing "alice/csv" has score 40 and no README
+
+  @ID-DISC-19
+  Scenario: Rate limit mid-scan
+    Given the index holds listing "alice/csv" with ID 1
+    And GitHub has repo "alice/csv" with ID 1 and tags "v1.0.0"
+    And "alice/csv" has package "csv" at the root
+    And GitHub answers the facts query with a rate limit
+    When the scan runs with discovery
+    Then the scan fails naming "rate limit"
+    And the index is unchanged
