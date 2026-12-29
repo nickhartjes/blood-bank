@@ -9,6 +9,7 @@ Feature: The build program
     And the listing "bob/text"
     And the listing "alice/csv_plus" depends on "bob/text"
     And the listing "alice/csv_plus" has topic "csv" and score 70
+    And the listing "bob/text" has topic "csv" and score 60
     And the first-party package "http"
     When the build program runs with site URL "https://example.github.io/blood-bank/"
     Then the build succeeds

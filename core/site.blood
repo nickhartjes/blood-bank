@@ -6,6 +6,11 @@ namespace core
 pub const ISSUES_URL: str = "https://github.com/nickhartjes/blood-bank/issues/new"
 pub const CONTRIBUTING_URL: str = "https://github.com/nickhartjes/blood-bank/blob/main/CONTRIBUTING.md"
 pub const LIST_SIZE: u64 = 12
+/// The repo topic discovery searches for. Nearly every listing has it, so the site hides it
+/// (with the other tags that just say "Blood").
+pub const DISCOVERY_TOPIC: str = "blood-package"
+/// A tag gets its own page once listings from this many repos carry it.
+pub const MIN_TAG_REPOS: u64 = 2
 pub const FEED_SIZE: u64 = 50
 pub const EXCERPT_CHARS: u64 = 300
 
@@ -203,7 +208,21 @@ pub fn description_of(s: Shown) -> Option<str> {
     .Some("Part of ${s.record.owner}/${s.record.repo}: $d")
 }
 
-pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>) -> str {
+/// Tags that say only "this is Blood", which every listing is.
+fn is_language_tag(t: str) -> bool {
+    t == DISCOVERY_TOPIC || t == "blood" || t == "blood-lang" || t == "bloodlang" || t == "blood-language"
+}
+
+/// The tags a listing shows: its own, without the ones every listing would have. First-party
+/// packages show none: their topics are the Blood repo's (`compiler`, `cli`), not theirs.
+pub fn shown_tags(s: Shown) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.record.first_party { return out }
+    for t in s.tags { if !is_language_tag(t) { out.push(t.clone()) } }
+    out
+}
+
+pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>, tag_pages: Set<str>) -> str {
     let r = s.record.clone()
     let b = "<article class=\"package\">\n<h1>${esc(r.name)}</h1>\n"
     b.push("<p class=\"location\"><a href=\"${attr(folder_url(r))}\">${esc(location(r))}</a>")
@@ -211,9 +230,14 @@ pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>) -> str {
     if r.archived { b.push(" <span class=\"badge\">archived</span>") }
     b.push("</p>\n")
     if description_of(s) is .Some(d) { b.push("<p class=\"description\">${esc(d)}</p>\n") }
-    if !s.tags.is_empty() {
+    let tags = shown_tags(s)
+    if !tags.is_empty() {
         b.push("<ul class=\"tags\">")
-        for t in s.tags { b.push("<li><a href=\"${tag_href(base, t)}\">${esc(t)}</a></li>") }
+        for t in tags {
+            // Only tags shared by enough listings have a page to link to.
+            if tag_pages.contains(t) { b.push("<li><a href=\"${tag_href(base, t)}\">${esc(t)}</a></li>") }
+            else { b.push("<li><span>${esc(t)}</span></li>") }
+        }
         b.push("</ul>\n")
     }
     b.push("<pre class=\"install\"><code>${esc(install_command(r))}</code></pre>\n")
@@ -326,18 +350,33 @@ pub fn home_page(site: Site, base: str) -> str {
     layout(base, "Blood Bank: Blood packages", b, true)
 }
 
-/// Every tag in use, sorted.
+/// The tags that get a page: shown on listings from at least MIN_TAG_REPOS repos, sorted. Repos,
+/// not listings: a monorepo's packages all carry the repo's topics.
 pub fn tags_in(listings: Vec<Shown>) -> Vec<str> {
-    let set: Set<str> = Set.new<str>()
+    let seen: Set<str> = Set.new<str>()
+    let counts: Map<str, u64> = Map.new<str, u64>()
+    for s in listings {
+        let repo = listing_key(s.record.owner, s.record.repo, "")
+        for t in shown_tags(s) {
+            let pair = "$t $repo"
+            if seen.contains(pair) { continue }
+            seen.insert(pair.clone())
+            counts.insert(t.clone(), (counts.lookup(t) ?? 0) + 1)
+        }
+    }
     let out: Vec<str> = []
-    for s in listings { for t in s.tags { if !set.contains(t) { set.insert(t.clone()); out.push(t.clone()) } } }
+    for s in listings {
+        for t in shown_tags(s) {
+            if (counts.lookup(t) ?? 0) >= MIN_TAG_REPOS && !out.contains(t) { out.push(t.clone()) }
+        }
+    }
     out.sort_by { (a: str, b: str) -> std.Ordering => a.cmp(b) }
     out
 }
 
 pub fn tag_page(site: Site, base: str, tag: str) -> str {
     let xs: Vec<Shown> = []
-    for s in site.listings { if s.tags.contains(tag) { xs.push(s.clone()) } }
+    for s in site.listings { if shown_tags(s).contains(tag) { xs.push(s.clone()) } }
     let b = "<h1>Tagged <em>${esc(tag)}</em></h1>\n${list_html(base, by_score(xs), 100000)}"
     layout(base, "$tag · Blood Bank", b, false)
 }
@@ -405,7 +444,7 @@ pub fn search_index(site: Site, base: str) -> str {
     for s in xs {
         entries.push(SearchEntry {
             key: s.record.key.clone(), name: s.record.name.clone(), location: location(s.record), description: description_of(s) ?? "",
-            tags: s.tags.clone(), excerpt: plain_excerpt(s.record.readme.clone() ?? "", EXCERPT_CHARS), score: s.record.score,
+            tags: shown_tags(s), excerpt: plain_excerpt(s.record.readme.clone() ?? "", EXCERPT_CHARS), score: s.record.score,
             first_party: s.record.first_party, url: package_href(base, s.record),
         })
     }
@@ -418,8 +457,11 @@ pub fn build_pages(site: Site) -> Vec<Page> {
     let keys: Set<str> = Set.new<str>()
     for s in site.listings { keys.insert(s.record.key.clone()) }
     let pages: Vec<Page> = [Page { path: "index.html", text: home_page(site, base) }]
-    for s in site.listings { pages.push(Page { path: "${package_dir(s.record)}index.html", text: package_page(site, base, s, keys) }) }
-    for t in tags_in(site.listings) { pages.push(Page { path: "t/$t/index.html", text: tag_page(site, base, t) }) }
+    let tags = tags_in(site.listings)
+    let tag_pages: Set<str> = Set.new<str>()
+    for t in tags { tag_pages.insert(t.clone()) }
+    for s in site.listings { pages.push(Page { path: "${package_dir(s.record)}index.html", text: package_page(site, base, s, keys, tag_pages) }) }
+    for t in tags { pages.push(Page { path: "t/$t/index.html", text: tag_page(site, base, t) }) }
     pages.push(Page { path: "feed.xml", text: feed(site, base) })
     pages.push(Page { path: "search-index.json", text: search_index(site, base) })
     pages

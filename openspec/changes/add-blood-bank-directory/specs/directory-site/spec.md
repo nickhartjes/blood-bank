@@ -56,7 +56,7 @@ A README SHALL be shown only for repos with a detected license; otherwise the pa
 - **THEN** the page shows no README content, only a link to it on GitHub
 
 ### Requirement: Home and browse pages
-The site SHALL have a home page (search, first-party packages, new packages, recently updated, most depended on, how to get listed), a page per tag, and an Atom feed of newly listed packages. Lists SHALL be ordered by quality score unless stated otherwise.
+The site SHALL have a home page (search, first-party packages, new packages, recently updated, most depended on, how to get listed), a page per tag used by listings from at least two repos, and an Atom feed of newly listed packages. Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown, and first-party packages SHALL NOT show the Blood repo's topics as their tags. Lists SHALL be ordered by quality score unless stated otherwise.
 
 #### Scenario: SITE-11 Browse a tag
 - **WHEN** a visitor opens the `http` tag page

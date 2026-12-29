@@ -9,6 +9,7 @@ Feature: Package pages
     And the listing "carol/report"
     And the listing "alice/csv_plus" depends on "bob/text"
     And the listing "carol/report" depends on "alice/csv_plus"
+    And the listing "bob/text" has topic "csv" and score 90
     And the claim file "data/claims/alice/csv_plus.toml" says:
       """
       [[package]]
@@ -22,7 +23,7 @@ Feature: Package pages
       <h1>csv_plus</h1>
       <a href="https://github.com/alice/csv_plus">alice/csv_plus</a>
       <p class="description">Fast CSV parsing for Blood</p>
-      <li><a href="/blood-bank/t/csv/">csv</a></li><li><a href="/blood-bank/t/parsing/">parsing</a></li>
+      <li><a href="/blood-bank/t/csv/">csv</a></li><li><span>parsing</span></li>
       <tr><th scope="row">Versions</th><td>v0.1.0</td></tr>
       <tr><th scope="row">License</th><td>MIT</td></tr>
       <tr><th scope="row">Toolchain</th><td>0.0.25</td></tr>
