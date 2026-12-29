@@ -1,0 +1,65 @@
+{
+  "key": "rodrgds/app/lib/vault",
+  "owner": "rodrgds",
+  "repo": "app",
+  "path": "lib/vault",
+  "repo_id": 1516434329,
+  "first_party": false,
+  "name": "vault",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "yaml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "My notes app, written in Blood. Tasks, daily notes, goals, canvases and diagrams over a plain folder of Markdown.",
+  "topics": [
+    "blood",
+    "json-canvas",
+    "macos",
+    "markdown",
+    "mermaid",
+    "notes",
+    "obsidian",
+    "pwa",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "702269e04cac1c8df228fb8d847db1df4328301f",
+  "latest_commit": 1798564583,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "lib/vault/README.md",
+  "readme": "# Vault\n\nCall `vault.list(root)` for the first paint. Pass an optional list of frontmatter\nkeys to retain, for example `vault.list(root, [\"color\"])`. For full properties,\nheadings or links use `vault.parse(text)` on the current text. Backlinks read\nonly the notes that contain links. `vault.parse_all(mut index)` then fills\nthe Markdown fields and name cache. `vault.open(root)` does both. Source lines\nare zero-based. Paths in the index are the actual on-disk spellings. Only lookup\nkeys are case folded and canonically decomposed. Invalid UTF-8 stays listed and\n`read` refuses to open it as text.\n\nUse `read_text` for read-only consumers such as search. For edits keep the\n`Version` returned by `read`, `create` or `write` with the original buffer.\n`Version.of(text)` identifies an exact buffer that an action will replace.\n`write` checks the current bytes under an advisory lock, verifies the path still\nnames that version, and uses SystemFs's durable sibling replacement. A process\nthat ignores locks could still race the final check. The Fs service also uses\npath-based calls, so ancestor checks assume directories are not being swapped\nfor symlinks concurrently. A move and its guarded link updates are separate\nfile operations. Re-read after an error, since rollback is best effort.\n\n## Watching from ui.app.Runner\n\nOn macOS the app starts `mac.Changes` before listing files and catches up once\nwhen the main queue starts delivering events. A directory event or a lost\nbatch requests a full rescan. The stream wakes the window without polling.\nThe optional `vault.native` package keeps the native watch dependency out of\nconsumers that only need note data. The app can add this dependency in its\npackage manifest.\n\n```blood\nDep { name: \"vault.native\", source: .Path { path: \"../lib/vault/native\" }, caps: [.Clock, .Env, .Fs], allow_ffi: true }\n```\n\nOpen one linear watcher per vault, outside the UI state. Provide `std.os.Libc`\nalongside `std.sys.Host` and `ui.WindowHost` at the app entry point. The timer\nis the runner's idle wait cap. No extra thread or platform-specific fd is needed.\n\n```blood\nlet w = vault.native.Watcher.open(s.root)?\ndefer vault.native.Watcher.close(move w)\nr.set_idle_wait_ms(100)\nwhile r.next(mut s, shell, draw, on) {\n    let paths = w.poll()?\n    if !paths.is_empty() {\n        vault.refresh(mut s.index, paths)?\n        r.invalidate_all()\n    }\n}\n```\n\n`poll` calls `watch.Watch.next_batch` with zero wait. It can return an empty\nvector until the 35 ms coalescing interval ends. A batch containing `\"\"`\nsignals overflow and `refresh` rebuilds the index. Reopen the watcher when the\nvault root changes. Route changed open buffers through the app's conflict\nhandling before reloading. When no watcher is available, check for changes on\nfocus and on a timer with `vault.changes(s.index, s.root)`. That fallback stats\nthe tree and should stay off the per-frame path.\n\nRun `tools/pkg app build app.vault_demo.main` and then\n`build/pkg/app/ws/out/app.vault_demo.main [ROOT]` for release timings.\nThe default is the read-only fixture. Run the native integration test with\n`blood test vault.native`.\n\n## API\n\nFile operations take the trusted root separately from vault-relative paths,\nneed `std.sys.Fs` and fail with `vault.Error`. The two frontmatter operations\nare pure and fail with `InvalidFrontmatter` if a safe edit cannot be identified.\nThey support top-level keys in block mappings and leave the body untouched.\nRead the note, edit its text in memory, then save with its original version.\n\n```blood\nlist(root: str, move keys: Vec<str> = []) -> Index\nparse_all(mut index: Index)\nopen(root: str, move keys: Vec<str> = []) -> Index\nparse(text: str) -> Metadata\nlookup(index: Index, path: str) -> Option<view Entry>\nchildren(index: Index, folder: str) -> Children\nread_text(root: str, path: str) -> str\nread(root: str, path: str) -> Document\nwrite(root: str, path: str, text: str, expected: Version) -> Version\nresolve(index: Index, source: str, target: str) -> Option<str>\nresolve_link(index: Index, source: str, link: Link) -> Option<str>\nbacklinks(index: Index, path: str) -> Vec<str>\ncreate(root: str, path: str, text: str) -> Version\ncreate_note(root: str, desired: str, text: str = \"\") -> str\nmake_folder(root: str, path: str)\nrename(root: str, from: str, to: str)\ntrash(root: str, path: str)\nchanges(old: Index, root: str) -> Vec<str>\nrefresh(mut index: Index, paths: Vec<str>)\nset_property(text: str, key: str, value: Value) -> str\nremove_property(text: str, key: str) -> str\nedit_property(text: str, key: str, value: Option<Value>) -> str\n```\n\n`create` refuses an occupied path. `create_note` returns the actual path after\nadding a number if needed. `trash` moves the item to the vault's `.trash/` and\nnumbers collisions. Call `refresh` after mutations. Pass a parsed `Link` to\n`resolve_link` so relative Markdown destinations keep their source directory.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "rodrgds/app/app",
+    "rodrgds/app/lib/form",
+    "rodrgds/app/lib/site",
+    "rodrgds/app/lib/sync",
+    "rodrgds/app/lib/tasks",
+    "rodrgds/app/lib/vault/native"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

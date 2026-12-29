@@ -1,0 +1,40 @@
+{
+  "key": "offline-protocol/offline-protocol-blood",
+  "owner": "Offline-Protocol",
+  "repo": "offline-protocol-blood",
+  "path": "",
+  "repo_id": 1511553156,
+  "first_party": false,
+  "name": "offline_protocol",
+  "version": "0.36.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "dcedb01d31096b4288eb49b8eb0826dd2a18face",
+  "latest_commit": 1798281079,
+  "versions": [
+    "v0.36.0"
+  ],
+  "license": "AGPL-3.0",
+  "stars": 7,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# The Offline Protocol SDK for Blood\n\n[Blood](https://github.com/anomalyco/blood) bindings for the [Offline Protocol SDK](https://github.com/Offline-Protocol/offline-protocol-sdk):\noffline-first messaging over a mesh, with end-to-end encryption. They call the SDK's\n[C API](https://github.com/Offline-Protocol/offline-protocol-sdk/blob/main/docs/bridges/c.md), and\nevery method, record and enum of its interface definition has a typed counterpart here.\n\n> **Experimental.** Blood is pre-alpha, so a new Blood release can break these bindings, and their API\n> may change too. Don't use them in production yet.\n\nThis package has the engine only. It doesn't include Bluetooth, internet relay or Wi-Fi transports, so\nyour app has to carry the bytes between devices itself.\n\n## Requirements\n\n- macOS 15 or later on Apple silicon. The Linux setup (x86-64 and arm64, glibc 2.34 or later) is\n  written but hasn't been run yet, and Windows isn't set up.\n- Blood 0.0.23, the version this release is made for. It comes with SDK 0.36.0.\n- What Blood uses to link your program: Apple's command line tools (`xcode-select --install`) on\n  macOS, Clang 16 or later on Linux.\n\nYou don't need Rust: the native library is downloaded prebuilt.\n\n## Install\n\nAdd the package to your app:\n\n```sh\nblood pkg add github:Offline-Protocol/offline-protocol-blood@v0.36.0 --name offline_protocol --allow-ffi\n```\n\n`--allow-ffi` is needed because the package links native code, which runs with your program's\nprivileges.\n\nThe native library isn't in the package, so get it from a checkout of this repository. The script\ndownloads the SDK's release and checks its SHA-256:\n\n```sh\nscripts/fetch-native.sh --to /path/to/app/vendor/lib\n```\n\nThen tell your app's `package.blood` where to find it when it's built:\n\n```blood\n    ffi: Ffi {\n        macos: Link { ld_flags: [\"-Lvendor/lib\"] }\n        linux: Link { ld_flags: [\"-Lvendor/lib\"] }\n    }\n```\n\nOn macOS a program looks for the library next to itself, then in a `lib` folder next to itself, then\nin `/usr/local/lib`. On Linux it looks in `/usr/local/lib` and wherever the system's loader does\n(`LD_LIBRARY_PATH`, `ldconfig`).\n\n## Use\n\n```blood\nnamespace app\n\npub fn main() -> u8 {\n    provide { offline_protocol.Native, std.sys.Host } {\n        try {\n            let engine = offline_protocol.Engine.open(offline_protocol.ProtocolConfig {\n                app_label: \"com.example.app\",\n                profile: \"default\",\n                ble_enabled: false,\n                wifi_direct_enabled: false,\n                internet_enabled: true,\n                reticulum_enabled: false,\n                nostr_enabled: false,\n                prefer_online: false,\n                initial_ttl: 8,\n                encryption_enabled: true,\n                auto_key_exchange: true,\n                store_pending: true,\n                max_pending_per_peer: 64,\n                max_pending_global: 4096,\n                pending_ttl_ms: 86_400_000,\n                overflow_policy: .DropOldest,\n            })?\n            defer engine.close()\n            std.sys.Stdio.write_out(\"SDK ${offline_protocol.version()}: ${engine.get_state()?}\\n\")?\n            0\n        } catch {\n            std.sys.IoError { .. } => 1,\n            e => { std.sys.Stdio.eprintln(e.format()); 1 },\n        }\n    }\n}\n```\n\n[`examples/quickstart`](examples/quickstart/main.blood) goes on from there: storage, starting, and\ntwo engines exchanging an encrypted message. Run it with `blood run quickstart.main`.\n`blood map 'offline_protocol.*' --docs` lists the API from your app.\n\n## What to know\n\n- **Names.** Engine methods are methods of `Engine` (`engine.send_message(..)`). Documents are\n  `offline_protocol.Data.map_set(engine, ..)`, services are\n  `offline_protocol.Services.discover_services(engine)`, and functions that need no engine are bare\n  (`offline_protocol.derive_address(key)`).\n- **Defaults.** A field with a default in the SDK is an `Option` here. Leave it out and the engine\n  uses its own default: these bindings don't keep a copy.\n- **Errors.** Every call `fails { offline_protocol.Error }`. `.Refused` is the engine saying no, and\n  `e.kind()` says why, as in `.SessionNotReady`. The other cases are mistakes in the call, or a library\n  that doesn't match.\n- **Your program is the network.** The engine opens no sockets and touches no radio. Take what it wants\n  to send (`wifi_direct_get_next_message`, `internet_get_next_message`, ..), send it, report how that\n  went, hand it what arrives, and call `process` on a timer.\n- **Events** come from `engine.poll_event()`: check `event.kind()`, then read it with\n  `event.decode<T>()`. The engine keeps the newest 1000.\n- **Storage** goes in before `start`. `initialize_mls_with_file_stores` keeps it in files. Its key\n  protects the secrets in them, so keep it in the system's keystore. For storage of your own, see\n  `offline_protocol.Storage` and the working one in [`tests/callbacks`](tests/callbacks/callbacks.blood).\n- **C callbacks.** Events, transport notifications and storage can also call your own `@c_fn`s. They\n  run in the middle of an engine call, so they must never call the engine back.\n- **Closing.** `Engine` is linear: a program that could forget to close it doesn't compile.\n\n## Work on it\n\n```sh\nscripts/fetch-native.sh     # once: the library, into vendor/lib\nblood check && blood test\n```\n\nTo test a library you built: `scripts/fetch-native.sh --from ../offline-protocol-sdk/target/release/liboffline_protocol_uniffi.dylib`.\n\n`src/generated` and `tests/generated_tests.blood` are written by `tools/generate.py` from\n`tools/offline_protocol.udl`, the SDK's interface definition. For a new SDK release:\n\n```sh\npython3 tools/generate.py --sdk ../offline-protocol-sdk\n```\n\nThen set the version in `SDK_VERSION`, `package.blood`, `tests/engine_tests.blood` and this file, and\nrun `scripts/fetch-native.sh` and the tests again. The contract tests call every generated function against\nthe real library, so a method, parameter or result that no longer matches fails by name.\n`python3 tools/generate.py --check` fails when the generated files are stale.\n\n## License\n\nThe same as the SDK: [AGPL-3.0-only](LICENSE), or a [commercial license](LICENSE-COMMERCIAL.md). It\ncontains cryptography, see [EXPORT.md](EXPORT.md).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "offline-protocol/offline-protocol-blood/examples/quickstart",
+    "offline-protocol/offline-protocol-blood/tests/callbacks"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,140 @@
+{
+  "key": "lassejlv/blood-blender/pkg/eevee",
+  "owner": "lassejlv",
+  "repo": "blood-blender",
+  "path": "pkg/eevee",
+  "repo_id": 1509993991,
+  "first_party": false,
+  "name": "eevee",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "eevee.parity.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "geom",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ops",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "parity",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "render",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "shade",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "viewport",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "2e83d870a934cb5394f8aeae7cdf6dfb9ce48086",
+  "latest_commit": 1798291951,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 12,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/eevee/README.md",
+  "readme": "# EEVEE\n\nBlender 5.3.1's real-time renderer. Give it a `Scene` (objects, lamps, and shader graphs of `shade`\nfor materials and the world) and `viewport`'s meshes, and call `draw` until it returns true.\n\n```blood\nlet r = eevee.Renderer.open()?\nwhile !r.draw(scene, meshes, view, eevee.Settings { samples: 64 })? {}\nlet png = r.png()?\n```\n\nProvide `viewport.gpu.Driver` and `eevee.Files` at the root. Every call adds one sample. A change of\nthe view, a lamp, the world or a setting starts again by itself; pass `restart: true` when objects or\nmaterials changed. Raise a mesh's `revision` when its shape changed. `r.missing` names the node types\nthat a material used and that are not ported.\n\n## In a 3D view\n\n```blood\n// once for each view, on the GPU the view already has; close it before the view's renderer\nlet e = eevee.Renderer.on(view.gpu)?\n// when the document changed\nlet shown = ui.view3d.scene(context)\nlet lit = eevee.document(context, shown)\n// each time the view is drawn, until it returns true\nlet done = e.draw(lit, shown.meshes, v, eevee.Settings { samples: 16 }, changed)?\nview.draw(shown, v, look, viewport.Frame { under: e.picture() }, over)?\n```\n\n`changed` is true the first time after the document changed. The overlays, picking and gizmos stay\n`viewport`'s. `lit.problems` has a line for each material that could not be drawn, which is pink.\n`pkg/eevee_check` does all this for the camera of a .blend file.\n\n## How it works\n\nA sample is drawn as EEVEE does it: materials go into a G-buffer with three bins for closures,\none pass lights that, and the film adds it through the pixel filter.\n\n- `codegen.blood` turns a node tree into the body of `nodetree` in `shaders/surface.wgsl`. The values\n  of sockets are in a buffer, so trees with the same nodes share a shader and a slider never compiles.\n- On macOS the same body is written in Metal's language, into a file that `tools/metal` made from the\n  WGSL. After a change to `shaders/*.wgsl` run\n  `cargo run --locked --manifest-path pkg/eevee/tools/metal/Cargo.toml`. It checks the WGSL as well.\n- A node function's name must not end in a digit, since the translation renames those.\n- `shadows.blood` gives each lamp depth maps: one for a spot, five for a wide spot or an area, six for a\n  point, and for the sun five around the camera. They are drawn with the first\n  sample, and those with something see-through again with each. All have one size,\n  the largest up to 4096 that fits into 512 MB, where Blender makes pages as fine as the picture needs.\n- `images.blood` sends `Scene.images` to the GPU with their mipmaps; a node finds its image by name. UV maps and\n  colour attributes are `viewport.Mesh.layers`. A material can read 7 images and 4 layers; `r.missing` names\n  what was too much. `eevee.document` fills in neither yet: the document has no pixels until core keeps them.\n- `data/agx.bin` is the table of Blender's AgX view, from `tools/agx.py`.\n- `data/utility.bin` holds EEVEE's look-up tables, from `tools/luts.py`.\n\n## Compared with Blender\n\n```sh\n~/blender/blender --background --gpu-backend vulkan --python pkg/eevee/tools/scene.py -- out/eevee\nfor n in sun point spot area disk world all; do out/eevee.main out/eevee/$n.json out/eevee/$n; done\npython3 pkg/eevee/tools/compare.py out/eevee     # needs numpy and Pillow\n```\n\nThe tests compare eight small pictures with `fixtures/`, made with `.. scene.py -- pkg/eevee/fixtures\nfixtures`. They draw only with `VIEWPORT_GPU_TEST=1`.\n\nNot here yet: shadow jitter, ray tracing, light probes, volumes, the blur of subsurface scattering, depth of\nfield, motion blur, passes, displacement, UDIM tiles, and Gabor and sky textures.\nWith `_shadows` after their name the scenes with lamps have shadows; there are `ortho_shadows` and\n`street_shadows` and `veil_shadows` too. `images` and `sky` read images, `relief` has bump and normal\nmaps, `cells` Voronoi and vectors, and `paths` a world that differs by what looks at it. `scene.py` also makes `textures`, `maths` and `colors`: a ball for each choice of each node.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "lassejlv/blood-blender/app",
+    "lassejlv/blood-blender/pkg/eevee_check",
+    "lassejlv/blood-blender/pkg/eevee_render",
+    "lassejlv/blood-blender/pkg/mcp"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

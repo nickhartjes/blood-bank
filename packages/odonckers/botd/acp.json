@@ -1,0 +1,48 @@
+{
+  "key": "odonckers/botd/acp",
+  "owner": "odonckers",
+  "repo": "botd",
+  "path": "acp",
+  "repo_id": 1500953519,
+  "first_party": false,
+  "name": "acp",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A daemon and CLI for bots, tasks and sessions. Connect from Pulse or another client over an open protocol.",
+  "topics": [
+    "ai-agents",
+    "bots",
+    "cli",
+    "daemon",
+    "protocol",
+    "rust",
+    "tui"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f114c73fe8fc729e8983c991e5c0285dd3a34ac3",
+  "latest_commit": 1798348150,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "acp/README.md",
+  "readme": "# ACP subprocess bridge\n\nUse Blood 0.0.22 and a Git dependency on package `acp`, path `blood/acp`,\nwith `caps: [.Process, .Clock]`. The daemon owns one worker and one session\nper live thread. The engine owns decisions. The bridge has no store.\n\n## Drive a session\n\n1. Dispatch only after committing a start and checking the trusted project,\n   profile and tool constraints. Resolve the executable and argument vector\n   from trusted configuration. Reject profiles whose tool restrictions the\n   selected adapter cannot enforce.\n2. Call `acp.open(command, args, cwd)` or `acp.open_env(command, args, cwd, env)`.\n   The default environment is empty. The latter takes the complete approved\n   `KEY=VALUE` vector. Use absolute paths for deterministic lookup. No shell\n   parses the arguments. The worker discards stderr and exposes typed errors.\n3. Register `worker.pid()` and `worker.pgid()` before authorizing peers. Both\n   are u32. Revoke the registration before consuming the worker. Always call\n   `worker.close()` on exit, including errors, unless using `interrupt` below.\n4. Create `s = acp.session(thread)` with the canonical UUID. Send the result\n   of `s.begin(cwd, resume, mode)`. An empty resume ID creates a session.\n   Otherwise the bridge prefers ACP v1 resume, then load. Pass the exact\n   authorized adapter mode ID, such as `read-only` for codex-acp. The empty\n   mode is for approval-required, modeless agents. An unknown or missing\n   mode fails before the prompt.\n5. For each frame call `s.receive(frame)`. If a scoped HTTP MCP endpoint is\n   authorized, call `s.receive_tools(frame, url, token)` for the initialize\n   response. Only pass a trusted endpoint. This requires HTTP capability.\n   Keep raw frames, environment, arguments and the session private. The\n   bridge rejects decoded strings containing the complete endpoint token.\n   A provider still controls its output. Apply daemon redaction before\n   publishing content. Provision provider authentication through the trusted\n   profile. Interactive login is outside this interface.\n6. On readiness submit `s.binding(profile)` to `Engine.fact`. Commit and\n   apply returned rows. For an explicit model or thinking level call\n   `s.configure(model, thinking)` and process the returned step through\n   readiness again. Each reply with `configOptions` replaces the full option\n   list. An empty success acknowledges the requested change. Both explicit\n   targets must match before prompting. Record the running turn and send\n   `s.prompt(turn, intro, text)`. The optional intro is a separate text block.\n\n## Optional ACP v1 turn correlation\n\nUse `s.begin_correlated(cwd, resume, mode)` to offer\n`params.clientCapabilities._meta[\"botd.sh/turnCorrelationV1\"] = true`.\nOnly an echo of `true` at the same key under `result.agentCapabilities._meta`\nmakes `s.correlated()` true. Without an echo this entry point allows one\nuntagged prompt. Ordinary `s.begin` keeps its existing bytes and behavior.\n\nFor each newly committed and claimed prompt pass its canonical non-nil turn\nUUID to `s.prompt`. The session rejects reuse. The agent must capture\n`params._meta[\"botd.sh/turnId\"]` at prompt admission and echo that string\nfrom the originating work at the same path on every `session/update` and\n`session/request_permission`. Never label events from the current prompt\nat delivery. Preserve unrelated metadata. Results retain JSON-RPC IDs.\n\nMissing or stale tags discard updates and cancel permission requests.\nMalformed frames remain errors. Only a clean `end_turn` without pending\napprovals permits another negotiated prompt. The owner must settle the prior\nturn and recheck authority. Correlation grants no permissions and cannot\ndetect a peer deliberately mislabeling events.\n\n## Frames and effects\n\n`worker.send(frame)` accepts one JSON-RPC object without a newline.\n`worker.poll()` flushes a partial write and returns at most one frame.\nIt waits up to 5 ms for pipe input. None means no complete frame yet.\nRetry a Busy send after polling. All other worker and codec errors terminate\nthe session. Enforce overall handshake and turn deadlines in the daemon.\nFrames have a 1 MiB limit. Text runs and retained tool output each have an\n8 MiB limit. A turn supports 4096 distinct calls and 4096 permission\nrequests, with 64 requests pending at once.\n\n| Step field | Consumer |\n| --- | --- |\n| send | Send this private frame when nonempty. |\n| ready | Session setup or configuration completed. |\n| rows | Submit each ordered schema-4 payload through the engine, committing and applying before the next. |\n| delta | Forward a nonempty Wire delta subject to client credit. |\n| stop | ACP stop reason. The rows already include turn_finishing. |\n| fact | Compatibility copy of request_opened. Skip when processing rows. |\n| update | Raw ACP update for local inspection. Never treat it as an engine fact. |\n\nOnly send `s.resolve(thread, payload)` for a freshly committed\n`request_resolved` answer. Never dispatch replayed or duplicate rows.\nEach pending request binds the thread, turn, JSON-RPC ID and offered choices.\nThe bridge derives request and item UUIDs using the existing botd namespaces.\n\nFor cooperative cancellation send `s.cancel()` and continue polling under\na deadline. For teardown, `worker.interrupt(mut s)` consumes the worker,\nretries cancellation during a 250 ms grace period and aborts and reaps\nthe group on every path. It returns true for a matching cancelled reply.\nThe daemon handles interrupted turn recovery when tearing down.\n\n## Verification\n\nRun from this directory with Clang 16+ and Python 3 on PATH.\n\n```sh\nblood check\nblood test --engine vm\nbash qualify.sh\nbash codex.sh\n```\n\nThe first script stages native tests in a temporary directory. They run\na local echo process and an isolated Python peer. The second fetches only\nthe pinned codex-acp repository into a temporary directory and reads its\nsynthetic v1 command-approval recording. It never runs the recorded command.\nBoth remove their own temporary directory on exit.\n\nFor Linux TestLLM, stage the [Heme fixture](https://github.com/odonckers/heme/blob/c0040e4a2bf541f90961f51ff5c56ff1cd401cbe/runner/acp/README.md)\nthrough the worker build at that revision. Use the exact Git pins in its\nguide and install OpenCode with frozen dependencies and scripts disabled.\nNo reference daemon or database is needed for these tests. Set HEME_LAB\nto the absolute trusted fixture directory containing heme-acp.\n\n```sh\nexport HEME_LAB\nbash qualify.sh\nbash integrate.sh\n```\n\nThe integration script stages the engine revision pinned in the script\nand the local bridge in a disposable Blood workspace. It moves the shared\ntoolchain declaration to the workspace root. It exercises the engine with\nsynthetic envelopes, including a duplicate answer. No persistent store or\nlive provider is used.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "odonckers/botd/daemon",
+    "odonckers/botd/harness",
+    "odonckers/botd/supervisor"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

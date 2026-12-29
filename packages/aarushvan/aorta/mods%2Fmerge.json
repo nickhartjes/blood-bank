@@ -1,0 +1,64 @@
+{
+  "key": "aarushvan/aorta/mods/merge",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/merge",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.merge",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/merge/README.md",
+  "readme": "# `aorta.merge`\n\nInteractive merge-conflict model for a buffer that contains Git conflict markers\n(`<<<<<<<`, optional `|||||||`, `=======`, `>>>>>>>`). Pure Blood in `namespace aorta.merge`;\nno UI, no IO, no processes. The package depends only on `aorta` for the disk-change decision in\n`core/conflicts.blood`.\n\n## What works\n\n- **Parsing**: `parse(text)` reads two-way and diff3 blocks. Labels after the seven marker\n  characters are kept (`current_label`, `base_label`, `incoming_label`), the three payloads are\n  owned copies with their original line endings, and each conflict records its byte range\n  (`start`/`end`) and one-based source line in the original text. Plain text with no markers is\n  valid and yields a model with zero conflicts. Unresolved rendering is byte-for-byte the input.\n- **Line endings**: lines end in LF, CRLF or lone CR. Markers may use any of them, payloads keep\n  theirs, and resolving a conflict replaces only the marker block, so CRLF blocks stay CRLF and\n  untouched LF/CR/mixed lines are not converted.\n- **Malformed input**: any bad marker layout rejects the whole parse (`ok == false`,\n  `problems` lists every fault, `merge` is empty). Faults: nested start, stray base/separator/end,\n  missing separator before end, unclosed at EOF, duplicate base, base after separator, duplicate\n  separator. Each `Problem` carries a one-based line and a `Fault.message()`.\n- **Resolve**: `accept` / `accept_current` / `accept_incoming` / `accept_both` set a conflict's\n  choice. `Both` writes current then incoming with nothing inserted between them. Resolving never\n  changes bytes outside that conflict. `accept` on the same choice again is a no-op; changing an\n  already resolved conflict is allowed and recorded.\n- **Undo**: every acceptance or change pushes `{ id, previous }`; `undo` restores the previous\n  choice, including back to unresolved with markers restored, and puts the cursor on that\n  conflict. Undo is unlimited for the lifetime of the model.\n- **Navigation**: `next` and `prev` select and return the next/previous unresolved conflict with\n  wrap-around, skipping resolved ones. `next` returns `.None` and leaves the cursor alone when\n  everything is resolved. `focus` moves the cursor to any valid id.\n- **Disk guard**: `disk_action(dirty)` and `Merge.reload_decision(dirty)` call\n  `aorta.conflict_decide(.Changed, dirty)` from `core/conflicts.blood`. A clean buffer gets\n  `.Reload` (reads disk, no prompt); a dirty buffer gets `.Compare` (`keeps_buffer`, `needs_prompt`,\n  no disk write). The package itself never reads or writes the file.\n\n## State and lifetime\n\n`Merge`, `Conflict`, `Choice`, `Fault`, `Problem`, `Rendered`, `Span` and `Parsed` contain only\n`str`, `u64`, `bool`, `Option`, `Vec` and plain enums, so `Merge` (and the cursor, undo stack and\nconflicts inside it) fits directly in the `S` type of `ui.app.Runner.next` (`std.Storable`).\nThere are no handles, tasks or linear values; nothing has to live outside `S` and nothing needs\nclosing on exit.\n\n## API (exact calls)\n\nTypes:\n\n- `Choice { Current, Incoming, Both }`\n- `Fault { NestedStart, StrayBase, StraySeparator, StrayEnd, MissingSeparator, Unclosed, DuplicateBase, BaseAfterSeparator, DuplicateSeparator }`\n- `Problem { line: u64, fault: Fault }`, `Fault.message(f) -> str`\n- `Conflict { id, start, end, line, current, base: Option<str>, incoming, current_label, base_label, incoming_label, choice: Option<Choice> }`\n- `Span { start, end }`, `Rendered { text: str, spans: Vec<Span> }`\n- `Merge { cursor: Option<u64>, .. }` (source, conflicts and undo stack are private)\n- `Parsed { ok: bool, merge: Merge, problems: Vec<Problem> }`\n\nFunctions:\n\n- `parse(text: str) -> Parsed`\n- `Merge.total(m) -> u64`, `Merge.resolved(m) -> u64`, `Merge.unresolved(m) -> u64`, `Merge.is_clean(m) -> bool`\n- `Merge.can_undo(m) -> bool`, `Merge.undo_depth(m) -> u64`\n- `Merge.conflict(m, id: u64) -> Option<Conflict>` (cloned record), `Merge.focused(m) -> Option<Conflict>`\n- `Merge.render(m) -> Rendered`, `Merge.text(m) -> str`, `Merge.span(m, id: u64) -> Option<Span>`\n- `Merge.accept(mut m, id: u64, choice: Choice) -> bool`\n- `Merge.accept_current(mut m, id: u64) -> bool`\n- `Merge.accept_incoming(mut m, id: u64) -> bool`\n- `Merge.accept_both(mut m, id: u64) -> bool`\n- `Merge.accept_focused(mut m, choice: Choice) -> bool`\n- `Merge.undo(mut m) -> bool`\n- `Merge.next(mut m) -> Option<u64>`, `Merge.prev(mut m) -> Option<u64>`\n- `Merge.focus(mut m, id: u64) -> bool`\n- `disk_action(dirty: bool) -> aorta.ConflictDecision`, `Merge.reload_decision(dirty: bool) -> aorta.ConflictDecision`\n\nMutating calls need `mut` at the call site, as shown above.\n\n## Integration calls\n\nThe package has no frame loop. The app keeps one `Option<Merge>` (or an empty `Merge`) in `S`\nand calls these at these moments:\n\n- **Opening a conflicted file / after reloading it from disk** (user action):\n  `let p = aorta.merge.parse(buffer_text)`.\n  If `p.ok`, store `p.merge` in `S`; show the conflicts. If not, keep the buffer as it is and\n  show each `prob.line` with `prob.fault.message()`; do not edit the text.\n- **Each frame while the merge view is open**: draw from `Merge.total(m)`, `Merge.resolved(m)`,\n  `Merge.unresolved(m)`, `Merge.focused(m)`, `Merge.conflict(m, id)`, and\n  `Merge.render(m)` / `Merge.span(m, id)`. `m.cursor` is the selected conflict id; `spans[id]`\n  gives the byte range in the rendered text to scroll to or highlight. No cached state is\n  required between frames; `render` is deterministic from `Merge`.\n- **Accept buttons / keys** (user input): `Merge.accept_current(mut m, id)` for \"Accept current\",\n  `Merge.accept_incoming(mut m, id)` for \"Accept incoming\", `Merge.accept_both(mut m, id)` for\n  \"Accept both\" (or `Merge.accept_focused(mut m, .Current | .Incoming | .Both)` when acting on the\n  cursor). Each returns false only for an unknown id; ignore that or refresh the list.\n  After an accept, replace the buffer text with `aorta.merge.Merge.text(m)` through the normal\n  document edit path (so it is dirty and undoable) or refresh the merge preview; the package does\n  not write the file.\n- **Undo input**: `Merge.undo(mut m)`; if true, refresh text with `Merge.text(m)` and scroll to\n  the restored conflict using `m.cursor` (an `Option<u64>`: on `.Some(id)` call\n  `Merge.span(m, id)`) or `Merge.focused(m)`. The app's normal buffer undo is separate; use merge\n  undo while the merge panel has focus, or push each accepted text as one document edit.\n- **Next / previous conflict input**: `Merge.next(mut m)` / `Merge.prev(mut m)`; when the result\n  is `.Some(id)`, scroll the editor to `Merge.span(m, id)` and use `Merge.conflict(m, id)` for\n  the side contents and labels. At `.None`, show \"No conflicts left\".\n- **Save** (user saves the resolved file): if `Merge.is_clean(m)` and the buffer text equals\n  `Merge.text(m)`, write the buffer normally; otherwise warn that unresolved markers remain.\n- **File changed on disk while the merge is open**: call `m.reload_decision(buffer_dirty)` (or\n  `aorta.merge.disk_action(buffer_dirty)`). On `.Reload` (clean) re-read the file and re-`parse`\n  it. On `.Compare` (dirty) keep the buffer and prompt; when the user chooses to take the disk\n  version, replace/preserve the buffer through the existing conflict flow, never silently.\n- **Exit / closing the merge view**: nothing to close or flush; drop the `Merge` in `S` (or keep\n  it if the buffer stays open).\n\n## Known gaps\n\n- No three-way content merge or automatic resolution; the model resolves marker blocks that\n  already exist in the text. The diff3 base section is parsed, exposed and kept for display, but\n  `Choice` offers only current, incoming and both as requested (no \"base\" choice).\n- No whole-file accept (all current / all incoming); call `accept_*` per conflict or add one in\n  the app loop.\n- A content line inside a conflict that begins with `<<<<<<<` or `>>>>>>>`, or equals `=======`,\n  is treated as a marker (nested start, early end, or separator), the same limitation Git marker\n  formats have; such text is reported as malformed rather than silently merged.\n- Only the seven-character marker prefixes are recognised; marker lines with other lengths or\n  leading whitespace are ordinary text.\n- Undo history is not capped and lives in memory with the model; it is not persisted in `S`\n  across app restarts.\n- No word-level intra-line highlighting of the two sides; the app can use `Conflict.current`,\n  `Conflict.incoming` and `Conflict.base` with its compare view for that.\n\n## Tests\n\nRun from `Aorta`:\n\n```powershell\npowershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane merge test mods/merge --engine native\n```\n\nReal output of this run:\n\n```text\nok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0\n```\n\n`tools\\hb.ps1 -Lane merge check mods/merge` prints `ok: check`.\n\nCoverage: two-way and diff3 parsing, labels, byte spans, plain and empty text; accept\ncurrent/incoming/both, spans after resolution, invalid ids, focused accept; undo of changed and\nre-resolved choices back to markers, duplicate accept no-op, empty undo; next/prev wrap-around\nskipping resolved conflicts; empty sides and no final newline; CRLF markers and payloads, mixed\nLF/CRLF preserved, lone CR, CRLF diff3; malformed layouts (unclosed, missing separator, stray\nmarkers, nested start, duplicate base, base after separator, duplicate separator, malformed second\nconflict rejects all, lookalike lines) with line numbers; and clean/dirty disk guard decisions\nfrom `core/conflicts.blood`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app",
+    "aarushvan/aorta/mods/diffview"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

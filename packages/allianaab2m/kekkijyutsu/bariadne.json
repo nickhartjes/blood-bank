@@ -1,0 +1,64 @@
+{
+  "key": "allianaab2m/kekkijyutsu/bariadne",
+  "owner": "Allianaab2m",
+  "repo": "kekkijyutsu",
+  "path": "bariadne",
+  "repo_id": 1508760616,
+  "first_party": false,
+  "name": "bariadne",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bunicode_width",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "binsta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Blood packages: snapshot testing (insta), diagnostics (ariadne), pretty printing, CST, LSP, Wasm and more",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "87a26a3b2f1709ad9ff1707f5f8b33084c110781",
+  "latest_commit": 1798121158,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bariadne/README.md",
+  "readme": "# bariadne\n\nRenders source diagnostics (a heading, labelled spans in framed source excerpts, help and notes)\nas text that is byte for byte what the Rust crate [`ariadne`](https://crates.io/crates/ariadne)\n0.6.0 writes, with colour (ANSI escape sequences, as `ariadne` writes them through `yansi` 1.0)\nor without. A compiler ported from Rust keeps its diagnostic snapshots and its coloured terminal\noutput.\n\n```blood\nlet sources = bariadne.Sources.new()\nsources.add(\"main.emel\", \"let x: Int = \\\"text\\\"\\n\")\nlet report = bariadne.Report.build(bariadne.Kind.Error, bariadne.Span.new(\"main.emel\", 13, 19))\n    .with_config(bariadne.Config { color: false, index_type: bariadne.IndexType.Byte })\n    .with_code(\"E3001\")\n    .with_message(\"mismatched types\")\n    .with_label(bariadne.Label.new(bariadne.Span.new(\"main.emel\", 13, 19)).with_message(\"expected `Int`, found `String`\"))\nreport.write(sources)\n```\n\n```text\n[E3001] Error: mismatched types\n   ╭─[ main.emel:1:14 ]\n   │\n 1 │ let x: Int = \"text\"\n   │              ───┬──\n   │                 ╰──── expected `Int`, found `String`\n───╯\n```\n\nWith `color: true` (the default) the same report has the heading in red, the frame in grey\n(colours 246 and 240 of the 8-bit palette), source text outside labels in colour 249, and each\nlabel's span, underline and arrows in the label's colour (`Label.with_color`); a label without\na colour is drawn plain.\n\n## API\n\n- `Sources.new()`, `sources.add(id, text)` (the id is also the name shown), `Sources.single(text)`\n  (one unnamed source, id `\"\"`, shown as `<unknown>`), `sources.add_source(id, Source)`.\n- `Source.new(text)` splits lines at `\\n`, `\\r\\n`, `\\r`, VT, FF, U+0085, U+2028 and U+2029;\n  `offset_line`, `byte_line`, `line_range`, `line`, `lines` and `line_text` answer what\n  `ariadne::Source` answers.\n- `Span.new(source, start, end)`; offsets are bytes or characters according to the config.\n- `Label.new(span)`, `.with_message(m)`, `.with_order(n)`, `.with_priority(n)`, `.with_color(c)`.\n- `Report.build(kind, span)` with `Kind.Error`, `.Warning`, `.Advice` or `.Custom(heading, color)`;\n  `.with_code(c)`, `.with_message(m)`, `.with_label(l)`, `.with_help(h)`, `.with_note(n)`,\n  `.with_config(c)` and the in-place `add_label`, `add_help`, `add_note`.\n- `Config { cross_gap, label_attach, compact, underlines, multiline_arrows, color, tab_width,\n  char_set, index_type }` with `ariadne`'s defaults (colour on, `IndexType.Char`,\n  `CharSet.Unicode`, tab width 4).\n- `Color`: `yansi`'s colours (`Red`, `BrightRed`, ..., `Primary`, `Fixed(n)`, `Rgb(r, g, b)`).\n- `report.write(sources) -> str`.\n\n## Fidelity\n\n`report.write` follows `ariadne`'s `write.rs` step for step, including its quirks (a location in\nbytes taken from a label is read as a byte offset after it became a character offset; tab stops\ncount characters; widths come from `unicode-width` 0.2). Labels whose source is missing or whose\nspan lies past the end are left out, as `ariadne` leaves them out (it also prints a line to\nstderr; this package does not).\n\nColour follows `ariadne` too: every coloured piece is `ESC[<code>m`, the piece, `ESC[0m`, one\nsource character or margin character at a time, so the sequences are many but the same.\n`ariadne`'s two colour quirks are kept: a `Custom` heading is coloured even with colour off (strip\n`ESC[...m` if that is unwanted), and a label's colour is dropped when it is added to a report\nwhose configuration has colour off at that moment, so set the configuration before adding labels.\n\nNot covered: the `Cache` trait (sources are given up front), background colours and text\nattributes (`ariadne` uses neither).\n\nThe tests replay reports recorded from `ariadne` 0.6.0 (with `yansi` 1.0.1):\n\n- `testdata/reports.txt`, 832 reports with colour off: `ariadne`'s own test cases (including\n  every byte span of `byte_spans_never_crash`) and 700 random reports over several sources with\n  tabs, CRLF, wide and combining characters, overlapping, empty and multi-line labels, notes and\n  help, mostly in the configuration of a compiler driver (custom heading, byte offsets) and the\n  rest with random settings;\n- `testdata/reports_color.txt`, 458 reports with colour on: the same `ariadne` cases with\n  coloured labels, every kind in both character sets, and 300 random reports with random label\n  and heading colours (`Fixed`, `Rgb`, named and bright colours, and none), a sixth of them with\n  colour off to check that label colours are dropped.\n\n`ariadne` panics on some generated cases (29 and 11); those are left out. In the files a case is\na run of lines (`config`, `source`, `kind`, `code`, `message`, `span`, `label`, `help`, `note`)\nwith texts in hex, ending in `expect` followed by the output with `\\\\`, `\\n` and `\\e` for a\nbackslash, a newline and ESC.\n\n## License\n\nLicensed under either of the MIT license (`LICENSE-MIT`) or the Apache License 2.0\n(`LICENSE-APACHE`), at your option.\n\nThis package is a port of `ariadne`; their notices are in `NOTICE.md`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

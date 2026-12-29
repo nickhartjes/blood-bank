@@ -1,0 +1,47 @@
+{
+  "key": "mizchi/blood_libs/pkgs/blas",
+  "owner": "mizchi",
+  "repo": "blood_libs",
+  "path": "pkgs/blas",
+  "repo_id": 1510346724,
+  "first_party": false,
+  "name": "blas",
+  "version": "0.1.4",
+  "toolchain": null,
+  "caps": [
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Experiments in Blood with a WAL-backed KV store, model checking, WebAssembly, FlatBuffers, SIMD image processing and Parquet",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "d0677dd1d2e676ea4598778d129eddac45e9be9c",
+  "latest_commit": 1798545538,
+  "versions": [
+    "blas-v0.1.4"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkgs/blas/README.md",
+  "readme": "# blas\n\nDense, real BLAS operations in Blood 0.0.26. The serial and parallel kernels have no native library dependencies. The [playground DGEMM experiment](https://github.com/mizchi/playground/tree/main/2026-12-20-linalg-lib-design/dgemm) informed the packing and layout design.\n\nWhen adding this package with `blood pkg add`, pass `--caps Scheduler` so Blood can check the parallel kernels. Use the same version and capability for `lapack`, `blas_avx512` and `blas_wgpu`. Only calls to parallel routines need a running task pool.\n\n## Matrices\n\nA layout describes a rectangular view in elements. A read-only input pairs a layout with a borrowed slice. An output uses a mutable slice and a layout so the same buffer can be reused. Transpose and submatrix operations only change metadata.\n\n```blood\nlet a = [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0]\nlet s = blas.Layout.row_major(2, 3)\nlet gram = [0.0f64; 4]\nblas.dgemm(1.0, s.bind(a), s.bind(a).transpose(), 0.0, mut gram, blas.Layout.row_major(2, 2))?\nassert gram == [14.0, 32.0, 32.0, 77.0]\n```\n\nFor column-major data, use `Layout.col_major(m, n)`. With padding, use `blas.Layout { rows: m, cols: n, rs: 1, cs: lda }`. Element `(i,j)` lives at `offset + i*rs + j*cs`. Use `layout.sub(i, j, rows, cols)?` for a window onto the original buffer.\n\nStrides are unsigned. Elements must be distinct, including for input views. Binding is cheap and defers validation to each BLAS operation. Use `view.check()?` before manual access with `view.at(i, j)` and keep indices within the logical shape. Routines report `Shape`, `Bounds` or `Overlap` before writing. A zero coefficient skips the corresponding data reads.\n\n## Operations\n\n| Functions | Operation |\n| --- | --- |\n| `ddot`, `daxpy`, `dscal`, `dcopy`, `dswap` | Contiguous vector operations |\n| `dasum`, `dnrm2`, `idamax` | Absolute sum, scaled Euclidean norm, first zero-based maximum magnitude index or None |\n| `dgemv`, `dger` | Matrix-vector product and rank-one update |\n| `dtrsv`, `dtrsm` | Left triangular solve with a vector or several right-hand sides |\n| `dsyrk` | Symmetric rank-k update of one triangle |\n| `dgemm`, `sgemm` | Double and single precision C = αAB + βC |\n\nTriangular solves take the triangle of the view **after** transposition. Use `.Unit` to ignore the stored diagonal. `.NonUnit` reports the first zero diagonal as `Singular(index)`. Transpose both operands for a right-side solve.\n\nFor column-major A, `dtrsm` and `dtrsv` propagate each solved entry along its column, updating four FP64 values per SIMD operation. Contiguous RHS columns are updated in place. For up to eight strided RHS columns of length 32 or more, the solver reuses a single temporary column. Other layouts use the general loop. Backward substitution in the column kernel accumulates contributions in descending order, so the last few bits can differ from the general loop.\n\n## Repeated products\n\nReuse `let work = blas.Workspace.new()` and call `work.dgemm(...)?` with the same arguments as `blas.dgemm`. The workspace retains its packing buffers. Set `work.kernel` to `.Direct` or `.Packed` to force a path for comparison. The default `.Auto` skips packing on small or thin products.\n\nBy default the packed path blocks M, K and N at 24, 128 and 512 and accumulates a 4 × 8 tile in eight SIMD registers. Column-major outputs use the transposed product. The first K block applies β and subsequent blocks add to it. `schur` and `update_trailing` let [lapack](../lapack) update disjoint regions of one buffer without allocating a copy of the trailing matrix. Single precision uses a separate direct 4 × 8 SIMD loop for contiguous rows and a scalar path for irregular strides.\n\n## Parallel products\n\nProvide `std.tasks.PoolTasks` in `main` or a test and declare `.Scheduler` in the calling package. Functions that accept an existing pool declare `needs { std.tasks.Tasks }`. Serial calls run without a pool. This example reuses the inputs above with a fresh output buffer.\n\n```blood\nlet work = blas.Workspace.new()\nlet out = blas.Layout.row_major(2, 2)\nlet c = [0.0f64; 4]\nprovide { std.tasks.PoolTasks } {\n    work.dgemm_parallel(1.0, s.bind(a), s.bind(a).transpose(), 0.0, mut c, out, 4)?\n}\nassert c == [14.0, 32.0, 32.0, 77.0]\n```\n\nSet `BLOOD_THREADS=4` before startup to size the pool. The final argument limits the number of concurrent tasks. Use zero for the whole pool or one for serial execution. `blas.sgemm_parallel` takes the same arguments with FP32 data. Each task owns complete output rows or columns, keeping the reduction order independent of the worker count. Small products and layouts with interleaved output bands run serially.\n\nPacked parallel DGEMM and in-place LU updates pack each slab of B once. All output bands share it read-only. The workspace keeps the B buffer and a pool of A buffers for reuse across calls. Only taking and returning a buffer requires a lock. The slab holds up to 2 MiB of B or a complete KC × NC panel if that is larger. Each concurrent band can retain up to MC × KC doubles for A. The next call repacks its inputs, even when their shape is unchanged.\n\n## Host tuning\n\nInside a task pool, call `let settings = work.autotune(4)?` once before repeated products. This benchmarks eight FP64 configurations on two shapes, then compares serial and parallel timings on small squares to select a threshold. It uses synthetic inputs and keeps the selected settings in `work.tuning`. Copy that value to another workspace to reuse it. Recalibrate when changing CPU, backend or worker count. Timings include packing and task dispatch and can be sensitive to host load.\n\nThe default is `blas.Tuning { mc: 24, kc: 128, nc: 512, min_work: 32768 }`. `min_work` counts multiply-adds per band. Manual settings are normalized to MC in 4..256 in multiples of four, KC in 1..512 and NC in 8..4096 in multiples of eight. Changing KC can change the low bits of FP64 results by regrouping the sum. With fixed settings each element retains the same K order across thread counts.\n\nFor an explicitly provided `blas.TileKernel`, use `work.autotune_using(workers)?` and `work.dgemm_using(..., workers)?`. See [the optional AVX-512 backend](../blas_avx512) for a complete example. The ordinary APIs always use the portable backend.\n\n## Ozaki-II for DGEMM\n\nSet `work.kernel` before either serial or parallel DGEMM. The [playground Ozaki-II experiment](https://github.com/mizchi/playground/tree/main/2026-12-20-linalg-lib-design/ozaki) inspired this portable SIMD implementation. It uses signed INT8 dot products with INT32 accumulation. It requires no AMX instructions.\n\nEach full 4 × 4 output tile reuses four row vectors and four column vectors across 16 dot products for each modulus. The remaining rows and columns of a task use individual SIMD dot products. Both paths reconstruct the signed result in the same modulus order.\n\n- `.Ozaki(16)` requests a fixed number of pairwise coprime moduli. Values from 8 through 16 are valid. Any other count returns `Error.Moduli` before writing. Smaller counts trade precision for fewer integer products. Even at 16, a wide exponent range within one row of A or column of B can truncate small values toward zero.\n- `.OzakiExact` chooses the smallest count that preserves every input bit needed for the product. If no count fits, it runs packed FP64 for the whole product. This guarantee covers conversion to integers. The dot product rounds once to FP64 after reconstruction, then α and β are applied in FP64.\n- `work.last` reports `.Native`, `.Ozaki(count)`, or `.Fallback(reason)`. Fallback reasons include `.Inexact` in exact mode, `.NonFinite` for NaN or infinity, `.Depth` for k ≥ 131072 to protect the INT32 sum, and `.Size` for buffer length overflow. Zero α or an empty product skips encoding.\n\nThe algorithm scales each row of A and column of B by a power of two. For modulus product M it chooses a bit budget b such that k × 2²ᵇ ≤ M/4. Mixed-radix reconstruction uses two 64-bit words to recover each signed integer dot product. Residue buffers take `count × (m + n) × roundup(k, 32)` bytes. The default `.Auto` stays on FP64.\n\nRun `just linalg-test` for native tests. See [the benchmark](../../bench/linalg) for comparisons with BLAS and LAPACK.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mizchi/blood_libs/bench/linalg",
+    "mizchi/blood_libs/pkgs/autograd",
+    "mizchi/blood_libs/pkgs/blas_avx512",
+    "mizchi/blood_libs/pkgs/blas_wgpu",
+    "mizchi/blood_libs/pkgs/lapack",
+    "mizchi/blood_libs/tests/metal",
+    "mizchi/blood_libs/tests/wgpu/compute-bench"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

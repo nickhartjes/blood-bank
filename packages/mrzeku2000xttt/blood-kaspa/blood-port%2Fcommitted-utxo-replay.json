@@ -1,0 +1,127 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/committed-utxo-replay",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/committed-utxo-replay",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_committed_utxo_replay",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_utxo_state",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_commitment",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_accepted_tx_state",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_persistence",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_storage_revision_replay",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_storage_journal",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_journal_state_replay",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/committed-utxo-replay/README.md",
+  "readme": "# Committed accepted UTXO replay\n\nA bounded offline integration of actual Blood accepted-transaction state\nreplay, exact Kaspa MuHash, and the validated, durable snapshot/WAL journal.\nCompatible with the pinned Rusty Kaspa v2.3.0 algorithms on these test\nfixtures, not a fully validating or mainnet-ready node.\n\n## Reference and trust boundary\n\nPinned source in the supplied checkout:\n\n- `consensus/src/pipeline/virtual_processor/utxo_validation.rs`:\n  `calculate_utxo_state` accumulates validated coinbase and accepted\n  transactions in consensus merge-set order, updates the UTXO diff and\n  rolling multiset; `verify_expected_utxo_state` finalizes the multiset\n  and compares it against the header's `utxo_commitment`, returning\n  BadUTXOCommitment if different.\n- `consensus/src/pipeline/virtual_processor/processor.rs`,\n  `commit_virtual_state`: one RocksDB WriteBatch applies accumulated\n  UTXO changes, updates virtual state, and changes the selected-chain\n  mappings. The Blood journal models all-or-nothing consistency for a\n  small analogous snapshot, not the Rust on-disk database format.\n- `consensus/core/src/muhash.rs`: exact outpoint/UTXO preimage and\n  transaction add/removal.\n- `crypto/muhash/src/{lib,u3072}.rs`: exact MuHash3072 algorithm\n  and canonical residue serialization.\n\nPrior Blood packages are used **as-is**: `accepted-tx-state`\n(actual structural transaction/parser hash, isolation, context checks,\nexact populated-input match and net reversible diff), `utxo-commitment`\n(exact rolling MuHash plus actual logical state), `storage-revision-replay`\n(canonical logical-to-physical snapshot witness and selected-chain metadata\npair checks), and `journal-state-replay`/`storage-journal`\n(exact before/after image planning, native durable append, explicit partial\ntail recovery and checkpoint). Their dependency DAG is staged unchanged.\n\n**The expected predecessor root and successor root must be independently\nauthenticated by the trusted caller, and every accepted transaction must\nalready have passed the correct consensus authorization in its original\nsource-block context.** This package compares roots, not headers or proof of\nwork. It does not prove their provenance, source block order, acceptance,\nscript/covenant authorization, or reward/subsidy correctness. The opaque\nvirtual marker and reciprocal chain mappings in the canonical snapshot\nare logical lab metadata; they are not authenticated header ancestry or\nfull virtual-state serialization. A malicious caller who supplies a\nconsistent but untrusted state and matching roots has not proven consensus.\n\n## API\n\n- `prepare(base, expected_revision, old_witness, accepted, context,\n  new_metadata, predecessor_root, successor_root)` is **pure**.\n  It demands exact canonical old snapshot equality, rebuilds its full\n  UTXO MuHash and matches the authenticated predecessor-root claim, calls\n  actual accepted replay (including declared fee/mass and input witnesses),\n  applies the real net diff to the actual rolling commitment/state, and\n  rejects unless resulting MuHash matches the claimed successor.\n  It then calls the prior canonical journal planner; its next logical\n  witness is independently rebuilt into a whole state and MuHash and must\n  match both the incrementally computed state and root. Only then is a\n  private Plan constructed. No I/O occurs in this process.\n- `create` likewise validates the initial canonical witness and claimed\n  root before either native file is created. The private Plan carries\n  exact before/after canonical images, net delta, expected roots, and\n  forward accounting (`fee_total`, `mass_totals` = storage/compute/\n  transient). Plan accessors expose byte copies for inspection.\n- `commit` delegates to the actual prior native journal's exact-image\n  append and idempotent retry. `inspect`/pure `classify` replay the\n  actual journal, check the entire recovered canonical witness and rebuild\n  its MuHash at the exact old or new generation. Partial tail states remain\n  explicit; errors or divergence never become a clean result.\n- `checkpoint` uses the prior ordered durable snapshot-and-WAL rollover.\n  `discard_candidate_tail` is separate and explicit, requires caller-side\n  external reconciliation, never runs automatically or on normal commit.\n  A candidate-prefix match does not prove intent identity. If an apparent\n  successful durable operation cannot be verified afterwards, return\n  CommitUnknown rather than falsely report no write.\n- `restore` rebuilds a plan from a caller-retained exact canonical\n  preimage with the same accepted intent, context, metadata, root claims\n  and generation; it does not manufacture trust in the retained bytes.\n  `prepare_inverse` accepts only the exact forward after-image, uses the\n  original net difference and actual inverse state+MuHash, checks the\n  restored full state and original root, and stages a reversible journal\n  update at a **fresh increasing revision**. Inverse accounting accessors\n  are zero (no new forward transactions or fee receipt).\n\nThe durable snapshot stores physical rows/metadata, not a separate header\nroot, serialized MuHash or transaction-authorization receipt. Inspection\nrequires the exact retained plan, and rebuilds roots from the full witness.\nThe caller is responsible for durably retaining and authenticating the\noriginal intent, roots and preimage before a durable attempt.\n\n## Reproduce verification\n\n```sh\nmkdir -p /path/to/workspace-scratch/committed-utxo-tests\nexport TMPDIR=/path/to/workspace-scratch/committed-utxo-tests\npython generate_fixtures.py\npython run_tests.py /path/to/blood vm\n# Configure the verified LLVM 19 native stage / BLOOD_CC if necessary.\npython run_tests.py /path/to/blood native\n```\n\nHarness copies byte-identical existing dependency Blood sources into a\ndeclared temporary offline workspace, preserves nested prior dependency\npaths, prints SHA-256, and runs check, tests, lint without modifying earlier\npackages. The fixture generator reads only the previous independent\nartificial transaction fixture JSON, forms an independent Python outpoint\nmap with explicit remove/add checks, and uses standard-library BLAKE2b,\nindependent ChaCha20 rounds, and exact Python modular arithmetic to derive\nthe full UTXO roots. Both expected roots are independently computed from\nthe whole map; the tested actual Blood transition must produce them.\nFixture includes a synthetic selected-parent coinbase, one v0 spend of\na synthetic mature entry, then one v1 accepted spend of that synthetic\noutput in a later source-block context. No signatures, live requests,\nreal utxo DB or funds. Pinned public empty MuHash known answer verifies\nthe independent reference. Exact fixture outputs:\n\n- Prior root: `9e15d8be78958275a9d95d0309ed7db3f211c6b4d442c49cd8cf5ccf1d40faef`\n- Successor root: `da3fd32638cbb570ab18b3432595260d43fb67f71a91cac031aa0a120d828468`\n- Fee 200,000 synthetic sompi; storage/compute/transient 250,000/599/1,356.\n\nPure tests cover correct full root/state replay, stale or wrong witness,\nwrong predecessor and successor commitments, tampered accepted full hash,\nexact preimage restore/new checkpoint against old WAL, and incomplete-tail\nrecovery staying at old root. Native tests additionally cover actual\nTempDir durable create/append/checkpoint/reopen/exact-image retry/\ninverse, byte-for-byte file preservation after wrong-root plans, no file\ncreation on wrong initial root, explicit incomplete-tail recovery, and\nhard corruption refusal. The integrated simulator cut sweep verifies\ncomplete before or after witness and matching independent root on every\ncut. Exact combined forward+inverse plan test exceeds the default 64 MiB\nVM allocation cap when both modular inversions run in the same test;\nit is explicitly run in the native suite and does not change the VM cap.\nFinal: **5/5 selected pure VM, 9/9 native, check/lint clean**. The integrated native cut sweep passed **272 state/root checks across 8 cut edges**.\n\n## Limits and next gates\n\n- Inherits earlier strict lab caps: 256-row physical snapshot,\n  128-row physical diff sides, 1 MiB image, 8 MiB WAL, 64 frames;\n  accepted replay <=128 transactions, 2 MiB wire, existing codec bounds.\n  Large-state and repeated-inverse VM scalability unproven.\n- Local private single-writer canonical paths and caller-managed locking\n  are prerequisites; no multi-process locks, path alias/race protection,\n  atomic two-name bootstrap, disk authentication, real RocksDB support,\n  scalable database or hardware crash guarantees. CRCs are accidental\n  corruption checks, not consensus or cryptographic authentication.\n- The actual consensus pipeline with authenticated predecessor headers/\n  virtual state, verified source-block ordering and acceptance, complete\n  scripts/covenants, actual reward/coinbase rules, pruning, peer sync,\n  complete persistence metadata, and independently validated data remains\n  necessary. This is not a validator replacement and does not establish\n  mainnet readiness.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/block-state-commitment",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-snapshot-advance"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

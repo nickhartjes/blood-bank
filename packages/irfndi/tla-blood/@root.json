@@ -1,0 +1,41 @@
+{
+  "key": "irfndi/tla-blood",
+  "owner": "irfndi",
+  "repo": "tla-blood",
+  "path": "",
+  "repo_id": 1509625553,
+  "first_party": false,
+  "name": "tla-blood",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "tla_blood.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "feat/vertical-slice",
+  "latest_sha": "7253f09c02ec4c1e96de8eaea4cc952eef4c5ce3246c34fd54e2f3470b0085b5",
+  "latest_commit": 1798089087,
+  "versions": [
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0",
+    "v0.0.1"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# tla-blood\n\nA TLA+ model checker written in [Blood](https://blood-lang.org).\n\n`tla-blood` reads plain `.tla` modules and TLC `.cfg` files, explores every reachable state\nbreadth-first with a distinct-state table, and reports invariant violations with a TLC-style\nbehaviour trace and exit code `12`. Its inspiration is\n[everystate](https://github.com/mattzcarey/everystate) (fast TLA+ checking in Rust) and\n[tla-ts](https://github.com/aidenybai/tla-ts) (a transpiler with a built-in checker).\nThe long-term vision is **\"for Blood, any language\"**: the checker models systems from the\nlanguage they are written in, starting with the language-independent TLA+ surface.\n\nThis repository holds the first vertical slice: lexer, parser, evaluator, breadth-first state\nexplorer, invariant checker, TLC-style text/JSON reports, and a CLI.\n\n## Build and run\n\nInstall the Blood toolchain (v0.0.21 at the time of writing):\n\n```sh\ncurl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n```\n\nThen, from the repository root:\n\n```sh\nblood check\nblood test\nblood build tla_blood.main -o ./tla-blood\n```\n\n### Examples\n\n`examples/Counter.tla` counts `n` from 0 to 5; `examples/Counter.cfg` checks `TypeOK`:\n\n```sh\n$ ./tla-blood examples/Counter.tla\nModel checking completed. No error has been found.\n6 states generated, 6 distinct states found, 0 states left on queue.\n```\n\n`examples/Store.tla` models two concurrent `load`/`save` requests (`\"a\"` and `\"b\"`) that\noverlap and lose an update. `examples/Store.cfg` checks `NoLostUpdates`:\n\n```sh\n$ ./tla-blood examples/Store.tla\nError: Invariant NoLostUpdates is violated.\nThe behavior up to this point is:\nState 1: <Initial predicate>\n/\\ memory = 0\n/\\ read = [\"a\" |-> 0, \"b\" |-> 0]\n/\\ pc = [\"a\" |-> \"load\", \"b\" |-> \"load\"]\n\nState 2:\n/\\ memory = 0\n/\\ read = [\"a\" |-> 0, \"b\" |-> 0]\n/\\ pc = [\"a\" |-> \"save\", \"b\" |-> \"load\"]\n\nState 3:\n/\\ memory = 0\n/\\ read = [\"a\" |-> 0, \"b\" |-> 0]\n/\\ pc = [\"a\" |-> \"save\", \"b\" |-> \"save\"]\n\nState 4:\n/\\ memory = 1\n/\\ read = [\"a\" |-> 0, \"b\" |-> 0]\n/\\ pc = [\"a\" |-> \"done\", \"b\" |-> \"save\"]\n\nState 5:\n/\\ memory = 1\n/\\ read = [\"a\" |-> 0, \"b\" |-> 0]\n/\\ pc = [\"a\" |-> \"done\", \"b\" |-> \"done\"]\n\n13 states generated, 12 distinct states found, 4 states left on queue.\n$ echo $?\n12\n```\n\nThe same check as JSON:\n\n```sh\n$ ./tla-blood examples/Store.tla -json\n{\"status\":\"invariant\",\"name\":\"NoLostUpdates\",\"message\":\"Invariant violation\",\"generated\":13,\"distinct\":12,\"queue\":4,\"depth\":5,\"vars\":[\"memory\",\"read\",\"pc\"],\"trace\":[{\"action\":null,\"state\":{\"memory\":\"0\",\"read\":\"[\\\"a\\\" |-> 0, \\\"b\\\" |-> 0]\",\"pc\":\"[\\\"a\\\" |-> \\\"load\\\", \\\"b\\\" |-> \\\"load\\\"]\"}}, ...]}\n```\n\n`Counter.tla` also defines `NeverFour`, which is not in its `.cfg`; pass it on the command line\nto see a violation with a five-state trace:\n\n```sh\n$ ./tla-blood examples/Counter.tla --invariant NeverFour\nError: Invariant NeverFour is violated.\nThe behavior up to this point is:\nState 1: <Initial predicate>\n/\\ n = 0\n...\nState 5:\n/\\ n = 4\n\n5 states generated, 5 distinct states found, 1 states left on queue.\n$ echo $?\n12\n```\n\n## CLI\n\n```\ntla-blood <spec.tla> [--cfg file] [-json] [--invariant NAME] [--max-states N]\n```\n\n- `--cfg FILE` selects the `.cfg` file. When omitted, `SPEC.cfg` (replacing a `.tla` suffix) is\n  used if it exists.\n- The `.cfg` is read for `SPECIFICATION`, `INIT`, `NEXT` and one or more `INVARIANT` entries.\n  When only `SPECIFICATION Spec` is present, `Spec == Init /\\ [][Next]_v` is unpacked to find\n  `Init` and `Next`.\n- `--invariant NAME` adds an invariant (repeatable) on top of those in the `.cfg`.\n- `--max-states N` stops after `N` distinct states and reports status `incomplete`.\n- `-json` emits one JSON object with `status`, `name` (violated invariant), `message`, the\n  `generated` / `distinct` / `queue` / `depth` counts, `vars` and the `trace` (each entry has\n  `action` and a `state` map of variable name to rendered value), matching everystate's shape.\n\nExit codes: `0` success, `12` safety/invariant violation, `2` CLI usage error, `75` evaluation\nerror, `150` parse error, `151` configuration error.\n\n## Supported TLA+ subset\n\n- Structure: `---- MODULE Name ----` ... `====`, `EXTENDS` (ignored), `VARIABLES` / `VARIABLE`,\n  zero-argument operator definitions (`Calls == ...`), parameterised operators (`Load(c) == ...`).\n- Expressions: integer, boolean and string literals; variables and primed variables (`x'`);\n  operator application `Op(a, b)`; function application `f[x]`; record field access `r.a`;\n  records `[a |-> 1, b |-> 2]`; tuples `<<a, b>>` and `(a, b)`; sequences; sets `{a, b}`,\n  set filters `{x \\in S : p}`, set maps `{e : x \\in S}`; function constructors\n  `[x \\in S |-> e]`; function/record updates `[f EXCEPT ![k] = v, !.a = v]`.\n- Operators: `/\\`, `\\/`, `=>`, `<=>`, `~`, `=`, `/=`, `<`, `<=`, `>`, `>=`, `\\in`, `\\notin`,\n  `\\subseteq`, `\\cup` / `\\union`, `\\cap` / `\\intersect`, `..`, `+`, `-`, `*`, `/` / `\\div`,\n  `%` / `\\bmod`, `IF ... THEN ... ELSE ...`, `\\E x \\in S : p`, `\\A x \\in S : p`,\n  `UNCHANGED x`, and the temporal wrappers `[A]_v` / `[]` (parsed only, for `SPECIFICATION`).\n- Multi-line bulleted conjunctions/disjunctions (`/\\` or `\\/` at the start of a line), `\\*`\n  line comments and `(* ... *)` block comments.\n- Values: ints, booleans, strings, sets (canonical order and dedupe), sequences, tuples,\n  records, and functions; each has a canonical string key used for state deduplication.\n\n### State exploration semantics\n\n- `Init` is evaluated with unbound state variables; `x = e` and `x \\in S` bind `x`, so an\n  `Init` can describe several initial states.\n- `Next` is evaluated in the current state; `x' = e` and `x' \\in S` bind the next value of `x`.\n  A variable not assigned in a step keeps its current value (TLA+ stuttering).\n- Breadth-first search keeps a `Map<str, u64>` from canonical state key to node, tracks parent\n  links for traces, and checks invariants as each new state is discovered.\n- Traces start at the initial state and end at the violating state.\n\n## Layout\n\n```\npackage.blood              Blood package manifest\nsrc/lexer.blood            TLA+ tokenizer\nsrc/ast.blood              Syntax tree\nsrc/parser.blood           Recursive-descent parser\nsrc/value.blood            Value model, canonical keys, rendering\nsrc/eval.blood             Evaluator (values, predicates, actions)\nsrc/checker.blood          BFS exploration, invariant checking, traces\nsrc/cfg.blood              .cfg reader\nsrc/report.blood           TLC-style text report and JSON output\nsrc/main.blood             CLI\nsrc/tla_blood_tests.blood  Unit and end-to-end tests\nexamples/Counter.tla/.cfg  Counting example\nexamples/Store.tla/.cfg    Lost-update race example\ndocs/blood-notes.md        Notes on the Blood language from building this\n```\n\n## Out of scope for this slice\n\nLiveness and fairness, PlusCal, parallel workers, a SQLite state store, `SYMMETRY` / `VIEW` /\n`ALIAS`, and transpiling code from other languages. See `docs/blood-notes.md` for Blood language\nfindings and rough edges encountered while building this.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

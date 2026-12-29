@@ -1,0 +1,98 @@
+{
+  "key": "mattmiranda55/bloodylaravel/pkg/validation",
+  "owner": "mattmiranda55",
+  "repo": "BloodyLaravel",
+  "path": "pkg/validation",
+  "repo_id": 1510678458,
+  "first_party": false,
+  "name": "laravel.validation",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "laravel.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "laravel.database",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Laravel... but Bloody",
+  "topics": [],
+  "default_branch": "master",
+  "latest_sha": "f6f19149505b05b1ba7b31526d0b1ab19d2685566cda88879248eecc7072f870",
+  "latest_commit": 1798389059,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/validation/README.md",
+  "readme": "# laravel.validation\n\nTurns a request's JSON, form or query input into a typed value, or into Laravel's error messages for each field.\n\n```blood\n@derive(laravel.validation.Input)\n@laravel.validation.Input(anyone: true)\npub struct StorePost {\n    @laravel.validation.Input(required: true, max_length: 255)\n    title: str\n    body: Option<str>\n    @laravel.validation.Input(each: \"exists:tags,id\")\n    tag_ids: Vec<i64> = []\n}\n\nfn store(body: str) -> StorePost needs { laravel.validation.Validator } fails { laravel.validation.Invalid, laravel.Error } {\n    laravel.validation.receive<StorePost>(laravel.validation.Value.from_form(body))?\n}\n```\n\n`Invalid` holds the errors, and its `into_error()` is the 422 response. A `laravel.Error` is a refusal (401, 403) or a rule that couldn't run.\n\n| To | Call |\n| --- | --- |\n| build the input | `Value.from_json(text)`, `Value.from_json_bytes(bytes)`, `Value.from_form(text)`, `Object.add_text`, `Object.add_file` |\n| clean it, as the middleware does | `input.trim_strings(except)`, then `input.empty_strings_to_null(except)` |\n| check who may send it, then read it | `receive<T>(input)` |\n| only read it | `validate<T>(input)`, or `validate_with<T>(input, more_rules)` |\n| read filters that ignore bad values | `validate_query<T>(input)`; `Invalid` is a 400 here |\n| check the fields a form names (Precognition) | `precheck<T>(input, header)` |\n| check input without a type | `Rules.new().field(\"name\", \"required\\|max_length:20\").validate(input)` |\n| fill the form again after an error | `old_input<T>(input)`, without passwords and files |\n\nProvide `Validator.Live` over `sql.Db`, `Clock`, `Fs` and `CustomRules`. Without a database, provide `Validator.WithoutDatabase`. `CustomRules.None` is for an application without rules of its own.\n\n## Custom rules\n\nA rule of the application is a name on the field, such as `custom: \"slug\"`, and a branch in its `CustomRules` layer:\n\n```blood\npub layer AppRules: laravel.validation.CustomRules {\n    fn check(name: str, _args: [str], field: laravel.validation.Field) -> Vec<laravel.validation.Message> fails { laravel.Error } {\n        match name {\n            \"slug\" => if field.text() is .Some(text) && text.contains(\" \") {\n                [laravel.validation.Message.new(\"The :attribute field must be a slug.\")]\n            } else { [] }\n            _ => fail laravel.validation.unknown_rule(name)\n        }\n    }\n}\n```\n\nThe same layer answers `authorize: \"ability\"` (`allows`), `authenticated: true` (`is_logged_in`), `current_password`, the default `password` requirements, the rules that depend on the request (`rules`), and `{name}` in database rules (`context`), as in `unique: \"users,email,{user}\"`.\n\nFor a check of the whole value, `check: my_check` names a function that takes the value and a `mut Invalid`. It runs once every rule passed.\n\n## Ported\n\n- The input tree: JSON, forms and files as one type, dot paths, wildcards, missing versus null versus blank, `Sometimes<T>`.\n- The error bag with its limits, default messages in Laravel's English, custom messages, labels and positions.\n- Rules: presence and conditions, strings, numbers and decimals of any size, dates, date formats and time zones, comparisons between fields, membership, `distinct`, formats, passwords, files by size, type and extension, `exists` and `unique` with an ignored row and filters.\n- The derive: nested structs, lists, maps, enums as choices, defaults, aliases, renamed fields, `lowercase` and `uppercase` transforms, `bail`, and who may send the input.\n- Custom rules, rules per request, checks of the whole value, lenient queries, Precognition, and trimming.\n\n## Left out of the proof of concept\n\n- The rest of the variations in the Rust tests, such as `distinct_by` in lists of lists.\n- Tests of database rules on MySQL, which Blood has no driver for. `postgres_tests.blood` runs them on the disposable PostgreSQL database of `LARAVEL_TEST_POSTGRES_URL` when it's set.\n- Messages in other languages: they aren't read from `laravel.lang` yet.\n\n## Not ported\n\n- Time zone names in another case: `timezone` takes `America/Chicago` and not `america/chicago`, as in classic Laravel.\n- Input structs that contain themselves, or that have type parameters: the derive builds the whole definition at once.\n- `exists` and `unique` on a model's own connection: they use the `sql.Db` in scope.\n\nA datetime in the last two days of the year 9999 follows classic Laravel, where the Rust framework refuses it.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mattmiranda55/bloodylaravel/pkg/foundation",
+    "mattmiranda55/bloodylaravel/pkg/http",
+    "mattmiranda55/bloodylaravel/pkg/model",
+    "mattmiranda55/bloodylaravel/pkg/notifications",
+    "mattmiranda55/bloodylaravel/skeleton"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

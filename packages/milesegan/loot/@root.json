@@ -1,0 +1,70 @@
+{
+  "key": "milesegan/loot",
+  "owner": "milesegan",
+  "repo": "loot",
+  "path": "",
+  "repo_id": 359812501,
+  "first_party": false,
+  "name": "loot",
+  "version": "2.0.0",
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Env",
+    "Stdio",
+    "Process",
+    "Scheduler",
+    "Clock"
+  ],
+  "entry": "loot.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "audio_metadata",
+      "source": "git",
+      "url": "https://github.com/milesegan/blood-audio-metadata.git",
+      "tag": null,
+      "branch": null,
+      "rev": "9edeff29b74f9691e00c92ee7e3ba99376679a2b",
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "deunicode",
+      "source": "git",
+      "url": "https://github.com/milesegan/blood-deunicode.git",
+      "tag": null,
+      "branch": null,
+      "rev": "fc260efbd03ddf3ca631c3d08a0a54803dac0fd1",
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "9e4caa40abf423f8bfbefad35c14160e4435dd40",
+  "latest_commit": 1798264062,
+  "versions": [
+    "v2.0.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Loot\n\nA CLI tool for managing local music libraries: normalizing file and directory names, pruning orphaned outputs, building metadata indexes, and transcoding between audio formats.\n\n## Build\n\nUse [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23).\nTranscoding requires FFmpeg on PATH with libopus and MP3 support.\nAAC output also requires macOS `afconvert`.\n\n```sh\nblood pkg fetch\nblood build -o ./loot\n./loot --help\n```\n\nThe examples assume the resulting binary is on PATH.\n\n## Subcommands\n\nUse existing, separate source and destination directories. The scanner skips\nsymbolic links and matches lowercase extensions. Normalization skips occupied\ntargets. When sources share a relative stem, transcoding uses the newest file.\nPreview changes with `--dry-run` before syncing a destination, since transcoding\nalso prunes orphaned files.\n\n### `norm`\n\nRename audio files (`.flac`, `.opus`, `.m4a`, `.mp3`) into a normalized directory layout:\n\n```text\n<artist>/<album>/[disc-]NN_<title>.<ext>\n```\n\n- Strips punctuation and diacritics (ASCII transliteration) and replaces spaces/slashes with `_`.\n- Drops a leading `the_` from artist directory names.\n- Places compilations under `various/`.\n\n**Usage:**\n\n```sh\nloot norm [--dry-run] <path>\n```\n\n- `-d, --dry-run`: Preview renames without modifying files.\n- `<path>`: Root directory to normalize.\n\n**Example:**\n\n```sh\nloot norm ~/Music/Library\n```\n\n---\n\n### `prune`\n\nRemove orphaned transcoded files (`.mp3`, `.opus`, `.m4a`, `.flac`) from `<destination>` when no matching source file (`.flac`, `.opus`, `.m4a`) exists at the same relative path in any `<source>` directory.\n\n**Usage:**\n\n```sh\nloot prune [--dry-run] <source>... <destination>\n```\n\n- `-d, --dry-run`: Preview deletions without removing files.\n- `<source>...`: One or more source directories.\n- `<destination>`: Destination directory to prune.\n\n**Example:**\n\n```sh\nloot prune ~/Music/Originals ~/Music/Other ~/Music/Compressed\n```\n\n---\n\n### `index`\n\nScan a directory tree for audio files (`.mp3`, `.flac`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.opus`, `.wv`, `.ape`) and write an incremental `index.json` inside `<path>`.\n\n- Uses `version: 1` with camelCase track fields and deterministically sorted keys.\n- Compares file modification times at whole-second precision and only re-reads new or changed files.\n- Drops invalid entries on load so they are re-indexed instead of discarding the whole file.\n- Writes `index.json` atomically via a sibling temporary file and rename.\n\n**Usage:**\n\n```sh\nloot index [--dry-run] [--force] <path>\n```\n\n- `-d, --dry-run`: Preview what would be indexed without writing `index.json`.\n- `-f, --force`: Rebuild the index from scratch, ignoring any existing `index.json`.\n- `<path>`: Directory to index.\n\n**Example:**\n\n```sh\nloot index ~/Music/Library\n```\n\n---\n\n### Transcoding (`transcode-*`)\n\nAll transcode commands share the same workflow:\n\n- Process source files with `.flac`, `.opus`, and Apple Lossless `.m4a` extensions.\n- Prune orphaned outputs only after all audio encodes succeed.\n- Skip files whose destination exists and matches or is newer at **whole-second** mtime precision.\n- Encode to a sibling temporary file, apply metadata and the source file's mtime, and atomically rename into place — existing outputs remain intact on failure or interruption.\n- Extract one `cover.jpg` per album folder (trying tracks newest-first until one succeeds; skipped under `--dry-run`).\n\nShared flags and arguments:\n\n- `-d, --dry-run`: Preview work without writing or deleting files.\n- `<source>...`: One or more source directories.\n- `<destination>`: Destination directory for transcoded files.\n\n#### `transcode-aac`\n\nEncode M4A with macOS `afconvert`. The default is true VBR at quality 63.\nUse `-q` or `--quality` for VBR (0–127), or `--mode cbr` with an optional\n`-b` or `--bitrate` in kbps (64–320, default 128). Artwork stays in `cover.jpg`.\n\n```sh\nloot transcode-aac --dry-run ~/Music/Originals ~/Music/AAC\nloot transcode-aac --quality 91 ~/Music/Originals ~/Music/AAC\nloot transcode-aac --mode cbr --bitrate 192 ~/Music/Originals ~/Music/AAC\n```\n\n#### `transcode-aac-cbr`\n\nEncode M4A at a fixed 256 kbps and embed the first picture from each source\ntrack when available. This also produces the album's separate `cover.jpg`.\n\n```sh\nloot transcode-aac-cbr [--dry-run] <source>... <destination>\n```\n\nBoth AAC commands copy supported fields from the primary tag, including\ncompilation, work, and track and disc totals. Publisher overrides grouping.\nThe source files are unchanged. If encoding or tagging fails, the existing\noutput file stays intact. Use separate destination directories for different\nsettings because the freshness check only compares modification times.\n\n#### `transcode-mp3`\n\nTranscode audio files to VBR MP3 (`-q:a 5`, ID3v2.3) via `ffmpeg`, copying metadata and selecting the first audio stream.\n\n```sh\nloot transcode-mp3 [--dry-run] <source>... <destination>\n```\n\n```sh\nloot transcode-mp3 ~/Music/Originals ~/Music/MP3\n```\n\n#### `transcode-opus`\n\nTranscode audio files to Opus via `ffmpeg`, mapping only the primary audio stream (`-map a:0`).\n\n```sh\nloot transcode-opus [--dry-run] [--bitrate <KBPS>] <source>... <destination>\n```\n\n- `-b, --bitrate`: Target bitrate in kbps (default: native encoder bitrate).\n\n```sh\nloot transcode-opus ~/Music/Originals ~/Music/Opus\nloot transcode-opus --bitrate 160 ~/Music/Originals ~/Music/Opus\n```\n\n#### `transcode-flac`\n\nTranscode audio files to FLAC via `ffmpeg`, copying metadata and selecting the first audio stream.\n\n```sh\nloot transcode-flac [--dry-run] <source>... <destination>\n```\n\n```sh\nloot transcode-flac ~/Music/Originals ~/Music/FLAC\n```\n\n## Development\n\n```sh\nblood test\nblood check\nblood lint\nblood build -o ./loot\npython3 tests/integration.py ./loot\n```\n\nThe integration test creates temporary silent audio and artwork using FFmpeg.\nOn macOS it also checks AAC output with `afconvert` and `ffprobe`.\nThe lockfile pins [audio_metadata](https://github.com/milesegan/blood-audio-metadata)\nfor reading and writing tags and [deunicode](https://github.com/milesegan/blood-deunicode)\nfor filename transliteration.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "key": "yannouuuu/hemo/packages/hemo-scodoc",
+  "owner": "yannouuuu",
+  "repo": "Hemo",
+  "path": "packages/hemo-scodoc",
+  "repo_id": 1513186944,
+  "first_party": false,
+  "name": "hemo-scodoc",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "hemo-core",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../hemo-core",
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Fast, composable student API toolkit in Blood. Unified CAS auth and algebraic effects for ScoDoc, Moodle, and more.",
+  "topics": [
+    "api",
+    "blood",
+    "ent",
+    "moodle",
+    "university",
+    "wrapper"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b7d48b4c5d9db011300bacace0add76eb0638102c8dad718f5f5e0158231fc5a",
+  "latest_commit": 1798558233,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/hemo-scodoc/README.md",
+  "readme": "<p><strong>English</strong> | <a href=\"README.fr.md\">Français</a></p>\n\n# `hemo-scodoc`\n\nInstance-agnostic, effect-driven client for **ScoDoc_Notes / Passerelle** (`services/data.php?q=...`), written in **100% Blood**.\n\n`hemo-scodoc` declares `caps: []` and depends **only** on `hemo-core` — zero coupling to `hemo-moodle` or any specific university host. The exact same code runs live over HTTPS + dynamic CAS SSO discovery (`hemo-live`) and offline against deterministic mock layers (`hemo-core`).\n\n## What It Normalizes\n\n- **Works on any Passerelle instance:** `discover_auth_redirect(config)` probes `dataPremièreConnexion` and dynamically resolves each institution's `{\"redirect\": \"/services/doAuth.php\"}` (or custom absolute SSO URL) without hardcoding any university domain or CAS host.\n- **UTF-8 Passerelle query encoding:** `QueryBuilder` RFC 3986-encodes accented actions (`dataPremièreConnexion`, `relevéEtudiant`, `semestresEtudiant`, `histosSemestre`, `listeNotes`, `getReportPageMessage`) and optional staff `etudiant` filters.\n- **Both BUT (ScoDoc 9+) & classic DUT layouts:** Normalizes object-keyed BUT maps (`ues`, `ues_capitalisees`, `ressources`, `saes`, Sport/Bonus `type == 1` UEs, per-UE `poids`, jury decisions, badges, appreciations), array-based DUT bulletins (`ue` -> `module` -> `evaluation`), and unpublished notices (`publie: false`) into one strict `Bulletin` model.\n- **PHP & ScoDoc wire quirks:** Tolerates mixed integer/string IDs, French decimal commas (`\"15,42\"`), missing grade sentinels (`\"~\"`, `\"ABS\"`, `\"EXC\"`, `\"NI\"`, `\"NP\"`, `\"ATT\"`, `null`), empty PHP arrays `[]` standing in for `{}` maps, `\"too low\"` histogram sentinels, and integer `matiereComplet` IDs resolved against the bulletin's resource/SAE catalog.\n- **HTTP-200 error & redirect envelopes:** Translates HTML SSO login pages, `{\"redirect\": \"...\"}` payloads, and `{\"erreur\": \"...\"}` messages into typed `hemo.core.Error` values backed by EN/FR `hemo.core.I18n` keys.\n\n## Normalized Types & Operations\n\n| Type | Description |\n|---|---|\n| `InitialSession` | Bootstrap bundle (`InstanceConfig`, `session_nip`, `semesters`, optional latest `Bulletin` and `AbsenceReport`) |\n| `SemesterSummary` | Semester index item (`id`, `semester_number`, `title`, `academic_year`) |\n| `Bulletin` | Complete normalized grade report (`format`, `published`, `student`, `overall_grade`, `rank`, `ects`, `decision`, `badges`, `appreciations`, `units`, `modules`) |\n| `TeachingUnit` | Sorted UE (`code`, `title`, `number`, `is_bonus`, `capitalized`, `ects`, `average`, `rank`, `bonus`, `malus`, `decision_code`, `module_links`) |\n| `ModuleSummary` | Resource, SAE, or classic module with cohort stats (`min`/`avg`/`max`), rank, and `evaluations` |\n| `Evaluation` | Single evaluation (`id`, `title`, `score`, `raw_score`, `coefficient`, cohort bounds, per-UE `ue_weights`) |\n| `AbsenceReport` | Normalized attendance entries (`date_iso`, hours, duration, resolved module label, teacher, status) and computed + official `AbsenceTotals` |\n| `SemesterHistograms` | 21-bucket (`0..=20`) cohort score distributions for semester, UEs, and modules |\n\n| Operation | Underlying Passerelle Query |\n|---|---|\n| `discover_auth_redirect(config)` | `POST /services/data.php?q=dataPremi%C3%A8reConnexion` (unauthenticated redirect discovery) |\n| `get_initial_session(config)` | `dataPremièreConnexion` |\n| `list_semesters(config)` | `semestresEtudiant` |\n| `fetch_snapshot(config, semester_id)` | `relevéEtudiant&semestre=<id>` (bulletin + absences in one call) |\n| `fetch_bulletin(config, semester_id)` | `relevéEtudiant&semestre=<id>` |\n| `fetch_absences(config, semester_id)` | `relevéEtudiant&semestre=<id>` |\n| `fetch_semester_histograms(config, semester_id)` | `histosSemestre&semestre=<id>` |\n| `fetch_evaluation_grades(config, eval_id)` | `listeNotes&eval=<id>` |\n| `fetch_department_message(config, department)` | `getReportPageMessage&dep=<dep>` |\n\n## Usage Example (Swappable Effect Layers)\n\n```blood\nlet config = hemo.scodoc.Config {\n    base_url: \"https://bulletin.example.edu\"\n}\n\n// Swap `hemo.core.Http.Mock(...)` for `hemo.live.Http.LiveAuto(cookie_file)`\n// to run live against any TLS 1.3 or TLS 1.2 university Passerelle portal.\nprovide {\n    hemo.core.Http.Mock(move table),\n    hemo.core.Auth.Memory(move auth),\n    hemo.core.Clock.Fixed(1_765_000_000_000),\n    hemo.core.Cache.Memory(),\n    hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),\n    hemo.core.Logger.Memory(),\n    hemo.core.I18n.Catalog(.En),\n} {\n    let semesters = hemo.scodoc.list_semesters(config)?\n    let latest_id = semesters[semesters.len() - 1].id\n    let snapshot = hemo.scodoc.fetch_snapshot(config, latest_id)?\n    let histograms = hemo.scodoc.fetch_semester_histograms(config, latest_id)?\n}\n```\n\n## CLI Commands (Live & Mock)\n\n```sh\n# Unauthenticated SSO redirect discovery on any Passerelle instance\nblood run hemo.cli.main -- scodoc probe --live --url https://bulletin.example.edu\n\n# Live via dynamic university CAS SSO (auto-picks latest semester when --semester is omitted)\nHEMO_SCODOC_URL=\"https://bulletin.example.edu\" HEMO_CAS_USER=\"...\" HEMO_CAS_PASS=\"...\" \\\n  blood run hemo.cli.main -- scodoc bulletin --live --lang fr\n\n# Also supports Passerelle Bearer token or existing PHPSESSID cookie:\n# HEMO_SCODOC_TOKEN=\"...\" or HEMO_SCODOC_COOKIE=\"PHPSESSID=...\"\nHEMO_SCODOC_URL=\"https://bulletin.example.edu\" HEMO_CAS_USER=\"...\" HEMO_CAS_PASS=\"...\" \\\n  blood run hemo.cli.main -- scodoc absences --live --lang fr\n\n# Offline mock fixtures\nblood run hemo.cli.main -- scodoc init\nblood run hemo.cli.main -- scodoc semesters\nblood run hemo.cli.main -- scodoc bulletin --semester 142 --lang fr --logs\nblood run hemo.cli.main -- scodoc absences --semester 142\nblood run hemo.cli.main -- scodoc histograms --semester 142\n```\n\n## Testing\n\n```sh\nblood check\nblood lint\nblood test packages/hemo-scodoc\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "yannouuuu/hemo/packages/hemo-cli",
+    "yannouuuu/hemo/packages/hemo-discover"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

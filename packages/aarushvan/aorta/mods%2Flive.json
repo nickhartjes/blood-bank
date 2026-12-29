@@ -1,0 +1,93 @@
+{
+  "key": "aarushvan/aorta/mods/live",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/live",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.live",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "aorta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "aorta.encoding",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "watch",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/live/README.md",
+  "readme": "# aorta.live\n\nExternal-change detection for open folders and open files, built on `pkg/watch`. It reports tree\nadds/removes/changes and open-file reloads/conflicts, debounces bursts, ignores the editor's own\nsave echoes by content fingerprint, follows on-disk renames of open files, and classifies every\nfile conflict through `aorta.conflict_decide` (`core/conflicts.blood`).\n\n## What works\n\n- **Folders**: `Live.watch_root(path)` recursively watches a folder and seeds a metadata snapshot.\n  External create, modify, directory add/remove, and delete are reported as `LiveEvent.Tree` with\n  net deltas against the snapshot (create+delete inside one debounce window cancels out). Newly\n  added directories include their contents.\n- **Open files** (inside or outside watched folders): `Live.add_file` tracks base text, dirty\n  flag and metadata. Content changes are read only when the stat fingerprint changed or the\n  watcher named that exact path; a periodic scan (default 200 ms, configurable) catches files\n  outside watched folders. Clean changes produce `.Reload`; dirty changes produce `.Compare`\n  (`keeps_buffer`, `needs_prompt`). Deletion produces `.Close` (clean) or `.Recreate` (dirty);\n  non-UTF-8/unreadable files produce `.Retry` and are never read or overwritten.\n- **Own-save echoes**: `Live.mark_saved(file, path, text)` records the content hash plus stat\n  snapshot. For an open file it also makes the buffer clean against that text, so the save's\n  watcher echo produces no `FileChanged`; the tree's `Changed` echo for that path is suppressed\n  and the snapshot is still advanced. A later real external edit is reported against the saved\n  text. (An own save that creates a brand new path still reports `Tree.Added`; a later `Changed`\n  for that save is suppressed.)\n- **Debounce/coalescing**: `pkg/watch` coalesces inside its `coalesce_ms` window, then the module\n  holds touched tree paths until `debounce_ms` of quiet, applying net deltas at flush. Rapid\n  writes collapse to one `Tree.Changed`.\n- **Rename detection**: when a watched open file disappears, the module waits a rename grace\n  window (`set_rename_grace_ms`, default 120 ms). On macOS, a positive grace period allows up\n  to four such windows plus the tree debounce for delayed FSEvents. Zero disables the wait.\n  A recently added file under an active root must match the baseline content and encoding,\n  match the original file identity when available, and have no other open buffer. The watcher\n  emits `FileRenamed { file, from, to }` and keeps tracking the file at the new path.\n- **Overflow/rescan**: dropped watcher events are detected via `watch.Overflow`; the module\n  re-arms, rescans that root, emits the net tree deltas and a `Rescan { root, root_id }`.\n  `Live.rescan(root_id)` does the same on demand. `Rescan` is also useful after an explicit\n  refresh.\n- **Cancellation**: `Live.cancel_pending()` drops debounced-but-unemitted tree events;\n  `Live.unwatch_root(root_id)` logically stops a root (its events are ignored); `Live.close()`\n  releases the watcher. `Live.forget_file(file)` stops tracking a closed tab.\n\n## Test commands and real output\n\nRun from `Aorta\\`:\n\n```\ntools\\hb.ps1 -Lane live check mods/live\nok: check\n\ntools\\hb.ps1 -Lane live test mods/live --engine native\nok listed=0 picked=20 executed=20 passed=20 failed=0 skipped=0 refused=0\n```\n\nTests create real throwaway directories through `std.test.TempDir`, write/rename/remove real\nfiles, exercise the real Windows watcher, and clean every directory with `close_quiet`. They\ncover pure hashing, tree add/change/dir/remove, burst debounce, clean reload vs dirty conflict,\nown-save echo suppression, delete and non-UTF-8 inaccessible handling, rename tracking,\ncancellation/unwatch, and rescan deduplication.\n\n## App state and integration\n\n`Live` is a `linear struct` because it owns `watch.Watch` (a kernel handle that must be closed).\n**Keep one `Live` outside the app's `S` type of `ui.app.Runner.next`** (for example in the\nrunner/runtime struct beside the window, not in `S`). Everything the app needs in `S` is plain:\nthe numeric file ids it assigns and the events it receives. `Live` itself is not `Storable`.\n\n### Startup / folder open\n\n```blood\nlet live: Live = Live.open(60u64)?                    // needs Fs; fails IoError\nLive.set_poll_ms(mut live, 200u64)                   // optional (0 = check open files every poll)\nLive.set_rename_grace_ms(mut live, 120u64)           // optional\nlet root_id: u32 = Live.watch_root(mut live, folder).unwrap_or(0u32)  // needs Fs, Clock\n```\n\nCall `watch_root` whenever the user opens/switches a folder. Calling it again for the same\nfolder returns the existing root id. `Live.open_with(move cfg)` accepts a custom `watch.Config`\n(its `coalesce_ms` is the debounce window).\n\n### Registering open files / answering input\n\n```blood\nLive.add_file(mut live, file_id, full_path, base_text, dirty) // needs Fs, Clock\nLive.set_dirty(mut live, file_id, dirty)                      // after edits\nLive.mark_saved(mut live, file_id, full_path, text)           // immediately after the app's own save\nLive.accept_disk(mut live, file_id)                           // after reloading a clean buffer from disk\nLive.forget_file(mut live, file_id)                           // when the tab closes\n```\n\nPass the on-disk base text (or buffer text for an untracked/new buffer) to `add_file`. After a\n`.Compare`/`.Recreate` choice that discards disk and keeps the buffer, do nothing (the module will\nnot re-report the same disk text); if the app later saves, call `mark_saved`. After accepting\ndisk, call `accept_disk`.\n\n### Each UI frame\n\n```blood\nlet events: Vec<LiveEvent> = Live.poll(mut live)   // needs std.os.Libc, Fs, Clock; never blocks\nfor i in 0..events.len() {\n    match events[i] {\n        LiveEvent.Tree { path, kind, change } => { /* refresh tree row for path */ },\n        LiveEvent.FileChanged { file, path, base, disk, dirty, decision } => {\n            // decision.action: Reload (clean), Compare (dirty); disk has new text, base is old\n        },\n        LiveEvent.FileDeleted { file, path, dirty, decision } => {\n            // Close (clean) or Recreate (dirty, prompt)\n        },\n        LiveEvent.FileRenamed { file, from, to } => { /* update tab path */ },\n        LiveEvent.FileInaccessible { file, path, dirty, decision } => { /* Retry, keep buffer */ },\n        LiveEvent.Rescan { root, root_id } => { /* optional derived-view refresh */ },\n        _ => ()\n    }\n}\n```\n\n`poll` performs one non-blocking `watch.next_batch(..., 0)` pump, applies debounce flushes,\nstats/changes open files, and returns only ready events. No kernel wait and no long scan happens\non the UI thread beyond lightweight `stat`/`list` calls; keep the call once per frame.\n\n### Query / utility calls\n\n- `Live.file_base(live, file) -> Option<str>`, `Live.file_path(live, file) -> Option<str>`,\n  `Live.is_dirty(live, file) -> bool`, `Live.watch_failed(live) -> bool`\n- `Live.rescan(mut live, root_id) -> Vec<LiveEvent>` (on demand; re-arms the watcher)\n- `Live.cancel_pending(mut live)`, `Live.clear_echoes(mut live)`,\n  `Live.unwatch_root(mut live, root_id) -> bool`\n- `text_hash(text) -> u64` (xxh64 of the UTF-8 bytes with seed 0, stable)\n\n### Exit\n\n```blood\nLive.close(move live)   // needs Fs; closes the kernel watcher and frees state\n```\n\nCall once on app exit, after the last `poll`. Every `Live` must be consumed by `close`.\n\n## Package note\n\n`mods/live/package.blood` declares `ffi: Ffi { symbols: [] }` solely so the package holds the\n`.Ffi` capability needed to provide `std.os.Libc` in tests/root for `pkg/watch`'s non-blocking\npump; the module declares no C symbols of its own. Its dependency on `aorta` supplies\n`ConflictDecision` / `conflict_decide`.\n\n## Known gaps\n\n- **`pkg/watch` has no per-root detach API.** `Live.unwatch_root` is logical: the kernel handle\n  stays attached (and `Watch.count()` includes it) until `Live.close`. Re-watching the same path\n  reuses the existing root id and snapshot instead of attaching a second handle.\n- **`pkg/watch` events carry no content fingerprint**, only `path` and `Create/Update/Delete`.\n  Own-save suppression is therefore module-side: tree echoes are matched by recorded stat stamp\n  or content hash (`mark_saved`); a save that never calls `mark_saved` looks external.\n- **Rename detection is content-based and root-scoped.** It only pairs an open file's\n  disappearance with a newly added file under an active watched root whose text hashes to the\n  buffer base. Renames outside watched folders appear as `FileDeleted`; a rename combined with an\n  edit appears as delete (or change at the new path is not associated).\n- **File reads are UTF-8 only** via `std.sys.Fs.read_text`, matching the editor's text model;\n  binary/non-UTF-8 open files report `FileInaccessible` rather than changed bytes.\n- **Conflict decisions only classify**; the app owns the compare/prompt UI and the actual\n  reload/save actions (the original skeleton comment mentioned a three-way merge, which is not\n  implemented here and was not required by the tracked event API).\n- **Watcher paths use the attached root's spelling** (backslashes on Windows). The module\n  normalizes comparison keys and returns paths in the spelling the watcher/filesystem uses;\n  callers should compare with the same host path helpers.\n- No UI is drawn by this module; it exposes data and decisions only, so app house style is\n  unaffected.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

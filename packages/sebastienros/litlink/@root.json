@@ -1,0 +1,97 @@
+{
+  "key": "sebastienros/litlink",
+  "owner": "sebastienros",
+  "repo": "litlink",
+  "path": "",
+  "repo_id": 1515958433,
+  "first_party": false,
+  "name": "litlink",
+  "version": "0.2.2",
+  "toolchain": null,
+  "caps": null,
+  "entry": "litlink.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "walk",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "watch",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "git",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Transparent file deduplication for Git worktrees and build outputs (dotnet build, APFS CoW clones, FSEvents watcher), written in Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "eb6c32a9a8ecdf83c44fa5ff4b6a775ac7115d7f",
+  "latest_commit": 1798570757,
+  "versions": [
+    "v0.2.2",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# litlink\n\n[![Build](https://github.com/sebastienros/litlink/actions/workflows/build.yml/badge.svg)](https://github.com/sebastienros/litlink/actions/workflows/build.yml)\n[![Release](https://img.shields.io/github/v/release/sebastienros/litlink)](https://github.com/sebastienros/litlink/releases/latest)\n[![Docs](https://github.com/sebastienros/litlink/actions/workflows/docs.yml/badge.svg)](https://sebastienros.github.io/litlink/)\n[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)\n\nA fast, low-memory CLI tool and background filesystem watcher written in **[Blood](https://github.com/anomalyco/blood)** that transparently deduplicates identical files (especially build outputs like `dotnet build`'s `bin/` and `obj/` directories) across Git worktrees using a BLAKE3 Content-Addressed Store (CAS).\n\n**Documentation & Demo Video:** [sebastienros.github.io/litlink](https://sebastienros.github.io/litlink/) (built with [Bouze](https://github.com/sebastienros/bouze) from [`docs/`](docs/)).\n\n## Install\n\nPrebuilt native binaries are published on [GitHub Releases](https://github.com/sebastienros/litlink/releases) for macOS Apple silicon (`osx-arm64`), Linux (`linux-x64`), and Windows (`win-x64`).\n\n**macOS & Linux:**\n\n```sh\ncurl -fsSL https://github.com/sebastienros/litlink/releases/latest/download/install.sh | sh\n```\n\n**Windows (PowerShell):**\n\n```powershell\nirm https://github.com/sebastienros/litlink/releases/latest/download/install.ps1 | iex\n```\n\n## Quickstart\n\n```sh\n# 1. Initialize a local gitignored cache inside your main repository\ncd /path/to/my-repo\nlitlink init\n\n# 2a. Start a background watcher daemon across all worktrees (auto-attaches new worktrees!)\nlitlink watch --all-worktrees --daemon\nlitlink watch --status\n\n# 2b. Or wrap an individual build command\nlitlink run -- dotnet build\n\n# 3. Inspect savings and verify BLAKE3 + physical extent sharing (F_LOG2PHYS on APFS)\nlitlink stats\nlitlink verify\n\n# 4. Garbage-collect orphaned blobs after removing old worktrees\nlitlink gc\n\n# 5. Detach worktree(s) and materialize links back into standalone files\nlitlink unsync --all-worktrees --gc\n```\n\n## Why `litlink`?\n\n- **Zero-copy APFS CoW Clones by default (`--mode auto`)**: On macOS APFS (`fclonefileat`) and Linux Btrfs/XFS (`FICLONE`), deduplicated files share physical SSD blocks while remaining regular files with independent `mtime`s, safe in-place overwrite semantics for `dotnet build`/`csc`, and a clean `git status`. Supports `--mode clone|hardlink|symlink`.\n- **Native background interception**: `litlink watch --all-worktrees --daemon` uses `FSEvents` (macOS), `inotify` (Linux), or `ReadDirectoryChangesExW` (Windows), automatically attaches newly created `git worktree add` directories, and runs `gc` automatically when a worktree is removed.\n- **Custom or local per-repo caches**: Defaults to `<common-dir>/litlink` (i.e. `.git/litlink` — naturally ignored by Git, shared across all worktrees, and immune to `git clean -fdx`), or point `--cache` / `LITLINK_CACHE` / `.litlink.toml` at any custom cache path.\n- **Zero source-code churn**: Skips Git-tracked source files (reading `.git/index` directly in pure Blood with zero `git` subprocesses) and small files (`< 32 KiB`) by default.\n- **Antivirus / Microsoft Defender resilient**: Reverse-clones cache misses without renaming worktree files, stages swaps via sibling temp files + atomic `rename()`, verifies `(dev, ino, size, mtime, ctime)` before and after hashing (TOCTOU guard), and retries transient `EACCES`/`EBUSY`/sharing-violation errors with exponential backoff.\n- **Tiny footprint**: `1.6 MB` native binary, `~2.1 MiB` peak RSS, zero garbage collection.\n\n## AI Coding Agent Plugin & Skill\n\nThis repository is also a ready-to-register **multi-agent plugin** ([`plugin.json`](plugin.json), [`.claude-plugin/`](.claude-plugin/), [`.plugin/`](.plugin/), and [`skills/litlink/SKILL.md`](skills/litlink/SKILL.md)) teaching AI coding agents (Antigravity, Claude Code, Cursor, OpenCode) how to acquire and operate `litlink` across parallel worktrees. See [Agent skill & plugin docs](https://sebastienros.github.io/litlink/guide/agent-skill/).\n\n## Build from Source\n\nRequires the [Blood](https://blood-lang.org) toolchain (`0.0.26`):\n\n```sh\nbash scripts/setup-blood.sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood pkg fetch\nblood check\nblood test\nblood build litlink.main -o ./litlink\n./scripts/e2e_verify.sh\n```\n\n## Releases\n\nReleases are triggered automatically by pushing a semantic version tag (`vX.Y.Z` or `vX.Y.Z-preview.1`) pointing to a commit on `main`:\n\n```sh\ngit tag v0.1.0\ngit push origin v0.1.0\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

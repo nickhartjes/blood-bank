@@ -1,0 +1,47 @@
+{
+  "key": "zillydev/okiro",
+  "owner": "zillydev",
+  "repo": "okiro",
+  "path": "",
+  "repo_id": 1512977171,
+  "first_party": false,
+  "name": "okiro",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "okiro.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Minimal silent macOS keep-awake daemon in Blood for SketchyBar",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "862810cbcd2840daa71627f59775258ce7ff06e9",
+  "latest_commit": 1798317613,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# okiro\n\nMinimal native macOS keep-awake daemon written in [Blood](https://github.com/anomalyco/blood) for [SketchyBar](https://github.com/FelixKratz/SketchyBar).\n\nOkiro runs silently in the background with no Dock icon, no macOS menu bar icon, no popover, no user-facing CLI, and no disk writes during normal operation. One fixed-width icon on SketchyBar toggles a keep-awake session, and all behavior is controlled by a live-watched `~/.config/okiro/config.json` file.\n\n## Features\n\n- **Native IOKit power assertions:** Holds `PreventUserIdleSystemSleep`, `PreventUserIdleDisplaySleep`, and `PreventSystemSleep` directly through Apple's `IOKit` and `CoreFoundation` frameworks with zero subprocesses.\n- **Direct SketchyBar Mach IPC:** Pushes icon updates (`󰒲` muted idle / `󰅶` yellow active) directly to `git.felix.sketchybar` without spawning `sketchybar` on ticks.\n- **Live-watched configuration:** Watches `~/.config/okiro/config.json` and its parent directory via `kqueue`, surviving atomic editor save-and-rename and directory creation. Unknown keys and invalid values fail loudly to stderr while preserving the active policy and session.\n- **Closed-lid warning alarm:** Reads macOS clamshell state (`IOPMrootDomain` `AppleClamshellState`) and plays three sharp synthesized dual-tone pulses on the default audio output via CoreAudio `AudioQueue` when the lid closes during an active session, optionally repeating at a configured interval until the lid opens or the session ends. Normal toggling is silent.\n- **Low-battery cutoff:** Polls internal battery charge via IOKit Power Sources every 30 seconds and silently ends an active session when running on battery below the configured percentage.\n- **Optional closed-lid awake on battery:** Supports `pmset -a disablesleep` via a narrowly scoped, user-installed `sudoers` rule, falling back cleanly to AC-only `PreventSystemSleep` without it and restoring normal sleep on exit, low battery, or crash recovery.\n- **Tiny native footprint:** ~577 KB arm64 binary linking only Apple's `IOKit`, `CoreFoundation`, `AudioToolbox`, and `libSystem`.\n\n## Prerequisites\n\n- **macOS 15+ on Apple Silicon (arm64)** with Xcode Command Line Tools (`xcode-select --install`)\n- **[Blood](https://github.com/anomalyco/blood) `0.0.19`** (pre-alpha compiler; on `PATH` or installed at `~/.blood/bin/blood`)\n- **[SketchyBar](https://github.com/FelixKratz/SketchyBar)** and a [Nerd Font](https://www.nerdfonts.com/) (for the `󰒲` and `󰅶` glyphs)\n- **`jq` and `python3`** (only needed for running `make proofs`)\n\n## Build & Install\n\n```sh\ngit clone https://github.com/zillydev/okiro.git\ncd okiro\nmake build\ninstall -d \"$HOME/.local/bin\"\ninstall -m 755 bin/okiro \"$HOME/.local/bin/okiro\"\n```\n\n### Start at login (`launchd`)\n\nRender [launchd/dev.zilly.okiro.plist.in](launchd/dev.zilly.okiro.plist.in) into `~/Library/LaunchAgents/` and load it:\n\n```sh\ninstall -d \"$HOME/Library/LaunchAgents\" \"$HOME/Library/Logs\"\nsed -e \"s|@OKIRO_BIN@|$HOME/.local/bin/okiro|g\" -e \"s|@HOME@|$HOME|g\" \\\n  launchd/dev.zilly.okiro.plist.in > \"$HOME/Library/LaunchAgents/dev.zilly.okiro.plist\"\nlaunchctl bootstrap \"gui/$(id -u)\" \"$HOME/Library/LaunchAgents/dev.zilly.okiro.plist\"\n```\n\nConfig errors and daemon diagnostics are written to `~/Library/Logs/okiro.err.log`.\n\n## SketchyBar Integration\n\nOkiro pushes updates to one SketchyBar item named `okiro` (`icon=󰒲` in `0xffa6adc8` when idle, `icon=󰅶` in `0xfff9e2af` when active, `label.drawing=off`) and leaves placement, width, click actions, and visibility to your `sketchybarrc`. See [docs/sketchybar-contract.md](docs/sketchybar-contract.md) for the full wire contract.\n\nMinimal standalone example:\n\n```sh\n# In your sketchybarrc:\nsketchybar --add item okiro q \\\n           --set okiro icon=\"󰒲\" \\\n                       icon.color=0xffa6adc8 \\\n                       icon.font=\"JetBrainsMono Nerd Font:Medium:18.0\" \\\n                       width=32 \\\n                       align=center \\\n                       label.drawing=off \\\n                       script=\"$HOME/.config/sketchybar/plugins/okiro.sh\" \\\n           --subscribe okiro mouse.clicked\n\n\"$HOME/.local/bin/okiro\" --bar-sync >/dev/null 2>&1 &\n```\n\n```sh\n#!/usr/bin/env sh\n# ~/.config/sketchybar/plugins/okiro.sh (chmod +x)\nOKIRO=\"${OKIRO_BIN:-$HOME/.local/bin/okiro}\"\nif [ \"${SENDER:-}\" = \"mouse.clicked\" ]; then\n  if [ -x \"$OKIRO\" ]; then\n    \"$OKIRO\" --toggle >/dev/null 2>&1 && exit 0\n    \"$OKIRO\" --bar-sync >/dev/null 2>&1 && exit 0\n  fi\n  sketchybar --set \"$NAME\" icon=\"󰒲\" icon.color=0xffa6adc8 label=\"\" label.drawing=off\nfi\n```\n\n## Configuration\n\nCreate or edit `~/.config/okiro/config.json`. Okiro watches the file live and reloads automatically after saving (~90 ms debounce). Missing files and omitted keys use the defaults below; unknown or duplicate keys are rejected so typos never fail silently:\n\n```json\n{\n  \"default_duration\": \"indefinite\",\n  \"allow_display_sleep\": true,\n  \"lid_mode\": \"battery\",\n  \"low_battery_percent\": 10,\n  \"lid_warning_sound\": true,\n  \"lid_warning_repeat\": \"1h\"\n}\n```\n\n| Key | Default | Values |\n|---|---|---|\n| `default_duration` | `\"indefinite\"` | `\"indefinite\"` or a positive duration (`\"30m\"`, `\"1h\"`, `\"1h30m\"`, `\"90s\"`) |\n| `allow_display_sleep` | `true` | `true` allows display sleep while keeping the system awake; `false` keeps the display awake too |\n| `lid_mode` | `\"battery\"` | `\"off\"` (normal lid sleep), `\"ac\"` (awake with lid closed on AC / external display), `\"battery\"` (also on battery via optional `pmset` helper) |\n| `low_battery_percent` | `10` | Integer `0`–`99`; ends an active session silently when unplugged on battery below this percent (`0` disables) |\n| `lid_warning_sound` | `true` | Play a sharp dual-tone warning burst on the default audio output when the lid closes during an active session |\n| `lid_warning_repeat` | `\"1h\"` | `\"off\"` or a positive duration to repeat the warning while the lid stays closed and the session stays active |\n\n### Optional: stay awake with lid closed on battery\n\nmacOS requires root privileges to prevent lid-close sleep while running on battery. If you want `lid_mode: \"battery\"` to work unplugged, install the narrow `/etc/sudoers.d/okiro-pmset` rule (allowing only `/usr/bin/pmset -a disablesleep 0|1` for your account):\n\n```sh\nsudo ./scripts/install-pmset-helper.sh --install\n```\n\nWithout this rule, `lid_mode: \"battery\"` automatically falls back to AC-only `PreventSystemSleep`, and checks every 30 seconds so installing the rule takes effect without restarting the daemon.\n\n## Uninstall\n\n```sh\n# 1. Stop and remove the LaunchAgent and binary\nlaunchctl bootout \"gui/$(id -u)/dev.zilly.okiro\" 2>/dev/null || true\nrm -f \"$HOME/Library/LaunchAgents/dev.zilly.okiro.plist\" \"$HOME/.local/bin/okiro\"\n\n# 2. If you installed the optional pmset sudoers rule, restore sleep and remove it\nsudo ./scripts/install-pmset-helper.sh --uninstall\n\n# 3. Optionally remove your config and log\nrm -rf \"$HOME/.config/okiro\" \"$HOME/Library/Logs/okiro.err.log\"\n```\n\n## Development & Verification\n\n```sh\nmake lint    # blood check, blood lint, clang -Werror, shellcheck, plutil -lint\nmake test    # lint + 63 unit, property, mutation, and formal pkg/verify tests (38,880 states)\nmake proofs  # release build + 12 formal proofs + 7 isolated end-to-end proofs (including real pmset assertions)\n```\n\nAll tests and proofs run fully isolated (`OKIRO_DRY_PMSET=1`, `OKIRO_NO_SOUND=1`, disposable config/socket/lid paths, and a non-live `BAR_NAME`) without touching your running bar, system sleep settings, or speakers. See [docs/specs/2026-12-26-okiro-design.md](docs/specs/2026-12-26-okiro-design.md) for the architecture and state-machine invariants.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

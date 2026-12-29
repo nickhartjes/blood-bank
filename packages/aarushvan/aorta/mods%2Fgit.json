@@ -1,0 +1,79 @@
+{
+  "key": "aarushvan/aorta/mods/git",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/git",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.git",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Process",
+    "Env",
+    "Fs",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/git/README.md",
+  "readme": "# aorta.git\n\nSource control over the user's installed Git: repository discovery, status, staging, commits,\nbranches, per-file diffs with single-hunk staging, gutter marks, and the sidebar panel state.\n\n## What works\n\n- **Discovery and execution**: `locate()` finds Git on `PATH` or the Windows/Homebrew install\n  locations. `discover(g, folder, trusted)` finds the work tree above a folder, records the opened\n  subfolder `prefix`, and, unless `trusted`, turns off repository-local filter programs and\n  `core.fsmonitor` for reads. Child processes get `LC_ALL=C`, no inherited `GIT_*` redirects,\n  `--no-pager`, `--no-optional-locks` on reads, and bounded timeouts.\n- **Status**: porcelain v1 parsing into `Head` (branch, detached, unborn, upstream/ahead/behind/gone),\n  and `Conflicted`, `Staged`, `Changed`, `Untracked` groups; renames keep `orig`.\n- **Actions**: stage/unstage whole files with literal pathspecs (argument chunking for long lists),\n  confirmed discard that refuses stale state, commit through stdin, branch create/switch, and\n  switching/lookup of branches.\n- **Diffs**: unified diff parsing driven by hunk line counts, binary/non-UTF-8 reporting, whole-file\n  detection, and `move_hunk` to stage or unstage one hunk (re-reads and refuses stale hunks).\n- **Marks**: `marks(base, text)` computes per-row added/changed/removed marks with Myers diff,\n  CRLF- and BOM-insensitive comparison, and `Base` from the committed blob (`Repo.base`).\n- **Worker and panel**: `serve` answers `Ask` jobs in order on a worker fork; `Panel` state and\n  `panel_open`/`panel_refresh`/`panel_marks`/`panel_update`/`panel_receive` are plain owned data\n  and can live in the app's `S` type of `ui.app.Runner.next` (`std.Storable`). Channels and the\n  worker task are linear and must live outside `S`.\n- **Sidebar view**: `git_panel` draws branch state and branch switching, commit message and Commit,\n  problem and discard confirmation bars, grouped file rows with status letters and explicit\n  Stage/Unstage/Discard buttons, and the unfolded file's diff with per-hunk Stage/Unstage buttons\n  and Open. Up/Down move a selection through files and load that diff; Enter folds/unfolds the\n  selected file. The cursor and scroll offset live in `Panel.cursor`/`Panel.top` and step through\n  `panel_update(.Step { down, view })` and `.Scroll { dy }`, so keyboard state survives frames.\n\n## Test command and output\n\n```\nAorta\\tools\\hb.ps1 -Lane git test mods/git --engine native\nok listed=0 picked=94 executed=94 passed=94 failed=0 skipped=0 refused=0\n```\n\nThe 31 tests from `src/vs/platform/git/test/node/localGitService.test.ts` are ported in\n`local_git_service_tests.blood`; the other 63 cover the repository, diff, marks, panel and\nupstream extension cases.\n\n`Aorta\\tools\\hb.ps1 -Lane git check mods/git` prints `ok: check`. Tests create throwaway\nrepositories under the system temporary directory and clean them up.\n\n## Known gaps\n\n- No merge/rebase conflict resolution UI; conflicts are only grouped and staged whole.\n- `move_hunk` refuses files that are not valid UTF-8; whole-file staging still works.\n- `git_panel` is not yet called from `app/`; the app still has no source control sidebar wiring\n  (see \"Wiring the view\" below).\n- Keyboard navigation covers selection and folding only; staging, discarding and committing are\n  explicit button presses. The panel does not show a confirmation for commit or branch switches\n  (the existing panel state has none); discard has its two-step confirm.\n\n## API\n\n### Startup / exit\n\n- `locate() -> Option<Git> needs { std.sys.Env, std.sys.Fs }` — call once at startup.\n- `serve(tool: Option<Git>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>) needs { std.sys.Process }` — run in a fork/worker; exits when `jobs` closes. Send an `Open` job first. Close `jobs` and join on exit.\n\n### Data types\n\n- `Git`, `Repo { root, folder, prefix, .. }`, `Head`, `Group { Conflicted, Staged, Changed, Untracked }`\n- `FileItem { path, orig, code }`, `Status { head, conflicted, staged, changed, untracked }`, `Branch`\n- `Problem { Missing, NoRepo, TimedOut, Stale, Failed { message } }` with `Problem.text()`\n- `LineKind { Same, Added, Removed }`, `DiffLine`, `Hunk`, `FileDiff`\n- `MarkKind { Added, Changed, Removed }`, `LineMark { row, kind, below }`, `Base { Absent, Text { text }, Binary }`\n- `Ask`, `Job`, `State`, `MarkSet`, `Did`, `Reply`, `Pick`, `Panel`, `Act`, `Effect`\n\n### Direct repository calls (also run by the worker)\n\n- `discover(g, folder, trusted) -> Repo`\n- `Repo.status() -> Status`, `Repo.branches() -> Vec<Branch>`\n- `Repo.stage(files)`, `Repo.unstage(files)`, `Repo.discard(file, group, confirmed)`\n- `Repo.commit(message)`, `Repo.create_branch(name)`, `Repo.switch_branch(name)`\n- `Repo.diff(file, group) -> FileDiff`, `Repo.move_hunk(file, group, hunk)`\n- `Repo.base(path, orig) -> Base`, `marks(base, text) -> Vec<LineMark>`\n- `Repo.rel(file) -> Option<str>`, `Repo.abs(rel) -> str`\n- `Status.count()`, `Status.group(g) -> [FileItem]`, `Status.old_name(path) -> Option<str>`\n- `parse_diff(path, group, text)`, `hunk_patch(path, hunk)`, `group_entries(head, entries)`\n\n### Local Git service (`local_git_service.blood`)\n\nPorted from `src/vs/platform/git/{common/gitObjectId,common/localGitService,node/localGitService}.ts`:\n\n- `is_git_object_id(value)` / `isGitObjectId(value)` — 40-hex SHA-1 or 64-hex SHA-256 object ID.\n- `LocalGitService.new()`, then `clone_repo`, `pull`, `checkout`, `checkout_commit`,\n  `rev_parse`, `get_remote_url`, `fetch`, `rev_list_count`, `cancel`.\n- Options: `GitAuth { url, authorization_header }`, `GitNetworkOptions`, `GitPullOptions`;\n  failures are `GitExecError { message, stderr, stack, code, cancelled }`.\n- `local_git_environment(base, auth)` builds the scoped credential environment;\n  `redact_git_error` redacts header credentials; `is_fast_forward_pull_failure` classifies\n  the fetch-and-retry case.\n- `GitExec` is the injected command layer (`SystemGitExec` default); tests supply `FakeExec`.\n\n### Panel calls\n\nState: keep a `Panel` in the app's `S`; keep `jobs`/`replies` channels and the worker task in the\napp's non-`S` runtime state. Poll `replies` each frame only while `panel.waiting > 0`.\n\n- **On open folder**: `let e = panel_open(mut panel, folder, trusted)` then send `e.jobs`.\n- **Each frame (after a save or focus gain)**: `e = panel_refresh(mut panel)`; send `e.jobs`.\n- **Each frame for open buffers**: `e = panel_marks(mut panel, full_path, rev, text)`; send\n  `e.jobs`. `rev` is any number that changes when the text changes; marks come back with that `rev`.\n- **On input**: `e = panel_update(mut panel, act)`; send `e.jobs`. Handle `e.open` (open file),\n  `e.reload` (reload those paths), `e.reload_all` (recompute marks/reload open files).\n- **On worker reply**: `e = panel_receive(mut panel, reply)`; apply `e.open`, `e.reload`,\n  `e.reload_all`, and if `e.marks` is `.Some(set)` apply marks for `set.path` at `set.rev`.\n  Replies with an old `gen` are ignored. Failed jobs set `panel.problem` (except marks).\n- **Rendering**: read `panel.status`, `panel.branches`, `panel.pick`, `panel.diff`, `panel.confirm`,\n  `panel.problem`, `panel.show_branches`, `panel.message`, `panel.new_branch`, `panel.acting`,\n  `panel.refreshing`, `panel.waiting`. Use `panel.can_commit()` to enable the commit control.\n- **On exit**: close `jobs`, join the worker task, release both channels.\n\n## Wiring the view (app-side, not done here)\n\nThe view is a plain `ui.View` function, drawn like the search sidebar:\n\n```blood\n// In glyph/theme terms, supply colors from app/theme.blood (git_look() is the same palette):\nlet look = aorta.git.git_look()\naorta.git.git_panel(mut v, s.git, look, SIDE_W, body_h, |move act| Msg.Git { act: move act })\n```\n\n- Put `git: aorta.git.Panel` in the app's `S` (`st.Storable`), plus `git_tool: Option<aorta.git.Git>`,\n  `git_jobs: std.sync.Channel<aorta.git.Job>`, `git_replies: std.sync.Channel<aorta.git.Reply>`, and\n  the worker `Task`; the channels and task are linear and must live outside `S` in the runner's\n  runtime state. Add `aorta.git` to the app package deps with caps `[.Process, .Env, .Fs, .Scheduler]`.\n- On opening a folder: `locate()` once at startup, fork `serve(tool, jobs, replies)`, then\n  `panel_open(mut s.git, folder, trusted)` and send `e.jobs`.\n- Each frame (or after a save/focus gain): `panel_refresh(mut s.git)` and send its jobs; for each open\n  buffer send `panel_marks(mut s.git, path, rev, text)`. Poll `replies` only while `s.git.waiting > 0`,\n  calling `panel_receive(mut s.git, reply)` and applying `e.open`, `e.reload`, `e.reload_all`, `e.marks`.\n- Message handler: `Msg.Git { act }` -> `e = panel_update(mut s.git, act)`, send `e.jobs`.\n- On exit: close `git_jobs`, join the worker task, release both channels.\n- Add a `Msg` variant and sidebar tab/toggle; the view itself never starts processes or blocks the UI\n  thread. `git_panel` sends only data actions; the app owns sending jobs to the worker.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

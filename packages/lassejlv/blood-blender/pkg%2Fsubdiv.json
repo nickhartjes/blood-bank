@@ -1,0 +1,62 @@
+{
+  "key": "lassejlv/blood-blender/pkg/subdiv",
+  "owner": "lassejlv",
+  "repo": "blood-blender",
+  "path": "pkg/subdiv",
+  "repo_id": 1509993991,
+  "first_party": false,
+  "name": "subdiv",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "subdiv.parity.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "parity",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "2e83d870a934cb5394f8aeae7cdf6dfb9ce48086",
+  "latest_commit": 1798291951,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 12,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/subdiv/README.md",
+  "readme": "# subdiv\n\nSubdivision surfaces from Blender 5.3.1 on flat arrays: what the Subdivision Surface modifier computes, with the parts of OpenSubdiv 3.7.0 behind it. A leaf package: it knows nothing about scenes, objects or files, and depends only on Blood's standard library and `math`. The one exception is `parity.blood`, which answers the checks of `parity.json` and needs `tools/parity`.\n\n## Use\n\n```blood\nlet s = subdiv.Subdiv.new(mesh, uvs, subdiv.Settings {})?     // all work that depends on the topology\nlet t = subdiv.MeshTopology.new(mesh, 2)                      // numbering of the result, level 2\ns.set_positions(positions)\nlet points = t.positions(mesh, s, positions)                  // again after every change of positions\ns.set_uvs(0, uvs[0])\nlet map = t.uvs(mesh, s, 0)\n```\n\n`mesh` is a `subdiv.Surface`: borrowed arrays, laid out as Blender lays them out. Indices are `u32`, edges `[u32; 2]`. A mesh without faces has no `Subdiv`; `MeshTopology.loose_positions` places its edges.\n\n| Function | What it does | Blender or OpenSubdiv source |\n|---|---|---|\n| `Subdiv.new` | refines the topology, builds interpolation weights and limit patches | `subdiv.cc`, `subdiv_converter_mesh.cc`, `topology_refiner_factory.cc`, `evaluator_impl.cc` |\n| `Subdiv.set_positions`, `set_uvs` | carry new coarse values through all levels | `subdiv_eval.cc`, `far/primvarRefiner.h` |\n| `Subdiv.point`, `frame`, `uv` | one place of the surface, its derivatives, a UV map | `subdiv_eval.cc`, `far/patchBasis.cpp` |\n| `eval_rect` | a rectangle of a regular grid at once | new |\n| `MeshTopology.new` | vertices, edges and corners in Blender's order | `subdiv_foreach.cc` |\n| `MeshTopology.positions`, `uvs`, `loose_positions` | values of the subdivided mesh | `subdiv_mesh.cc` |\n| `MeshTopology.attribute` | any attribute on points, edges, faces or corners | `subdiv_mesh.cc`, `attribute_math.cc`, `BKE_attribute_math.hh` |\n| `MeshTopology.vertex_groups` | vertex group weights | `subdiv_mesh.cc`, `deform.cc` |\n| `MeshTopology.corner_normals` | custom normals | `subdiv_mesh.cc` |\n| `MeshTopology.normals` | face and vertex normals of the result | `mesh_normals.cc` |\n| `Subdiv.grids`, `displaced_grids`, `Grids.stitch`, `update_normals` | one square of points per corner (CCG), which sculpting works on | `subdiv_ccg.cc` |\n| `GridSeams.neighbors`, `Grids.set_masks`, `MeshTopology.grid_verts` | points next to a grid point, sculpt masks, the mesh vertex at a grid point | `subdiv_ccg.cc`, `subdiv_ccg_mask.cc` |\n| `MeshTopology.displace` | multires displacement on the subdivided mesh | `subdiv_displacement_multires.cc`, `subdiv_mesh.cc` |\n| `Subdiv.reshape`, `reshape_grids`, `displacement_to` | displacement from new positions, keeping the details of finer levels | `multires_reshape.cc`, `multires_reshape_util.cc`, `multires_reshape_smooth.cc`, `multires_reshape_vertcos.cc`, `multires_reshape_ccg.cc` |\n| `Subdiv.first_level`, `subdivide`, `Displacement.lower` | add a level (smooth, simple, linear) or drop some | `multires_reshape_subdivide.cc`, `multires.cc` |\n| `Subdiv.apply_base` | \"Apply Base\" | `multires_reshape_apply_base.cc` |\n| `Level`, `refine`, `select_features` | topology of one level and the step to the next | `vtr/level.cpp`, `quadRefinement.cpp`, `fvarLevel.cpp`, `fvarRefinement.cpp`, `far/topologyRefiner.cpp` |\n| `Refiner.limit_patches`, `GregoryRows.build` | B-spline and Gregory patches | `far/patchTableFactory.cpp`, `patchBuilder.cpp`, `catmarkPatchBuilder.cpp` |\n\nA *ptex face* is a coarse quad, or one corner of any other coarse face. Places on it are `u` and `v` from 0 to 1.\n\nFunctions that end in `_par` (`positions_par`, `uvs_par`, `attribute_par`, `corner_normals_par`, `normals_par`, `displace_par`, `displaced_grids_par`, `displacement_to_par`, `Subdiv.set_positions_par`, `Grids.update_normals_par`) use many threads and give the same bits; `threads_tests.blood` holds them to that.\n\n## How fast it is\n\nMilliseconds after the vertices moved, release build, 1 and 4 threads of a 4-core AMD EPYC, one run. Blender's time is the modifier's alone. It numbers the new mesh again every time, which this keeps, and neither side counts normals.\n\n| Mesh | Faces out | Blender, 1 / 4 | This, 1 / 4 |\n|---|--:|--:|--:|\n| monkey, level 5, a UV map | 503,808 | 319 / 98 | 21 / 9 |\n| torus, level 2 | 1,048,576 | 241 / 109 | 29 / 10 |\n| icosphere, level 2 | 245,760 | 244 / 189 | 96 / 39 |\n| torus, level 2, 43 attributes, 3 groups | 262,144 | 489 / 174 | 165 / 80 |\n| torus, multires level 4 | 1,048,576 | 438 / 167 | 147 / 80 |\n\nThe work kept between moves (`Subdiv.new` and `MeshTopology.new`) takes 18 to 78 ms on these on one thread, and 758 ms on the icosphere. `make.py bench` and `SUBDIV_BENCH` repeat this.\n\n## How close it is\n\n`fixtures/make.py` runs in Blender and writes what went in and what came out. The tests compare every number: topology exactly, positions within 2e-6 of the size of the mesh, UVs within 4e-6. The largest differences seen are 5.4e-7 and 2.4e-6, over 49 cases kept here and 616 made on demand:\n\n```sh\n~/blender/blender --background --python pkg/subdiv/fixtures/make.py -- pkg/subdiv/fixtures/cases small\n~/blender/blender --background --python pkg/subdiv/fixtures/make.py -- /tmp/sweep sweep\nSUBDIV_CASES=/tmp/sweep blood test pkg/subdiv --release --show-output\n```\n\nAttributes and normals have a test of their own, on the same cases:\n\n| Values | Allowed difference | Largest seen |\n|---|---|---|\n| integer, boolean and byte colour attributes, vertex group members | none | 0 |\n| float attributes, quaternions | 1e-6, 3e-6 | within that |\n| vertex group weights | 3e-7 | 0 |\n| face normals | 1e-6 | 6.0e-8 |\n| vertex normals, before they are made unit length | 1e-6 | 8.0e-7 |\n| custom normals | 5e-4 | 3.8e-4 |\n\nVertex normals are compared before the last step because faces that nearly cancel out leave a sum so short that rounding alone turns it. Normals are computed from Blender's own positions, so that only that step is compared.\n\n`corner_normals` returns the interpolated normals. Blender then stores them (`mesh_normals_corner_custom_set`): it marks edges sharp where neighbours differ, gives corners within 0.81 degrees of each other their mean, and keeps two 16-bit angles. That moves a normal by up to 0.0122 and is not part of this package, so the test does the averaging and drops small angles before it compares, taking from Blender's result which corners share a normal.\n\nMultires has a set of its own: 5 cases kept here and 81 made on demand, 1,292,569 vectors, none outside the tolerance. Blender has to go through sculpt mode for these, which needs a window:\n\n```sh\nxvfb-run -a ~/blender/blender -t 1 --factory-startup --gpu-backend opengl --python pkg/subdiv/fixtures/make.py -- pkg/subdiv/fixtures/multires multires\nxvfb-run -a ~/blender/blender -t 1 --factory-startup --gpu-backend opengl --python pkg/subdiv/fixtures/make.py -- /tmp/multires multires_sweep\nSUBDIV_MULTIRES=/tmp/multires blood test pkg/subdiv -k multires --release --show-output\n```\n\nDisplacement is stored along axes taken from the derivatives of the surface. Where those almost vanish or almost line up, the last digit of the input decides the result, in Blender as here. So a vector may differ by 1e-5 of the size of the mesh, plus 8 times as far as our own result moves when its input moves by 5e-7. All but 18,580 vectors (1.4%) are within the plain 1e-5; the most any needs is 6.3 times. The 8 is the worst case of rounding in the 20 control points a point blends, against a typical one: √(3 · 20) = 7.7. Six was tried first, and one vector missed it. Where the axes lie exactly in a plane Blender stores no displacement, and so does this.\n\nFunctions Blender cannot be asked about from outside (`grids` without displacement, `neighbors`, `stitch_faces`, `set_masks`) are held against the subdivided mesh instead.\n\n`parity.json` declares the features this package answers for: the Subdivision Surface and Multires modifiers, the geometry nodes Subdivision Surface and Subdivide Mesh, and the operators Multires Subdivide, Reshape, Apply Base and Delete Higher Levels.\n\n```sh\ntools/parity/parity --from pkg/subdiv\n~/blender/blender --background --python pkg/subdiv/fixtures/make.py -- pkg/subdiv/parity parity   # its input meshes\n```\n\nOne case there is allowed 4e-5 instead of 1e-5: vertex 8 of `mixed.json`, a corner between two creases. Blender's own answer for it moves by 2.2e-5 when the input moves by 5e-7. \"Custom Normals\" of the Subdivision Surface modifier is not among the cases, because storing them is not ported.\n\nThe cases cover levels 1 to 5, quality 1 to 6, both boundary modes, all six UV modes, creases, Simple, the surface without limit, loose geometry and non-manifold input.\n\n## Not ported yet\n\n- Original coordinates (orco)\n- Storing custom normals as Blender does, with the sharp edges that come with it: `geom.normals_corner_custom_set` does that, and nothing joins the two yet\n- Multires: \"Unsubdivide\" and \"Rebuild Lower Levels\" (`multires_unsubdivide.cc`), sculpt masks carried to finer levels, moving only the coarse vertices (`subdiv_deform.cc`), reading old files (`multires_versioning.cc`)\n- Compute shaders for the GPU\n- Threads in `Subdiv.new`, `MeshTopology.new`, `vertex_groups`, and in `reshape` and `subdivide` below the top level\n\nLeft out on purpose, because Blender never reaches it: Loop and bilinear schemes, triangle patches, B-spline end caps, single-crease patches, holes, varying data.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "lassejlv/blood-blender/pkg/modifiers",
+    "lassejlv/blood-blender/pkg/render",
+    "lassejlv/blood-blender/pkg/sculpt"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

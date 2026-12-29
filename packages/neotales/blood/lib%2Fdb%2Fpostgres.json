@@ -1,0 +1,86 @@
+{
+  "key": "neotales/blood/lib/db/postgres",
+  "owner": "neotales",
+  "repo": "blood",
+  "path": "lib/db/postgres",
+  "repo_id": 1507911215,
+  "first_party": false,
+  "name": "neotales.db.postgres",
+  "version": "0.0.5",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "neotales.db",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "neotales.crypto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "neotales.test_containers_lite",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Process",
+        "Scheduler",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Neotales Blood monorepo (lib/* libraries)",
+  "topics": [],
+  "default_branch": "dev",
+  "latest_sha": "f6bd46b7e717f299fb57e5582e511b393961ac62",
+  "latest_commit": 1798569932,
+  "versions": [
+    "v0.0.5",
+    "v0.0.4",
+    "v0.0.3",
+    "v0.0.2",
+    "v0.0.1",
+    "v0.0.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "lib/db/postgres/README.md",
+  "readme": "# neotales.db.postgres\n\nProvides PostgreSQL connections, pooling, and `neotales.db` service layers over the PostgreSQL wire protocol.\n\n[![Neotales](https://github.com/neotales/brand/raw/main/assets/logo.png)](https://github.com/neotales/blood)\n\n[![CI](https://github.com/neotales/blood/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/neotales/blood/actions/workflows/ci.yml)\n\n## Install\n\n```sh\nblood pkg add github:neotales/blood@v0.0.3 --path lib/db/postgres --name neotales.db.postgres\n```\n\nTLS is not available in the current Blood transport. `SslMode.Require`, `VerifyCa`, and `VerifyFull` fail closed before dialing, and Blood crypto is unaudited and pre-alpha.\n\n## What you can do\n\n**Parse a connection URL.** 🐘 `PgUrl.parse` reads `postgres://user:pass@host:port/db?sslmode=...` and `application_name`, rejects duplicate or unknown query keys, and `config()` converts it to a `PgConfig`. `describe()` on both types redacts the password and never takes the plaintext or weak-auth opt-ins from a URL.\n\n```blood\nlet config = neotales.db.postgres.PgUrl.parse(\"postgres://user:pass@127.0.0.1:5432/app\")?.config()\nassert config.database == \"app\"\nlet shown = neotales.db.postgres.PgConfig.describe(config)\n```\n\n**Connect directly and run parameterized statements.** 🔌 `PgConnection.connect` dials by IP literal, runs the cleartext, MD5, or SCRAM-SHA-256 handshake, and gives you `query`, `query_params`, `execute`, and `execute_params`. Parameters use `$1`, `$2`, and so on.\n\n```blood\nprovide { std.sys.Host } {\n    let cfg = neotales.db.postgres.PgConfig\n        .for_database(\"app\", \"127.0.0.1\", 5432u64, \"app\")\n        .with_password(\"secret\")\n        .with_ssl_mode(neotales.db.postgres.SslMode.Disable)\n    var conn = neotales.db.postgres.PgConnection.connect(cfg)?\n    defer neotales.db.postgres.PgConnection.close(move conn)\n    let rows = conn.query_params(\n        \"SELECT email FROM users WHERE id = $1\",\n        [neotales.db.Value.int(7i64)],\n    )?\n    assert rows[0u64].clone().get_str(\"email\")? == \"a@example.com\"\n}\n```\n\n**Provide the database service.** 🧩 `PgDb` adapts one connection to `neotales.db.Db`. A parameterless multi-statement script runs over the simple query protocol. The connection closes when the `provide` block exits.\n\n```blood\nprovide { std.sys.Host, neotales.db.postgres.PgDb(cfg) } {\n    let rows = neotales.db.Db.query(\"SELECT name FROM items WHERE id = $1\", [\n        neotales.db.Value.int(1i64),\n    ])?\n    assert rows.rows[0u64].clone().get_str(\"name\")? == \"widget\"\n}\n```\n\n**Run transactions through `PgTxDb`.** 🔁 `PgTxDb` implements `neotales.db.TxDb` on its layer connection: `begin` at an isolation level, then `commit` or `rollback` consuming the linear handle. Committing an aborted transaction fails instead of reporting success, and a second `begin` while one is active fails closed.\n\n```blood\nprovide { std.sys.Host, neotales.db.postgres.PgTxDb(cfg) } {\n    let tx = neotales.db.TxDb.begin(.ReadCommitted)?\n    neotales.db.TxDb.execute(\"INSERT INTO items (id, name) VALUES ($1, $2)\", [\n        neotales.db.Value.int(10i64),\n        neotales.db.Value.text(\"ghost\"),\n    ])?\n    neotales.db.TxDb.commit(move tx)?\n}\n```\n\n**Pool connections.** 🏊 `PgPool` reuses idle connections after a `SELECT 1` validation probe and refuses checkout past `max_size` with a `pool exhausted` connection error instead of blocking or opening an unpooled connection.\n\n```blood\nprovide { std.sys.Host } {\n    let pool = neotales.db.postgres.PgPool.new(\n        neotales.db.postgres.PgPoolConfig.new(cfg).with_max_size(2u64))?\n    defer neotales.db.postgres.PgPool.close_all(move pool)\n    var conn = pool.acquire()?\n    let rows = conn.query(\"SELECT 1 AS one\")?\n    assert rows[0u64].clone().get_i64(\"one\")? == 1i64\n    pool.release(move conn)\n}\n```\n\nSee the [recipes](docs/recipes.md) and the [reference](docs/reference.md) for error handling, type mapping, and the supported vs not yet supported table.\n\n## Licence\n\n[MIT](../../../LICENSE.md)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

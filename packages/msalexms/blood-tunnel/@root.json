@@ -1,0 +1,49 @@
+{
+  "key": "msalexms/blood-tunnel",
+  "owner": "msalexms",
+  "repo": "blood-tunnel",
+  "path": "",
+  "repo_id": 1509891422,
+  "first_party": false,
+  "name": "tunnel",
+  "version": "0.4.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "SSH -L, -R and -D forwarding rules for Blood, turned into arguments for OpenSSH",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "port-forwarding",
+    "ssh",
+    "openssh",
+    "ssh-tunnel"
+  ],
+  "default_branch": "main",
+  "latest_sha": "44ca43547fb135d68d570060b44862e12776011c",
+  "latest_commit": 1798294796,
+  "versions": [
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\".github/header.svg\" alt=\"blood-tunnel: SSH -L, -R and -D rules, turned into arguments for OpenSSH\" width=\"100%\"></p>\n\n# blood-tunnel\n\n[![CI](https://github.com/msalexms/blood-tunnel/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-tunnel/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-tunnel?color=d3202f)](https://github.com/msalexms/blood-tunnel/releases) ![Blood 0.0.23](https://img.shields.io/badge/Blood-0.0.23-d3202f) ![Platforms: Linux, Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)\n\n**SSH port forwarding rules for Blood.**\n\nIt reads what a person types (`8080:db.lan:5432`), or any `-L`, `-R` or `-D` rule, and gives the\narguments that open it with OpenSSH. Hosts and destinations that `ssh` could read as options are\nrefused, and it can count the connections going through a local forward, which `ssh` doesn't tell.\n\nRequires Blood 0.0.23. With Blood 0.0.19, use [`v0.4.0`](https://github.com/msalexms/blood-tunnel/tree/v0.4.0). Blood is pre-alpha, so expect this library to change with it.\n\n## Features\n\n- Short forms for people, listening on 127.0.0.1 unless they say otherwise.\n- Every form of `-L`, `-R` and `-D` in ssh(1), Unix sockets included.\n- Several rules in one `ssh` connection.\n- Arguments as a list, to run `ssh` without a shell.\n- Open connections of a forward, on Windows and Linux.\n\n## Install\n\nIn your `package.blood`:\n\n```blood\ndeps: [\n    Dep { name: \"tunnel\", source: .Git { url: \"https://github.com/msalexms/blood-tunnel\", tag: \"v0.4.1\" }, allow_ffi: true }\n]\n```\n\nThen run `blood pkg lock`.\n\n## Quick start\n\n```blood\nif tunnel.parse(\"8080:db.lan:5432\") is .Some(forward) {\n    if tunnel.ssh_args(forward, [\"-p\", \"22\"], \"me@example.com\") is .Some(args) {\n        // run `ssh` with `args`; ending it closes the tunnel\n    }\n}\n```\n\nIt does not start `ssh`: you run it with `args`.\n\n## Guide\n\n### What `parse` reads\n\n| Text | Opens |\n| --- | --- |\n| `8080` | port 8080 of the server, at 8080 here |\n| `8080:80` | port 80 of the server, at 8080 here |\n| `8080:db.lan:5432` | a machine the server can reach |\n| `0.0.0.0:8080:db.lan:5432` | the same, open to your network too |\n| `*:8080:db.lan:5432` | the same, on every address of this computer |\n\nIPv6 addresses go in brackets.\n\n### All of ssh(1)\n\n`parse` is for people: short forms, and only this computer unless they say otherwise. `parse_rule`\nreads exactly what `ssh` takes, and `rules_args` opens several at once:\n\n```blood\nif tunnel.parse_rule(tunnel.Kind.Dynamic, \"1080\") is .Some(proxy) {\n    let args = tunnel.rules_args([proxy], [], \"me@example.com\")\n}\n```\n\nWith no address, a rule listens where `ssh` does by default.\n\n### Counting connections\n\n`Forward.connections` says how many connections go through right now. It needs `tunnel.WinTcpSys`\n(on Linux too) and `std.sys.Fs`; the rest of the library is pure functions.\n\n### Without OpenSSH\n\nTo open the tunnel with no other program, give the ports it reads to `open_direct` or `listen` of\n[blood-ssh](https://github.com/msalexms/blood-ssh).\n\n## API\n\n| Name | What it does |\n| --- | --- |\n| `parse(text)` | a local `Forward`, or `.None` |\n| `Forward.spec`, `ssh_args(forward, options, destination)` | the value of `-L`, and all the arguments of `ssh` |\n| `Forward.connections` | connections open now, or `.None` when the system doesn't say |\n| `parse_rule(kind, text)` | a `Rule` of `Kind.Local`, `Remote` or `Dynamic` |\n| `Rule.flag`, `Rule.spec`, `rules_args(rules, options, destination)` | the option, its value, and the arguments for several rules |\n\n## Platforms\n\nLinux and Windows. Every change is tested on Linux.\n\n## Standards\n\nThe syntax is that of `-L`, `-R` and `-D` in [ssh(1)](https://man.openbsd.org/ssh); the results were\ncompared with those of `ssh -G`. The forwarding itself\n([RFC 4254](https://www.rfc-editor.org/rfc/rfc4254#section-7), section 7) and the SOCKS proxy are\ndone by `ssh`. Not covered: `-W` and `-w`.\n\n## Limits\n\n- `connections` is for a `Forward`, not for a `Rule`.\n- It counts the established connections of one address family: IPv6 when the listening address is in\n  brackets, IPv4 otherwise. With `*` or `localhost`, connections over IPv6 are not counted.\n- It counts by local port, whatever program holds the connection.\n\n## Development\n\n```sh\nblood test\n```\n\n## Related\n\n- [blood-ssh](https://github.com/msalexms/blood-ssh): opens the forward with no external program.\n- [blood-sessions](https://github.com/msalexms/blood-sessions): the saved SSH sessions to open it through.\n\n## Licence\n\nMIT, see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

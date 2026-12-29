@@ -1,0 +1,99 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/accepted-tx-state",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/accepted-tx-state",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_accepted_tx_state",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_peer_block_body_transport",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "blood_kaspa_tx_hash_lab",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_transaction_validation",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "blood_kaspa_storage_mass",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_state",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/accepted-tx-state/README.md",
+  "readme": "# Ordered accepted-transaction UTXO replay\n\nBlood 0.0.22 / Rusty Kaspa v2.3.0, offline only. This is a bounded **accepted\nstate transition** module, not a transaction authorization, admission,\nscript-execution, consensus ordering, subsidy, wallet, or network module.\n\n## Upstream behavior and boundary\n\nExact pinned sources (relative to the supplied Kaspa checkout):\n\n- `consensus/src/pipeline/virtual_processor/utxo_validation.rs`,\n  `VirtualStateProcessor::calculate_utxo_state`: add the selected-parent\n  coinbase, iterate consensus-ordered mergeset transactions, replay accepted\n  entries into the composed virtual UTXO view at the POV DAA score, aggregate\n  accepted non-coinbase fees. Skipping script checks on already validated\n  selected-parent transactions is a specific trusted consensus optimization,\n  not permission to accept arbitrary transactions.\n- `consensus/core/src/utxo/utxo_diff.rs`, `UtxoDiff::add_transaction`:\n  remove populated inputs; assign outputs the actual transaction ID and\n  ordinal, value, script, contextual DAA score, coinbase flag, covenant ID.\n  `remove_entry` and `add_entry` perform DAA-aware cancellation.\n- `consensus/src/processes/transaction_validator/tx_validation_in_utxo_context.rs`:\n  maturity, input-total limit, output-total ≤ input-total, fee, contextual\n  mass commitment equality, and relative sequence lock. The actual upstream\n  path also validates covenant context and scripts.\n- `consensus/core/src/constants.rs`: MAX_SOMPI, relative lock lower-32-bit\n  mask, and high-bit disable.\n- `consensus/core/src/mass/mod.rs`: contextual storage and noncontextual\n  compute/transient mass. `consensus/core/src/config/{bps,constants,params}.rs`:\n  100-second coinbase maturity (1000 DAA units at 10 BPS), byte mass 1,\n  script byte mass 10, and configured storage parameter.\n- `consensus/core/src/config/genesis.rs`: pinned public TN10 genesis\n  transaction, as independently serialized in\n  `../peer-block-body-transport/body/protoc_vectors.blood`.\n\nThe existing `kaspa.peerblockbody.decode_transaction` handles bounded\nstructural protobuf bytes and derives canonical ID and full hash with the\nactual prior transaction hash codec (v0 and v1); this package does not\ninvent a second parser. It also calls the existing `kaspa.validation`,\n`kaspa.mass`, and `kaspa.utxostate` packages without changing them.\n\n## API\n\n`Accepted {wire,id,full_hash,inputs,fee}` carries the caller-supplied\ntrusted validation/acceptance witness. The caller **must first perform all\nrequired consensus validation externally to this module**, including script\nauthorization, covenant rules, absolute locktime, finality, coinbase\npayload/subsidy, rules for the source block and contextual/header admission,\ntransaction sequence-commit semantics, and actual DAG/mergeset ordering.\nThe public struct merely transports that witness; by itself it does not\nprove the transaction was authorized. This prevents presenting an offline\nsynthetic replay as a valid network spend.\n\n`replay(base,accepted,context)`:\n\n1. Bounds sequence length, raw bytes, touched rows, and retained receipt\n   payload. Recomputes each ID and full hash via the actual parser and\n   checks exactly against caller attestations. Calls existing transaction\n   isolation validator on the decoded fields.\n2. Requires every input's complete record (including script, version,\n   amount, DAA, coinbase flag and covenant ID) to exactly match the current\n   logical UTXO entry; refuses missing, repeated, conflicting or invalid\n   entries. One selected-parent coinbase may be present, only first in an\n   ordered sequence, or omitted if replaying a trusted subrange.\n3. Checks coinbase maturity, relative sequence lock (low 32 bits unless\n   disable bit 63 is set), sums within MAX_SOMPI, no overspend, exact\n   declared fee and contextual mass commitment, and noncontextual mass.\n   Uses checked arithmetic for realistic signed DAA domain and aggregate\n   totals. Coinbase gets zero fee/storage/compute/transient as in the\n   underlying checked formulas.\n4. Builds UTXO additions from the actual transaction ID and ordinal at the\n   supplied POV DAA score, and calls the immutable state transition. This\n   permits output consumption later in an **externally validated sequence\n   across merged source blocks**, not chained transactions within an\n   individual block: source block structure and acceptance are the caller's\n   responsibility.\n5. Accumulates bounded per-transaction receipt diffs and accounting, then\n   constructs an extensional net diff over touched outpoints (including\n   cancellation of transient outputs). Independently applies net diff and\n   reverts it using the prior state module; both must exactly match the\n   sequential final/base state. Any refusal returns no partial mutation.\n\n## Verification\n\n```sh\nmkdir -p /path/to/workspace-scratch/accepted-tx-tests\nexport TMPDIR=/path/to/workspace-scratch/accepted-tx-tests\npython generate_fixtures.py\npython run_tests.py /path/to/blood vm\n# Configure verified LLVM 19 native toolchain / BLOOD_CC as necessary.\npython run_tests.py /path/to/blood native\n```\n\nThe test harness stages unchanged sibling dependency source bytes into a\ntemporary declared workspace, preserves their nested path dependency layout,\nprints SHA-256, and performs only offline compilation/test/lint. The tests\nuse nine artificial fixture transactions with invented repeated-byte\noutpoints and artificial scripts (no signing, keys, actual spends, live\nrequests or network data). `generate_fixtures.py` independently packs bytes,\ncomputes v0 BLAKE2b with Python standard library, v1 public domain-key hashes\nusing the separate previously verified one-chunk Python BLAKE3 fixture\nreference, and independently calculates integer mass expectations. \n`fixtures.json` records the public synthetic expected byte/hash/Mass oracle.\nOne additional read-only public static fixture is the pinned TN10 genesis\ncoinbase.\n\nFinal verification: **9/9 VM and 9/9 native tests passed**; compiler check and lint clean.\n\nTests verify complete expected final state and reversible net diff,\nv0/v1 payload hashes and fee/mass totals, coinbase maturity exactly at its\nthreshold, relative lock boundary, no mutation on failure, byte/hash and\nfull previous-entry match, missing predecessor and duplicate transactions /\nduplicate inputs, additional coinbase order, incorrect mass/fee, overspend,\nmalformed wire, collision, unrealistic DAA rejection, and generalized\nmulti-input mass with an existing wide covenant-bearing entry. The public\ngenesis fixture is a zero-output coinbase and adds no UTXO.\n\nThis is a **bounded prototype**, not an externally validated Kaspa node:\n\n- Current upstream peer-body parser rejects covenant-bearing outputs; inputs\n  can carry existing covenant metadata for storage-mass purposes, but\n  authorization is external. Non-coinbase zero-output transactions are\n  unsupported by the existing bounded storage-mass codec. No attempt to\n  extend or loosen either prior module.\n- Caps: 128 transactions, 2 MiB aggregate wire, 512 touched keys, 8 MiB\n  witness/receipt payload limits, plus prior parser/state bounds (128\n  inputs/outputs, 1024 UTXOs, 256 net side rows). These are lab limits, not\n  consensus parameters. Scores outside the legitimate signed-domain DAA\n  range or overflowing relative locks reject instead of emulating integer\n  casts/wrap outside the supported domain.\n- Aggregate mass totals are accounting for a supplied sequence, **not** a\n  block-admission limit proof. Source blocks and acceptance witnesses must\n  be proven separately. Exact external validation provenance/commitment,\n  script/covenant authorization, source block grouping and order, subsidy,\n  chain/state roots and MuHash, persistence integration and scale remain\n  needed. Never use synthetic receipts as authority for real UTXO changes.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/block-state-commitment",
+    "mrzeku2000xttt/blood-kaspa/blood-port/coinbase-reward-state",
+    "mrzeku2000xttt/blood-kaspa/blood-port/committed-utxo-replay",
+    "mrzeku2000xttt/blood-kaspa/blood-port/consensus-replay-driver",
+    "mrzeku2000xttt/blood-kaspa/blood-port/consensus-replay-orchestrator",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-snapshot-advance"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

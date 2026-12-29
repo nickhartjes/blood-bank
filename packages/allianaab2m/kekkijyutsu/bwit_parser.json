@@ -1,0 +1,66 @@
+{
+  "key": "allianaab2m/kekkijyutsu/bwit_parser",
+  "owner": "Allianaab2m",
+  "repo": "kekkijyutsu",
+  "path": "bwit_parser",
+  "repo_id": 1508760616,
+  "first_party": false,
+  "name": "bwit_parser",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bwasm",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "binsta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Blood packages: snapshot testing (insta), diagnostics (ariadne), pretty printing, CST, LSP, Wasm and more",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "87a26a3b2f1709ad9ff1707f5f8b33084c110781",
+  "latest_commit": 1798121158,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bwit_parser/README.md",
+  "readme": "# bwit_parser\n\nWIT (WebAssembly Interface Types) packages parsed and resolved as Rust's `wit-parser` 0.261 does:\nthe same data model (a `Resolve` of arenas indexed by typed ids), the same order of every table,\nand the same error messages and rendering. Pure Blood, no FFI.\n\n```blood\nlet r = bwit_parser.Resolve.new()\nlet _ = r.push_str(\"deps/cli.wit\", cli_wit)?          // dependencies first\nlet pkg = r.push_str(\"world.wit\", world_wit)?\nlet world = r.select_world([pkg], .Some(\"command\"))?\nfor i in 0..r.worlds.at_view(world).imports.len() { ... }\nlet json = r.to_json()                                // serde_json::to_string_pretty(&resolve)\n```\n\n## API\n\n- Data model (`types.blood`): `Resolve` (`worlds`, `interfaces`, `types`, `packages`,\n  `package_names`, `features`, `all_features`, `source_map`), `Package`, `PackageName`, `World`,\n  `WorldKey`, `WorldItem`, `Interface`, `TypeDef`, `TypeDefKind`, `TypeOwner`, `Type`, `Handle`,\n  `Record`/`Field`, `Flags`/`Flag`, `Tuple`, `Variant`/`Case`, `Enum`/`EnumCase`, `ResultType`\n  (Rust's `Result_`), `Function`, `FunctionKind`, `Param`, `Docs`, `Stability`, `Span`, and the\n  ids `WorldId`, `InterfaceId`, `TypeId`, `PackageId`. `IndexMap`/`IndexSet` keep insertion order\n  (`index_map.blood`); `Version` is a semantic version (`version.blood`).\n- Adding packages: `r.push_str(path, contents)`; `r.push_path(path)`, `r.push_dir(dir)` (the\n  `*.wit` files of `dir` plus `dir/deps/`), `r.push_file(path)` (these need `std.sys.Fs`);\n  `r.push_group(group)`, `r.push_groups(main, deps)`, `r.push(unresolved, span_offset)`, with\n  `SourceMap.new()`, `map.push_str(path, contents)`, `SourceMap.parse_group(map)`.\n- Choosing a world: `r.select_world(main_packages, name)` with a kebab name, a fully qualified\n  `ns:pkg/world[@version]`, or `.None`.\n- Queries: `id_of`, `id_of_name`, `canonicalized_id_of`, `canonicalized_id_of_name`,\n  `name_world_key`, `name_canonicalized_world_key`, `type_interface_dep`,\n  `interface_direct_deps`, `package_direct_deps`, `topological_packages`, `include_stability`,\n  `PackageName.version_compat_track(_string)`, `split_canonical_version`.\n- Dump: `r.to_json()` writes exactly what `serde_json::to_string_pretty(&resolve)` writes with\n  `wit-parser`'s `serde` feature; `r.to_json_value()` gives the `Json` value.\n- Errors: `Error` is a chain of layers like an `anyhow::Error` with context: `e.to_text()` is\n  `{e}`, `e.to_text_alternate()` is `{e:#}`, and `r.render_error(e)` is `Resolve::render_error`\n  (the message with the source line and a marker). The layers are `ParseError`, `ResolveError`\n  and plain messages.\n- Lower layers: `Tokenizer` and `Token` (the lexer), `validate_id`, `parse_use_path`, the syntax\n  tree in `bwit_parser.ast`, `Resolver` and `UnresolvedPackage(Group)`, `toposort`,\n  `ComponentName`/`NameScope` (strong uniqueness of names), `Cloner`.\n\nThe component-model side, which `bwit_component` builds on:\n\n- `abi.blood` (`abi.rs`): `WasmType`, `WasmSignature`, `AbiVariant`,\n  `r.wasm_signature(variant, func)` and `r.push_flat(ty, mut flat)`.\n- `live.blood` (`live.rs`): `LiveTypes` (`add_interface`, `add_world`, `add_world_item`,\n  `add_func`, `add_type`, `add_type_id`); `set.items` lists the types after what they refer to.\n- `resolve_names.blood`: `implements_interface`, `version_suffix_of`, `external_id_value`.\n- `decoding.blood` (`decoding.rs`): `decode_world(bytes) -> (Resolve, WorldId)` for a world\n  encoded by `wit-component`'s metadata (fails with `DecodeError`), and `parse_component_name`.\n  `wasmparser`'s validator records which type every index stands for; `TypeSpace` records the\n  same identities for the declarations a WIT encoding uses (aliases from `(eq i)` exports, fresh\n  resources from `(sub resource)`, outer and instance-export aliases).\n  `component_types.blood` reads the type, export and custom sections it needs\n  (`read_component_types`).\n- `merge.blood` (`Resolve::merge`, `Resolve::merge_worlds`): `r.merge(move other) -> MergeRemap`\n  and `r.merge_worlds(from, into)` for resolves that share no package name and worlds whose items\n  are interfaces named by id, which is what `wit-component` meets for one core module; anything\n  else fails with `MergeError` saying it is not supported.\n\n## Coverage\n\nPorted from `wit-parser` 0.261: `ast/lex.rs`, `ast.rs` (packages, nested `package x { }`,\ninterfaces, worlds, `use`, `include ... with`, every type including maps, fixed-length lists,\nfutures, streams and handles, resource methods, statics and constructors, `async`, getters and\nsetters, `@since`/`@unstable`/`@deprecated`/`@external-id`, docs), `ast/resolve.rs`,\n`ast/toposort.rs`, `ast/error.rs`, `resolve/error.rs`, `resolve/clone.rs`, and from\n`resolve/mod.rs` and `resolve/fs.rs`: package sorting, `Remap::append` with feature gates,\nforeign dependencies, includes and world elaboration, `select_world` and the queries above.\n\nNot ported: decoding of encoded packages other than a `wit-component` world (`decode`,\n`decode_reader`, `.wasm`/`.wat` in `push_path`), merging of overlapping packages, `importize`/`exportize`,\n`merge_world_imports_based_on_semver`, `wasm_import_name`/`wasm_export_name`, nominal type ids,\n`sizealign`, `ItemName`, `PackageSources`. Outside ASCII, the lexer uses Unicode\n`Alphabetic`/`Alphanumeric` where Rust uses `XID_Start`/`XID_Continue`. Interface, dependency, URL\nand hash component names compare by their exact text in strong-uniqueness checks (WIT text never\nproduces them there).\n\n## Tests\n\n`blood test pkg/bwit_parser` (24 tests):\n\n- `emela_worlds_tests.blood`: the vendored WASI 0.3 WIT in `testdata/wit` with 64 world\n  variants (optional imports of environment, random, clocks, file system; command or HTTP\n  service). For each, the selected world and the SHA-256 of the JSON dump equal `wit-parser`'s\n  (`testdata/resolve.txt`), and the largest is compared in full (`testdata/resolve-63.json`).\n- `ui_tests.blood`: `wit-parser`'s `tests/ui` suite in `testdata/ui`: 61 single files and 15\n  directories that resolve to the expected JSON, and 161 files and 22 directories in\n  `parse-fail` whose rendered error must match (`kinds-of-deps` is left out: it needs decoding).\n  The files are copied from the crate (Apache-2.0 WITH LLVM-exception or MIT, see the licenses in\n  `testdata/ui`).\n- `resolve_tests.blood`: the `select_world*` tests of `resolve/mod.rs` and the exact messages\n  of `select_world` and `push_str` failures; `toposort_tests.blood` and `lex_tests.blood`: the\n  unit tests of `ast/toposort.rs` and `ast/lex.rs`; `live_tests.blood`: the unit tests of\n  `live.rs`.\n- `decode_world`, `merge`, `merge_worlds` and `wasm_signature` are checked by `bwit_component`'s\n  parity tests: for the 64 worlds the decoded and the merged resolves give `wit-component`'s JSON\n  and every core module validates against its world.\n\n`testdata/wit`, `resolve.txt` and `resolve-63.json` are written by a Rust program pinned to\n`wit-parser` 0.261 (`bwit_component/gen/wit-golden`, see its README:\n`cargo gc run --release -- fixtures <bloody dir>`); the WIT\nfiles are vendored from wasmtime's p3 WIT (Apache-2.0 WITH LLVM-exception, `testdata/wit/LICENSE`).\n\n## License\n\nLicensed under either of the MIT license (`LICENSE-MIT`) or the Apache License 2.0\n(`LICENSE-APACHE`), at your option.\n\nThis package is a port of `wit-parser`; their notices are in `NOTICE.md`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "allianaab2m/kekkijyutsu/bwit_component"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

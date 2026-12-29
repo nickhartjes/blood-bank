@@ -1,0 +1,67 @@
+{
+  "key": "schniz/itsmine/packages/wa_store",
+  "owner": "Schniz",
+  "repo": "itsmine",
+  "path": "packages/wa_store",
+  "repo_id": 1509247367,
+  "first_party": false,
+  "name": "wa_store",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Experimental: keep your own copy of your WhatsApp data in SQLite and query it over MCP. Written in Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "245f102d3c1ee3f6c865dd466fc1837193ed1598",
+  "latest_commit": 1798522980,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/wa_store/README.md",
+  "readme": "# wa_store\n\nPersistent state for one linked WhatsApp device: credentials, Signal sessions and identities, sender keys, app state keys, LID mappings, history markers and the job queue. It has two layers over one `Store` service. `Store.Sqlite` keeps state in one SQLite file. `Store.Memory` keeps state in process memory for tests. Signal records are opaque bytes here; this package checks their size and never decodes them. It does not do network I/O or crypto.\n\n## Where it fits\n\n`package.blood` depends on Blood `sql` (with `.Clock`) and `sql.sqlite` (with `.Clock`, `.Fs`, `.Stdio`).\n\n- `wa_inbound` reads and changes device state through `Store.lookup`, `Store.credentials` and returns a `Commit`.\n- `whatsapp` provides `Store.Sqlite` or tests provide `Store.Memory`, commits outcomes, claims jobs and settles them.\n- The account pin and the migration list are in this package. A file pins to the first account that pairs.\n\n## Main API\n\n- `Store` is the service. It has `credentials`, `pinned_account`, `lookup`, `commit`, `reset_after_logout`, `claim`, `settle`, `requeue_claimed` and `requeue_failed`.\n- `Store.Sqlite(path)` creates an owner-only file and applies the migrations. `Store.Memory` is for tests.\n- `Commit` holds one transaction of changes. `Lookup` lists what one read fetches, and `Found` holds the rows.\n- `ClaimRequest`, `Job`, `JobSpec`, `JobKind`, `Lane`, `Settle`, `JobProgress` and `JobPayload` drive the job queue.\n- `Credentials`, `PreKey`, `SenderKey`, `LidMapping`, `AppStateKey` and `AddressRecord` hold stored records.\n\n```blood\nprovide { Store.Memory } {\n    Store.commit(Commit { history_markers: [\"sync\"] })?\n    let found: Found = Store.lookup(Lookup { history_markers: [\"sync\"] })?\n    assert found.history_markers.len() == 1\n}\n```\n\nThe order is the same in the WhatsApp inbound path: `Store.lookup` before a change, then `Store.commit`.\n\n## Rules and limits\n\n- Bounds: `MAX_RECORD_BYTES` is 1 MiB, `MAX_ID_BYTES` is 512, `MAX_BATCH` is 1000 items per list, and `MAX_PAYLOAD_BYTES` is 64 MiB.\n- The first commit with a non-empty `own_jid` pins the file to that account. Another account fails with `AccountMismatch` before any write.\n- `reset_after_logout` clears credentials, Signal state, app state keys and history markers. It keeps the account pin.\n- A key that is both removed and put in one `Commit` ends with the put value. Removals run first.\n- `commit` writes in one transaction and returns after it is durable. `lookup` opens the SQLite file once for all listed keys.\n- A stored job key is taken for good. A second job with the same key is ignored, even after the first finished.\n- A claim holds a lease. `settle` needs the claim token. A stale claim returns false and changes nothing.\n- A failed attempt counts toward `attempts`. A refusal counts toward both `attempts` and `refusals`. A lease that runs out counts as a failed attempt.\n- `Store.Sqlite` uses owner-only files (0600) for the database, `-wal` and `-shm`. Each call opens and closes the file. A process gate serializes calls. The commit and reset writes set SQLite synchronous mode to `FULL`.\n- `StoreError` carries no key material, account number or path.\n\n## Tests\n\nRun `blood test packages/wa_store`. The tests are offline.\n\n- `store_tests.blood` and `jobs_tests.blood` run the same cases against `Store.Memory` and `Store.Sqlite`. They use temporary files through the host services.\n- `sqlite_tests.blood`, `jobs_sqlite_tests.blood` and `bench_tests.blood` also use temporary files and the host clock.\n- No network, Chrome or account is needed.\n\nWhatsApp pairing and everything after it are not verified against a real account. See [SPEC.md](../../SPEC.md).\n\n## Origin\n\nOriginal code for this project. It uses Blood's `sql` and `sql.sqlite` packages. The repository is MIT licensed; see [LICENSE](../../LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "schniz/itsmine/packages/whatsapp"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

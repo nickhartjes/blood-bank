@@ -1,0 +1,52 @@
+{
+  "key": "aarushvan/aorta/mods/locations",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/locations",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.locations",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/locations/README.md",
+  "readme": "# aorta.locations\n\nLSP `file:` URI conversion for Aorta: Windows drive and UNC paths, POSIX paths, and\nUTF-8 percent encoding. It is a pure, disk-free codec with no UI, no tasks and no state.\n\n## Calls\n\n```blood\nlet uri = aorta.locations.to_uri(path)        // str, always a canonical file: URI\nlet path = aorta.locations.from_uri(uri)      // Option<str>; .None when the URI is not usable\nlet same = aorta.locations.same_path(a, b)    // bool, lexical Windows-aware comparison\n```\n\n- **Every frame:** nothing to call. There is no retained state and nothing to poll.\n- **On input / server replies:** `to_uri` for a document, root or target path; `from_uri` for\n  any `uri` or `targetUri` received from a server; `same_path` when matching a server path\n  against an open document or workspace root.\n- **On exit:** nothing to call.\n\n## State and `std.Storable`\n\nThere is no state. All three calls are free functions over owned `str` values; there are no\nlinear handles, channels, tasks, files, views or closures. Nothing is added to the app's `S`\ntype of `ui.app.Runner.next`, and **nothing needs to live outside `S`**.\n\n## What works\n\n### Encoding (`to_uri`)\n\n| Input path | URI |\n|---|---|\n| `C:\\My Code\\a#bé.blood` | `file:///C:/My%20Code/a%23b%C3%A9.blood` |\n| `C:\\` | `file:///C:/` |\n| `\\\\server\\share\\dir\\file.blood` | `file://server/share/dir/file.blood` |\n| `\\\\File Server\\Share Name\\a b` | `file://File%20Server/Share%20Name/a%20b` |\n| `\\\\?\\C:\\dir\\a b.blood` | `file:///C:/dir/a%20b.blood` |\n| `\\\\?\\UNC\\server\\share\\a b` | `file://server/share/a%20b.blood` |\n| `/home/a b/x.rs` | `file:///home/a%20b/x.rs` |\n\n- Drive paths are `file:///X:/...`; the drive colon is the only unencoded colon.\n- UNC paths (`\\\\server\\share...` or `//server/share...`) are `file://server/share/...`.\n- Extended-length `\\\\?\\` and `//?/` prefixes are removed; `\\\\?\\UNC\\` becomes a normal UNC URI,\n  and `\\\\?\\C:\\...` becomes a normal drive URI.\n- Forward and mixed Windows separators are accepted and emitted as `/`.\n- Bytes outside the RFC 3986 unreserved set (`A-Z a-z 0-9 - . _ ~`) and `/` are encoded from\n  their UTF-8 bytes as uppercase `%XX`. That includes space, `%`, `#`, `?`, `:`, `\\`, all\n  non-ASCII bytes and control bytes. Drive letters, server and share names keep their case.\n\n### Decoding (`from_uri`)\n\n- The scheme is matched ASCII case-insensitively; another scheme is `.None`.\n- `file:///C:/dir/name`, `file:/C:/dir/name`, `file://C:/dir/name` and\n  `file://localhost/C:/dir/name` all decode to `C:\\dir\\name`.\n- A percent-encoded drive colon works: `file:///c%3A/x/y.rs` gives `c:\\x\\y.rs`.\n- `file://server/share/name` gives `\\\\server\\share\\name`; `file:////server/share/name` and\n  `file://localhost//server/share/name` do too. A percent-encoded host or share is decoded:\n  `file://file%20server/share%20name/x` gives `\\\\file server\\share name\\x`.\n- `file:///home/a%20b` gives `/home/a b`; POSIX paths keep `/`.\n- Both `%xx` cases and raw UTF-8 are accepted. Percent escapes decode to bytes and must form\n  valid UTF-8; NUL bytes are refused.\n- `?query` and `#fragment` suffixes are ignored (only their raw, unencoded forms); encoded\n  `%3F` and `%23` become literal `?` and `#` in the path.\n- `.None` is returned for a non-`file:` scheme, an empty path, a short or non-hex escape, a\n  NUL, invalid UTF-8 (`%ff`, truncated sequences), or a host containing an encoded `/` or `\\`.\n- Windows drive and UNC results always use backslashes; canonical backslash drive/UNC paths\n  and POSIX paths round-trip exactly: `from_uri(to_uri(p)) == .Some(p)`.\n\n### Comparison (`same_path`)\n\n- Windows spellings (drive paths and UNC paths) compare ignoring ASCII case, slash direction\n  and the `\\\\?\\` prefix: `same_path(\"C:\\\\X\\\\y.rs\", \"c:/x/Y.rs\")` is true, and\n  `same_path(\"\\\\\\\\SERVER\\\\Share\\\\A.blood\", \"//server/share/a.blood\")` is true.\n- POSIX spellings compare byte for byte (`/x/y` and `/x/Y` differ).\n- Non-ASCII bytes are not case-folded; only ASCII letters are.\n- The comparison is lexical: `.`/`..` segments and trailing separators are not normalized.\n\n## Tests\n\nRun from `Aorta`:\n\n```powershell\ntools\\hb.ps1 -Lane locations check mods/locations\n```\n\n```\nok: check\n```\n\n```powershell\ntools\\hb.ps1 -Lane locations test mods/locations --engine native\n```\n\n```\nok listed=0 picked=20 executed=20 passed=20 failed=0 skipped=0 refused=0\n```\n\nThe twenty tests cover drive paths and spellings, UNC paths and alternative authority forms,\nextended-length prefixes, UTF-8 and reserved-character percent decoding, a round trip of every\nprintable ASCII byte in a filename and share name, malformed escapes/NULs/invalid UTF-8/other\nschemes, Windows-aware `same_path`, the ported `UriIdentityService`/`ExtUri` suite, and `PathService` (`userHome`, `resolvedUserHome`, `defaultUriScheme`, `fileURI`, `hasValidBasename`, path providers). No files are written and no temporary directories are\nneeded.\n\n## Known gaps\n\n- Relative paths are not LSP file locations. `to_uri(\"a/b\")` emits `file:///a/b` for\n  compatibility with the existing client, but `from_uri` of that is `/a/b`, so relative input\n  does not round-trip. Rooted Windows paths without a drive (`\\foo`) are likewise not\n  canonical.\n- `\\\\.\\` device paths, `\\\\?\\Volume{...}` volume GUID paths and legacy `C|/dir` drive URIs are\n  not recognized.\n- Percent-encoded separators (`%2F`, `%5C`) decode to path separators; a literal encoded slash\n  in a filename is not preserved as data (Windows filenames cannot contain either byte).\n- Servers are assumed to send canonical file URIs; dot segments, duplicate separators and\n  trailing slashes are left as written. Non-ASCII UNC hosts round-trip through this codec's\n  percent encoding but are not converted to/from IDNA punycode.\n- A `file://host/path` URI is always treated as a UNC path (Windows semantics); there is no\n  POSIX remote-host mapping.\n\n## Integration calls\n\nRequired in the consuming packages (the integrator, or the app/lsp lane, makes these changes):\n\n- Add `Dep { name: \"aorta.locations\" }` to `deps` of `mods/lsp/package.blood` (and any app\n  package that calls it).\n- In `mods/lsp/wire.blood`, replace the local `to_uri`, `from_uri` and `same_path`\n  implementations with delegates:\n\n  ```blood\n  pub fn to_uri(path: str) -> str { aorta.locations.to_uri(path) }\n  pub fn from_uri(uri: str) -> Option<str> { aorta.locations.from_uri(uri) }\n  pub fn same_path(a: str, b: str) -> bool { aorta.locations.same_path(a, b) }\n  ```\n\n  `mods/lsp/client.blood` then keeps its existing calls unchanged; no call sites in `app/`\n  need to move unless they currently carry their own URI code.\n- When the app reports a jump target or compares a workspace root with a server path, use\n  `aorta.locations.same_path(openPath, serverPath)` instead of raw string equality so\n  drive-letter case, slash direction and `\\\\?\\` prefixes do not hide a match.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app",
+    "aarushvan/aorta/mods/lsp"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

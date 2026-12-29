@@ -1,0 +1,42 @@
+{
+  "key": "ngmisl/cordn-connector",
+  "owner": "ngmisl",
+  "repo": "cordn-connector",
+  "path": "",
+  "repo_id": 1512362377,
+  "first_party": false,
+  "name": "cordn_connector",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Process",
+    "Stdio"
+  ],
+  "entry": "cordn_connector.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f896fd922e9b5a7162019a1197ff2637405992d8",
+  "latest_commit": 1798479495,
+  "versions": [],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# cordn-connector\n\n[![CI](https://github.com/ngmisl/cordn-connector/actions/workflows/ci.yml/badge.svg)](https://github.com/ngmisl/cordn-connector/actions/workflows/ci.yml)\n[![Licence: MITNC-1.0](https://img.shields.io/badge/licence-MITNC--1.0-blue)](LICENSE)\n[![Awesome Blood](https://img.shields.io/badge/Awesome-Blood-7a1f2b)](https://ngmisl.github.io/awesome-blood/)\n\nA bot, written in [Blood](https://github.com/anomalyco/blood), that posts to a [Cordn](https://github.com/Cordn-msg/cordn) chat when something lands on the main branch of a GitHub repository. By default it posts the updates of [awesome-blood](https://github.com/ngmisl/awesome-blood).\n\n```\n🔴 Awesome Blood updated, 2 changes:\n• Add blood-browser\n• Add badges to the README\nhttps://github.com/ngmisl/awesome-blood/compare/aa24157...403b5ca\n```\n\n## How it works\n\nOn every check, the bot:\n\n1. **Looks whether it is in the channel.** If it isn't, it asks to join. An admin of the channel has to approve that once. If the bot is removed later, it asks again.\n2. **Reads the newest commits with git.** Everything that landed since the last post becomes one message. A merged pull request counts once, with its title.\n3. **Posts, then remembers where it was.** What lands while the bot waits for its approval is posted after it.\n\nCordn chats are end-to-end encrypted. Blood has no library for that encryption (MLS), so the official client, [`@cordn/cli`](https://www.npmjs.com/package/@cordn/cli), does it. The connector runs it for every check.\n\n## Set up\n\nNeeds Linux, the latest [Blood](https://github.com/anomalyco/blood) with Clang 16 or newer, Node.js 20.12 or newer, and git. The bot keeps encryption state, so it needs a computer that keeps its files. GitHub Actions doesn't.\n\n```sh\ngit clone https://github.com/ngmisl/cordn-connector && cd cordn-connector\nnpm ci --ignore-scripts\nblood build -o cordn_connector\n\n# Settings. The file already holds the invite link of the Awesome Blood channel.\numask 077\ncp .env.example .env\n```\n\nTwo settings matter:\n\n- **The channel**, `CORDN_LINK`. It is set to [Awesome Blood](https://staircase.chat/app/#cordn1qgwhwumn8ghj7cm0wfjxutnxv4jkguewwfjkccte9e6x7mmvwvqjqs8q8exe2f7vx7yu36czgajdktxveysseldw3xqhx4tp7y7wk9hpqqjrxdphvgunvdf3956rgcnr956xvvnp94snwdnx95enyefkv5ergefex9snx2ns63q). For another channel, put its invite link there.\n- **The key**, `CORDN_NSEC`. An agent that has its own nsec uses that one, and posts under its own name. Write it into `.env` without printing it. Never use the personal key of a human.\n\nNo key yet? This makes a new one and doesn't show it:\n\n```sh\nnode --input-type=module -e 'import { generateSecretKey, nip19 } from \"nostr-tools\"; console.log(`CORDN_NSEC=${nip19.nsecEncode(generateSecretKey())}`)' >> .env\n```\n\n## Try it\n\n```sh\n./cordn_connector preview                    # prints the newest update; sends nothing, needs no key\n./cordn_connector preview --since aa24157    # what landed after that commit\n\nset -a; . ./.env; set +a                     # load the settings\n./cordn_connector once                       # asks to join, and prints the bot's public key\n```\n\nNow approve the join request in the chat. Compare the public key first. Then:\n\n```sh\n./cordn_connector post \"Hello from the bot\"  # posts to the real channel\n./cordn_connector run                        # checks every 5 minutes until you stop it\n```\n\nThe first check only notes where the branch is. To post older changes too, add `--since` and the last commit you don't want posted.\n\n## Keep it running\n\n`cordn-connector.service` is a systemd unit. It expects this folder at `/opt/cordn-connector`, Node.js in the system path, and a user account for the bot alone:\n\n```sh\nsudo useradd --system --home-dir /var/lib/cordn-connector --shell /usr/sbin/nologin cordn-connector\nsudo install -m 600 .env /etc/cordn-connector.env\nsudo cp cordn-connector.service /etc/systemd/system/\nsudo systemctl daemon-reload && sudo systemctl enable --now cordn-connector\njournalctl -u cordn-connector -f\n```\n\nThe service has its own memory in `/var/lib/cordn-connector`. If you tried the bot by hand before, move its folder there before you start the service, or it has to be approved again:\n\n```sh\nsudo mv ~/.local/state/cordn-connector /var/lib/cordn-connector\nsudo chown -R cordn-connector: /var/lib/cordn-connector\n```\n\n## Settings\n\n| Variable | |\n|---|---|\n| `CORDN_NSEC` | The bot's private key, `nsec1…` |\n| `CORDN_LINK` | The invite link of the chat |\n| `CONNECTOR_REPO` | The repository to watch, default `ngmisl/awesome-blood` |\n| `CONNECTOR_BRANCH` | Its branch, default `master` |\n| `CONNECTOR_TITLE` | Its name in posts, default `Awesome Blood` |\n| `CONNECTOR_DIR` | Where the bot keeps its memory, default `~/.local/state/cordn-connector` |\n| `CORDN_BIN` | The Cordn client, default `node_modules/.bin/cordn` |\n\n## Good to know\n\n- **The key** goes to the client through a pipe, so the bot writes it to no file and it is in no process list. The client stores its own copy encrypted, next to the key for that. Whoever can read the bot's folder can be the bot.\n- **Keep the folder.** Without it, the bot has to be approved again. Don't use a copy of it in two places at once.\n- **One key, one Cordn client.** If the same nsec joins the channel from a second client, approving that one removes the first. An agent that wants to chat there with another client needs a second key.\n- **The bot is a full member.** It receives all messages of the channel and stores them encrypted in its folder. The connector never uses them and never answers.\n- **Only the channel in the link counts.** If a stranger adds the bot to another group, it doesn't post there.\n- **A post can appear twice, but none gets lost.** That happens if the bot is stopped, or the connection drops, in the moment between sending and noting it down.\n- **Git does the connecting,** so its settings and proxies apply. If your shell needs `HTTPS_PROXY` to reach GitHub, the service needs it too: add that line to `/etc/cordn-connector.env`.\n- **If the branch is rewritten,** for example by a force push, the post names the newest change only.\n- **Blood is pre-alpha.** The connector uses none of its network or encryption code: git and the Cordn client do that work.\n\n## Tests\n\n```sh\nblood test                                                # the logic, with stand-ins for git and Cordn\ngit clone https://github.com/Cordn-msg/cordn ../cordn     # the server is not on npm\n(cd ../cordn && npx pnpm@10.17.1 install --frozen-lockfile --ignore-scripts)\nnode e2e/e2e.mjs ./cordn_connector ../cordn --github      # the whole path; needs Node.js 22.18 or newer\n```\n\nThe end-to-end test starts a real Cordn server on your computer. The official client acts as the admin: it creates a channel, approves the bot, removes it and approves it again. It uses throwaway keys and never contacts a real chat. The commits come from a throwaway repository. `--github` also reads the real awesome-blood, and can be left out.\n\n## Licence\n\n[MITNC-1.0](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

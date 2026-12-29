@@ -1,0 +1,55 @@
+{
+  "key": "anomalyco/blood/pkg/kmeans",
+  "owner": "anomalyco",
+  "repo": "blood",
+  "path": "pkg/kmeans",
+  "repo_id": 1493371032,
+  "first_party": true,
+  "name": "kmeans",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A stupidly fast language for building anything.",
+  "topics": [
+    "blood",
+    "cli",
+    "compiler",
+    "programming-language",
+    "refinement-types"
+  ],
+  "default_branch": "dev",
+  "latest_sha": "9626f2a553db190f7fb5bee6fd7f8d636e3e43c6",
+  "latest_commit": 1798570639,
+  "versions": [
+    "v0.0.26",
+    "v0.0.25",
+    "v0.0.24",
+    "v0.0.23",
+    "v0.0.22",
+    "v0.0.21",
+    "v0.0.20",
+    "v0.0.19"
+  ],
+  "license": "MIT",
+  "stars": 22212,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/kmeans/README.md",
+  "readme": "# kmeans\n\nk-means clustering over row-major `f32` or `f64` samples, in pure Blood: no FFI, no `unsafe`. The\nwork is spread over `std.tasks.Tasks`, so the package declares `caps: [.Scheduler]`. It covers what\nthe Rust [`kmeans`](https://docs.rs/kmeans/2.0.2/kmeans/) crate (v2.0.2) does — Lloyd and\nmini-batch, k-means++ / random sample / random partition / given initial centroids, squared\nEuclidean and histogram distance, the crate's two stop rules — with validated input and results\nthat do not depend on the thread count.\n\n```blood\nlet m = provide { std.tasks.PoolTasks } {\n    kmeans.fit(values, dims, kmeans.Options { k: 8, seed: 42 })?\n}\n// m.centroids (k * dims), m.labels, m.counts, m.distances, m.inertia, m.iterations, m.history\nlet a = provide { std.tasks.PoolTasks } { kmeans.predict(m, more_values)? }\n```\n\n| Entry | Does |\n|---|---|\n| `fit` / `fit_f32` | `opts.init` picks the first centroids |\n| `fit_from` / `fit_from_f32` | as `fit`, and `Init.Given` reads the `k * dims` centroids passed in |\n| `fit_replay` / `fit_replay_f32` | mini-batch over a recorded shuffle and window starts (to replay another implementation's schedule) |\n| `predict` / `predict_f32` | nearest centroid per row, lowest index on a tie |\n\n`Options`: `k`, `algorithm` (`Lloyd`, `MiniBatch { batch }`), `init` (`PlusPlus`,\n`RandomSample`, `RandomPartition`, `Given`), `metric` (`Euclidean`, `Histogram { pad_to }`),\n`max_iter` (100), `stop` (`NoImprovement { threshold: 0.0005 }`, `NoImprovementFor { x,\nthreshold, abort_on_negative }`, `Never`), `seed`, `threads` (`0` = the whole pool). Defaults\nfollow the crate's `KMeansConfig::default()`.\n\n## Contract\n\n- **Validation.** `Error.Shape` (`dims == 0`, empty, or a length that is not `rows * dims`),\n  `BadK` (`k == 0`, `k > rows`, `k >= 2^32`), `BadBatch` (`batch` outside `1..=rows`),\n  `NonFinite { index }` (a NaN or infinity in the samples), `BadCentroids` (given centroids of the\n  wrong length or not finite), `BadOption` (including `pad_to` outside 1..64, non-finite or\n  negative threshold, zero patience or `max_iter == u64.MAX`), and `Overflow { iteration }` when a distance or\n  centroid leaves the finite range (values near `1e154` for `f64`). Nothing is returned half-done.\n- **Ties.** A sample equally close to two centroids takes the lower index.\n- **Empty clusters (Lloyd).** After each assignment, each empty cluster, lowest first, takes the\n  row farthest from its centroid among rows whose cluster keeps another row; equal distances go to\n  the highest row index. The sums of the clusters involved are recomputed from their rows.\n- **Lloyd's result** keeps the last assignment's labels; the centroids are those labels' means;\n  `distances` are measured to the final centroids (the crate's semantics). With `max_iter: 0`,\n  Blood assigns to the initial centers and reports their counts. Mini-batch reassigns\n  every row to its final centroids.\n- **Determinism.** Every random choice comes from `seed` (SplitMix64, separate streams for the\n  init and the mini-batch schedule). Rows are cut into blocks whose bounds depend only on the\n  shape, and partial sums reduce in block order, so one thread and the whole pool give the same\n  bits.\n- **Precision.** `f32` fits compute distances in `f32`. All accumulation, block reductions,\n  means and stopping decisions use `f64`; centers round back to `f32`.\n- **Exact pruning.** For wide rows, if the previous center is closer than a conservative\n  fraction of its nearest neighbor gap, the triangle inequality rules out every other center.\n  The dense path scores five samples against 16 centers at a time (8 for `f64`) using dot products.\n  It only accepts a unique winner separated by a conservative bound on rounding error.\n  Near ties, large offsets and extreme scales fall back to direct comparisons. Reported\n  distances always come from the direct squared-difference kernel.\n\n## Differences from the Rust crate\n\n| Topic | Rust `kmeans` 2.0.2 | `pkg/kmeans` |\n|---|---|---|\n| Random source | `StdRng` (ChaCha12) through `rand` 0.8 | SplitMix64 (`std.rand`); same seed, different draws |\n| k-means++ when every distance is 0 | panics (`WeightedIndex` error) | draws uniformly |\n| Random sample order | reservoir (`choose_multiple`) | Floyd's algorithm, draw order |\n| Empty-cluster tie | unspecified (`sort_unstable_by`) | highest row index |\n| Empty-cluster sums | subtracts the moved row (cancels catastrophically next to an outlier) | recomputes the touched clusters' sums |\n| `f32` accumulation | `f32` sums: the stop rule can stall when the sum's ulp exceeds the threshold | `f64` reductions: may run more iterations on the same `f32` data |\n| Squared difference | `mul` then `add` | fused multiply-add (one rounding) |\n| Mini-batch window start | `0..rows - batch` (never the last window; panics when `batch == rows`) | `0..=rows - batch` |\n| Mini-batch distance sum | re-sums all `rows` distances each iteration | updates the running sum by the window's change, re-summing in block order on cancellation, overflow or drift |\n| Histogram distance | pads rows to the SIMD lane count and counts the last cumulative difference once per padding slot | plain by default; `pad_to: LANES` reproduces the crate |\n| NaN / infinite input, overflow | panic in `partial_cmp().unwrap()` or garbage | `Error.NonFinite` / `Error.Overflow` |\n| Progress callbacks | `init_done`, `iteration_done` | `Model.history` (one distance sum per iteration) and `Stop.Never` |\n\n`oracle_ref_tests.blood` (test-only, not part of the published `kmeans` API) checks seeded fits,\nextreme scales, and SIMD/packing boundaries against an independent compensated-summation scalar\nreference via `blood test pkg/kmeans/`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "elcoosp/trabecule",
+    "voidfab/bloodmagic/libs/ui/bm_chart_3d_geo"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

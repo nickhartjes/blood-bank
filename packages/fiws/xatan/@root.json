@@ -1,0 +1,55 @@
+{
+  "key": "fiws/xatan",
+  "owner": "fiws",
+  "repo": "xatan",
+  "path": "",
+  "repo_id": 1303911302,
+  "first_party": false,
+  "name": "xatan",
+  "version": "0.1.7",
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": "xatan.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Use xata branches locally without the hassle.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "22c8da5e14c94855594b89c237cb0ea05bd53d09",
+  "latest_commit": 1798107931,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# xatan\n\nA CLI written in [Blood](https://github.com/anomalyco/blood) that gives you a branched [Xata](https://xata.io) database for any git branch.\n\nBasically, instead of manual branch naming and configuration, `xatan` maps your database branches to your local Git branch or Jujutsu (jj) revision, while also automatically prefixing them with your developer identity to keep everyone's branches in your team isolated.\n\n## Installation\n\nThe recommended way to install `xatan` is with [mise](https://mise.jdx.dev):\n\n```bash\nmise use github:fiws/xatan\n```\n\nAlternatively, you can build from source:\n\n```bash\nblood pkg fetch && blood build xatan.main -o xatan\n```\n\n## Setup & Configuration\n\n### 1. Authentication (`XATA_API_KEY`)\n\nAll commands interacting with the Xata API require authentication via the `XATA_API_KEY` environment variable. The API key must include the `credentials:read` scope. `xatan` retrieves connection strings from Xata's branch credentials endpoint, adds `sslmode=require` when the endpoint omits an SSL mode, and preserves other URL parameters.\n\nBecause the API key is a secret credential, **never commit it to version control**. Recommend storing it securely using one of the following methods:\n\n- **In `mise.local.toml`** (local per-repo config, gitignored):\n  ```toml\n  # mise.local.toml\n  [env]\n  XATA_API_KEY = \"xau_...\"\n  ```\n- **Via a secret manager or password manager CLI** in `mise.local.toml`:\n  ```toml\n  # mise.local.toml\n  [env]\n  # 1Password CLI\n  XATA_API_KEY = \"{{ exec(command='op read op://private/xata/credential') }}\"\n  # Or Bitwarden / pass / gcloud / etc.\n  # XATA_API_KEY = \"{{ exec(command='bw get password xata-api-key') }}\"\n  # XATA_API_KEY = \"{{ exec(command='pass show xata/api-key') }}\"\n  ```\n- **In user-level shell configuration or secret store** (e.g., `~/.zshrc`, `~/.bashrc`):\n  ```bash\n  export XATA_API_KEY=\"xau_...\"\n  ```\n\n### 2. Workspace & Database Configuration\n\nConfigure project settings via environment variables (ideal for CI/CD or `.env` files):\n\n```bash\nexport XATA_API_KEY=\"xau_...\"\nexport XATA_ORG_ID=\"your-org\"\nexport XATA_PROJECT_ID=\"your-project-id\"\nexport XATA_DATABASE_NAME=\"your-db\"\n```\n\nIf you prefer a file-based configuration, run:\n\n```bash\nxatan init\n```\n\nThis will walk you through a quick interactive setup and write a `.xatanrc` to your repository root.\n\nThe default parent branch is `main`. Configure another default with `\"defaultParent\": \"develop\"` in `.xatanrc`/`xatan.json` or with `XATAN_DEFAULT_PARENT=develop`. The `--parent` flag for `url` and `create`, and `--from` for `recreate`, override the configured default.\n## Commands\n\n- **`whoami`**: Prints your resolved developer identity prefix (e.g., `jane-doe`).\n- **`url [NAME]`**: Prints the Postgres connection URL for your branch. Without `NAME`, it uses the current Git branch or Jujutsu revision and caches that ref per repository. If neither can be determined (for example, during a rebase), it warns on `stderr` and reuses the last cached ref; only repositories without a cached ref use the `nobranch` suffix. Explicit names override this resolution without replacing the cached ref. If the database branch doesn't exist, `xatan` automatically creates it first and prunes unneeded remote branches in the background (enabled by default; configurable via `autoPrune`/`XATAN_AUTO_PRUNE`). Pass `--no-create` to skip auto-creation, or `--no-prune` (`--skip-prune`) to skip background pruning.\n- **`create <NAME>`**: Creates an isolated database branch prefixed with your identity.\n- **`recreate [NAME]`**: Tears down and re-clones your branch from a parent (defaults to `main`), resetting your test data state.\n- **`delete [NAME]`**: Deletes your developer branch safely.\n- **`list`**: Lists database branches. Shows only your own by default. Use `--all` to view other developers' branches.\n- **`psql [--branch NAME] [PSQL_ARGS]...`**: Runs native `psql` against your authenticated branch connection. Every trailing argument is forwarded unchanged; use `--branch` to target a non-default branch. The existing **`shell [NAME]`** command remains available for interactive use.\n- **`prune`**: Automatically identifies and deletes remote database branches that no longer have a local Git branch or Jujutsu revision equivalent.\n\nFor example, native `psql` flags work directly:\n\n```bash\nxatan psql -c \"SELECT c_defaults FROM user_info WHERE c_uid = 'testuser'\"\nxatan psql --branch feature -f schema.sql\n```\n\n## Automated Post-Creation Hooks\n\nWhenever `xatan` creates (or recreates) a branch, it can automatically run a script to seed your database or run migrations. You have two options here:\n\n1. **Zero-Config**: If an executable or script is found at `.xata/post-create` (or with common extensions like `.sh`, `.bat`, `.ps1`), `xatan` will automatically run it.\n2. **Explicit Command**: Alternatively, you can specify a custom command in your `.xatanrc` (`\"postCreate\": \"npm run db:seed\"`) or via the `XATAN_POST_CREATE` environment variable.\n\nThe hook script executes with the following environment variables automatically injected:\n\n- `DATABASE_URL` (the connection string for the newly created branch)\n- `XATAN_BRANCH_NAME` (the resolved branch name)\n- `XATAN_PARENT_BRANCH` (the parent branch name, e.g., `main`)\n\n_Note: The script's stdout is redirected to `stderr` of the parent `xatan` process. This keeps logs visible in your terminal but avoids polluting standard output, ensuring dynamic evaluation chains like `DATABASE_URL=$(xatan url)` continue working perfectly._\n\nTo temporarily bypass hooks, pass `--skip-post-create` to `url`, `create`, or `recreate`.\n\n## Integration with mise\n\nIntegrating `xatan` with `mise` gives you a completely automated local development environment.\n\n### Auto-inject dynamic `DATABASE_URL`\n\nConfigure `mise` to dynamically resolve your isolated developer branch and inject its connection string on directory entry. When referencing `xatan` (installed via mise tools) in `[env]`, set `tools = true` so mise loads the tools on the `PATH` before evaluating the template; otherwise, the command will fail:\n\n```toml\n# mise.toml or mise.local.toml\n[env]\nDATABASE_URL = { value = \"{{ exec(command='xatan url') }}\", tools = true }\n```\n\nNow, any tool, framework, or ORM (like Prisma, Drizzle, or `psql`) automatically targets your isolated sandbox with zero manual setup.\n### Define convenient tasks\n\n```toml\n# mise.toml\n[tasks.\"db:psql\"]\ndescription = \"Open psql for the isolated branch\"\nrun = \"xatan psql\"\n\n[tasks.\"db:recreate\"]\ndescription = \"Reset your database branch and seed it from main\"\nrun = \"xatan recreate -y\"\n```\n\n## Exit Codes\n\nIf you are scripting `xatan`, you can rely on these exit codes:\n\n- `0` — Success\n- `1` — Failure, aborted prompt, or general system/network error\n- `2` — Branch not found (e.g. calling `url` with `--no-create`)\n- `3` — Missing credentials or required configuration\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

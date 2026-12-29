@@ -1,0 +1,53 @@
+{
+  "key": "winterus20/bloodpdftext",
+  "owner": "Winterus20",
+  "repo": "bloodpdftext",
+  "path": "",
+  "repo_id": 1510183165,
+  "first_party": false,
+  "name": "bloodpdftext",
+  "version": "0.1.0",
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": "bloodpdftext.pdftext",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "pdf",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure-Blood library extracting plain text from in-memory PDF bytes using the built-in pdf package",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "7abb2031fe2e4ecbd9b159defe576ed94512b818",
+  "latest_commit": 1798120246,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bloodpdftext\n\n`bloodpdftext` extracts plain text from an in-memory PDF byte buffer. It is a\nsmall, pure-Blood library (namespace `bloodpdftext`) built on the foundational\n`pdf` package: parse the document, walk its page tree, extract every page's\ntext independently, join the page texts with a blank line, and trim the final\nresult. Invalid or corrupt input returns an empty string instead of failing.\n\n- **Package name:** `bloodpdftext` (version `0.1.0`)\n- **Public namespace:** `bloodpdftext`\n- **Example namespace:** `bloodpdftext.examples`\n- **Repository:** `github:Winterus20/bloodpdftext`\n- **Dependencies:** `pdf` (source `.Blood`, resolved from the Blood release matching the pinned toolchain)\n- **Capabilities:** none — no I/O, network, clock, environment, services or\n  failures cross the public API; every call is deterministic and offline. No\n  consumer grants are needed.\n\n## Features and behavior\n\n- **One-call extraction.** `extract_text` accepts the raw PDF bytes and returns\n  a UTF-8 text string.\n- **Independent pages.** After parsing the document and collecting the page\n  tree, each page is extracted in isolation. Per-page results are joined with\n  `\"\\n\\n\"` between consecutive pages and the combined result is trimmed of\n  leading and trailing whitespace.\n- **Fail-soft input handling.** Parse errors and page-tree collection errors\n  return `\"\"`. An extraction error on one page does not abort the call: text\n  decoded before the error is kept, and the remaining pages are still processed.\n- **Raw content-stream text.** Output follows the `pdf` package's raw text\n  extraction: `BT`/`ET`, `Tj`/`TJ`/`'`/`\"`, `Td`/`TD`/`T*` and `Tm`, with `\\n`\n  line breaks in content-stream order and a form-feed (`\\x0c`) page terminator\n  at the end of each page's buffer. Single-byte fonts are emitted as-is; bytes\n  at or above `0x80` are emitted verbatim rather than transcoded.\n- **Deterministic fixtures.** Tests build minimal classic-xref PDFs with exact\n  byte offsets in memory, so no files, network or external tools are needed.\n\n## Limits\n\n- **No Unicode font decoding.** Type0, Type3, embedded and `/ToUnicode` fonts\n  fail extraction (`Error.Unsupported`) for the affected page; the error is\n  swallowed and any earlier text on that page is kept. CJK and CID fonts are\n  not decoded.\n- **No graphics or image text.** Only text-showing operators in page content\n  streams are read. Form XObject (`Do`) text, OCR of images, annotations and\n  outlines are not extracted.\n- **Encrypted PDFs return `\"\"`.** Documents with `/Encrypt` fail parsing.\n- **UTF-8 conversion is lossy per page.** A page buffer is converted with\n  `Bytes.to_str()`; if it contains bytes that are not valid UTF-8, that page\n  contributes an empty string. Bytes emitted verbatim by the `pdf` library are\n  assumed to form valid UTF-8 when they are kept.\n- **Byte-level limits come from `pdf`.** Documents are processed fully in\n  memory under the `pdf` package's bounded parser and text budgets (for\n  example a 512 MiB file size cap, 1,000,000 page cap and 256 MiB cumulative\n  text-decode/output caps). Oversized or over-budget input fails cleanly rather\n  than allocating without bound.\n- **Raw page separators are preserved inside the result.** Because each page is\n  extracted independently and joined verbatim, a form-feed terminator remains\n  inside a multi-page result between the page texts; only leading and trailing\n  whitespace is trimmed.\n\n## Installation and use\n\nAdd the published package to a Blood project:\n\n```sh\nblood pkg add github:Winterus20/bloodpdftext@v0.1.0\n```\n\nThe equivalent manifest entry is:\n\n```blood\nDep {\n    name: \"bloodpdftext\"\n    source: .Git { url: \"https://github.com/Winterus20/bloodpdftext.git\", tag: \"v0.1.0\" }\n}\n```\n\nPinned Git tags make builds reproducible; transitive `.Blood` dependencies\nresolve from the Blood release matching the `toolchain` pin (`0.0.22`). This\nlibrary exposes no capabilities and needs no `grants` in the consumer manifest.\n\nA complete minimal consumer package looks like:\n\n```blood\nPackage {\n    name: \"my-app\"\n    version: \"0.1.0\"\n    entry: \"myapp.main\"\n    toolchain: \"0.0.22\"\n    deps: [\n        Dep {\n            name: \"bloodpdftext\"\n            source: .Git { url: \"https://github.com/Winterus20/bloodpdftext.git\", tag: \"v0.1.0\" }\n        }\n    ]\n}\n```\n\n```blood\nnamespace myapp.main\n\npub fn main() -> u8 {\n    let data = std.sys.Fs.read(\"document.pdf\") catch { _ => return 1u8 }\n    let text = bloodpdftext.extract_text(data)\n    std.sys.Stdio.write_out(std.bytes.of_str(text)) catch { _ => return 1u8 }\n    0u8\n}\n```\n\n`bloodpdftext` itself declares its dependency on the Blood `pdf` package:\n\n```blood\nPackage {\n    name: \"bloodpdftext\"\n    version: \"0.1.0\"\n    entry: \"bloodpdftext.pdftext\"\n    toolchain: \"0.0.22\"\n    deps: [\n        Dep { name: \"pdf\", source: .Blood }\n    ]\n}\n```\n\nThen call the namespace directly:\n\n```blood\nlet data = std.sys.Fs.read(\"document.pdf\")?\nlet text = bloodpdftext.extract_text(data)\n```\n\n## API reference\n\nPublic namespace: `bloodpdftext`. The library exposes a single `pub` function\nand no public structs, enums or constants.\n\n```blood\npub fn extract_text(data: Vec<u8>) -> str\n```\n\n- `data` — the complete PDF file bytes held in memory.\n- **Returns** — the extracted plain text with each page's text separated by\n  `\"\\n\\n\"` and the final string trimmed. Returns `\"\"` when `data` is empty,\n  not a PDF, malformed, encrypted, or lacks a readable page tree.\n- **Errors** — the function does not declare `fails`. Parse, page-tree and\n  per-page extraction errors are handled internally; a page error preserves any\n  partial text already extracted for that page.\n\n## Example\n\nThe compiled example lives at\n[`examples/pdftext_example.blood`](examples/pdftext_example.blood) (namespace\n`bloodpdftext.examples`). It builds a minimal one-page PDF in memory and\nextracts its text:\n\n```blood\nnamespace bloodpdftext.examples\n\n/// Extract plain text from PDF bytes (returns an empty string for invalid input).\npub fn extract(data: Vec<u8>) -> str {\n    bloodpdftext.extract_text(data)\n}\n\n/// Build a minimal valid one-page PDF containing `text` in its content stream.\npub fn single_page_pdf(text: str) -> Vec<u8> {\n    // ... minimal catalog, page tree, page and content-stream objects with\n    // exact classic-xref byte offsets ...\n}\n\ntest \"pdftext example\" {\n    let empty = Vec.new<u8>()\n    assert extract(empty) == \"\"\n    let pdf = single_page_pdf(\"Hello from bloodpdftext\")\n    assert extract(pdf) == \"Hello from bloodpdftext\"\n}\n```\n\nThe example is compiled by `blood check` and its test runs with the package\ntest suite.\n\n## Development and tests\n\nFrom the repository root:\n\n```sh\nblood pkg lock\nblood pkg fetch\nblood check\nblood test\n```\n\n`blood pkg lock` is needed only when dependencies change; it regenerates\n`package.lock` from `package.blood`. The deterministic offline tests in\n`pdftext_tests.blood` cover empty and invalid bytes, malformed and truncated\nPDFs, a minimal valid single-page PDF, and a two-page PDF fixture.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "winterus20/bloodfetch",
+    "winterus20/blood-web/packages/bloodweb"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

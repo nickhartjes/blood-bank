@@ -1,0 +1,190 @@
+{
+  "key": "stevepryde/sgl-blood/pkg/r3d",
+  "owner": "stevepryde",
+  "repo": "sgl-blood",
+  "path": "pkg/r3d",
+  "repo_id": 1509966234,
+  "first_party": false,
+  "name": "sgl.r3d",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "sgl.gpu",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "sgl.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "sgl.post_fx",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "fidelity",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mikktspace",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ktx2",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "bcdec",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "gltf",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sgl.gpu_mock",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Steve's Game Library, written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a38c04b0e96df8f502699572b9b2033435643180",
+  "latest_commit": 1798572755,
+  "versions": [],
+  "license": null,
+  "stars": 9,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/r3d/README.md",
+  "readme": "# sgl.r3d\n\nRetained 3D PBR renderer, glTF scene importer, animation/IK, spring bones,\nmotion matching, and generated bipeds in Blood.\n\nContent, animation, shader assembly and record packing use pure Blood.\nCompile [game callbacks](../../docs/r3d-examples.md#author-a-game-shader)\nand [custom ray passes](../../docs/r3d-trace.md) from Slang into Blood assets.\nGPU resource and pipeline creation use [`sgl.gpu.Driver`](../gpu/README.md).\nFile entry points use `std.sys.Fs`; applications that already have bytes can\nimport assets without providing a filesystem.\n\n- **Contract:** [`specs/r3d.md`](../../specs/r3d.md)\n- **Pipeline & layer internals (Layers 2a–5c):** [`docs/r3d-pipeline.md`](../../docs/r3d-pipeline.md)\n- [Runnable examples by rendering feature](../../docs/r3d-examples.md)\n\n## Rendering a frame\n\nKeep one `Scene` for the world, one `Renderer` for shared stages, and one\n`View` per camera. A `ViewFrame` owns its view so the same list can carry\ncamera history across submissions. The host supplies an `UploadContext`, a\nsingle-sample `ViewTarget`, and a command encoder. This excerpt uses\nunqualified names from `sgl.r3d`.\n\n```blood\nlet scene = Scene.new(gpu,SceneOptions {})?\nerrdefer Scene.release(move scene)\nlet renderer = Renderer.new(gpu)?\nerrdefer Renderer.release(move renderer)\nlet settings = Settings.default()\nlet views = Vec.new<ViewFrame>()\nerrdefer release_views(move views)\nlet view = View.new(renderer,gpu,target.format,target.size,1.0,settings)?\nviews.push(ViewFrame.new(move view,FrameInput.new(move camera),settings,\n    .External(PostOutput.texture(target))))\n\n// Populate the scene and update views[0].input for this frame.\nrenderer.render(mut scene,encoder,mut views)?\n// Submit the encoder on gpu.queue before committing the frame.\nlet finished = renderer.finish_frame(mut scene,mut views)\n\n// At shutdown, after settling the final frame.\nrelease_views(move views)\nRenderer.release(move renderer)\nScene.release(move scene)\n```\n\nIf submission is cancelled, drop the encoder and call\n`renderer.discard_frame(mut scene,mut views)`. A false finish means the\nattempt was superseded or the scene or views did not match. Keep all\nrendered views through settlement. A recording failure rolls back the\nattempt. Rendering again supersedes a pending attempt on the same scene.\nResize with `views[0].view.resize(size,scale,settings)?` between attempts.\nReplace the external target too. Use `reset_history()` on a camera cut.\nFor a format-only switch, call `view.set_output_format(target.format)?`\nbetween attempts and replace the output. This preserves camera history.\nRead the selected format with `view.output_format()`.\n\nUse `scene.move_origin(delta)?` for relative shifts or `set_render_origin(world)?`\nfor an absolute origin. Both rebase lights and specular probes with instances.\nUse `add_world_light(light,world)?` and `set_world_light(id,light,world)?` for\nabsolute f64 positions.\n\n- The first view drives simulation and GI. Its `Settings.ocean` selects\n  ocean quality for all cameras, including water shading. Standalone scene\n  preparation uses `SceneOptions.ocean`. Add cameras with\n  `.RenderTexture(id)` to feed emissive screens. Match the scene texture's\n  size and use `.Rgba8UnormSrgb`. The renderer orders visible producers\n  before consumers and skips unreachable ones. Use `view.stats()` for\n  order, history, active AA, cascades and camera geometry counters.\n- `renderer.compile(mut scene,encoder,mut views)?` creates pipelines\n  synchronously. Run it once during loading with the populated scene,\n  camera, settings and output format you intend to draw. As in\n  [host_smoke](../../examples/host_smoke/main.blood), use a separate\n  encoder and drop it even on error. The first frame reuses the warmed\n  pipelines for shared stages, reachable cameras, visible mirrors and presentation.\n  Probe baking, live refresh and prefiltering compile on first use.\n  Planning preserves submitted history, GI and any paced refresh in progress.\n  View and renderer errors use `SceneError`.\n- For known geometry variants, add each `PipelineKey` to a `CompilePlan`.\n  Call `renderer.compile_step(scene,mut plan,2)?` between frames until it\n  returns `.Ready`. This example allows two cache misses per call. Cache\n  hits are free. No encoder is needed. Rebuild keys for replaced shaders.\n- Register planar receivers on the scene. The renderer records clipped\n  mirror views automatically. `planar_reflections()` reports the last\n  submitted pictures.\n  Between render and submission, call `bake_probe` for an owned prefiltered\n  cube or `refresh_specular_probe` for a live scene slot. Repeat a paced\n  refresh on subsequent frames until `.Published`. Finish that frame to\n  commit the copy. Bakes include static geometry and shadows. Live\n  refreshes include moving objects and hide groups only in the faces,\n  keeping their shadows. Release a baked cube after its last use.\n  To schedule live captures automatically, call\n  `renderer.refresh_next_dirty_probe(scene,encoder,input,settings,pace)?`\n  once per frame. It returns `.Some((id,status))` or `.None` when clean.\n  Call `scene.invalidate_live_probes()` when changing sky, environment or\n  sun through frame inputs.\n- For optional diagnostics, set `ViewFrame.probe_buffer` or `ray_buffer`\n  and the corresponding diagnostic switch. Decode completed bytes using\n  `FrameProbeReport.read` or `RayWork.read`. Supply a query set and query\n  capacity in `ViewFrame.timing` for camera culling, geometry and lighting.\n  Call `begin_frame` before recording and `decode` with resolved ticks\n  and the device timestamp period before reusing that timing slot.\n\n### Water surfaces\n\nUse a lit transmissive surface with blended alpha that receives screen-space\nreflections. Give the basin its minimum and maximum corners in render metres.\nThe maximum Y is the still water level. This example sets the synthwave grid\nto 30 degrees and half speed.\n\n```blood\nlet water = WaterMedium.synthwave(surface,bounds)\nwater.style.caustic_turn_degrees = 30.0\nwater.style.flow_speed = 0.5\nscene.set_water_medium(.Some(move water))?\n```\n\n`WaterMedium.new(surface,bounds)` uses realistic optics. Choose both optics\nand appearance with `WaterMedium.preset(surface,bounds,preset)`. The eight\nentries in `WaterPreset.ALL` are `.Realistic`, `.CelShaded`, `.UkiyoE`,\n`.Bioluminescent`, `.Synthwave`, `.Lava`, `.Ice` and `.Swamp`. To keep an\nexisting basin's optics and waves, change its `style` with `preset.style()`\nor a custom `WaterStyle`, then call `set_water_medium` again.\n\nStart with `surface_caustics` for light lines, `caustic_jitter` for cell\nirregularity, `contour_lines` for inked waves, `emission` for glowing\nslopes or `floating_cover` for crust, snow or leaves. Colours are linear\nRGB. Set `flow_speed` to zero to freeze the pattern. Waves from a water\nfield or ocean continue independently. See the [controls](water_style.blood)\nand the [Wobble FX](LICENSE-wobble-fx.txt) and\n[Hash without Sine](LICENSE-hash-without-sine.txt) notices.\n\n### Hardware ray queries\n\nSet `Settings.hardware_ray_tracing` to `true` on a native host that\nsupports ray queries (Metal, Vulkan or Direct3D 12).\nWorld reflections and direct GI visibility use the scene TLAS when available.\nSet `ray_traced_shadows` to `true` to trace the shadow mask as well.\nThe renderer builds acceleration structures after deformation. If recording\nthese stages yourself, call `PrepareStage.encode_acceleration_structures`\nafter `DeformStage.encode` and before the first tracing pass.\n\n`scene.ray_tracing_stats()` reports the last submitted frame. `hardware`\ncounts TLAS instances and `portable` counts rigid instances covered by the\nsoftware path. `left_out` counts instances excluded by capacity or allocation\nfailure, including rigid instances also counted in `portable`. Deforming\ninstances have no portable tree. Discarding a frame preserves the prior counts.\n\n### Offline capture and pixel readback\n\nCreate `CaptureSession.new(gpu,options,output,settings,move input)?` and\npopulate its independent `scene`. Each `warmup` records one preview.\nBefore starting a sequence, `compile(encoder,request,move input,settings)?`\ncan prepare the first camera sample and the display passes on a disposable\nencoder. Keep GI settings fixed across samples. They share the first atlas.\nFor each sample, call `capture(encoder,request,index,move input,settings)?`\nwith the same request and consecutive indices starting at zero. Submit\nand call `finish_frame()` for each sample. On cancellation call\n`discard_frame()` and retry that index. The final sample returns the\nlinear HDR mean as a borrowed target and records exposure and presentation.\nEnd with `CaptureSession.release(move session)`.\n\nTo save pixels, create the texture with copy-source usage and include the\ntexture handle in the target. Record `Readback.encode(gpu.device,encoder,target)?`\nafter drawing, then submit and map `read.buffer` for `read.bytes` bytes.\nPass the padded mapped bytes to `read.decode(output,bytes)?` with the\n`PostOutput` used for rendering. The readback checks format and dimensions.\nFor raw bytes without a readback owner use\n`decode_output_bytes(bytes,target.size,target.format,stored_srgb)?`.\nSet `stored_srgb` when the texture already contains sRGB-encoded values.\nUse `frame.rgba8` directly or call `frame.encode_png()?`. For the HDR mean,\nuse `read.decode_hdr(bytes)?` to preserve linear float RGBA.\nUnmap on the host and call `Readback.release(move read)`. Both native and\nWebAssembly hosts use the same decoders.\n\nFor repeated copies, use `ReadbackRing.new()` and\n`ring.encode(device,encoder,target)?` to get `(buffer,bytes,pitch)`.\nUnmap each slot before reuse and call `ReadbackRing.release(move ring)`\nat shutdown.\n\nAfter `renderer.render` and before submission, borrow the current image with\n`view.diagnostic_target(kind)`. Pass the returned target directly to either\nreadback API. Use its own size, which can differ from the presentation size.\nRequest it again each frame. A skipped view or inactive stage returns `.None`.\n\n- `.Antialiased` yields linear RGBA16Float after temporal AA or upscaling,\n  before HDR effects. Without a temporal resolve it yields `.Composite`.\n  SMAA runs later. Use `read.decode_hdr(bytes)?` for these targets and for\n  `.HdrEffect` and `.DepthOfField` when their respective stages ran.\n- `.TemporalComposition` gives the R8Unorm composition mask. Divide each\n  byte by 255 for coverage. `.AmbientOcclusion` gives R32Uint words with\n  visibility in the low 16 bits, scaled by 65535.\n- `.Exposure` holds one R32Float multiplier. Enable\n  `settings.diagnostics.capture_dynamic_gi_light` for `.DynamicGiLight`\n  when using deferred GI. Its four channels are 32-bit floats. Read these\n  raw formats from mapped bytes using the readback's padded row pitch.\n- Request `.Depth`, `.Normal` or `.SourceId` for surface details.\n  Set `settings.diagnostics.capture_source_id` to request the ID attachment.\n\nFor a single `Readback`, use `read.decode_source_ids(bytes,mut ids)?`,\n`read.decode_depth(bytes,near,far,orthographic,mut depths)?` or\n`read.decode_normals(bytes,mut normals)?` to check the source format.\nFor ring slots, pass padded bytes, target size and reusable vectors to\n`decode_diagnostic_source_ids`, `decode_diagnostic_depth` (also takes\n`near,far,orthographic` before the vector) or `decode_diagnostic_normals`.\n\n## Loading a scene\n\n```blood\nfn read_model(bytes: [u8]) -> sgl.r3d.Asset fails { sgl.r3d.Error } {\n    let limits = sgl.r3d.LoadBudget.new(67108864, 268435456)?\n    sgl.r3d.load_slice_with_options(bytes, sgl.r3d.LoadOptions { budget: limits })?\n}\n```\n\n- `load_slice` reads GLB or glTF JSON with embedded buffers and images.\n  `load` and `load_with_options` also resolve relative files under the\n  document directory. Parent segments, schemes and symlink components in\n  external references are rejected. The loader checks each component with\n  `lstat`, checks the resolved path against the canonical directory, then\n  opens the final file with `read_regular_bounded_nofollow`. Blood 0.0.26\n  lacks descriptor-relative `openat` traversal in `std.sys.Fs`. A concurrent\n  writer can swap a parent directory for a symlink between the checks and\n  open ([#6](https://github.com/stevepryde/sgl-blood/issues/6)). Use a directory protected against concurrent changes or\n  load self-contained bytes with `load_slice`.\n- `LoadBudget` tracks source bytes and decoded bytes separately. Each cap\n  defaults to 4 GiB natively and 1 GiB on WebAssembly. These limits cover\n  inputs and decoded content. Temporary decoder storage and allocator\n  capacity can increase peak memory. Image sides are limited to 16,384.\n- `LoadOptions.images` replaces images by document index. An absent entry\n  or `.Decode` uses the authored image. `nodes` optionally selects mesh\n  nodes by name. For dynamic selection, `load_adapted` and\n  `load_slice_adapted` accept inline callbacks for image sources and mesh\n  inclusion. Blood closures must be passed at the call site. Unused images\n  retain their indices and appear in `Asset.ignored`.\n- The default scene, or the first scene, supplies the mesh and light\n  placements. Rigid geometry is baked into world space, including reflected\n  winding. Skinned vertices stay in bind space. Compatible primitives batch\n  by material, skin use, morph bindings and UV span. Instanced meshes stay\n  local with a world transform per placement. Use `PunctualLight.place` on\n  each light definition with its placement transform.\n- Triangle strips and fans become triangle lists. Missing normals are\n  generated from area-weighted faces. Missing tangents for normal maps,\n  clearcoat normals and anisotropy use MikkTSpace by default, with mirrored\n  seams split across all vertex and deformation streams. A welded fan above\n  1,024 corners cannot be framed. Anisotropy requires a usable frame.\n- The importer handles core metallic-roughness materials, texture transforms,\n  unlit, emissive strength, IOR, specular, clearcoat, iridescence, sheen,\n  transmission, volume, dispersion, anisotropy, diffuse transmission and\n  bump maps. Unknown required extensions fail. Unsupported optional\n  extensions are reported in `Asset.ignored`.\n\n### Streaming and live edits\n\nUse `estimate_asset_upload_bytes(asset)` for decoded mesh staging plus\ntexture uploads. Call `scene.estimate_decal_image_upload_bytes(id,data)?`\nwith `false` for colour or a spot cookie and `true` for data maps. Detached\ntiles remain resident until removal or repacking. Read actual scene writes\nwith `scene.frame_upload_bytes()` before finish or discard. Both reset the\ncount, as does `scene.reset_upload_bytes()`.\n\n`scene.set_world_instance_model(id,model,move placement)?` keeps the\ninstance ID and reapplies compatible skin and morph poses.\n`scene.replace_shader(id,source)?` keeps the shader ID and input resources.\nMaterial parameters survive a same-size edit and reset to zero on resize.\nBoth operations leave existing content intact on failure.\n\n## Other CPU APIs\n\n`Settings.default()` and the per-option resolution methods select quality\ntiers. `FrameInput.new` takes a camera. `perspective` uses a right-handed,\ninfinite reversed-Z projection. Pass scene descriptions and typed IDs to the\nretained scene APIs below.\n\n`Image.load` reads PNG, JPEG or KTX2. `Rgba8MipChain.new` builds separate\nlinear-light colour and raw data chains using area weighting, with linear\nalpha in both. `Rgba8MipChain.fit(src, srgb, max_side)` returns just the first\nlevel that fits a positive side limit, filtering only the requested chain.\n`CompressedImage.from_ktx2` validates block-aligned BC7,\nETC2 RGBA8 and ASTC 4×4 chains, including Zstandard storage.\n`decode_level_0` decodes BC7 or returns a supplied ETC2/ASTC companion.\nMeshopt vertex, triangle and sequence streams and attribute filters support\nboth EXT and KHR compressed views. See [the meshoptimizer notice](LICENSE-meshoptimizer.txt).\n\n## Animation and IK\n\n`Rig.node_index(name)` and `Rig.morph_index(node,name)` return a unique\nmatch or `.None`. Use `Pose.rest(rig)` for initial values and reuse the pose,\n`IkWorkspace.default()` and `JointMatrices.new()` across frames. For example,\ngiven an imported clip and a compiled spring solver, update in this order.\n\n```blood\npose.sample(rig,clip,time,.Loop)\nlet _ = pose.solve_look_at(rig,aim,target,1.0,mut workspace)\nsprings.step(rig,mut pose,world,wind,dt)\npose.joint_matrices(rig,mut palette)?\n```\n\n- `sample` resets to rest before applying step, linear or cubic spline\n  channels. `.Clamp` holds endpoints and `.Loop` wraps at `clip.duration()`.\n  Use `set_rest` on frames without a clip.\n- `blend` and `blend_masked` crossfade local transforms and morph weights.\n  `BoneMask.all`, `none` and `subtree` create masks. Setters and `invert`\n  mutate in place. Morph weight is independent of the node subtree.\n- `add` and `add_masked` take a source and reference pose and allow signed\n  weights. To reuse deltas, call `source.convert_to_additive(reference)`\n  once, then `pose.add_additive(source,weight)` or\n  `pose.add_additive_masked(source,mask,weight)`. Blood 0.0.26 flags\n  `make_additive` as a constructor name, so the in-place conversion uses\n  `convert_to_additive`.\n- `node_global` queries asset space. `solve_two_bone_ik` takes a\n  `TwoBoneIk`, asset-space target and pole, weight and mutable workspace.\n  It preserves intervening nodes and rejects singular or nonuniform scale.\n  `solve_look_at` takes parent-first `LookAtBone` entries with local axes\n  and yaw and pitch limits in radians. Both return whether they solved.\n- Read `palette.matrices()` in joint order. Call `pose.local_matrices(mut locals)`\n  and `rig.joint_matrices(locals,mut palette)` for a separate local matrix\n  buffer. A count mismatch or missing node clears the output and fails\n  with `RigError`.\n\n## Spring bones and cloth\n\n`VRMC_springBone` 1.0 imports into `asset.rig.springs`, including unskinned\njoints, centers, collider groups, spheres and capsules. The extended collider\nextension supports shape overrides and planes. Optional unsupported versions\nare reported once in `Asset.ignored`. Optional inside colliders retain their\nbase shape. Required unsupported versions or inside colliders fail to load.\n\nUse `SpringBones.from_rig(rig,sheets)?` for authored springs or\n`SpringBones.new(rig,chains,sheets,colliders)?` for manual chains.\n`Chain.from_root` follows single children to a fork or leaf. A positive\n`tip` adds a terminal segment. A `Sheet` links adjacent chains by index,\noptionally closing the loop or adding shear diagonals. Lengths and radii\nare local, forces are in world space and `max_angle` is in radians.\n\nSupply a fresh animated pose each frame. The solver runs at 60 Hz, caps\neach call at eight ticks and interpolates the pose between ticks. Use\n`reset()` after a teleport. Invalid simulation inputs reset motion without\nwriting partial rotations. Blood callbacks are inline at the call site.\n\n```blood\nsprings.step_with(rig,mut pose,world,{ chain,root => wind_at(chain,root) },dt)\nsprings.step_with_bones(rig,mut pose,world,dt,{ sample => wind_at(sample.chain,sample.tail_world) })\n```\n\nUse one stepping method per frame. The first callback runs once per active\nchain per tick in authored order. The second receives a `SpringBoneSample`\nper simulated bone with its index, chain fraction, world tail and velocity.\nThe solver adapts [Godot Engine code](LICENSE-godot.txt).\n\n## Motion matching and actions\n\nThe [offline compiler](../../scripts/motion_compiler/README.md) converts\nlocal GLB or BVH clips into a locomotion database and actions. The\n[playback example](../../examples/motion_playback/main.blood) loads them\nwithout a GPU. Use `MotionDatabase.from_bytes(bytes,joints.len())?` for\nSGMM locomotion and `MotionTake.from_bytes(bytes,joints.len())?` for each\nSGMT action. Pass a loaded action to `actor.play(take)?`. Bind both files\nto the joint order used at compile time.\n\nUse a fixed 60 Hz clock. A `MotionRoot` gives world position in metres and\nyaw in radians about +Y, with zero facing +Z. Bind distinct rig nodes in\ndatabase order, hips first. Supply left then right `MotionFoot` bindings.\nEach specifies a leg chain, signed knee axis, shoe-to-ankle rotation, three\nsole points (heel, ball, toe), half width and clearance. Keep ancestors of\nthe hips at rest and the leg chains at positive uniform scale.\n\nBuild a `MotionTake` from at least two `MotionFrame` samples and frame-major\nunit quaternions. Hip translation and rotation use the moving heading\nframe. Other rotations are parent-local. Each grounded frame supplies\ntwo support scores in 0..1. Use `.None` for flight to release both feet.\n\n```blood\nlet bytes = sgl.r3d.MotionDatabase.bake(rig,joints,feet,takes)?\nlet db = sgl.r3d.MotionDatabase.from_bytes(bytes,joints.len())?\nlet actor = sgl.r3d.CharacterAnimator.new(db,rig,joints,feet)?\nlet hooks = sgl.r3d.FlatFloor {}\nlet root = sgl.r3d.MotionRoot {}\nlet intent = sgl.r3d.MotionIntent.new(root.yaw)\n\n// Once per simulation tick\nlet path = intent.update(root,direction,speed,.None)\nlet step = actor.tick(rig,root,path,mut hooks)?\nroot = step.root\nactor.pose().joint_matrices(rig,mut palette)?\n```\n\nBake outside the frame loop. Takes need continuous yaw, root Y of zero,\nsupport on every frame and no warp window. At least one take must have\n37 frames. `to_bytes()` returns the original padding-free little-endian\nSGMM v1 image. Matching searches every eight ticks using a two-level\nAABB index, predicted targets 12, 24 and 36 ticks ahead and feedback\nfrom the last solved pose. Blending retains the two poses before IK.\n\n- For direct steering use `MotionTrajectory.from_velocity` or supply\n  `next` and three world-space `future` targets. Pass the resolved root\n  back on the next tick. Use `reset()` on teleport.\n- `set_adaptation` controls terrain reach, stride, orientation and slope.\n  `CharacterHooks` uses mutable generic dispatch. Implement all seven\n  methods for a custom world. Generated gait queries `path_height`,\n  actions query `warp_target`, then `resolve` returns the actual root.\n  Apply pose changes in `layers`, supply `floor_height` per probe and\n  world-space `HandTarget` values in `hands`, then finish in `secondary`.\n  Keep the rig and pose layout fixed. `FlatFloor` supplies a level floor\n  at Y=0 and leaves motion unchanged.\n- `play`, `play_from` and `cancel_action` preserve outgoing velocity.\n  `with_warp_window` selects an action interval by original frame index.\n  `set_locomotion` switches databases with the same joint order.\n  Bind optional SGTN v2 weights with `MotionTransitionModel.from_bytes`\n  and `actor.with_transition_model(model)?` before the first tick.\n- Blood owns copies of database, take and model data at binding or\n  playback selection. Selecting byte-identical SGMM data keeps the\n  cursor. Ordinary warmed ticks reuse actor storage. Planning a new\n  action or footwork sequence allocates its samples.\n\n## Generated bipeds\n\n`sgl.r3d.biped.Model.from_bytes` reads SGBP v2. Its length-delimited\nsections contain a JSON profile, gait and transition weights, then\noptional refinement, gesture, footwork and action networks. The profile\nmust match all 22 named joints, their hierarchy and global rest frames.\n\n```blood\nlet model = sgl.r3d.biped.Model.from_bytes(bytes)?\nlet controller = sgl.r3d.biped.Controller.new(model,rig,root)?\nlet terrain = sgl.r3d.FlatFloor {}\ncontroller.move_towards(direction,speed)\nlet step = controller.tick(rig,terrain)?\ncontroller.pose().joint_matrices(rig,mut palette)?\n```\n\nUse `face` for strafing, `set_crouch` for posture, `steps`, `pivot` and\n`jump` for footwork, and `perform` or `perform_at` for named actions.\n`set_layers` selects natural motion, `set_idle` binds an idle clip,\n`set_gesture` supplies a reach and `equip` enables one- or two-hand carry.\nImplement `Terrain` for custom height, path height, guidance and walkability.\n\nFor direct control, `model.bind(rig)?` returns an animator and a `Body`.\nUse `body.joints()`, `body.feet()` and `body.anchors` for the mapped\ngeometry. Optional `refiner`, `gestures`, `footwork` and `actions(rig)?`\nprovide separate actor state. `Footwork.plan_series` takes a `Request<T>`\nand an inline step selector. `Crouch.update` and `Handoff.finish` take\n`CrouchInput` and `Demand` respectively to name their boolean options.\n\nSee the [sgl-tech](LICENSE-sgl-tech.txt) and\n[Motion-Matching](LICENSE-motion-matching.txt) licenses.\n\n## Scene content, custom shaders, and lower-level layers\n\nFor details on world content registries (lights, decals, light/probe grids,\nsprites, particles, specular probes, planar reflectors, water fields, ocean,\nscatter), compiled game shader registration, portable two-level BVH scene rays,\nview caches, and individual render stages (Layers 2a–5c), see\n**[R3D Pipeline & Layer Internals](../../docs/r3d-pipeline.md)**.\n\n## Checks\n\nRun from the workspace root.\n\n```sh\nblood check\nblood lint sgl.r3d\nBLOOD_NO_VERDICT_CACHE=1 blood test sgl.r3d\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "stevepryde/sgl-blood/examples/dynamic_gi",
+    "stevepryde/sgl-blood/examples/feature_lab",
+    "stevepryde/sgl-blood/examples/feature_lab_native",
+    "stevepryde/sgl-blood/examples/gpu_scenarios",
+    "stevepryde/sgl-blood/examples/host_smoke",
+    "stevepryde/sgl-blood/examples/lighting",
+    "stevepryde/sgl-blood/examples/motion_playback",
+    "stevepryde/sgl-blood/examples/r3d_web",
+    "stevepryde/mycelium-blood/pkg/client",
+    "stevepryde/mycelium-blood/pkg/client_dev",
+    "stevepryde/mycelium-blood/pkg/director",
+    "stevepryde/mycelium-blood/pkg/host",
+    "stevepryde/mycelium-blood/pkg/host_dev",
+    "stevepryde/mycelium-blood/pkg/render",
+    "stevepryde/mycelium-blood/pkg/web"
+  ],
+  "score": 25,
+  "missing": [
+    "license",
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "key": "splaice/fintax",
+  "owner": "splaice",
+  "repo": "fintax",
+  "path": "",
+  "repo_id": 1512889351,
+  "first_party": false,
+  "name": "fintax",
+  "version": "0.2.0",
+  "toolchain": "0.0.21",
+  "caps": null,
+  "entry": "fintax.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a0f1c3313d89417203a2ca2c3f5b090491c7725e",
+  "latest_commit": 1798321648,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# fintax\n\nFast text language detection written in Blood with an embedded linear model.\n\n`fintax` identifies source languages and config formats from file content. Filenames, extensions, shebangs and modelines are soft hints; the content model is the primary signal and can still identify a renamed or extensionless file.\n\nSee [`MODEL_CARD.md`](MODEL_CARD.md) for model provenance, artifact hashes, evaluation evidence, and limitations.\n\n- No Python at runtime\n- No Pygments code copied into this repository\n- No third-party runtime dependencies\n- Embedded model (`FTX3`): 25 classes, 65,536 hashed feature buckets, per-class `int8` quantization, 1.64 MB (`1,638,616` bytes)\n\n## CLI\n\n```sh\njust build\n./target/blood/fintax path/to/file\n./target/blood/fintax --json --top 3 path/to/file\n./target/blood/fintax --content-only --top 3 path/to/file\n./target/blood/fintax --segments path/to/file\ncat mystery | ./target/blood/fintax -\n```\n\nOutput:\n\n```text\npath/to/file: rust (1.00)\n```\n\n`--content-only` ignores filename/extension hints (shebang/modeline still apply). `--json` prints language, calibrated confidence, model-only `content_confidence`, `sufficient_content`, and alternatives (use `--top N` for more). `--segments` prints the primary format plus line ranges for outer, code, comment and string segments, each with its detected format, structural `hint`, confidence and model-only confidence. Files below the minimum content threshold are marked `[insufficient content]`.\n\n## Library\n\nAdd `fintax` as a Blood dependency in `package.blood`, then call `fintax.detect(bytes)`, `fintax.detect_with_hints(Option.Some(path), bytes)`, `fintax.analyze(bytes)`, `fintax.analyze_with_hints(Option.Some(path), bytes)`, `fintax.scan_regions(bytes)`, `fintax.classify_region_bytes(...)`, and `fintax.language_name(detection.language)`.\n\n`Detection` carries `language`, `confidence`, `content_confidence`, and `sufficient_content`; `Analysis.segments` carries line ranges, kind, hint, language, confidence, and model confidence.\n\n`Detection.language` falls back to `Language.Plain` when the model is uncertain. `Detection.confidence` is the calibrated confidence for the selected language, combining calibrated model probability with separate rule/hint evidence. `Detection.content_confidence` is the calibrated model probability for that language alone, so hints and structural rules do not masquerade as statistical certainty. `Analysis.segments` partitions the input into outer/code/comment/string regions with line ranges, structural hints and per-region confidence.\n\n### Minimum content\n\n`MIN_CONTENT_BYTES` is 256 non-whitespace bytes. Inputs below that threshold are flagged with `sufficient_content = false` (and `sufficient_content(bytes)` reports it). Without a filename/shebang/modeline hint, their confidence and model-only confidence are capped at 0.5; the predicted language is preserved so existing content-detection callers keep working. Named dotfiles and tiny hinted files can still be identified through their hints. Evaluation reports both overall and sufficient-content accuracy so tiny files are not treated as reliable classification targets.\n\n### Confidence scoring\n\nConfidence is separated into three layers:\n\n1. Calibrated model probability: softmax of the raw content-model scores, with per-region temperatures fitted on the held-out validation set (`outer` 0.82, `code` 1.07, `comment` 0.83, `string` 1.27). The same temperature-scaled distribution is used for alternatives.\n2. Rule/hint evidence: filename (strong 0.9, extension 0.8), shebang 0.95, modeline 0.9, Markdown fence/HTML embed 0.9, prose gate 0.85 and explicit segment fence/tag hint 0.9. Rules affect language selection with score bonuses and are combined as independent evidence with the calibrated model probability using noisy-OR.\n3. Output confidence: `1 - (1 - model_prob) * (1 - rule_prob)` for the selected language, capped for insufficient content. `content_confidence` retains the model-only probability for inspection.\n\n## Model & training\n\nThe embedded `FTX3` model is a 65,536-bucket hashed linear classifier with per-class `int8` quantization, L2-normalized token/char-ngram/line/skeleton features, and multi-window pooling (`0.25 × max window score`). It is trained offline from a deterministic corpus built from permissive open-source repositories, local system/project sources, and `training/curated` samples (deduplicated and disjoint across train/val/blind splits).\n\n```sh\njust corpus-fetch\njust corpus-build\njust train\njust build\njust eval\n```\n\nOr run the entire pipeline end-to-end with `just rebuild-all`.\n\nTo regenerate the embedded Blood constants after updating `model.bin`:\n\n```sh\njust gen-model\n```\n\n### Evaluation\n\n`training/evaluate.py` evaluates any directory of `<language>/*.sample` files. It reports overall and sufficient-content accuracy, calibration (NLL, ECE, confidence bands and risk/coverage thresholds), and per-region metrics for outer/code/comment/string segments:\n\n```sh\npython3 training/evaluate.py --dir .fintax-data/val \\\n  --bin target/blood/fintax --jobs 8 \\\n  --json-out .fintax-data/reports/val.json\npython3 training/evaluate.py --dir .fintax-data/blind \\\n  --bin target/blood/fintax --jobs 8 --no-segments \\\n  --json-out .fintax-data/reports/blind.json\npython3 training/probes.py --bin target/blood/fintax\n```\n\nCurrent results with the committed Phase 3 `FTX3` model (25 classes, 65,536 buckets, 1.64 MB):\n\n| Dataset | Files | Sufficient | Sufficient accuracy | Overall accuracy | NLL | ECE |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n| Validation (25 classes) | 3,341 | 2,857 | 99.44% (2,841/2,857) | 98.92% (3,305/3,341) | 0.023 | 0.003 |\n| Blind eval (25 classes) | 3,341 | 2,875 | 99.48% (2,860/2,875) | 99.25% (3,316/3,341) | 0.032 | 0.003 |\n\nEmpirical edge-case probe suite (`training/probes.py`): **12/12 PASS**.\n\nValidation segment metrics (sufficient-content files):\n\n| Region | Count | Correct | Accuracy | Avg confidence | Avg model confidence | ECE |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n| Outer | 9,150 | 9,135 | 99.84% | 0.996 | 0.985 | 0.002 |\n| Code | 605 | 576 | 95.21% | 0.954 | 0.648 | 0.038 |\n| Comment | 2,764 | 2,737 | 99.02% | 0.991 | 0.989 | 0.002 |\n| String | 390 | 314 | 80.51% | 0.751 | 0.751 | 0.083 |\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

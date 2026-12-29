@@ -1,0 +1,91 @@
+{
+  "key": "dan-myles/ftll/blood/link",
+  "owner": "dan-myles",
+  "repo": "ftll",
+  "path": "blood/link",
+  "repo_id": 1497249625,
+  "first_party": false,
+  "name": "ftll.link",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "ftll.protocol",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ftll.retry",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "The last harness. Very experimental.",
+  "topics": [
+    "agents",
+    "experimental"
+  ],
+  "default_branch": "main",
+  "latest_sha": "07ee20c2a855fd879ddc51d2e4682b86db92a6ad",
+  "latest_commit": 1798572881,
+  "versions": [
+    "v0.3.0-nightly.202612291608.g1dda405",
+    "v0.3.0-nightly.202612291259.g54d6245",
+    "v0.3.0-nightly.202612291246.g53399da",
+    "v0.3.0-nightly.202612221009.g71cd4f7",
+    "v0.3.0-nightly.202612220317.g9335a30",
+    "v0.3.0-nightly.202612211030.gf8ebf8f",
+    "v0.3.0-nightly.202612210317.g4c43433",
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/link/README.md",
+  "readme": "# Keeping a paired machine connected\n\nFor a paired app or satellite, call `Reconnect.machine` on its connection\ntask. Keep the machine key and the device token in the caller's existing\nprivate store. Use `MachineKey.from_seed(move seed)` for a 32-byte Ed25519 seed. Pass the saved `IrohTarget`, the local `MachineKey`, a\n`Hello` with the device credential and the task's cancellation token.\nUse `std.sys.Host`, `std.tasks.PoolTasks`, `std.os.Libc` and\n`ftll.link.OpenSsl`. The package dependency needs `allow_ffi: true`.\n\n```blood\nlet state = ftll.link.Reconnect.new<u64>()\nstate.machine(target,key,hello,token,resume,turn,cursor,status,route)?\n```\n\n- `resume(mut link, stream, conn, welcome, saved)` runs after authentication\n  and path negotiation. Restore subscriptions or the satellite feed from\n  the last committed cursor. Return a result with a link error on failure.\n- `turn(mut link, stream, conn)` drives a bounded batch of application work.\n  Use `link.poll_frame` and `link.flush_ready` on the control stream.\n  Drive independent lanes through `conn.poll_stream`, `PendingLane` and\n  `LaneStream`. Return `.Ok(0)` for immediate work or `.Ok(until)` with\n  the earliest absolute monotonic deadline in nanoseconds. Return a link\n  error on disconnect. Keep the turn nonblocking so the driver can service\n  timers and detect a wake or an interface change.\n- `cursor()` returns the last committed position when a connection ends.\n  Keep application state outside the connection. Never replay a submitted\n  mutation on reconnect unless its application protocol makes that safe.\n- `status` receives connection attempts, welcome, retry delay and stop.\n  `route` receives the initial path and authenticated changes. Direct and\n  relayed packets share a QUIC connection throughout a path upgrade.\n\nA refused credential or identity mismatch stops the loop. Pending approval\nretries. For initial pairing use `IrohTarget.run_paths` with the code hash\nfrom `relay_token` only for a commander relay. Never send it to a public\nrelay. A custom dispatcher taking over after `Paths.upgrade` can use\n`Link.take_partial` to preserve an incomplete prefix or body. A regular\n`Link` retains these bytes automatically.\n\nFor TCP, pinned TLS or local streams use `Reconnect.run`. Keep the same\nwrite buffer until OpenSSL reports progress. Poll until Wait, flush after\neach dispatch and wake on the earliest deadline. Request handlers run\nsynchronously. Move blocking work off the reader and reply explicitly.\n\nKeep the relay alive during direct path negotiation. Without fresh proof\nof the direct route for two seconds the link falls back to the relay.\nOnly explicit n0 mode uses the public n0 hosts. Publish the home relay\non connection and every five minutes while connected.\n\n## Accepted connections\n\nCall `host.slot_metrics(bridge, slot)` to read the current route and RTT for\nan admitted slot. `host.metrics(slot)` covers TCP, TLS and SSH child sockets.\n`bridge.metrics(slot)` covers QUIC. Missing sessions return `.None`.\nBoth `rtt_us` and `rtt_ms` are optional until a matching keepalive response\nor a verified direct path measurement arrives. A route change discards\nthe old sample. Use the route for display only. Authentication still checks\nthe transport, credentials and peer key independently.\n\n## Compatibility and limits\n\nThe stock Blood QUIC client failed against iroh 1.6 with TLS alert 296\n(`IncorrectCertificateTypeExtension`). OpenSSL 4 supplies TLS 1.3, RFC 7250\nraw Ed25519 public keys, signatures and QUIC with ALPN `ftll/1`. The two C\nfiles bridge OpenSSL callbacks, macros and DER pointers.\n\n## Static OpenSSL\n\nThe archives in `vendor` are OpenSSL 4.1.1, Apache-2.0 (see\n[vendor/LICENSE.txt](vendor/LICENSE.txt)). The official\n[release tarball](https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz)\nhas SHA-256 `cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62`,\nchecked against the publisher's release digest before extraction. Run\n`blood/link/rebuild-openssl.sh` on Apple Silicon with Xcode tools, make,\nPerl and Zig. It builds static TLS 1.3 and QUIC for macOS arm64 (15.0)\nand Linux GNU x86_64 and aarch64. It copies the public headers needed by\nthe two shims and checks their configuration against each target.\nThe script applies `qad.patch` for iroh's address discovery extension on dedicated\nclient and relay connections. Review that patch against the new release on every rebuild.\nOrdinary QUIC connections reject observed-address frames as before.\nFor a security update, change the version and independently verified\nrelease digest in that script, rebuild all three targets, review header and\nconfiguration changes, update this record, run the tests and relink every\nshipped binary. Check `otool -L` or `readelf -d` for dynamic dependencies.\n\nPublic TLS uses the macOS Keychain system anchors or a Linux system CA\nbundle. No loaded roots is an error. From this directory, run the trust\ntest on macOS with the following commands.\n\n```sh\ncc -mmacosx-version-min=15.0 -Ivendor/include tests/roots.c quic.c \\\n  -Lvendor/macos -lftllssl -lftllcrypto -framework Security -framework CoreFoundation -o /tmp/ftll-roots-test\n/tmp/ftll-roots-test\n```\n\nOn Linux use the matching vendor directory and omit the framework and\ndeployment flags. For the Blood tests, run `scripts/linux.sh test blood/link`\nfrom the repository root to select the native archives for LLD on x86_64\nand arm64. The C test uses an in-memory trust store to check a valid\ncertificate and specific failures for untrusted, wrong-host and expired\ncertificates.\n\nFlush lane acceptance before waiting for credit. Preserve the pending lane\nacross waits and consume incoming bytes to return credit. When capturing\ndiagnostics from a child, drain stderr concurrently. Signal the reader to\nstop before joining it and close the stream before closing the child.\nThe relay allocates at most 4,096 peer sockets on demand. Idle routes\nexpire after 40 seconds. A private relay pins the Construct key. Public\nrelays check system trust and hostname. The inner QUIC session authenticates\nboth peers independently.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "dan-myles/ftll/blood/builds",
+    "dan-myles/ftll/blood/chief",
+    "dan-myles/ftll/blood/cli",
+    "dan-myles/ftll/blood/construct",
+    "dan-myles/ftll/blood/desktop",
+    "dan-myles/ftll/blood/gateway",
+    "dan-myles/ftll/blood/loadouts",
+    "dan-myles/ftll/blood/mcp",
+    "dan-myles/ftll/blood/provision",
+    "dan-myles/ftll/blood/repos",
+    "dan-myles/ftll/blood/satellite",
+    "dan-myles/ftll/blood/scheduler",
+    "dan-myles/ftll/blood/slack",
+    "dan-myles/ftll/blood/ssh",
+    "dan-myles/ftll/blood/swarm",
+    "dan-myles/ftll/blood/tools"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

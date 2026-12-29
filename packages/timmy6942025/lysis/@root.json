@@ -1,0 +1,50 @@
+{
+  "key": "timmy6942025/lysis",
+  "owner": "Timmy6942025",
+  "repo": "lysis",
+  "path": "",
+  "repo_id": 1509441387,
+  "first_party": false,
+  "name": "lysis",
+  "version": "0.1.0",
+  "toolchain": "0.0.25",
+  "caps": null,
+  "entry": "lysis.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Universal x86-64 to ARM64 JIT binary translator and compatibility runtime built in Blood.",
+  "topics": [
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f2917baa47849771b156e428966edaac0b9c72af",
+  "latest_commit": 1798405264,
+  "versions": [],
+  "license": null,
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# lysis\n\nUniversal x86-64 → ARM64 dynamic binary translator and compatibility runtime, written in [Blood](https://blood-lang.org) 0.0.25.\n\n`lysis` runs x86-64 Linux ELF64 and Windows PE32+ binaries on ARM64 hosts by decoding x86-64 machine code and emitting ARM64 machine code at run time into a JIT code cache.\n\n## Host platform matrix\n\n| Host | JIT memory / W^X | Status |\n|---|---|---|\n| macOS arm64 (Apple Silicon) | `mmap(MAP_JIT)` + `pthread_jit_write_protect_np`, `sys_icache_invalidate` | **Verified on-device** (M4 Pro, macOS 27.2.1) |\n| Linux arm64 | anonymous `mmap(PROT_READ\\|WRITE\\|EXEC)` + `__builtin___clear_cache`; host page/map abstraction in `src/ffi/host_platform.c` | **Compile-verified; runtime unverified** — P0/P1 host portability work (#190, #193); compile-verified with `zig cc -target aarch64-linux-gnu -c` and `blood build --target linux-arm64 --emit ir -o DIR` (88 shards); no Linux arm64 hardware |\n| Windows arm64 | `VirtualAlloc`/`VirtualProtect` W^X + `FlushInstructionCache` | **Compile-verified; runtime unverified** — Blood 0.0.25 `windows-arm64` target (`blood build --target windows-arm64 --emit ir -o DIR`, 91 shards); P0 compile fixes (#190); native Win32 window/input + `VK_KHR_win32_surface` backend `src/ffi/gfx_win32.c` and `vulkan-1.dll` routing (#195); compile-verified with `zig cc -target aarch64-windows-gnu -c`; no Windows hardware |\n| ARMv8.0-A baseline (no LSE, RCpc, AES/SHA2) | JIT atomics gated on `HWCAP_ATOMICS` with LL/SC fallback; C shims compiled with the `LYSIS_ARM64_BASELINE` target attribute; build with `tools/build_baseline.sh` (`BLOOD_CPU=generic+simd`) so `libblood_rt` avoids LSE/RCpc. Verify with `tools/check_armv8_baseline.sh` and `LYSIS_FORCE_NO_LSE=1 blood test tests/translate_mem_tests.blood`. | **Supported** — baseline build OK (1,268,739 B on `778289e`/Blood 0.0.25, no instructions beyond ARMv8.0-A); normal `./lysis` build has 428 pre-existing beyond-ARMv8.0-A findings (LSE/RCpc/dotprod in `libblood_rt`/Blood code) |\n\nLinux arm64 portability work (#190, #193): `_GNU_SOURCE`, `mcontext_t`, `getentropy`, `st_atim`, Linux soname table, identity clock ids/mmap flags, host page/map abstraction, Linux syscall bridge stat/futex/ioctl/fcntl/open tables, sysconf scaling, glibc shim guards. Windows arm64: Blood 0.0.25 has a `windows-arm64` target; P0 compile fixes (#190) and the native Win32 window/input + `VK_KHR_win32_surface` backend (#195). Neither host has been run on real hardware.\n\nGuest binary support: Linux ELF64 (static/dynamic) and Windows PE32+ (user-mode) are the supported guest formats; the host ABI is always ARM64.\n\n## Status\n\nGates 1–3 are met, with receipts in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) (latest on main `d8a6fb8`, 2026-12-27):\n\n- **Gate 1**: x86-64 differential 43/43; five benchmarks ~99% of native — bench default 20 reps min 100.08/99.23/98.89% PASS, 100-rep echo pair 99.43%, 50-rep matmul160 pair 99.93%; emit best-of-5 689–708 MB/s; translator RSS ~2 MiB (2.047 MiB delta).\n- **Gate 2**: glibc rootfs 9/9 and realbins 55/55; TSO litmus 4/4; AVX2 4/4 (98.3–99.1% of native NEON).\n- **Gate 3**: QuakeSpasm timedemo 2057–2296 fps vs native 1915; OpenLara 955–1000 fps vs native ~978; doomgeneric D3D11 69–71 fps vs native 69–71; Linux SDL2/GL/Vulkan and PE D3D11/Vulkan samples produce correct pixels; 150/150 soak runs with 0 crashes. Graphics/game runs use headless mode (`LYSIS_GFX_HEADLESS=1`).\n\n## Build and test\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood test            # inner loop\nblood check           # typecheck + ownership\nblood lint            # lints\nblood build           # builds ./lysis\n./lysis               # runs the demo snippet\n```\n\nNo `sudo`. Blood 0.0.25 (`package.blood` pins `toolchain: \"0.0.25\"`). Host backends: macOS arm64 is verified; Linux arm64 and Windows arm64 are compile-verified (see the host platform matrix). See `docs/TOOLCHAIN.md` for the platform matrix and `docs/HOST-PORTABILITY.md` for the host portability audit and prioritized Linux/Windows arm64 work.\n\nMain runners (from the repo root):\n\n```sh\ntools/bench/run.sh --lysis-bin ./lysis             # Gate-1 native-speed, default 20 reps (--reps N)\ntools/bench/emit_throughput.sh --lysis-bin ./lysis # Gate-1 emit throughput, best of 5 runs (--runs N)\ntools/bench/rss.sh --lysis-bin ./lysis             # Gate-1 translator RSS\ntools/bench/avx2/run.sh --reps 5 --lysis-bin ./lysis   # Gate-2.3 AVX2 vs native NEON\ntools/rootfs/run_tests.sh ./lysis                  # Gate-2.1 glibc rootfs\ntools/litmus/run.sh --lysis-bin ./lysis            # Gate-2.2 TSO litmus\ntools/oracle/run_diff.sh --build --kernels --lysis ./lysis   # Gate-1.1 x86-64 differential\ntools/gfx/build_samples.sh                         # build PE graphics samples\nLYSIS_GFX_HEADLESS=1 ./lysis run tools/gfx/out/d3d11_scene.exe   # headless PE sample\n```\n\nBaseline (ARMv8.0-A) build: plain `blood build` on macOS passes `-mcpu=apple-m1` to clang, so `libblood_rt` and Blood-compiled code can contain ARMv8.1+/v8.3 instructions (LSE atomics, RCpc loads). To produce a binary that runs on ARMv8.0-A hosts:\n\n```sh\ntools/build_baseline.sh          # BLOOD_CPU=generic+simd blood build, then the baseline check\ntools/check_armv8_baseline.sh    # disassemble ./lysis and flag anything beyond ARMv8.0-A\nLYSIS_FORCE_NO_LSE=1 blood test tests/translate_mem_tests.blood   # exercise the LL/SC fallback\n```\n\nThe C shims (`src/ffi/win_mem.c`, `src/ffi/dyn_glue.c`) apply `LYSIS_ARM64_BASELINE` (`src/ffi/arm64_baseline.h`) so their atomics compile to `LDAR`/`STLR` and `LDAXR`/`STLXR` loops regardless of the compiler's default `-mcpu`.\n\n## Layout\n\n| Path | What |\n|---|---|\n| `package.blood` | root package `lysis`, FFI symbol allow-list, Blood 0.0.25 toolchain pin |\n| `src/ffi/libc.blood` | extern C services (`mmap`, `pthread_jit_write_protect_np`, …) and the `@indirect` call op |\n| `src/ffi/gfx_win32.c` | Windows host window/input and `VK_KHR_win32_surface` backend |\n| `src/isa/` | guest (`x86`) and host (`arm64`) ISA value types |\n| `src/ir/insn.blood` | `Insn`, `Operand`, `OpKind`, decode results |\n| `src/decode/` | x86-64 decoders (legacy, VEX/EVEX, SSE, x87) |\n| `src/translate/` | x86-64 → ARM64 lowering (integer, flags, memory, SSE, control flow) |\n| `src/emit/` | ARM64 encoders and the fixed-capacity `CodeBuf` |\n| `src/runtime/` | `Cpu` state layout, MAP_JIT allocator, cache and execution loop |\n| `src/loader/`, `src/syscall/`, `src/win32/`, `src/thunk/`, `src/gfx/`, `src/opt/` | loaders, ABI thunks, Tier-2 optimizer |\n| `tests/`, `bench/`, `tools/` | tests, benchmark harnesses, tooling |\n| `docs/SPEC.md` | the frozen architecture contract every seam builds against |\n| `docs/PERFORMANCE.md` | Gate-1/Gate-2/Gate-3 metrics log |\n| `docs/HOST-PORTABILITY.md` | host portability audit (Linux arm64, Windows arm64) |\n| `docs/decisions/` | architecture decision records |\n| `skills/blood/` | copy of the Blood 0.0.25 skill; read it before writing any `.blood` |\n\n## Rules\n\nSee [AGENTS.md](AGENTS.md) and [docs/SPEC.md](docs/SPEC.md).\n\n- Contributor: `Timmy6942025` only. No bot co-authors.\n- Zero uses of `std.Unsafe` outside `src/ffi/` and `src/runtime/jitmem.blood`.\n- No heap allocation in decode / translate / emit hot paths.\n- `where` refinement types for ARM64 register indices and immediates.\n- TSO via explicit `LDAR` / `STLR` / `DMB`; no privileged sysctl.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

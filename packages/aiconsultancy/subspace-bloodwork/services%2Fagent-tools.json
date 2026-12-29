@@ -1,0 +1,95 @@
+{
+  "key": "aiconsultancy/subspace-bloodwork/services/agent-tools",
+  "owner": "aiconsultancy",
+  "repo": "subspace-bloodwork",
+  "path": "services/agent-tools",
+  "repo_id": 1511208858,
+  "first_party": false,
+  "name": "agent-tools",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "search",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "web",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Experimental port of the Subspace Framework to Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f68f7becc5de5a9fd947a60af0863be32d1d0960",
+  "latest_commit": 1798227907,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "services/agent-tools/README.md",
+  "readme": "# agent-tools\n\nThe agent tools that a board advertises: their specification, their schema, the approval of writes,\nand the shared tools for help, search and web pages. Chat and the MCP server list and call the same\ntools. Port of the Rust crate `subspace-agent-tools`.\n\n> **Warning.** `web_read` uses TLS from Blood's `pkg/tls`, which is early pre-alpha and unaudited. Do\n> not rely on it in production.\n\n## Tools are layers\n\nBlood has no trait objects, so `Tools` is a service. A board adds its tools with a layer that lists\nthem after the layers below, and passes on each name that is not its own:\n\n```blood\npub layer AgentTools: agent_tools.Tools needs { agent_tools.Tools, agent_tools.CallMonitor, Client } {\n    fn specs() -> Vec<agent_tools.ToolSpec> { agent_tools.listed(agent_tools.Tools.specs(), [read_spec()]) }\n    fn call(name: str, invocation: agent_tools.Invocation) -> std.json.Value fails { agent_tools.Error } {\n        if name != \"notes_read\" { return agent_tools.Tools.call(name, invocation)? }\n        agent_tools.read_call<Request>(invocation, { request => answer(request)? })?\n    }\n}\n```\n\nThe program stacks the layers in the order of the list:\n\n```blood\nprovide { Tools.None, notes.AgentTools, Tools.Only(active), Tools.Help(docs), Tools.Search(active, permitted), Tools.Web } {\n    let catalog = Catalog.current()?\n}\n```\n\n| Layer | Adds |\n| --- | --- |\n| `Tools.None` | Nothing; the lowest layer |\n| `Tools.Only(boards)` | Hides the tools of other boards. They cannot be called either |\n| `Tools.Help(docs)` | `board_help`, when a board has a document |\n| `Tools.Search(selected, permitted)` | `search_content`, `read_search_result`, `related_items` |\n| `Tools.Web` | `web_read`, when a board below has a tool |\n| `Tools.WebSearch(configured)` | `web_search`, when `configured` names the supplied provider |\n\nA consumer takes a `Catalog`, and calls tools with `Catalog.call`. It refuses each name that the\ncatalog does not list.\n\n## Writes\n\n`write_batch` decodes 1 to 20 operations, validates them, reads each target, asks for one approval\nwith a preview of every body, and runs each operation once in order. It never retries.\n\n- `Catalog.new` refuses a write tool that does not require approval for each call.\n- An approval belongs to one call. `Approval.approve_in_app` answers no unless a layer asks in the app.\n- A preview with credential-like text is refused before a surface sees it.\n- `deny_unknown_fields` on the operation type is what refuses unknown fields. The type of the board\n  must have it.\n\n## Differences from Rust\n\n- `Invocation` carries a `CallId` and a `Caller` in place of the approval and the monitor. The services\n  `Approval` and `CallMonitor` get them with each question, because a Blood service operation cannot\n  take a service.\n- `Approval.Unattended` refuses a call from a chat. In Rust it approves every call. A chat has its own\n  approval card, so such a call came the wrong way.\n- `ToolEnvironment` and `ToolHost` have no counterpart. A layer names what it needs, and a tool that\n  only the running app can serve is a layer that only the app provides.\n- `ToolSpec.owner` names the board of a tool. In Rust the catalog of each board has that role.\n- `WriteTool` and `ReadTool` are the functions `write_batch` and `read_call`.\n- Errors are the closed enum `Error`. `message()` gives the Rust text, except for arguments that do not\n  decode: the text says the field and the kind of value, and does not repeat the value.\n- The name of an unknown search argument is cut to 64 bytes in its error. In Rust it has no limit.\n- `Refresher` closes with `close`. It uses `std.sync.SingleFlight`.\n- `web_read` reads one page at a time. `WebReader.Live` holds the rate limit, so provide it once.\n- A help image is a value with its bytes. Blood has no `include_bytes!`.\n- `fixture` replaces the `test-support` feature. Its credentials are gone, because no tool here reads a\n  credential.\n\n## Tests\n\nEach of the 46 Rust tests has a test of the same name.\n\n- \"catalog check names an action removed from documentation\" has a title before the heading `## Tools`. The\n  Rust test starts with that heading, which the search for a section does not find, so it compares an\n  empty table. As in Rust, a heading on the first line is not found.\n\n- \"two concurrent refreshes of the same target share one fetch\" and \"a failed leader run is shared with\n  its followers\" wait 100 ms for the second caller to join. Rust counts the callers that wait.\n- \"unknown inputs cannot supply a database or account scope\" checks an app without an index by the\n  absence of the search layer.\n- \"sensitive writes refuse unattended approval but accept manual decisions\" counts two previews with one\n  recorder for both manual answers. Rust uses one recorder for each.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aiconsultancy/subspace-bloodwork/apps/demo",
+    "aiconsultancy/subspace-bloodwork/apps/mcp-fixture",
+    "aiconsultancy/subspace-bloodwork/host/chat",
+    "aiconsultancy/subspace-bloodwork/host/mcp",
+    "aiconsultancy/subspace-bloodwork/runtimes/agent"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

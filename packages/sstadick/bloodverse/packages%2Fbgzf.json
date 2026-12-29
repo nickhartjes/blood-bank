@@ -1,0 +1,85 @@
+{
+  "key": "sstadick/bloodverse/packages/bgzf",
+  "owner": "sstadick",
+  "repo": "bloodverse",
+  "path": "packages/bgzf",
+  "repo_id": 1509185610,
+  "first_party": false,
+  "name": "bgzf",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Stdio",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "io",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../io",
+      "caps": [
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "deflate",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../deflate",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Standalone Blood packages for byte strings, streams, compression, intervals and genomic data. Includes runnable examples, binaries and benchmarks.",
+  "topics": [
+    "bam",
+    "bioinformatics",
+    "blood",
+    "bstr",
+    "cram",
+    "perbase",
+    "byte-strings",
+    "compression"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4481d9735b3005119abbff6d6dc71c6eca99105a",
+  "latest_commit": 1798058909,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/bgzf/README.md",
+  "readme": "# bgzf\n\nRead, seek and write BGZF streams in Blood. Uses [`io`](../io/README.md),\n[`deflate`](../deflate/README.md) and the Blood task pool. The underlying\nblock format is specified in [SAM v1, section 4.1](https://samtools.github.io/hts-specs/SAMv1.pdf).\nThe example copies a BGZF stream on stdin to plain stdout.\n\n[API reference](https://sstadick.github.io/bloodverse/api.html#bgzf) · [Manifest](package.blood) · [Download workspace](https://sstadick.github.io/bloodverse/downloads/bgzf.zip)\n\n```blood\nnamespace example\n\npub fn main() -> u8 {\n    provide { std.sys.Host } {\n        let source = io.Reader.stdin()\n        let reader = bgzf.Reader.new(move source)\n        defer reader.close_quiet()\n        loop {\n            let chunk = reader.fill_buf() ?? return 1\n            if chunk.len() == 0 { break }\n            std.sys.Stdio.write_out(chunk) ?? return 1\n            reader.consume(chunk.len())\n        }\n        0\n    }\n}\n```\n\n## Read and seek\n\nOpen a file with `Reader.open(path)?` or transfer an `io.Reader` to\n`Reader.new`. `fill_buf`, `buffer`, `peek`, `consume` and `read_bytes`\nwork like the plain reader. Views expire at the next mutating call.\nLookahead can span multiple blocks. `close_quiet` consumes the handle.\n\nEach member must have the BGZF flags and one `BC` subfield. Additional\nwell-framed extra subfields are allowed. The reader checks block lengths,\nthe compressed payload, uncompressed size and CRC-32 before exposing any\nbytes from a block. It skips empty members and reads through physical EOF.\nA markerless stream of complete blocks is readable. After reading to EOF,\n`has_eof_marker()` tells you whether the last member was the canonical\n28-byte marker. Ordinary gzip files can be decoded with `deflate`.\n\nSave `r.tell()` before reading a record. Restore that position in a file\nwith `r.seek(saved)?`. A virtual offset combines a 48-bit file address and\na 16-bit uncompressed byte position. Use `virtual_offset`, `block_address`\nand `block_offset` to convert. Arithmetic on packed offsets cannot measure\na record's length across blocks.\n\nUse `r.buffer_before(end)` when processing records up to an exclusive\nvirtual offset. It returns the current buffer only when all its bytes\nprecede `end`. An empty result can indicate a block that straddles the\nboundary. Read one record and compare `tell()` with `end` again.\nThis method performs no I/O.\n\nFor random access by uncompressed byte position, open a\n[bgzip `.gzi` index](https://www.htslib.org/doc/bgzip.html) with\n`let index = bgzf.Gzi.open(path)?` and call `r.seek(index.locate(pos)?)?`.\nThe first block starts at zero. `parse_gzi` checks the offset pairs and\n`locate` searches them in logarithmic time. The file and index must match.\nReading the selected byte also checks the decoded block and detects EOF.\n\nTo build an index as a side effect of a sequential read, call\n`r.start_index()?` before any input. Read through physical EOF and use\n`let index = r.take_index()?` and `index.encode(mut out)` to append\nits binary representation to a `std.bytes.Bytes` buffer. Seeking is\nunavailable while collecting offsets.\n\n## Plain or compressed input\n\nUse `Input.open(path)?` or `Input.new(move reader)?` when a stream may\nbe plain or BGZF. Both inspect the gzip signature without consuming\nthe first record. Use `peek`, `buffer`, `consume`, `read_bytes` or\nthe `io.BufRead` interface. Close with `close_quiet()`. Use `Reader`\nfor virtual offsets and indexes. Ordinary gzip has no BGZF block size\nand fails validation.\n\n## Write\n\n- `Writer.create(path, level)?` creates or truncates a file.\n  `Writer.new(move output, level)?` accepts any `io.Writer`, including\n  `Writer.atomic` or stdout. Use levels 0 through 9.\n- `Writer.parallel(move output, level, workers)?` uses up to the requested\n  number of compression workers. Zero selects the task pool width. Provide\n  `std.tasks.PoolTasks` at the application entry point. The package and\n  dependency manifests declare `.Fs`, `.Stdio` and `.Scheduler`.\n- `write(bytes)?` accepts any length. Each block holds at most 65,280 bytes.\n  Incompressible input fits using stored DEFLATE blocks. Each worker retains\n  buffers and its own compression state, with at most one queued block per\n  worker. The parent writes compressed blocks in input order.\n- `reserve_record(n)?` keeps the next `n` bytes together when `n <= PAYLOAD`.\n  Call `tell()?` afterward to get a virtual address. This finishes queued\n  blocks, so frequent position requests can reduce parallelism.\n- `flush()?` seals a partial block. `close()?` finishes output and writes\n  the EOF marker. Call `abort()` on write failure to discard staged files.\n\n[Reader tests](reader_tests.blood) · [Writer tests](writer_tests.blood) · [Index tests](gzi_tests.blood)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "sstadick/bloodverse/bench/stages",
+    "sstadick/bloodverse/bins/perbase",
+    "sstadick/bloodverse/examples/bam",
+    "sstadick/bloodverse/examples/cram",
+    "sstadick/bloodverse/examples/faidx",
+    "sstadick/bloodverse/packages/alignments",
+    "sstadick/bloodverse/packages/cram",
+    "sstadick/bloodverse/packages/regions",
+    "sstadick/bloodverse/packages/seqair"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

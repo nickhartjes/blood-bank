@@ -1,0 +1,53 @@
+{
+  "key": "anomalyco/crypt/libs/sqlite",
+  "owner": "anomalyco",
+  "repo": "crypt",
+  "path": "libs/sqlite",
+  "repo_id": 1476916900,
+  "first_party": false,
+  "name": "sqlite",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "A local-first mail client: a server on each of your machines, any app as a window onto it.",
+  "topics": [],
+  "default_branch": "dev",
+  "latest_sha": "db5d9a16c355b43482a19e99b7f81817e1ff8620",
+  "latest_commit": 1798570382,
+  "versions": [
+    "v0.3.3",
+    "v0.3.2",
+    "v0.3.1",
+    "v0.3.0",
+    "v0.2.7",
+    "v0.2.6",
+    "v0.2.5",
+    "v0.2.4",
+    "v0.2.3",
+    "v0.2.2",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 337,
+  "archived": false,
+  "fork": false,
+  "readme_path": "libs/sqlite/README.md",
+  "readme": "# sqlite\n\nTyped SQLite over the system `libsqlite3`. Connections use serialized\n(`OPEN_FULLMUTEX`) access, extended errors, foreign keys, and disabled extension\nloading. Writable connections set `synchronous = FULL` and request\n`PRAGMA journal_mode = WAL`. `Db.open` reads back the mode SQLite returns; if it is\nnot `wal`, the `main` row's file column from SQLite's `PRAGMA database_list` decides\nwhether the connection is a real file: a writable file database then fails closed with an\nerror naming the returned mode (and no path), while memory databases and SQLite's\ntemporary database keep their native journal mode. Read-only connections never request\nWAL. SQLite URI names such as\n`file::memory:`, `file:...?mode=memory&cache=shared`, and `file:` follow the system\nlibrary's URI support and are treated as memory or temporary databases without\ninspecting the spelling.\n\n## Package manifest\n\nBecause `sqlite` declares `caps: [.Db]` and links `libsqlite3`/`winsqlite3` through C FFI, a\nroot package depending on it must grant both in its `package.blood`:\n\n```blood\ncaps: [.Db]\nffi: .Some { value: Ffi {} }\ndeps: [Dep { name: \"sqlite\", caps: [.Db], allow_ffi: true }]\n```\n\n## Ownership\n\n- `Db.begin_immediate(move db)` returns `Result<Tx, DbFailed>`.\n- `Db.begin_deferred(move db)` returns `Result<ReadTx, DbFailed>`.\n- `DbFailed { db, error }` returns the connection even when beginning fails.\n- `Tx.commit(move tx)`, `Tx.rollback(move tx)`, and\n  `ReadTx.close(move rx)` return `DbOutcome { db, result }`.\n  Inspect `result` after retaining or closing `db`.\n- `Tx` and `ReadTx` own the linear connection. There is no second `Db` to close.\n- `db.write_tx(|mut tx| ...)` and `db.read_tx(|mut rx| ...)` restore\n  the caller's mutable `Db` before returning either success or failure.\n  A failed commit rolls back first.\n- `tx.savepoint(name, |mut tx| ...)` is strictly scoped: `Ok` releases,\n  `Err` rolls back and releases. Names are validated and quoted.\n\n`ReadTx` enables `query_only` and installs a read-only authorizer: `SELECT`,\ncolumn reads, functions, recursive CTEs and FTS5's internal `data_version`\npragma pass, while DDL, DML, pragmas, `ATTACH`/`DETACH` and transaction control\nfail in `prepare`. Closing always uninstalls the authorizer, rolls back, and\nrestores the connection's prior `query_only` value, reporting the first error\nafter every cleanup step has run. Writes through previously prepared statements\nare also rejected while the snapshot is active.\n\n`Db.close(move db)` uses `sqlite3_close_v2`: outstanding statements retain the\nconnection until the last is finalized. It neither frees their storage early nor\nloses a connection on `SQLITE_BUSY`. Every linear `Stmt` must still be closed.\n\n## Statements\n\n`Row` no longer exists. Call getters directly on `Stmt`, after `step()` returns\n`true`. SQLite's authoritative `data_count` state rejects getters before the\nfirst row, after `DONE`, after reset, or after an error. Getters also check column\nbounds and SQLite types; returned strings and blobs own their bytes.\n\n`prepare` rejects empty/comment-only SQL and multiple statements. `exec` accepts\nscripts, including an empty script. `query_int` and `query_text` reject missing\nrows and mismatched types rather than manufacturing a value.\n\n```blood\nprovide { sqlite.SqliteSys } {\n    let db = sqlite.Db.open_memory()?\n    defer { sqlite.Db.close(move db) ?? () }\n    db.exec(\"CREATE TABLE note (body TEXT)\")?\n    let _: i64 = db.write_tx(|mut tx| try {\n        tx.exec_params(\"INSERT INTO note VALUES (?1)\", [\n            .Text(\"first note\"),\n        ])?\n        .Ok(1i64)\n    } catch { err => .Err(err) })?\n    let st = db.prepare(\"SELECT body FROM note\")?\n    defer { sqlite.Stmt.close(move st) ?? () }\n    assert st.step()?\n    assert st.text(0)? == \"first note\"\n}\n```\n\nScoped helpers (`Db.write_tx`, `Db.read_tx`, and `Tx.savepoint`) declare their\ncallback return as `from {}`, so returned values are statically checked not to\nborrow the transaction and move out directly with no `T: Clone` bound or clone.\n\n## Backups\n\n`Db.vacuum_into(mut db, dest)` writes one transactionally consistent copy of the\ndatabase with SQLite's `VACUUM INTO`, and the copy opens with any SQLite build\nand with `Db.open_readonly`. The destination's directory is resolved exactly as\n`Db.open` resolves a database path's parent, so a symlinked parent directory\n(macOS `/tmp`) names the real directory and the file name is joined back\nuntouched; the leaf is probed without following a link before any SQL runs, so an\nexisting file (a 0-byte one included), a directory, or a symbolic link standing at\n`dest` is refused and a backup never overwrites an earlier file or writes through\na link. The path is written as a quoted SQL literal with\nevery `'` doubled, so no byte of a file name can end the literal early. An empty\npath, a path with a NUL byte, and `:memory:` (which names a database, never a\nfile) are refused before SQL runs, and so is a connection opened with\n`Db.open_memory()`: `SQLITE_OPEN_MEMORY` makes `VACUUM INTO` step to DONE and\nwrite nothing, so the error is reported instead of a backup that was never\nwritten.\n\n`Db.open_memory()`, `Db.open(\":memory:\", mode)` for any mode, and\n`Db.open(any_name, OpenMode.Memory)` open SQLite's in-memory database: no\n`:memory:`, `:memory:-wal` or `:memory:-shm` is ever created, and no filesystem\nentry is created for an `OpenMode.Memory` name. `Db.open(\"\", OpenMode.ReadWrite {\ncreate: true })` opens SQLite's private temporary database, which disappears when\nthe connection closes. Neither kind requires WAL; both keep SQLite's native journal\nmode. When the system `libsqlite3` supports URI filenames (`SQLITE_USE_URI`),\n`Db.open` also accepts SQLite's memory and temporary URI spellings such as\n`file::memory:` and `file:name?mode=memory&cache=shared`. A writable file database\nthat SQLite declines to put in WAL (for example a URI with `?immutable=1`, or a file\nsystem without shared memory) is refused instead of silently using another journal\nmode. A file connection refuses a symbolic link standing at the database path itself,\nwhile a symlinked parent directory (macOS `/tmp`) is resolved first, so\n`Db.open(\"/tmp/app.db\", ...)` works.\n\nTests require the system `/usr/bin/sqlite3` executable for the differential test.\nTemporary directories are removed with `defer`, including on failures.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "anomalyco/crypt/client",
+    "anomalyco/crypt/libs/post"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

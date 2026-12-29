@@ -1,0 +1,98 @@
+{
+  "key": "sstadick/bloodverse/packages/seqair",
+  "owner": "sstadick",
+  "repo": "bloodverse",
+  "path": "packages/seqair",
+  "repo_id": 1509185610,
+  "first_party": false,
+  "name": "seqair",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Stdio",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bgzf",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../bgzf",
+      "caps": [
+        "Fs",
+        "Stdio",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "bstr",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../bstr",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "io",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../io",
+      "caps": [
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Standalone Blood packages for byte strings, streams, compression, intervals and genomic data. Includes runnable examples, binaries and benchmarks.",
+  "topics": [
+    "bam",
+    "bioinformatics",
+    "blood",
+    "bstr",
+    "cram",
+    "perbase",
+    "byte-strings",
+    "compression"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4481d9735b3005119abbff6d6dc71c6eca99105a",
+  "latest_commit": 1798058909,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/seqair/README.md",
+  "readme": "# seqair\n\nRead and write SAM and BAM records. Build and query BAI or CSI indexes. The\nparser reads little-endian fields from borrowed buffers. It uses\n[`bgzf`](../bgzf/README.md) for block checks, lookahead and virtual offsets,\n[`io`](../io/README.md) for files and [`bstr`](../bstr/README.md) for\nbyte operations. This example prints query names from BAM on stdin.\n\n[API reference](https://sstadick.github.io/bloodverse/api.html#seqair) · [Manifest](package.blood) · [Download workspace](https://sstadick.github.io/bloodverse/downloads/seqair.zip)\n\n```blood\nnamespace example\n\npub fn main() -> u8 {\n    provide { std.sys.Host } {\n        let input = io.Reader.stdin()\n        let source = bgzf.Reader.new(move input)\n        let reader = seqair.Reader.new(move source) ?? return 1\n        defer reader.close_quiet()\n        loop {\n            let result = reader.next() ?? return 1\n            let .Some(record) = result else { break }\n            std.sys.Stdio.write_out(record.name()) ?? return 1\n            std.sys.Stdio.write_out(b\"\\n\") ?? return 1\n        }\n        0\n    }\n}\n```\n\n## Record access\n\n`Reader.open(path)?` opens a file. `header()` borrows the original header\ntext and dictionary. Use `reference_id(name)` for a byte lookup and\n`name(id)` or `length(id)` for the inverse mapping or sequence length.\nReference IDs follow the header order.\n\n`next()?` borrows a record until the next mutating call. Consume or copy\nit before advancing the stream. `parse_record(body, reference_count)?`\nalso works on a BAM body without its four-byte length prefix. A record\nhas zero-based `pos` and exclusive `end`, with a one-base query span for\nplaced unmapped or zero-span records. A missing position or ID is `-1`.\n`base(i)` decodes one ASCII base, `base_code(i)` returns its BAM nibble\nand `quality(i)` returns raw Phred values, including 255 for missing\nquality. `decode_bases(mut dst)` decodes all bases into a caller-provided\nslice of length `seq_len`. `packed()`, `qualities()`, `aux()` and `bytes()` return views.\n\nIterate `0..record.cigar_len.to_u64()` and read `record.cigar(i)`.\nThe low four bits identify `MIDNSHP=X` in that order. Shift right by\nfour to get the length. The parser checks field bounds, tag sizes,\nopcodes and sequence consumption. It resolves the `CG:B,I` extension\nfor long CIGARs and keeps the original auxiliary bytes available.\n\nQuery names must contain just one NUL, at the end.\n\nCall `record.aux_fields()` and advance the cursor with `next()` to\nborrow optional fields in order. Each `AuxField` exposes the two-byte\n`name`, its one-byte `kind` and the raw `data`. Strings include their\ntrailing NUL. Arrays begin with the element type and a little-endian\n32-bit count. The cursor skips only the `CG` array that supplied the\nlong CIGAR. Call `valid_name()` to check SAM naming rules independently.\n\n## SAM input\n\nOpen a file with `SamReader.open(path)?` or pass an `io.Reader` to\n`SamReader.new(move input)?`. Both accept plain or BGZF SAM, including\nCRLF and a final line without LF. Both return the same `Record` views as\nthe BAM reader. Input can be unsorted. The stream consumes a malformed\nalignment before reporting a parse failure. The header and individual\nlines are each limited to 16 MiB. Ordinary gzip is unsupported.\n\nFor data already in memory, call `parse_header(text)?` and reuse a\n`SamParser.new()`. Call `parser.parse(header, line)?` for each row.\nFor custom buffered input, `read_sam_header` takes a refill callback\nand leaves the first alignment unread. Names must identify header\nreferences or use `*`. A zero position clears the reference ID.\nAn unavailable reference or CIGAR sets the unmapped flag. SAM letters\noutside the BAM alphabet and `.` map to `N`. The parser checks decimal\nfield ranges and converts Phred+33 to raw scores.\n\n## Output\n\nCall `header.write_bam(mut writer)?` once on a fresh `bgzf.Writer`, then\n`record.write_bam(mut writer)?` for each alignment. Close the writer to\nfinish the stream. Raw BAM copies keep all auxiliary bytes. Use the\ninput reference order throughout. Records small enough to fit in one\nBGZF block stay together. Larger records span consecutive blocks.\n\nFor new records, fill a `seqair.Alignment` with a name, packed CIGAR\nwords, zero-based positions, ASCII IUPAC sequence, raw quality scores\nand binary BAM auxiliary fields. Empty qualities encode missing scores.\n`seqair.encode(alignment, header.len(), mut buffer)?` replaces a\n`Vec<u8>` and returns a validated record borrowing it. Its storage\ncan be reused after the last use of that record. For up to 65,535\nCIGAR operations and no tags, the encoder can return this view directly.\nIt shares query length and reference span checks with the parser. For\ntags and longer CIGARs it parses the final body to validate the layout\nand resolve any `CG` array. The [encoder tests](encode_tests.blood)\ncompare the fields on both sides of the 65,535-operation boundary.\n\nFor SAM output, `header.format_sam(mut text)?` and\n`record.format_sam(header, mut text)?` each replace a `Vec<u8>` with\nLF-terminated text. The header writer checks the binary dictionary\nagainst any text dictionary and supplies missing `@SQ` lines. Records\nexpand long CIGARs and omit their storage-only `CG` array. Integer\nfields use decimal `i`, arrays keep their subtype and floats use\nround-trip formatting. Numeric qualities above 93 cannot be represented\nas standard Phred+33. A first quality of 255 indicates missing scores.\n\nBoth readers have `into_parts()` so a program can keep the owned header\nwhile advancing the records.\n\n## Indexed access\n\nFor coordinate-sorted files, keep the reader, index and cursor alive\nacross requests. `Index.open_for(path)?` looks for `file.bam.csi`,\n`file.csi`, `file.bam.bai` and `file.bai` in order. `Index.open(path)?`\nselects an explicit index. `parse_index(bytes)?` takes the decoded bytes.\n\n```blood\nlet index = seqair.Index.open_for(path)?\nlet cursor = seqair.Cursor.new()\nreader.fetch(index, mut cursor, tid, begin, end)?\nwhile reader.next_in(mut cursor)? is .Some(record) {\n    // An alignment overlapping [begin, end). Apply flag filters here.\n}\n```\n\nThe query first collects, sorts and coalesces candidate chunks. The\nreader checks overlaps, preserves file order and supports backwards\nqueries. A new `fetch` cancels an unfinished query. Use one reader\nand cursor per worker. Avoid interleaving seeks or sequential reads\nwith a query. `tell()` and `seek(offset)?` operate on record boundaries.\n\nFor multiple workers, `reader.into_parts()` returns the owned `Header`\nand a `Records` handle at the current position. Each worker can use\n`Records.reopen(path, header)?` for a new stream on the same file. This\nshares one immutable dictionary and avoids parsing the header on every\nworker. Call `close_quiet` on each stream when finished.\n\nOn a `Records` handle, `records.visit_in(mut cursor, visit)?` consumes\nall remaining hits. Each callback borrows the record until it returns.\nA callback can fail. Start a new query after an error. The reader\nparses consecutive records in the same decoded buffer together and\nrefills for records that cross a block boundary.\n\nEach reader remembers up to 16 layouts of short optional fields.\nA [layout](layout.blood) describes type positions and string boundaries.\nIt checks type bytes, terminators and the absence of embedded NULs\non every use. Arrays, including long CIGARs, always use the full parser.\nThe cache never retains borrowed bytes or tag values.\n\n`index.may_overlap(tid, begin, end)` is a conservative scheduling hint.\nA negative result rules out hits for a valid query. A positive one\ncan mean only that a coarse bin intersects the interval. Use `fetch`\nto validate the query and read records.\n\nA BAM and its index must refer to the same file. The reader checks the\nreference count and rejects backwards coordinates it encounters. A stale\nindex with plausible offsets can still miss records. BAI supports positions\nbelow 2²⁹. CSI accepts shifts up to 31 and depths up to 10. Coordinates\nmust fit in 32 bits. Sequential reads also accept unsorted BAM.\n\nFor index creation, call `reader.build_index(csi, mut bytes)?` on a\nseekable BAM reader. It rewinds and validates coordinate order, including\na final group of unplaced records. It serializes one reference at a\ntime into a `Vec<u8>`, including per-reference counts and the final\nunplaced count. Write BAI directly. Write CSI through `bgzf.Writer`.\nIf several indexes exist, remove stale ones before querying.\n\n[Reader tests](reader_tests.blood) · [Index tests](index_tests.blood) · [Record tests](record_tests.blood)\n\nSee [SAM v1 sections 4 and 5](https://samtools.github.io/hts-specs/SAMv1.pdf)\nand the [CSI specification](https://samtools.github.io/hts-specs/CSIv1.pdf).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "sstadick/bloodverse/bench/stages",
+    "sstadick/bloodverse/bins/perbase",
+    "sstadick/bloodverse/examples/bam",
+    "sstadick/bloodverse/examples/cram",
+    "sstadick/bloodverse/packages/alignments",
+    "sstadick/bloodverse/packages/cram",
+    "sstadick/bloodverse/packages/pileup"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

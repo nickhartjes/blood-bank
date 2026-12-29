@@ -1,0 +1,74 @@
+{
+  "key": "sstadick/bloodverse/packages/io",
+  "owner": "sstadick",
+  "repo": "bloodverse",
+  "path": "packages/io",
+  "repo_id": 1509185610,
+  "first_party": false,
+  "name": "io",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bstr",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../bstr",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Standalone Blood packages for byte strings, streams, compression, intervals and genomic data. Includes runnable examples, binaries and benchmarks.",
+  "topics": [
+    "bam",
+    "bioinformatics",
+    "blood",
+    "bstr",
+    "cram",
+    "perbase",
+    "byte-strings",
+    "compression"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4481d9735b3005119abbff6d6dc71c6eca99105a",
+  "latest_commit": 1798058909,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/io/README.md",
+  "readme": "# io\n\nBlocking, buffered, binary-safe input and output. Depends only on\n[`bstr`](../bstr/README.md).\n\nThis example echoes records, including non-UTF-8 bytes, with one LF\nafter each. An incomplete final line is still a record.\n\n[API reference](https://sstadick.github.io/bloodverse/api.html#io) · [Manifest](package.blood) · [Download workspace](https://sstadick.github.io/bloodverse/downloads/io.zip)\n\n```blood\nnamespace example\n\npub fn main() -> u8 {\n    provide { std.sys.Host } {\n        let source = io.Reader.stdin()\n        defer source.close_quiet()\n        let dest = io.Writer.stdout()\n        try {\n            while source.read_line()? is .Some(line) { dest.write_line(line)? }\n        } catch {\n            std.sys.IoError { .. } => { dest.abort(); return 1 }\n        }\n        dest.close() ?? return 1\n        0\n    }\n}\n```\n\n## Input\n\n`Reader.open(path)` opens a file. `Reader.from_file(move fd, size)` takes\nownership of a descriptor and controls refill size. `Reader.stdin()` leaves\nstdin open. The default is 64 KiB. The following operations share a position.\n\n| Call | Result |\n| --- | --- |\n| `r.read_line()?` | Borrowed line without LF or CRLF. Preserves bare CR, empty records and arbitrary bytes. `.None` at EOF. |\n| `r.read_until(delimiter)?` | Same, but includes the delimiter when present. |\n| `r.read_bytes(mut dst, n)?` | Append up to `n` bytes to `std.bytes.Bytes`. Returns the number read. |\n| `r.peek(n)?` | Borrow up to `n` bytes without advancing. May wait for input or EOF. |\n| `r.fill_buf()?` | Borrow an available chunk. Empty means EOF. |\n| `r.consume(n)` | Advance within the chunk. Requires `n <= r.buffer().len()`. |\n| `r.position()` | Offset of the next unread byte, excluding lookahead. |\n| `r.seek(at)?` | Move to an absolute file offset. A later read reports any underlying positional I/O error. |\n| `r.read_at(at, n, mut dst)?` | Append up to `n` bytes at an absolute file offset without moving the cursor. |\n| `r.size()?` | Read the file size in bytes. |\n\nA borrowed slice expires at the next mutating operation. To retain it,\ncopy with `out.push_bytes(line)`. Reads spanning refills can grow the buffer\nto the longest record or lookahead. Use `fill_buf` and `consume` when a\ncaller requires a hard memory bound. `r.close()?` reports close errors.\n`defer r.close_quiet()` is convenient when only read errors matter.\n\n## Buffered sources\n\n`io.BufRead` has two operations for parsers. `unread()` borrows the\navailable bytes and `advance(n)` consumes up to that many bytes. Neither\nperforms I/O. The caller supplies a separate refill operation that can\nreport the errors of the underlying source. For `io.Reader`, use\n`{ mut source, n => let _ = source.peek(n)? }`. The callback should leave\nat least `n` bytes available unless the stream reaches EOF.\n\nUse `io.until_len` to request a delimited prefix without advancing a\nbuffered source. `io.skip_with` skips bytes across refills. Both take\nthe same refill callback.\n\n## Output\n\n`Writer.create(path)?` truncates the destination immediately.\n`Writer.atomic(path, mode)?` stages a sibling file until a successful\n`close`. `Writer.stdout()` leaves stdout open. `Writer.from_file(move fd, size)`\ntakes ownership of a descriptor. `write` copies short chunks into the buffer\nand bypasses it for a chunk at least as large as its capacity. `write_line`\nadds one LF. `flush` makes buffered bytes visible to the underlying stream.\n\nClose after successful writes. Call `abort` after failure to discard pending\nbytes and remove an atomic writer's temporary file. Already sent output on\na direct stream cannot be rolled back. Neither flush nor close promises\npower-loss durability.\n\nBefore writing a companion file such as an index, use\n`sidecar_mode(source, destination)?` with `Writer.atomic`. It returns\n0644 for a fresh path and preserves the permission bits of an existing\nregular file. It rejects symlinks and detectable aliases of the input.\nUse a trusted directory, since the check precedes the staged write.\n\n## Reusing output buffers\n\n`BufferPool.new(capacity, retained)` creates a thread-safe cache with\nspace for `retained` idle byte buffers. The cache starts empty. `take()`\nreturns empty `std.bytes.Bytes`, allocating only when no buffer is\navailable. Pass the buffer to its next owner by moving it. The last\nconsumer calls `pool.recycle(move buffer)`. The pool drops any buffer\nwhose capacity changed, and any that arrive when the cache is full.\n`pool.release()` closes the pool after all users finish.\n\nThe limit applies to idle buffers. A separate bounded channel can limit\nqueued work. Resetting the length leaves the old bytes in the allocation.\nThe [pool tests](pool_tests.blood) show how to return buffers for reuse.\n\n## Positioning\n\n`w.position()` includes unflushed bytes. On a direct file, `w.seek(at)?`\nflushes any pending bytes before moving to the absolute offset. Atomic\nwriters, stdin and stdout reject seeks. Use a regular file opened without\nappend mode for positional writes.\n\nBoth positions start at zero. For a pre-positioned descriptor passed to\n`from_file`, positions are relative to the starting point until the first\nseek. Thereafter, reads and writes use absolute file offsets. A seek beyond\nEOF is allowed. Reads there are empty. Writing past EOF may leave a hole.\n\nThe reader and writer are linear. Blood checks that all exits consume each\nhandle. I/O uses `std.sys.Fs` and `std.sys.Stdio`. Inspect the exact capability\nand error rows with `blood map --sig --docs packages/io`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "sstadick/bloodverse/bench/bedcov",
+    "sstadick/bloodverse/bins/perbase",
+    "sstadick/bloodverse/examples/bam",
+    "sstadick/bloodverse/examples/cram",
+    "sstadick/bloodverse/examples/faidx",
+    "sstadick/bloodverse/examples/lines",
+    "sstadick/bloodverse/packages/alignments",
+    "sstadick/bloodverse/packages/bgzf",
+    "sstadick/bloodverse/packages/cram",
+    "sstadick/bloodverse/packages/fastx",
+    "sstadick/bloodverse/packages/regions",
+    "sstadick/bloodverse/packages/seqair",
+    "sstadick/bloodverse/packages/tsv"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

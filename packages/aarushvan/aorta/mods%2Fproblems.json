@@ -1,0 +1,52 @@
+{
+  "key": "aarushvan/aorta/mods/problems",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/problems",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.problems",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/problems/README.md",
+  "readme": "# aorta.problems\n\nProblems panel model for Aorta: diagnostics stored per file, filtered by severity and a text\nquery, grouped by file, and navigated with next/previous that wrap. Pure owned state and\nfunctions; no files, threads, drawing or UI.\n\n## State and `std.Storable`\n\nEverything the module keeps is plain owned data (`Vec<str>`, `Vec<Diagnostic>`, `Option<u64>`,\n`u64`, `bool`): `Problems`, `Diagnostic`, `Range`, `Filter`, `Group`, `Counts` and `Severity` all\nsatisfy `std.Storable` (checked by a test). Keep `problems: Problems` and `filter: Filter` inside\nthe `S` type of `ui.app.Runner.next`. Nothing needs to live outside `S`: there are no linear\nhandles, tasks, files, views or closures. `groups`/`filtered` return small allocated `Vec`s, so\nkeep the returned `Vec<Group>` or `Vec<Diagnostic>` only for the frame that draws it (do not store\nit in `S` to avoid allocating; store `Problems` and call `groups` each frame).\n\n## API (`namespace aorta.problems`)\n\n- `@derive(Copy, Eq) pub enum Severity { Error, Warning, Info, Hint }` with\n  `Severity.label(s) -> str` (\"Error\", \"Warning\", \"Info\", \"Hint\").\n- `@derive(Copy, Eq) pub struct Range { start_line, start_col, end_line, end_col: u64 }` —\n  zero-based lines and character columns, end exclusive. `Range.at(line, col)`,\n  `Range.span(sl, sc, el, ec)`, `Range.contains(r, other) -> bool`.\n- `pub struct Diagnostic { file, severity, message, range, code = \"\", source = \"\", id = 0 }`\n  (`code` is searched by the query; `source` is not; `id` is assigned by the model and ignored\n  on input).\n- `pub struct Filter { errors = true, warnings = true, infos = true, hints = true, query = \"\" }`\n  — `Filter.all()`, `Filter.only(a, b?, c?)` (only the named severities), `f.enable(sev)` /\n  `f.disable(sev)` (return a new filter), `f.severity_on(sev) -> bool`. `query` is trimmed,\n  lowercased and split on spaces; every term must occur in the message, file or code.\n- `pub struct Group { file, items: Vec<Diagnostic> }`, `@derive(Copy, Eq) Counts { errors,\n  warnings, infos, hints, total }`.\n- `pub struct Row` / `p.hierarchy(f)` — `RowKind { Folder, File, Diagnostic }`, nested folder rows\n  built from file paths (depth 0 at the top) with aggregated severity counts and stable keys;\n  `p.hierarchy_collapsed(f, collapsed)` omits descendants of listed folder/file keys.\n- `pub struct Problems` — files are grouped in the order they first got a diagnostic; within a\n  file diagnostics keep the order supplied. Diagnostics live in one bucket per file, so\n  `groups`, `filtered`, `page`, `count`, `counts` and navigation scan each stored diagnostic once.\n\n| Call | Returns | Meaning |\n|---|---|---|\n| `Problems.new()` | `Problems` | Empty store, no active diagnostic, ids from 1. |\n| `p.set_file(file, diags)` | `u64` | Replace one file's diagnostics (fresh ids, `file` forced); empty removes the file. Existing files keep their group position; other files and the active id stay. |\n| `p.add(d)` | `u64` | Append one diagnostic, returning its new id; new file joins group order at the end. |\n| `p.replace_all(diags)` | `u64` | Clear and add all; group order is first seen; active cleared; ids restart at 1. |\n| `p.clear_file(file)` | `bool` | Remove one file's diagnostics and its group entry. Active id is left (may become stale). |\n| `p.clear()` | `()` | Remove everything, clear active, reset ids. |\n| `p.len()` / `p.is_empty()` | `u64` / `bool` | Stored count before filtering. |\n| `p.files()` | `Vec<str>` | Files with diagnostics in group order. |\n| `p.active()` | `Option<u64>` | Active id, possibly stale or hidden by the filter. |\n| `p.current(f)` | `Option<Diagnostic>` | Active diagnostic if stored and passing `f`. |\n| `p.focus(id)` | `bool` | Make a stored id active; false if unknown. |\n| `p.blur()` | `()` | Clear the active id. |\n| `p.groups(f)` | `Vec<Group>` | Filtered diagnostics grouped by file; empty groups omitted. |\n| `p.filtered(f)` | `Vec<Diagnostic>` | Flat filtered list in navigation order (group order, then file order). |\n| `p.page(f, offset, limit)` | `Vec<Diagnostic>` | One window of the flat filtered view, cloning only the rows in `[offset, offset+limit)` for viewport drawing. |\n| `p.hierarchy(f)` / `p.hierarchy_collapsed(f, collapsed)` | `Vec<Row>` | Flattened folder -> file -> diagnostic UI rows with depth, stable keys, per-severity counts and optional collapsed folder/file keys. |\n| `p.count(f)` / `p.counts(f)` | `u64` / `Counts` | Filtered total / per-severity totals. |\n| `p.next(f)` | `Option<Diagnostic>` | Select and return the next filtered diagnostic, wrapping last -> first. |\n| `p.prev(f)` | `Option<Diagnostic>` | Select and return the previous filtered diagnostic, wrapping first -> last. |\n\nNavigation when nothing passes `f`: clears active and returns `.None`. When there is no active\nid, or the active id is hidden by `f` or was removed/replaced by an update, `next` picks the\nfirst filtered diagnostic and `prev` picks the last. `set_file` assigns fresh ids even when\nreplacing the same file, so an active picked before the update is stale afterwards.\n\n## App integration\n\nState kept by the app inside `S`: `problems: aorta.problems.Problems`,\n`filter: aorta.problems.Filter`, and optionally the query input string as part of `filter.query`.\nNothing needs to live outside `S` (no linear handles or tasks).\n\nStartup (once):\n\n```blood\nlet problems = aorta.problems.Problems.new()\nlet filter = aorta.problems.Filter.all()\n```\n\nOn diagnostics arriving (save, build, LSP publish):\n\n```blood\n// Replace one file's list with fresh diagnostics (file field is forced to the path).\nlet n = problems.set_file(path, [\n    aorta.problems.Diagnostic {\n        file: path, severity: .Error, message: \"mismatched types\",\n        range: aorta.problems.Range.span(8, 4, 8, 12), code: \"E0308\",\n    },\n])\n// Or append one: let id = problems.add(diag)\n// Whole-project refresh: let n = problems.replace_all(all_diags)\n// File closed / clean: let _ = problems.clear_file(path)\n```\n\nOn input (panel commands, clicks, query editing, severity toggles):\n\n```blood\n// Severity checkboxes and query box edit the filter (enable/disable return a new filter).\nfilter = filter.disable(.Warning)          // toggle off warnings\nfilter = filter.enable(.Warning)           // toggle back on\nfilter.query = typed_text                  // case-insensitive, space-separated terms\n\n// Next/previous problem (F8 / Shift+F8). Returns the diagnostic to jump to.\nif problems.next(filter) is .Some(d) {\n    // open d.file and move the cursor/selection to d.range.start_line / d.range.start_col\n}\nif problems.prev(filter) is .Some(d) { /* same */ }\n\n// Clicking a row in the panel: select that stored id, then read it back.\nif problems.focus(clicked_id) {\n    if problems.current(filter) is .Some(d) { /* jump to d.range */ }\n}\nproblems.blur()                            // panel loses selection\n```\n\nEach frame (panel drawing):\n\n```blood\nlet groups = problems.groups(filter)       // Vec<Group>, already filtered, grouped by file\nfor g in groups {\n    // draw g.file header, then each g.items[k] (message, range.start_line + 1, severity label)\n    // severity label: d.severity.label(); row click -> problems.focus(d.id)\n}\nlet c = problems.counts(filter)            // c.errors, c.warnings, c.infos, c.hints, c.total\nlet active = problems.current(filter)      // highlight the active row, if any\n```\n\nOn exit: no call is needed. `Problems` owns only memory and there are no handles, tasks, files or\nwindows to close; it is dropped with `S`.\n\n## Test command and output\n\nFrom `Aorta`:\n\n```\npowershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane problems test mods/problems --engine native\n```\n\nReal output:\n\n```\nok listed=0 picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0\n```\n\n`... -Lane problems check mods/problems` prints `ok: check`. No files, network, processes or\nsettings are used. Tests cover the empty store, grouping/order/id assignment, severity filters,\ncase-insensitive multi-term queries over message/file/code, wrapping next/prev across groups,\nhidden/stale active recovery, per-file update preserving other files, add/clear_file/clear/\nreplace_all, focus/blur, counts, range containment, labels and `std.Storable`.\n\n## Known gaps\n\n- No sorting by severity or position within a file: diagnostics appear in the order supplied.\n- No persistence/JSON: the app decides whether to rebuild diagnostics on startup.\n- The text query is a case-insensitive substring AND over whole terms; no quotes, regex, glob on\n  file, or matching source names.\n- The UI drawing, jump-to-location in the editor, and severity/query widget handling are the\n  app's job; this module supplies model state and queries only.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app",
+    "aarushvan/aorta/mods/tasks"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "key": "seiflotfy/blood-objstore/gcs",
+  "owner": "seiflotfy",
+  "repo": "blood-objstore",
+  "path": "gcs",
+  "repo_id": 1509395630,
+  "first_party": false,
+  "name": "gcs",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "objstore",
+      "source": "git",
+      "url": "https://github.com/seiflotfy/blood-objstore.git",
+      "tag": "v0.1.0",
+      "branch": null,
+      "rev": null,
+      "path": "objstore",
+      "caps": [
+        "Clock",
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Object storage with compare-and-swap for Blood: S3, Google Cloud Storage, Azure, R2, files and memory. Ported from axiomhq/objstore",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "cb3d6ef73eee729209a95c475989d1f75db74359",
+  "latest_commit": 1798071050,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "gcs/README.md",
+  "readme": "# gcs\n\nGoogle Cloud Storage for [blood-objstore](../README.md), ported from the Go library [axiomhq/objstore](https://github.com/axiomhq/objstore) by Axiom.\n\n**Blood's TLS and crypto code has not been audited.** Don't send secrets through it in production yet.\n\n## Try it\n\nYou need a bucket and the `gcloud` command.\n\n1. Make a project: `blood new app && cd app`\n2. Replace `package.blood` with this:\n\n   ```blood\n   Package {\n       name: \"app\"\n       deps: [\n           Dep { name: \"gcs\", source: .Git { url: \"https://github.com/seiflotfy/blood-objstore.git\", tag: \"v0.1.0\", path: \"gcs\" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] },\n           Dep { name: \"objstore\", source: .Git { url: \"https://github.com/seiflotfy/blood-objstore.git\", tag: \"v0.1.0\", path: \"objstore\" }, caps: [.Clock, .Fs, .Random] },\n           Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },\n       ]\n       grants: [\n           Grant { via: [\"http\", \"schedule\"], caps: [.Clock] },\n           Grant { via: [\"http\", \"tls\"], caps: [.Fs] },\n           Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] },\n       ]\n   }\n   ```\n\n3. Replace `main.blood` with this, with your bucket's name:\n\n   ```blood\n   namespace app\n\n   pub fn main() fails { std.sys.IoError, objstore.Error } {\n       provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {\n           let token = std.sys.Env.var(\"GCS_TOKEN\") ?? \"\"\n           provide { http.Client.Reactor(http.ClientReactorConfig.default().with_read_chunk_bytes(262_144)) } {\n               provide { gcs.Auth.Token(token.clone()), gcs.Bucket(gcs.Config { bucket: \"my-bucket\" }) } {\n                   objstore.put(\"greeting\", std.bytes.of_str(\"hello\"))?\n                   let now = objstore.get_with_etag(\"greeting\")?\n                   let won = objstore.put_if_match(\"greeting\", std.bytes.of_str(\"hello again\"), now.etag)?\n                   let late = objstore.put_if_match(\"greeting\", std.bytes.of_str(\"too late\"), now.etag)?\n                   std.sys.Stdio.write_out(\"first: $won, second: $late\\n\")?\n               }\n           }\n       }\n   }\n   ```\n\n4. Get a token, which lasts an hour: `export GCS_TOKEN=$(gcloud auth print-access-token)`\n5. Run it: `blood pkg lock && blood run app.main`\n\nYou should see:\n\n```text\nfirst: true, second: false\n```\n\nThe second write lost because the object had changed since `now` was read. For the other calls, see the [common calls](../README.md#common-calls).\n\n## Pick how to sign in\n\n| Where it runs | Layer |\n|---|---|\n| Anywhere, for up to an hour | `gcs.Auth.Token(token)` |\n| Your machine, after `gcloud auth application-default login` | `gcs.Auth.Default(gcs.credentials_path())` |\n| A Google Cloud machine | `gcs.Auth.Default(\"\")` |\n| An emulator or a public bucket | `gcs.Auth.None` |\n\n`Auth.Default` renews its own tokens. It has been tested with scripted answers only, never against Google.\n\nService account key files don't work. They need RSA signatures, which Blood has no code for yet.\n\nOn a Google Cloud machine, tokens come over plain HTTP from a private address, which Blood's client refuses. Allow both on the client: `.with_allow_http(true).with_allow_private_ips(true)`. An emulator needs the same.\n\n## What to know\n\n- An upload is always one request. Go splits uploads of 16 MB and more, and can resume them.\n- Google allows about one write a second to the same object.\n- The ETag is the object's generation number.\n\n## Coming from Go\n\nError messages match Go's. Retries differ on purpose:\n\n| Request | Blood sends it again after | Go sends it again after |\n|---|---|---|\n| Conditional write | 429 | 408, 429 and 5xx |\n| Plain write | 429 | nothing |\n| Delete | 429, or no answer | nothing |\n\nA conditional write that failed may have landed. Sent again, it finds its own object and reports a race you won as lost.\n\n## Run the tests\n\nIn this folder, `blood test` needs no network. To also run the conformance checks on [fake-gcs-server](https://github.com/fsouza/fake-gcs-server), start it and set its address:\n\n```sh\nOBJSTORE_TEST_GCS=http://127.0.0.1:4443 blood test --timeout 60\n```\n\n## Credit and license\n\nThe design, the error messages and most of the tests come from axiomhq/objstore, at commit `375518b`. Axiom has no part in this port, so report problems with it here.\n\nIt is MIT licensed. The license is in [LICENSE-go-objstore](LICENSE-go-objstore).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

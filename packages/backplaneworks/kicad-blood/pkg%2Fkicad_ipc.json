@@ -1,0 +1,150 @@
+{
+  "key": "backplaneworks/kicad-blood/pkg/kicad_ipc",
+  "owner": "BackplaneWorks",
+  "repo": "kicad-blood",
+  "path": "pkg/kicad_ipc",
+  "repo_id": 1511906989,
+  "first_party": false,
+  "name": "kicad_ipc",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Env",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kicad_doc",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kicad_scene",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kicad_sexpr",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kicad_geom",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kicad_plot",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kicad_cli",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Env"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "eeschema",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "pcbnew",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Experimental port of KiCad's board and schematic engine to Blood, with a desktop editor in Rust",
+  "topics": [
+    "blood",
+    "eda",
+    "gpui",
+    "kicad",
+    "pcb"
+  ],
+  "default_branch": "main",
+  "latest_sha": "cddb648fec478bd137f0f3a4453f9aafdf4b298b",
+  "latest_commit": 1798492511,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 85,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/kicad_ipc/README.md",
+  "readme": "# KiCad IPC server\n\n`kicad_ipc.handle(mut server, request, arrived, now) -> Answer` answers one `kiapi.common.ApiRequest`. It touches no\nsocket, so the C ABI can call it directly. `kicad_ipc_server` puts it behind a Unix socket with NNG REQ/REP framing:\n\n    blood build kicad_ipc_server.main.main --release -o build/kicad-blood-ipc\n    build/kicad-blood-ipc --socket /tmp/k.sock --human-client gui /abs/board.kicad_pro\n\nAn `Answer` with `again` set is waiting for a change: ask again with the same bytes after any other request, or at\nthat time.\n\n## Inside another program\n\n`src/embed.blood` serves documents that a program already has open, so its person and the agents edit the same one.\n`attach` registers a document. Each request is wrapped in `lend` and `take_back`. The C ABI does this in\n`kb_ipc_dispatch`. Clients cannot open, close or revert documents there, or shut the server down (`AS_BUSY`). Routing\npreviews (`Run*`) use `handle_apart`, which lends nothing, so a new `Run*` command must not touch `docs`.\n\n## Who edits\n\nThe client name in the request header is the actor. Only the name given by `--human-client` is the person; a request\ncannot claim to be someone else. Claims, holds and undo in v1 and v2 share one document, so clients of both work side\nby side. `AtomicCommit` is refused whole when it touches an item the person holds. `UpdateItems` and `DeleteItems`\nwait instead (`ISC_DEFERRED`, `IDS_DEFERRED`), with the outcome in `GetNotices`.\n\n## Open sheets\n\nThe sheets of a design can be open at once, each file as one document however often the design uses it. Checks,\nnetlists, connectivity, annotation, library updates, exports and the updates between board and schematic take the whole\ndesign from its root sheet, whichever sheet the request names, with every open sheet as it is now. What they change\nstays unsaved. A save, revert or question about unsaved changes covers all open sheets, or one named by its path.\n\n## Not served\n\n- Footprints, zones, graphics, text, dimensions and groups as protobuf messages (`AS_UNIMPLEMENTED`). Their file text\n  is served by v2 `GetItem`, `ListItems` and `AtomicCommit`. Tracks, arcs and vias are served both ways.\n- Selection, active layer and other editor state, as in `kicad-cli api-server`.\n- `plan.*`, `sim.*` and `embed.*` (`AS_UNHANDLED`).\n- Progress during a routing request. REQ/REP carries one reply, so the frames come back with the result.\n- Teardrops are not regenerated. Deleting a track drops the generated ones it touched, and undo brings them back.\n  Moving or resizing a track leaves the old ones: refill in KiCad before fabrication.\n- `CommitRoute` keeps off every copper layer of a claimed area, also when the claim names one layer.\n\n`scripts/test-ipc.sh` runs all checks. `test/oracle_diff.py` compares answers byte for byte with `kicad-cli\napi-server`; `test/coedit_test.py` has one person and several agents edit one board, then opens the result in KiCad.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "backplaneworks/kicad-blood/pkg/kicad_ffi",
+    "backplaneworks/kicad-blood/pkg/kicad_ipc_server"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

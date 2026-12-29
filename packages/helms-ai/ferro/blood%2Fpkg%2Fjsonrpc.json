@@ -1,0 +1,41 @@
+{
+  "key": "helms-ai/ferro/blood/pkg/jsonrpc",
+  "owner": "Helms-AI",
+  "repo": "ferro",
+  "path": "blood/pkg/jsonrpc",
+  "repo_id": 1514602675,
+  "first_party": false,
+  "name": "jsonrpc",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Ferro — Helms AI systems programming language (downstream of Helms-AI/blood).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0d3cb2ea1b163eb1d0f1ce29e275783731a2e974",
+  "latest_commit": 1798571681,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/pkg/jsonrpc/README.md",
+  "readme": "# jsonrpc\n\nPure-Blood, zero-`unsafe`, zero-FFI, transport-independent JSON-RPC 2.0 implementation\n(`namespace jsonrpc`, `caps: []`, `deps: []`).\n\n## Scope & Design\n\n- **Transport-independent:** encodes and decodes JSON-RPC 2.0 payloads as UTF-8 bytes and strings\n  without coupling to stdio, sockets, HTTP, WebSockets, or `Content-Length` framing. Callers such\n  as `compiler/lsp` keep their own framing layer separate while reusing `jsonrpc.Id`,\n  `jsonrpc.RpcError`, error-code constants (`ERR_*`), `Message`, and direct response/notification\n  encoders.\n- **Typed identifiers & illegal-state prevention:**\n  - `Id` (`Int { value: i64 }`, `Str { value: str }`, `Null`) implements `std.Eq`, `std.Hash`,\n    `std.Show`, and `std.Json`, keeping integer `1` distinct from string `\"1\"` and explicit\n    `\"id\": null` (`Option.Some(Id.Null)`) distinct from an omitted `\"id\"` (`Option.None`,\n    notification).\n  - `Response` carries an `Outcome` enum (`Result { raw: str }` or `Error { error: RpcError }`),\n    making responses with both or neither field unrepresentable.\n- **Strict RFC 8259 + JSON-RPC 2.0 validation:**\n  - Single-pass pull parsing over `std.json.Pull.with_surrogates(..., .Reject)` validates complete\n    JSON syntax, UTF-8, unpaired UTF-16 surrogates, nesting depth (`std.json.MAX_DEPTH`), and\n    trailing non-whitespace bytes before reporting semantic errors (so syntax errors always map\n    to `-32700` Parse error rather than `-32600` Invalid Request).\n  - Enforces `\"jsonrpc\": \"2.0\"`, structured `params` (array or object per Section 4.2), integer\n    `id` and `error.code` values, duplicate key rejection on envelope fields, non-empty batches,\n    and configurable `Options` caps (`max_payload_bytes` capped at `MAX_SAFE_PAYLOAD_BYTES`,\n    `max_batch_len`).\n- **Zero-allocation hot paths + ergonomic owned APIs:**\n  - Borrowed views (`RequestView`, `ResponseView`, `IdView`) slice directly into the wire buffer\n    with zero heap allocations; `Server<H>.handle_into` dispatches single requests on the stack\n    and reuses internal span scratch for batches; `Client.begin_batch_into`, `Client.call_into`,\n    `Client.receive_one_typed`, and `Client.receive_with` support zero-allocation buffer reuse.\n  - Owned envelopes (`Request`, `Notification`, `Response`, `Incoming`, `ResponsePacket`,\n    `Message`) support bidirectional peer protocols and storage across turns.\n\n## API Overview\n\n- **Types & constants:** `VERSION`, `ERR_PARSE_ERROR` (`-32700`), `ERR_INVALID_REQUEST` (`-32600`),\n  `ERR_METHOD_NOT_FOUND` (`-32601`), `ERR_INVALID_PARAMS` (`-32602`), `ERR_INTERNAL_ERROR` (`-32603`),\n  `ERR_SERVER_ERROR_MIN`/`MAX`, `Options`, `Id`, `IdView`, `RpcError`, `ErrorKind`, `Error`,\n  `Request`, `Notification`, `Outcome`, `Response`, `Message`, `IncomingItem`, `Incoming`,\n  `ResponsePacket`, `RequestView`, `ResponseView`, `IncomingViewItem`.\n- **Parsing:** `parse_request_view*`, `parse_incoming*`, `parse_response_view*`, `parse_response*`,\n  `parse_response_packet*`, `parse_message*`, `parse_id*`, `validate_json_value_bytes`,\n  `validate_params_bytes`.\n- **Encoding:** `encode_id_into`, `encode_id_view_into`, `encode_rpc_error_object_into`,\n  `encode_request*`, `encode_notification*`, `encode_result*`, `encode_error*`, `encode_response*`,\n  `encode_response_batch_into`, `encode_message*`, `write_json_value_into`.\n- **Server:** `Handler` trait (`call`, `notify`), `ResultWriter` (`null`, `bool`, `i64`, `u64`,\n  `f64`, `str`, `value<T>`, `raw`, `raw_bytes`, `with_json_writer`), `Server.Config`,\n  `Server<H>` (`new`, `with_config`, `handle_into`, `handle_bytes`, `handle_str`, `handler`,\n  `into_handler`).\n- **Client:** `Client.Config`, `Client` (`new`, `with_config`, `call*`, `call_with_id*`, `notify*`,\n  `begin_batch`, `begin_batch_with_capacity`, `begin_batch_into`, `receive_one_typed`,\n  `receive_with`, `receive`, `request`, `request_into`, `pending_count`, `is_pending`, `cancel`,\n  `clear_pending`), `BatchBuilder`.\n\n## Verification\n\n```sh\nBLOOD_JOBS=2 blood --db /tmp/blood-jsonrpc-db load --stage-only .\nBLOOD_JOBS=2 blood --db /tmp/blood-jsonrpc-db check pkg/jsonrpc/\nBLOOD_JOBS=2 blood --db /tmp/blood-jsonrpc-db lint pkg/jsonrpc/\nBLOOD_JOBS=2 blood --db /tmp/blood-jsonrpc-db test pkg/jsonrpc/\nBLOOD_JOBS=2 blood --db /tmp/blood-jsonrpc-db test --release pkg/jsonrpc/\n```\n\n## Limitations\n\n- Numeric `Id` values are represented as signed 64-bit integers (`i64`); fractional numbers\n  (discouraged by JSON-RPC 2.0 Section 4) and integers outside `[i64.MIN, i64.MAX]` are rejected\n  as invalid IDs.\n- `Server<H>` and `Client` are synchronous and sans-I/O; async scheduling, cancellation tokens,\n  timeouts, and transport framing (`Content-Length`, newline-delimited, HTTP, WebSocket) belong\n  to the transport/application layer.\n- `ResultWriter.with_json_writer` expects callers to use scoped `Writer.object` / `Writer.array`\n  helpers when failing mid-write so `std.json.Writer` restores `depth == 0` before rollback.",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "helms-ai/ferro/blood/pkg/mcp"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

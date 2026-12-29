@@ -1,0 +1,117 @@
+{
+  "key": "adonm/blood-data/pkg/ducklake",
+  "owner": "adonm",
+  "repo": "blood-data",
+  "path": "pkg/ducklake",
+  "repo_id": 1509615296,
+  "first_party": false,
+  "name": "ducklake",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Stdio",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "s3fifo",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "columnar",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "formats",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure-Blood (zero unsafe, zero FFI) data & lakehouse monorepo — S3-FIFO object cache/VFS, columnar vectors, Parquet/CSV/JSON/Arrow IPC, Iceberg, Delta Lake, DuckLake, TPC-H, and SQLLogicTest",
+  "topics": [
+    "apache-iceberg",
+    "arrow",
+    "blood",
+    "blood-lang",
+    "columnar",
+    "data-engineering",
+    "delta-lake",
+    "ducklake",
+    "lakehouse",
+    "parquet",
+    "s3-fifo",
+    "tpch",
+    "vfs",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1d9ca3b54e60d19ecf4afd6082965551dd6d32be",
+  "latest_commit": 1798371410,
+  "versions": [
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/ducklake/README.md",
+  "readme": "# blood-ducklake (`ducklake`)\n\nPure-[Blood](https://github.com/anomalyco/blood) (zero `unsafe`, zero FFI) **DuckLake** lakehouse catalog format backed by `bsqlite` (SQLite ACID WAL) and [`blood-formats`](https://github.com/adonm/blood-formats) (ZSTD Parquet v2 with zone-map pruning), built on [`blood-columnar`](https://github.com/adonm/blood-columnar) and [`blood-s3fifo`](https://github.com/adonm/blood-s3fifo).\n\n## Features\n\n- **SQLite ACID WAL metadata catalog (`bsqlite`)**\n  - Implements the official 8-table DuckLake relational schema: `ducklake_metadata`, `ducklake_snapshot`, `ducklake_schema`, `ducklake_table`, `ducklake_column`, `ducklake_data_file`, `ducklake_delete_file`, and `ducklake_file_column_statistics`.\n  - Direct on-disk ACID WAL persistence (`CatalogState.open_or_init_sqlite_file`, `CatalogState.save_sqlite_file`, `CatalogState.load_sqlite_file`) with `PRAGMA journal_mode = WAL` and atomic `BEGIN ... COMMIT` transactions.\n  - Self-contained in-memory SQLite 3 image roundtrips (`CatalogState.save_sqlite_bytes`, `CatalogState.load_sqlite_bytes`) via `std.sys.MemFs`, plus automatic SQLite/JSON format detection (`CatalogState.is_sqlite_bytes`, `CatalogState.decode_auto`) and URI helpers (`CatalogState.is_sqlite_uri`, `CatalogState.sqlite_path_from_uri`).\n- **Portable JSON catalog codec**\n  - Serverless `_ducklake_catalog.json` persistence (`encode_catalog_json`, `decode_catalog_json`, `open_or_create`, `persist_catalog`) over any `s3fifo.ObjectStore` + `s3fifo.ObjectCache`.\n- **Snapshots, time travel, positional deletes, and file-level pruning**\n  - Atomic snapshot evolution for multi-schema tables (`create_table`, `append_chunks`, `write_delete_file`).\n  - Point-in-time table scans (`scan_table`) at the latest snapshot or any historical `version_opt`.\n  - File-level column min/max statistics pruning (`FileColStat`) before touching `ObjectStore`, combined with Parquet row-group zone-map pruning and ranged reads through `formats.read_parquet_ranged` and S3-FIFO `ObjectCache`.\n  - Parquet-backed positional delete files applied on read with deletion telemetry (`rows_deleted`).\n- **Change Data Feed (CDF)**\n  - `scan_table_changes` emits every inserted and deleted row across `(start_snap, end_snap]` with leading `(snapshot_id, rowid, change_type, ...)` metadata columns.\n\n## Installation\n\nAdd `ducklake` to your Blood package (targets Blood `v0.0.25`):\n\n```sh\nblood pkg add --name ducklake --path pkg/ducklake github:adonm/blood-data@v0.1.0\n```\n\nOr add the dependency directly in `package.blood`:\n\n```blood\ndeps: [\n    Dep {\n        name: \"ducklake\"\n        source: .Git { url: \"https://github.com/adonm/blood-data.git\", tag: \"v0.1.0\", path: \"pkg/ducklake\" }\n        caps: [.Clock, .Fs, .Stdio, .Scheduler]\n    }\n]\n```\n\n## Usage\n\n### Create tables, append Parquet files, delete rows, prune, and time-travel\n\n```blood\nlet mem = s3fifo.MemoryStoreHandle.new()\ndefer s3fifo.MemoryStoreHandle.release(move mem)\nlet oc = s3fifo.ObjectCache.new(s3fifo.CacheConfig.default())\ndefer s3fifo.ObjectCache.release(move oc)\n\nlet schema = columnar.Schema.new([\n    columnar.ColumnDef { name: \"site_id\", ty: .Int64 },\n    columnar.ColumnDef { name: \"value\", ty: .Float64 },\n])\nlet ch1 = columnar.DataChunk.from_columns([\n    columnar.ColumnVector.from_i64([1, 2, 3]),\n    columnar.ColumnVector.from_f64([1.0, 2.0, 3.0]),\n])\nlet ch2 = columnar.DataChunk.from_columns([\n    columnar.ColumnVector.from_i64([100, 200]),\n    columnar.ColumnVector.from_f64([10.0, 20.0]),\n])\n\nprovide {\n    s3fifo.ObjectStore.Memory(move mem.inner.share()),\n    std.sys.Clock.Fixed,\n    std.tasks.PoolTasks,\n} {\n    let lake = ducklake.open_or_create(oc, \"lake\", \"ducklake:mem\", \"s3://lake/ducklake/\")?\n    let _ = ducklake.create_table(mut lake, oc, \"events\", schema)?\n    let (snap1, fid1) = ducklake.append_chunks(mut lake, oc, \"events\", [move ch1])?\n    let (snap2, _) = ducklake.append_chunks(mut lake, oc, \"events\", [move ch2])?\n    let snap_del = ducklake.write_delete_file(mut lake, oc, \"events\", fid1, [1])?\n\n    // Time travel to snapshot before the second insert & delete\n    let hist = ducklake.scan_table(lake, oc, \"events\", .Some(snap1), [], [])?\n    assert hist.snapshot_id == snap1\n\n    // File-level stats pruning before opening Parquet\n    let filters: Vec<formats.RowGroupFilter> = [\n        formats.RowGroupFilter { col_idx: 0, op: .Ge, value: .Int64(100) },\n    ]\n    let pruned = ducklake.scan_table(lake, oc, \"events\", .Some(snap2), [], filters.view_of())?\n    assert pruned.data_files_pruned == 1\n\n    // Change Data Feed across (snap1, snap_del]\n    let (_cdf_schema, _cdf_chunks) = ducklake.scan_table_changes(lake, oc, \"events\", snap1, snap_del)?\n}\n```\n\n### Persist to an on-disk SQLite ACID WAL catalog\n\n```blood\nprovide {\n    std.sys.SystemFs,\n    std.sys.Clock.Live,\n} {\n    let lake = ducklake.CatalogState.open_or_init_sqlite_file(\n        \"/tmp/warehouse.ducklake\",\n        \"warehouse\",\n        \"s3://bucket/warehouse/\",\n    )?\n    // ... mutate catalog ...\n    ducklake.CatalogState.save_sqlite_file(lake, \"/tmp/warehouse.ducklake\")?\n    let reloaded = ducklake.CatalogState.load_sqlite_file(\"/tmp/warehouse.ducklake\")?\n    assert reloaded == lake\n}\n```\n\n## Public API (`namespace ducklake`)\n\n| Category | Key Symbols |\n|---|---|\n| **Errors** | `Error` (`Vfs`, `Format`, `Catalog`), `Error.message` |\n| **Catalog Model** | `Snapshot`, `LakeColumn`, `LakeTable`, `LakeTable.schema`, `FileColStat`, `DataFile`, `DeleteFile`, `CatalogState`, `CatalogState.resolve_data_uri`, `CatalogState.manifest_uri`, `CatalogState.find_table`, `LakeScanResult` |\n| **JSON Codec** | `encode_catalog_json`, `decode_catalog_json`, `CatalogState.decode_auto` |\n| **SQLite ACID WAL** | `CatalogState.is_sqlite_bytes`, `CatalogState.is_sqlite_uri`, `CatalogState.sqlite_path_from_uri`, `CatalogState.is_sqlite_backed`, `CatalogState.save_sqlite_bytes`, `CatalogState.load_sqlite_bytes`, `CatalogState.open_or_init_sqlite_file`, `CatalogState.save_sqlite_file`, `CatalogState.load_sqlite_file` |\n| **Lakehouse Ops** | `open_or_create`, `persist_catalog`, `create_table`, `append_chunks`, `write_delete_file`, `scan_table`, `scan_table_changes` |\n\n## Development\n\n```sh\nblood pkg fetch\nblood check --all-errors\nblood lint ducklake\nblood test\n```\n\n## License\n\nApache-2.0 — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "adonm/duckblood/app",
+    "adonm/duckblood/engine/sql"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

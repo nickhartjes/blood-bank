@@ -1,0 +1,51 @@
+{
+  "key": "aarushvan/aorta/mods/launchconfig",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/launchconfig",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.launchconfig",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/launchconfig/README.md",
+  "readme": "# aorta.launchconfig\n\nReads VS Code `launch.json` for Aorta and describes the launch configurations the app can\noffer. Strictly a parser: no function here starts a process, runs a shell, evaluates a\n`${command:...}`, reads the disk or looks at the real environment. `${env:NAME}` resolves only\nagainst entries the caller put into `Context.env`.\n\n## What works\n\n- **JSONC reader** (`parse`): JSON with `//` line comments, `/* */` block comments, trailing\n  commas in arrays and objects, an optional UTF-8 BOM, strict JSON numbers and string escapes,\n  `\\uXXXX` including surrogate pairs (lone surrogates become U+FFFD). Rejects raw control\n  characters, unknown escapes, bad numbers, missing commas/colons, text after the value,\n  unterminated comments/strings, and nesting deeper than 64. Errors carry a message and\n  1-based line and column.\n- **Launch extraction** (`analyze`): reads the top-level `\"configurations\"` array. Each entry\n  becomes one `LaunchConfig` with `index`, `name`, `kind` (the `\"type\"` field), `request`,\n  `program`, `args`, `cwd`, `env`, `runtime_args` (`runtimeArgs`), `env_file`, `console`,\n  `pre_launch_task`, `post_debug_task`, `stop_on_entry`, `source_maps`, `out_files`,\n  `just_my_code`. `args`/`runtimeArgs`/`outFiles` strings keep their text; number items keep\n  the source spelling; `null` for an optional field means absent. Object keys and array\n  order are preserved for `env`. Duplicate keys take the last value, as JSON parsers do.\n  Unknown keys (type-specific fields, `${command:...}`-laden extras) are ignored and never\n  inspected. Config indices stay aligned with array positions even for invalid entries.\n- **Variable substitution** (`substitute`): `${workspaceFolder}`,\n  `${workspaceFolderBasename}`, `${file}`, `${fileBasename}`, `${fileBasenameNoExtension}`,\n  `${fileDirname}`, `${relativeFile}`, `${relativeFileDirname}` and `${env:NAME}`. Unknown\n  variables (`${command:...}`, `${input:...}`, ...), missing env entries, and unterminated\n  `${` stay verbatim and are listed in `Resolved.missing`. Substitution is single pass:\n  substituted values are not rescanned, so an env value containing `${...}` stays literal.\n- **Validation** (`analyze`): every problem is a `Problem { severity, config, field, message }`.\n  Errors: file root not an object; `\"configurations\"` missing or not an array; entry not an\n  object; missing/blank/ill-typed `name`; missing/blank/ill-typed `type`; `request` missing or\n  not `\"launch\"`/`\"attach\"`; `launch` without a non-empty `program`; wrong types for `program`,\n  `cwd`, `envFile`, `console`, `preLaunchTask`, `postDebugTask` (must be string), `args`,\n  `runtimeArgs`, `outFiles` (must be arrays of strings), `env` (object; string or number\n  values), `stopOnEntry`, `sourceMaps`, `justMyCode` (booleans). Warnings (never fail\n  `ok`): each unresolved variable, and an empty `\"configurations\"` array. `Analysis.ok` is\n  true exactly when parsing succeeded and there is no error-severity problem.\n- **UI rows** (`ui_rows`): plain `Vec<UiRow>` data for the picker and details. Config rows\n  (`name  type / request`, invalid or unnamed entries included), detail rows for the selected\n  config (`program`, `cwd`, `args[i]`, `runtimeArgs[i]`, `env NAME`, `envFile`, `console`,\n  `preLaunchTask`, `postDebugTask`, `outFiles[i]`, and non-default booleans), then every\n  problem as `error: <name>: <field>: <message>` or `warning: ...`. A parse failure is one\n  `Message` row. A `Config` row has `selected` set when its index equals the `selected`\n  argument; `error` marks errors and the parse-failure message. Labels are plain and short;\n  the app draws them with its own theme and widgets.\n\n## Integration\n\nState the app keeps in `S` (for `ui.app.Runner.next`, `std.Storable`):\n`Analysis`, `LaunchConfig`, `EnvVar`, `Problem`, `Severity`, `ParseError`, `Context`,\n`Resolved`, `UiRow`, `RowKind` are all plain owned data and satisfy `std.Storable` (checked at\ncompile time in the tests). The app can store `Analysis`, `Vec<UiRow>`, `selected: u64`,\n`open: bool`, `needs_reload: bool`, and the `Context` directly in `S`. Nothing linear, no\nhandles, views, closures, files or OS resources are held, so nothing needs to live outside\n`S`.\n\n- **On workspace/file change or config reload**: build the allowed environment from the app's\n  own environment layer (not the raw process env), then\n  ```blood\n  let ctx = Context.new(workspace_folder, active_file)       // basenames + relative file derived\n  let ctx = Context.with_env(ctx, \"PATH\", app_env_path)      // repeat per exposed variable; last wins\n  state.analysis = analyze(launch_json_text, ctx)            // never fails; check analysis.ok / parse_error\n  state.rows = ui_rows(state.analysis, state.selected)       // rebuild rows now, not each frame\n  ```\n- **On input** (arrow keys / Enter in the launch picker): move `state.selected` within\n  `state.analysis.configs.len()` (clamp or wrap in the app) and call\n  `state.rows = ui_rows(state.analysis, state.selected)`; only the selected index changes.\n  `selected` is a plain number, so it works even when the list is empty or out of range.\n  Nothing in this module handles keys itself and nothing is launched until the app's own\n  explicit user action; a chosen `LaunchConfig` is just data to hand to whatever runner the\n  app already has.\n- **Each frame**: no module call is required. Draw `state.rows` with `ui.View` and the app\n  theme; scroll by slicing the rows. Call `ui_rows` again only when the text, context or\n  selection changed.\n- **On exit**: nothing to close, flush or free explicitly; drop the `S` state. There are no\n  files, processes, timers or handles.\n\n## API (`namespace aorta.launchconfig`)\n\n| Call | Returns | Meaning |\n|---|---|---|\n| `parse(source)` | `Result<Value, ParseError>` | Parse JSONC text; nothing executed. |\n| `field(value, key)` | `Option<Value>` | Last object member named `key`, cloned. |\n| `analyze(source, ctx)` | `Analysis` | Parse, substitute, validate; never fails. |\n| `substitute(text, ctx)` | `Resolved` | Replace variables from `ctx`; list unresolved tokens. |\n| `Context.new(workspace_folder, file)` | `Context` | Build a context; derives basenames and relative file. |\n| `Context.with_env(c, name, value)` | `Context` | Append one `${env:NAME}` entry (later wins). |\n| `ui_rows(analysis, selected)` | `Vec<UiRow>` | Picker rows, selected config details, problems. |\n\nTypes: `Value` (`Null`, `Bool`, `Number`, `Str`, `Array`, `Object`), `Member`, `ParseError\n{ message, line, column }`, `EnvVar { name, value }`, `LaunchConfig`, `Severity` (`Error`,\n`Warning`), `Problem { severity, config: Option<u64>, field, message }`, `Analysis { ok,\nparse_error: Option<ParseError>, configs, problems }`, `Context`, `Resolved { text, missing\n}`, `RowKind` (`Config`, `Field`, `Problem`, `Message`), `UiRow { kind, text, selected,\nerror }`.\n\n## Test command and output\n\n```\nAorta\\tools\\hb.ps1 -Lane launchconfig check mods/launchconfig\nok: check\n\nAorta\\tools\\hb.ps1 -Lane launchconfig test mods/launchconfig --engine native\nok listed=0 picked=23 executed=23 passed=23 failed=0 skipped=0 refused=0\n```\n\nTests cover: comments, block comments, trailing commas, BOM, escapes, unicode/surrogate\npairs, Windows path backslashes, number grammar, literals, line/column error reporting,\nmalformed inputs and depth limit; `Context` derivation for both separators and trailing\nseparators; every built-in variable; missing env, unknown and `command:`/`input:` variables,\nsingle-pass substitution, unterminated braces; a full multi-config launch.json;\nminimal attach; every required-field and request rule; wrong types for every typed field;\nnon-string env values and numeric env values; per-field unresolved warnings; duplicate keys\nat config, top-level and member level; file-level errors, empty configurations, non-object\nentries; parse failure in `analyze`; UI rows for selection, out-of-range selection, parse\nfailure, empty list and unnamed configs; `std.Storable` bounds for every app-held type and\nclone/determinism.\n\n## Known gaps\n\n- Type-specific launch settings beyond the listed fields (for example `miDebuggerPath`,\n  `port`, `url`, `runtimeExecutable`) are ignored, not surfaced in `LaunchConfig`.\n- No JSON schema validation against a debugger catalogue; `\"type\"` accepts any non-empty\n  string and `\"request\"` accepts only `launch` or `attach` (case-sensitive).\n- `program` is required for every `launch` request regardless of debugger type; VS Code\n  types that launch differently (for example `\"request\": \"launch\"` with only\n  `runtimeExecutable`) would be flagged and should use the fields this module models.\n- `envFile` is carried as a resolved path only; file contents are never read or merged.\n- `${config:...}`, `${command:...}`, `${input:...}` and launch-type variables such as\n  `${pathSeparator}` are not resolved, only reported as unresolved.\n- JSONC accepts nested block comments' delimiters literally (no nesting); a `/*` inside a\n  `//` comment is ignored, as VS Code does.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,102 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/pruning-utxo-stream-state",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/pruning-utxo-stream-state",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_pruning_utxo_stream_state",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_pruning_utxo_import",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_persistence",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_state",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_peer_ibd_session",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_peer_message_stream",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/pruning-utxo-stream-state/README.md",
+  "readme": "# Pruning-point UTXO stream state (offline Blood)\n\nActual nested pruning-UTXO codec and staged verified importer, with an\nexplicit protocol receive state machine, a narrow previous IBD handoff,\nand checked message-stream integration. No live peer connection, proof\nauthentication, full IBD, real DB/node activation, wallet keys or funds.\n\n## Pinned protocol anchors\n\nRusty Kaspa v2.3.0 checkout:\n\n- protocol/p2p/proto/p2p.proto and messages.proto:\n  RequestPruningPointUTXOSetMessage (outer field **44**, nested pruningPointHash),\n  PruningPointUtxoSetChunkMessage (**25**, repeated outpoint/UTXO pairs),\n  RequestNextPruningPointUtxoSetChunkMessage (**33**, empty),\n  DonePruningPointUtxoSetChunksMessage (**34**, empty),\n  UnexpectedPruningPointMessage (**27**, empty).\n- protocol/p2p/src/common.rs: DEFAULT_TIMEOUT = 120 seconds;\n  make_message! sets both route IDs blank. Pruning UTXO request, response\n  and continuations use blank routing, unlike ordinary body fetch.\n- protocol/flows/src/ibd/streams.rs, PruningPointUtxosetChunkStream::next:\n  increments count after each decoded chunk and requests next window on\n  multiples of IBD_BATCH_SIZE (**99**), even if the 99th chunk is empty/final.\n  Explicit Done terminates, UnexpectedPruningPoint, connection closed,\n  wrong message or timeout fails.\n- protocol/flows/src/v10/request_pruning_point_utxo_set.rs:\n  verifies requested pruning identity each read; retrieves up to\n  1000 UTXOs/chunk, waits for continuation every 99 messages before\n  checking whether the short chunk is final, then sends Done.\n- protocol/flows/src/ibd/flow.rs: actual no-shared/proof branch requires\n  validated headers proof, trusted blocks, then SMT import before pruning\n  UTXO synchronization. sync_pruning_point_utxoset combines chunks and\n  invokes real consensus import. Its caller's later consensus activation\n  and stability marking are **not** represented by this local package.\n\nActual prior Blood dependencies: peer-ibd-session ordinary locator\nsession, peer-message-stream typed incremental outer protobuf/gRPC record\ndecoder, pruning-utxo-import actual nested codec and staged UTXO/MuHash\ncheck/atomic artifact, and utxo-state. Dependencies staged unchanged in one\ndeclared workspace; the byte-identical peer-body/header family from the\nIBD workspace is reused, avoiding duplicate namespaces.\n\n## Exact supported state/order\n\nstart_from_ibd accepts actual prior ordinary IBD Session only in\n**NoShared** (v10/v11), with locator-advertised pruning identity exactly\nequal to independently supplied pinned header hash and current local\npruning point. External caller attestations must assert proof validated,\ntrusted blocks ready and SMT ready; pin must declare independent\nexternal authentication. NoShared alone does not authorize pruning-state\nsync. Actual prior importer checks the supplied pin's canonical header\nidentity and root; the declaration is **not** cryptographic proof.\nKnown/public header alone is insufficient. This narrow bridge does not\nimplement catch-up or stale point changes, and does not mutate ordinary\nIBD into synced/complete.\n\nStart emits exact blank-route field 44 and enters Receiving, representing\nrequest issued in the offline transcript, not a network send. receive\naccepts actual prior typed Envelope; receive_wire decodes a full outer\nenvelope using actual prior decoder; receive_event accepts Routed events\nfrom actual incremental gRPC decoder. External caller manages dedicated\npeer/connection routing (blank IDs cannot identify a unique peer).\nEach call checks independently tracked current pruning point stays\nidentical to pin; nested chunks have no point/ordinal fields.\n\nReceiving chunk 25:\n- Actual prior decoder, raw byte/count bounds, actual previous immutable\n  state validation per wire chunk. Duplicates within/across chunks refuse\n  immediately, including while a group is buffering.\n- Groups of up to **4** decoded wire chunks are re-encoded and appended\n  in actual prior staged importer. This keeps existing 64-local-chunk\n  cap while supporting 256 wire messages and true 99-message boundaries\n  on artificial small partitions; still only 256 imported rows. Grouping\n  does not change wire message count, order or commitment.\n- Every 99th wire message transitions to WindowPaused. No further chunk\n  OR Done accepted until explicit request_next emits one exact field\n  33 empty blank-route continuation. Then Receiving. A trailing empty\n  chunk counts toward the window and disallows any further chunks.\n\nDone 34 explicitly empty, in Receiving after at least one chunk, flushes\nremaining actual importer group; prior finish checks pin/count/root\nand authenticating declaration. Independently matches complete logical\nwitness against all decoded wire rows. Returns **CompleteEvidence**, not\nnode sync or consensus activation. Root/artifact accessors are read-only\nand only available after this state; native publish requires current\nlocal pruning point equality and uses actual prior atomic create-only\nimport artifact.\n\nUnexpectedPruningPoint, malformed envelope/control, wrong route/pin/\nphase, duplicate/oversized chunk, root mismatch, timestamp rollback/\ntimeout, or EOF before Done terminally poison session and discard stage\nand unpublished evidence. Explicit invalidate clears even completed\nevidence. Clean record boundary alone never equals Done; EOF after\nexpected Done preserves evidence, not node readiness. Deadline equality\nfails closed; deterministic monotone caller clock re-armed at each\nchunk and continuation. No actual async queue/socket backpressure.\n\n## Verification\n\nUse a dedicated workspace TMPDIR, then:\n\n    python generate_fixtures.py\n    python run_tests.py /path/to/blood vm\n    # Configure verified LLVM 19 staged toolchain / BLOOD_CC if necessary.\n    python run_tests.py /path/to/blood native\n\nIndependent libprotoc 3.13.0 against original p2p.proto/messages.proto,\nprevious independent artificial fixture artifact, and independent\nPython standard-library BLAKE2b, ChaCha20 rounds and exact integer MuHash\nfor artificial 98/100-row header claims. 24 exact outer/header/input\nfixture vectors and 100 independently protoc-encoded one-row chunks.\nPublic pinned TN10 genesis header only tests refusal without independently\nauthenticated proof. No live data, private keys or network activity.\n\nThe actual sender normally produces full 1000-row chunks until last.\nThe smaller synthetic partitions exercise receiver's exact 99-message\npacing despite lab row cap; they do not establish full-size live IBD\nor a real valid chain.\n\nTests cover actual prior NoShared v10/v11 locator handoff, exact initial\nand continuation bytes/routes, fragmented prior gRPC record decode,\ncorrect multi-chunk artifact, incomplete/clean EOF, timeout and\nrollback, proof/SMT/wrong-point gating, wrong route and UnexpectedPruningPoint,\nwrong message direction, duplicate/missing chunks, malformed controls,\nroot mismatch, final empty and exact window pause, continuation at the\n99th including final empty, 100th only after request, premature Done/\ntimeout, exact native durable readback/idempotence only after verified Done.\nNative actual 98-/100-row window root equals independent Python root.\nFour full 99-wire-message tests exhausted the default 64 MiB VM allocation\nbudget; explicitly run them natively, while VM tests smaller actual\nimporter transcripts and the same production continuation predicate.\nNo cap raised.\nFinal verification: **12/12 selected pure VM, 17/17 native tests passed; check and lint clean.**\n\n## Remaining limitations\n\n- At most 256 wire chunks/unique rows, 4 MiB aggregate wire, prior\n  2 MiB/chunk, 4 MiB artifact, 64 coalesced local chunks, 1 MiB physical\n  snapshot; not real pruning set scale. No partial resume; failure\n  demands fresh independently authorized session.\n- Caller must independently authenticate actual pruning proof/headers,\n  peer identity/source, trusted blocks and SMT and maintain current\n  point and subscriptions. No real peer, full IBD, catch-up, actual\n  network/DB migration, consensus contextual validity or stability flags.\n  Prior importer's atomic artifact limitations apply; this package's\n  own tests do not claim new disk crash-cut counts.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-point-ibd-coordinator",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-snapshot-evidence",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-trusted-staging"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

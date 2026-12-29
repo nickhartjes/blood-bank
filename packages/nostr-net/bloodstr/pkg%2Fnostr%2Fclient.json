@@ -1,0 +1,142 @@
+{
+  "key": "nostr-net/bloodstr/pkg/nostr/client",
+  "owner": "nostr-net",
+  "repo": "bloodstr",
+  "path": "pkg/nostr/client",
+  "repo_id": 1514591567,
+  "first_party": false,
+  "name": "nostr.client",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "nostr",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "wsocket",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "negentropy",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "cache",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "schedule",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "nostr.relay",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "deb5dd5e82cfadd791c7d8c9282d734d1be65b90",
+  "latest_commit": 1798523794,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/nostr/client/README.md",
+  "readme": "# nostr.client\n\nConnections to Nostr relays. `run` opens a scope that owns every connection, hands its body a `Client`, and closes everything when the body is done. `nostr.client.Live(client)` provides `nostr.Relays`, so application code depends on that service alone and runs under `nostr.Relays.Memory` in tests.\n\n```blood\npub fn main() fails { nostr.Error, nostr.client.Error, nostr.Relays.Error } {\n    provide { std.sys.Host, std.tasks.PoolTasks, nostr.client.Defaults } {\n        let keys = nostr.Keys.generate()?\n        defer keys.wipe()\n        nostr.client.run(relays: [\"wss://nos.lol\"]) { client =>\n            provide { nostr.client.Live(client) } { greet(keys)? }\n        }?\n    }\n}\n\nfn greet(keys: nostr.Keys) needs { nostr.Relays, std.sys.Clock, std.sys.Random }\n    fails { nostr.Error, nostr.Relays.Error } {\n    let note = nostr.Draft { kind: .TextNote, content: \"Hello from Blood\" }\n    let _ = nostr.Relays.publish(note.sign(keys)?)?\n}\n```\n\n## Plugging in\n\n`Defaults` wires five services; provide one of them again inside to change it.\n\n| Service | Default | Changes |\n|---|---|---|\n| `nostr.client.Transport` | `Transport.Sockets`: TCP, TLS, SOCKS5 | browsers, tests |\n| `nostr.client.Admission` | `Admission.All` | which relays and events are let in; `Admission.Signing` answers NIP-42 challenges with the `nostr.Signer` around it |\n| `nostr.Outbox` | `Outbox.None` | with `nostr.Outbox.Memory` or a stored one, requests that name no relay follow NIP-65 and NIP-17 |\n| `nostr.client.AuthPrompt` | `AuthPrompt.Ignore` | shows the page a remote signer (NIP-46) asks the user to visit |\n| `std.Log` | `std.Log.Null` | records under the target `nostr.client` |\n\n## The handle\n\n`Client` adds, removes, bans, connects and disconnects relays, reports each one's status and statistics, streams status changes, and reconciles a `nostr.Store` with relays (NIP-77, `client.sync`). Everything else (publish, fetch, count, subscribe) is `nostr.Relays`. Behaviour is set by `Config`, passed to `run` as labels: timeouts, reconnection, proxy, limits, outbox use. By default the client drops events that match no filter of their request (`filter_check`). It leaves NIP-50 `search` to the relay.\n\n## Remote signer (NIP-46)\n\n`nostr.client.RemoteSigner` is a `nostr.Signer` whose key lives elsewhere; it needs `nostr.Relays` and `nostr.client.AuthPrompt` (`AuthPrompt.Ignore`, part of `nostr.client.Defaults`). Open it with the `bunker://` URI of a signer, or invite one with a `nostrconnect://` URI through `invite_signer`.\n\n```blood\nlet uri = nostr.nip46.BunkerUri.parse(text)?\nlet keys = nostr.Keys.generate() catch { e => { uri.wipe(); fail e } }\nprovide { nostr.client.RemoteSigner(.from_bunker(move uri), move keys, .{}) } {\n    let note = nostr.Signer.sign(.{ kind: .TextNote, content: \"Signed by a remote signer\" })?\n}\n```\n\n`serve_signer` and `serve_invitation` are the other side: they answer requests with the ambient `nostr.Signer` while their body runs, each request after the `nostr.client.Approval` service.\n\n## Wallet (NIP-47)\n\n`nostr.client.Wallet` is what a program does with a wallet: balance, invoices, payments, notifications. `Wallet.Live(uri, .{})` asks the wallet of a `nostr+walletconnect://` URI over `nostr.Relays`; a test provides its own layer with the operations it uses, so it needs no wallet.\n\n```blood\nprovide { nostr.client.Wallet.Live(nostr.nip47.Uri.parse(text)?, .{}) } {\n    let paid = nostr.client.Wallet.pay_invoice(.{ invoice: bolt11 })?\n}\n```\n\n`serve_wallet` answers the requests of one connection with the ambient `Wallet`.\n\n## License\n\nMIT, see [LICENSE](../../../LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "nostr-net/bloodstr/examples",
+    "nostr-net/bloodstr/pkg/nostr/browser",
+    "nostr-net/bloodstr/tools/wasm/sdk"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "key": "lamg/snippets",
+  "owner": "lamg",
+  "repo": "snippets",
+  "path": "",
+  "repo_id": 1141297690,
+  "first_party": false,
+  "name": "snippets",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "snippets.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "LSP server for custom code snippets",
+  "topics": [
+    "helix-editor",
+    "lsp",
+    "snippets",
+    "blood"
+  ],
+  "default_branch": "master",
+  "latest_sha": "b174e29e92095dbc9984b68819472dfa6ab2add4",
+  "latest_commit": 1798024690,
+  "versions": [],
+  "license": null,
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Snippets\n\n[![Tests][tests-badge]][tests-workflow]\n[![Blood][blood-badge]](https://github.com/anomalyco/blood)\n[![Nix][nix-badge]](https://nixos.org/)\n[![License: MIT][mit-badge]](https://opensource.org/licenses/MIT)\n\nA Language Server Protocol (LSP) implementation for code snippet completion, written in [Blood](https://github.com/anomalyco/blood) and designed to integrate with the Helix editor and other LSP-compatible editors.\n\n[![asciicast](snippets.gif)](https://asciinema.org/a/3n6Jo2vDJN7YHpAt)\n\n## Features\n\n- **LSP-Compliant** - Full support for the Language Server Protocol\n- **Simple Configuration** - Plain `key=value` snippet definitions\n- **Helix Integration** - Optimized for the Helix editor\n- **Debug Logging** - Built-in debugging via `SNIPPETS_DEBUG`\n\n## Development environment\n\nEverything is provided by the Nix flake (x86_64-linux; Blood 0.0.19 provided\nby the flake, with a Clang/LLD wrapper as `$BLOOD_CC`):\n\n```bash\nnix develop            # shell with the pinned Blood compiler on PATH\nblood test             # inner loop while editing\nblood check && blood lint   # finish gate\nblood build -o snippets snippets.main\n```\n\nOr build through Nix directly (runs the test suite in the check phase):\n\n```bash\nnix build              # builds ./result/bin/snippets, runs `blood test`\nnix flake check\n```\n\n> **Caveat:** `nix build` creates a `./result` symlink, and Blood's loader\n> refuses symlinks inside a package directory. Either delete it before\n> running Blood commands, or build without writing it into the project,\n> e.g. `nix build --no-link --print-out-paths`.\n\nNote: Nix flakes only see tracked or staged files — run `git add` on new files once if `nix develop` reports that it cannot find the flake.\n\n### Why the flake rebuilds the std-store\n\nBlood's prebuilt `std-store` is paired with the exact bytes of the `blood`\nexecutable (the compiler hashes `/proc/self/exe` and compares it with the K2\nsysroot manifest). Upstream binaries are built for generic glibc\n(`/lib64/ld-linux-x86-64.so.2`) and cannot run on NixOS; loading them through\nthe Nix loader or patching them with patchelf changes their bytes and the\nprebuilt std-store is refused (`sysroot manifest does not match this compiler\nat byte 0`).\n\nSo the flake follows Blood's own remedy: it patches the upstream binaries for\nthe Nix glibc, then rebuilds the std-store **with the patched compiler** from\nthe pinned upstream sources:\n\n```sh\nblood build --std-store DIR   # run inside the v0.0.19 source checkout\n```\n\nBoth downloads are hash-pinned in `flake.nix` (release archive hash taken from\nthe release `SHA256SUMS.txt`). To upgrade Blood, bump `bloodVersion` and\nupdate the two `hash` values. Do not strip the compiler binary: its bytes are\npaired with the rebuilt store.\n\nBlood also needs Clang 16+ (`$BLOOD_CC`) for native links. The flake forces\n`clang -fuse-ld=lld`: GNU ld rejects Blood's native test binaries (a TLS\nalloc-counter definition mismatching std-archive references), while lld links\nthem cleanly.\n\n## Production install\n\n```bash\nnix build .#snippets\ninstall -m 755 result/bin/snippets ~/.local/bin/snippets\ncp snippets.toml ~/.config/helix/snippets.toml\n```\n\nThe resulting binary is a single native executable and runs without the Blood toolchain or any environment variables set.\n\n## Running\n\n```bash\nsnippets\n```\n\nThe server reads snippets from `~/.config/helix/snippets.toml` (falling back to `./snippets.toml`) and speaks LSP over stdin/stdout. Set `SNIPPETS_DEBUG=1` for debug logging on stderr.\n\nExample snippets file:\n\n```toml\n:eq=≡\n:neq=≢\n:and=∧\n:or=∨\n:implies=⇒\n:follows=⇐\n```\n\nThe completions are triggered by the characters `:`, `^`, `_`, and `\\`. Typing `\\` also offers the `:`-prefixed snippets under backslash names (e.g. `\\forall` for `:forall`). The full example file in this repository is [snippets.toml](snippets.toml).\n\nExample Helix configuration (`~/.config/helix/languages.toml`):\n\n```toml\n[language-server.snippets]\ncommand = \"/home/user/.local/bin/snippets\"\n\n[[language]]\nname = \"markdown\"\nlanguage-servers = [\"snippets\"]\n\n[[language]]\nname = \"lean\"\nlanguage-servers = [\"lean\", \"snippets\"]\n```\n\n## Layout\n\nAll files share the `snippets` namespace; tests are inline `test \"...\"` blocks beside the code they cover (`blood test`).\n\n- `types.blood` — `Config`, `Snippet`, and the `Error` type\n- `toml_parser.blood` — the simple `key=value` snippets parser (not TOML; see the comment in the file)\n- `config.blood` — config/snippet loading and `SNIPPETS_DEBUG`\n- `json_rpc.blood` — JSON-RPC message type, `Content-Length` framing over a buffered stdin `Reader`; JSON itself is `std.json.Value`\n- `protocol.blood` — server state, completion, message dispatch\n- `main.blood` — the stdin/stdout server loop\n- `package.blood` — Blood package manifest (entry `snippets.main`)\n- `flake.nix` — pinned Blood toolchain (std-store rebuilt from source) and package builds\n\n## License\n\nMIT License\n\n[tests-badge]: https://github.com/lamg/snippets/actions/workflows/test.yml/badge.svg\n[tests-workflow]: https://github.com/lamg/snippets/actions/workflows/test.yml\n[blood-badge]: https://img.shields.io/badge/Blood-0.0.19-blue?style=flat-square\n[nix-badge]: https://img.shields.io/badge/Nix-flake-5277C3?style=flat-square&logo=nixos&logoColor=white\n[mit-badge]: https://img.shields.io/badge/License-MIT-yellow?style=flat-square\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

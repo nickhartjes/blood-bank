@@ -1,0 +1,116 @@
+{
+  "key": "operation-leyline/crucible-blood/codegen/blood",
+  "owner": "Operation-Leyline",
+  "repo": "crucible-blood",
+  "path": "codegen/blood",
+  "repo_id": 1509179566,
+  "first_party": false,
+  "name": "crucible.codegen.blood",
+  "version": "0.10.1",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "crucible.revision",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "crucible.compat_pure",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "crucible.ir",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "crucible.codegen.common",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "crucible.codegen",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "crucible.lang",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Full-parity Blood implementation of Crucible (compiler, all-language codegen, CLI, LSP, and Blood server/client/auth runtime)",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "37705e210d18cf0642ca7dad8c018920eb831669",
+  "latest_commit": 1798501174,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "codegen/blood/README.md",
+  "readme": "# `crucible.codegen.blood`\n\nThe Blood target: `pub layer Blood: crucible.codegen.Generator` and\n`pub layer BloodSurface: crucible.codegen.SurfaceGenerator`. Pure (`caps: []`, no FFI): it reads\nonly the IR and returns a `GeneratedTree`.\n\n| Side | Files | Runs on |\n|---|---|---|\n| `.Server` | `crucible_service.blood`, one file the application's package includes | `crucible.server`, `crucible.lambda` |\n| `.Client` | a package: `package.blood`, `client.blood`, `README.md`, `AGENTS.md`, `LICENSE` when configured, and the pipeline's `crucible.json` and `crucible-model.json` | `crucible.client` |\n\nGenerated code is types, codecs, checks and descriptors. Everything it does at run time is in\n`runtime/*`.\n\n**Server.** Each operation is a `service <Name>Op` that the application implements with a layer, a\nchannel is a `<Name>Channel`, and a migration whose steps the framework cannot take by itself is a\n`<release>.Migration`. `layer Dispatcher` joins them for `crucible.server`. Permissions, roles and\neach older release have a namespace of their own (`library.permissions`, `library.roles`,\n`library.v1`). Maps read from a request are `std.SecureMap`s under a random key.\n\nA program hosts the service with the layers it runs on. `Cities` is the application's layer with\nthe handlers of the Weather model, whose operations declare `auth bearer`:\n\n```blood\n/// Access tokens of the service's Cognito user pool.\npriv fn authenticators(seed: crucible.auth.CacheSeed) -> crucible.auth.AuthenticatorChain fails { crucible.auth.AuthError } {\n    let chain = crucible.auth.AuthenticatorChain.new()\n    errdefer crucible.auth.AuthenticatorChain.close(move chain)\n    let tokens = crucible.auth.IssuerConfig.cognito_access(\"eu-west-1\", \"eu-west-1_Weather\", [\"forecast-web\"])\n    let jwt = crucible.auth.JwtAuthenticator.new(tokens, seed)?\n    chain.add_jwt(move jwt)\n    move chain\n}\n\n/// JSON over HTTP, and two operations as tools for agents.\npriv fn serving() -> crucible.server.AppConfig {\n    crucible.server.AppConfig { mcp: .Some(crucible.server.McpConfig { allow_operations: [\"GetCity\", \"ListCities\"] }) }\n}\n\npub fn main() fails { crucible.auth.AuthError, crucible.server.HostError, crucible.server.BuildError, crucible.compat_pure.PatternRefused, std.os.Errno } {\n    let seed = provide { std.sys.Random.Live } { crucible.auth.CacheSeed.random()? }\n    provide {\n        http.Client.Host, std.Log.Null, log.Stderr(log.Stderr.Config {}),\n        crucible.auth.AuthHost, crucible.auth.ApiKeyStore.Memory, crucible.server.ChannelHub.Memory,\n        Cities, weather.Dispatcher, crucible.server.Core, crucible.server.OperationAwareMiddleware.Authenticate(authenticators(seed)?),\n        crucible.server.App.With(serving()), crucible.server.HttpHost, crucible.server.LambdaRunner.None,\n    } {\n        crucible.server.host_from_env()?\n    }\n}\n```\n\nA service whose model declares authentication does not start without `Authenticate` in the same\n`provide` as `Core`. This one takes no API keys, so the store for them is the empty in-memory one. A\nservice without tools takes `App.JsonProtocol` in place of `App.With(..)`.\n\n**MCP.** With the server option `mcp`, the file also has `mcp_tools()`: a description of each\noperation of the External audience an agent can call, with what `@mcp` says of it. An operation that\nanswers with a stream is left out, for a tool returns one result, and so is one a third party signs.\n\nDescriptions alone serve nothing. A host opens the endpoint, `/mcp`, with `AppConfig.mcp`, and the\nendpoint has no tools until the host chooses them. `serving` above chooses two:\n\n- `allow_operations` names operations as the model does, even one that `@mcp` renames. Prefer it.\n- `allow_annotated: true` adds every operation the model marks with `@mcp`.\n- `tools` adds operations with settings of the host's own.\n- `allow_all_external: true` adds the whole catalogue, and each operation the model gains later. Set\n  it only where that is the intent.\n- `deny_operations` wins over all of them.\n\nA tool's operation is authenticated as over HTTP, so `Authenticate` covers its calls too. The scope\nthat `@mcp` may give a tool is asked of the caller whom the endpoint's own guard admitted: list\n`EndpointGuard.Authenticate(.., [\"mcp\"])` with `Stages` in place of `Core`. Without the guard such a\ntool answers 403 to everyone.\n\n**Client.** `<Service>Client` has a method for each operation, with `_with_options`, `_response` and\n`_pages` variants; streams are `<Name>Stream` and channels `<Name>Client`. Enums, unions,\npermissions and roles are open, so a value from a newer service is kept rather than refused. A\nprogram chooses the network by the layers it provides; `http.Call.Loopback` opens no socket.\n\nThe package's name is also its namespace: `HelloService` is `hello_service_sdk`. Blood fetches no\npackage with a hyphen or an upper-case letter in its name, so `--package-name` refuses one and says\nwhat to write instead.\n\nA model Blood cannot spell (two members with one spelling, a name over 128 characters, a shape\nwith the name of a generated type) is refused with a diagnostic at the shape.\n\n## Tests\n\n`blood test codegen/blood` compares generated declarations with their expected text. That the\ngenerated code compiles, lints clean and works over a loopback is proven by\n\n```sh\npython3 codegen/blood/e2e/verify.py --rust-repo <crucible checkout>         # weather, stream, channel, versions\npython3 codegen/blood/e2e/verify.py --rust-repo <crucible checkout> --all   # and every model of tests/models\npython3 codegen/blood/e2e/verify.py --rust-repo <crucible checkout> --update-golden   # rewrite golden_files_tests.blood\n```\n\nIt works in a temporary workspace and only reads the checkout. The hosting program above is checked\nand linted with the rest.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "operation-leyline/crucible-blood/apps/cli"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

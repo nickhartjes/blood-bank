@@ -1,0 +1,141 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/archive-indexed-persistent-state",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/archive-indexed-persistent-state",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_archive_indexed_persistent_state",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_historical_indexed_state_replay",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_header_parser",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_state",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_commitment",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_key_codec",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_value_codec",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_persistence",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_storage_journal",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/archive-indexed-persistent-state/README.md",
+  "readme": "# Copy-on-write 64-prefix archival UTXO persistence\n\nBlood 0.0.22 package `kaspa_archive_indexed_persistent_state`, namespace\n`kaspa.archive_indexed_disk`. This is the next storage milestone in the\nprivate pinned Rusty Kaspa v2.3.0 rewrite. Original public Go-origin\nCustom450 Devnet archive shipped with upstream test data:\n`testing/integration/testdata/dags_for_json_tests/goref_custom_pruning_depth/blocks.json.gz`\nSHA256\n`b52e16ae7d88d457426ed1e9180e2b3d98f6629331b0e3d7db57d2b62d286970`.\nThe upstream archive test explicitly skips PoW, not a live mainnet/TN10\nconsensus source.\n\nThe earlier `archive-sharded-state` proved 422- and 1,073-row archival\nstates with 16 shards and rewrote every shard per revision. This package\neliminates that physical rewrite, supports the indexed actual **6,820-row**\nstate, and restores the native indexed state from actual disk bytes.\n\n## Architecture\n\n- Reuse the existing `historical-indexed-state-replay` native BTreeMap\n  UTXO index, pinned physical UTXO key/value codec, bounded physical\n  snapshots, and native redo journal. No substitute storage or generated\n  signatures. The indexed module proves the original 4994→4996→5000\n  contextual transaction checks, canonical signature and exact roots.\n- Private `Witness` can be built only from a sealed\n  `kaspa.historical_indexed.Bound` for row4994,4996,5000. `bind` verifies the\n  canonical header hash and takes original declared UTXO and sequence\n  commitments; all exact rows independently rebuild that original\n  MuHash. No manual boolean authority or untrusted arbitrary snapshot.\n- Partition by high six bits of the transaction-ID first byte. 64\n  partitions preserve compressed key 27+ID+short LE output index and\n  exact current consensus `UtxoEntry`. Per physical shard <=256 records\n  and <=1 MiB; global bound <=8,192 rows and existing native BTreeMap's\n  payload limit; skew can fail closed. Existing WAL allows <=128\n  insertions/removals per side per updated shard; no automatic split.\n- Compute exact keyed net diff by a *linear merge* of sorted physical\n  rows, not all-pairs lookup. Same outpoint with changed exact value is\n  remove+add. Each changed shard writes one exact existing WAL frame\n  with canonical target image. Global incremental MuHash update forward\n  and backward is compared to independently rebuilt endpoint roots.\n- Global revision increments on every authorized move. Each shard has\n  a separate local revision incremented **only when its own rows\n  change**. Unchanged shards retain the identical content-addressed\n  object descriptor with no physical write. Redo objects contain\n  one immutable base and one exact native journal frame (or zero\n  frames at local revision zero).\n\n## Global atomic activation and restart\n\nFor a caller-provided private file-prefix `X` in an existing trusted\nsingle-writer directory, names are `X-shard-<SHA256>`,\n`X-manifest-<SHA256>`, and `X-active.manifest`.\n\nFixed 3,136-byte manifest `KBBIDX64` binds global revision, original\nblock ordinal and hash, original UTXO root, original sequence\ncommitment, global row count, previous manifest digest, and 64\nordered descriptors (local revision, row count, SHA-256 shard-object\ndigest, bounded length). A trailing SHA-256 covers the header and\ndescriptors. A shard object `KBBREDO1` holds a bounded canonical old\nphysical image and native WAL bytes. Its digest binds the exact\njournal payload, not just the resulting root.\n\nEvery changed shard object and immutable manifest is written using\nBlood `std.sys.Fs.write_durable(..., Stable)` and exact readback.\nIdentical previously staged objects can safely be re-stabilized;\nunexpected existing bytes refuse. Unchanged already active objects\nare only checked/read, never rewritten. The mutable active manifest\nis atomically replaced **last**, after complete verification of all\n64 target images. The previous immutable manifest is checked on\nreopen; for each changed descriptor, the new redo base must match\nthe previous object's exact recovered physical image and local\nrevision+1. Reused descriptors are identical. All active rows and\nvalues must exactly equal the sealed canonical expected witness.\nCorrupt/missing active or predecessor evidence fails closed; there\nis no automatic fallback to an earlier pointer.\n\nPublic API: `bind`, `initial` / `initialize`, `prepare` / `commit`,\n`reopen`, `marker`, `lookup`, `restore_index`, `plan_changed`,\n`plan_bytes`, `plan_digest`, `plan_image_digests`. Repeated exact commit\nis idempotent; older divergent manifest is stale. `restore_index`\ndecodes every actual recovered physical record into typed UTXOs,\nindependently recomputes full MuHash, verifies count and uses the\nexisting native BTreeMap constructor. That result may be freshly\nbound to the original canonical block. It does not return the\nexternally supplied witness's row vector.\n\n## Actual archived proof and independent bytes\n\nNative test starts at actual row4994 (6,814), verifies selected\nsource 4994→4996, then two actual accepted original row4996/4995\ntransactions at child5000 (fee 2, storage 0, compute 3248, transient\n2112). It durably saves **4996→5000→4996→5000**, verifies original\nsigned consumed outpoint presence then absence then restoration, and\nrebuilds exactly 6,820 records from reopened disk. Final original root\n`d7df22329382de0efe38fe859c6837d8d1bcf34cfabad4fce9ebffc18bd77d36`.\n\n`generate.py` independently verifies archive SHA and exact canonical\nheader preimage hash/root/sequence; uses Python LE, CRC32, SHA256 and\ncanonical transaction-ID/script/value receipt to derive every 64-shard\nsnapshot, existing native WAL frame and global manifest. The four\nmanifests and 256 exact after-image hashes in `oracle.json` and\n`oracle.blood` match native output. Actual distribution max=143 rows,\nfive changed shards on every forward or inverse edge: [13,36,45,47,63].\n59 unchanged shards are reused.\n\n| Original row | Total rows | New shard objects | Staged bytes including immutable manifest |\n| --- | ---: | ---: | ---: |\n| 4996 initial | 6816 | 64 | 702528 |\n| 5000 forward | 6820 | 5 | 148317 |\n| 4996 inverse | 6816 | 5 | 147909 |\n| 5000 forward | 6820 | 5 | 148317 |\n\nNative tests exercise actual stable initial and subsequent partial/full\nstages before activation, same-byte idempotent retry, stale-plan\nrefusal, reverted original spent outpoint, corrupt staged object\nwithout active mutation, predecessor changed-shard corruption,\ncorrupt shared active-object refusal, exact disk-only typed reconstruction\nand fresh canonical original row5000 rebinding. VM tests exercise\n64-descriptor deterministic reuse, malformed/truncated objects, linear\nsame-key updates and concentrated partition overflow.\n\n`./test.sh vm` and `./test.sh native` run actual pinned Blood, isolated\nworkspace and existing exact source-only fixtures. `./test.sh crash`\nadds the controlled process-kill/restart harness (see verification).\nSet the verified Blood toolchain and dedicated workspace TMPDIR;\nsource archive receipt and native fixtures can be restored from their\nexact prior package materializer. No live system files are imported.\n\n## Explicit limits\n\nThis is bounded offline fixture-specific experimental state persistence\nand not a production database or independent network node. No live\npeer, key, wallet operation, real funds, chain-tip election, TN10 proof\nauthority, state migration, disk-wide IBD or general snapshot import.\nThe current witness remains required to authenticate the whole\nexpected current state; previous immediate generation is physically\nbound, not independently consensus-authenticated anew. No arbitrary\nadversarial filesystem protection, multiwriter locking, hardware\npower-cut guarantee, adaptive skew splitting, garbage collection or\nfull historical ancestry scan. The physical data remains bounded and\nloaded into memory for the active view; lookup uses the requested shard\nonly, not a claim of a scalable on-disk B-tree beyond the demonstrated\ncapacity. No prior module changed.\n\nFor a fresh public checkout, first restore the exact compressed\nindexed-replay fixtures with:\n\n```sh\npython3 blood-port/historical-indexed-state-replay/materialize.py\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-wallet-rooted-schedule-typecheck/overlay/wallet-plan",
+    "mrzeku2000xttt/blood-kaspa/blood-port/node-checkpoint-catalog",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-catalog24-restart",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-native-catalog-extension",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-node-catalog-query",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-wallet-index-rpc/archive-index",
+    "mrzeku2000xttt/blood-kaspa/blood-port/wallet-readonly-cli",
+    "mrzeku2000xttt/blood-kaspa/blood-port/wallet-unsigned-file-review",
+    "mrzeku2000xttt/blood-kaspa/blood-port/wallet-watch-unsigned"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

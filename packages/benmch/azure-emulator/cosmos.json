@@ -1,0 +1,50 @@
+{
+  "key": "benmch/azure-emulator/cosmos",
+  "owner": "BenMcH",
+  "repo": "azure-emulator",
+  "path": "cosmos",
+  "repo_id": 1514023656,
+  "first_party": false,
+  "name": "cosmos",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "cosmos.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "httpwire",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "In-memory Azure emulator for integration tests. Nine services in one Blood executable.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "ca11c4756bdbc5a39d298601b2213a5cf56d73e0",
+  "latest_commit": 1798493069,
+  "versions": [],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "cosmos/README.md",
+  "readme": "# Azure Cosmos DB for NoSQL emulator\n\nA small in-memory Cosmos DB for NoSQL gateway API written in Blood for local\nintegration tests with the official `azure-cosmos` Python SDK. State lives only\nin memory and is cleared when the process exits. No external runtime, proxy, or\nnative database is used.\n\nThe standalone server listens on `http://127.0.0.1:8081` by default. Both\nthe standalone and shared servers pass incoming bytes to `cosmos.process_inbox`.\nThe [HTTP transport](../httpwire/httpwire.blood) owns the sockets and buffers.\n\n## Build and run\n\nRequirements: Blood 0.0.26+ on `PATH` (or `BLOOD=/path/to/blood`) and Bash.\n\n```sh\nbash cosmos/run.sh                       # 127.0.0.1:8081\nbash cosmos/run.sh 8081                  # positional port\nbash cosmos/run.sh --host 127.0.0.1 --port 8081\nCOSMOS_HOST=0.0.0.0 COSMOS_PORT=8081 bash cosmos/run.sh\n```\n\n`run.sh` builds `cosmos/build/cosmos-server` on first use or when a `.blood`\nsource is newer than the binary.\n\n| Setting | Default | Purpose |\n| --- | --- | --- |\n| `COSMOS_HOST` / `--host` | `127.0.0.1` | IPv4 bind address |\n| `COSMOS_PORT` / `--port` | `8081` | TCP port (fallback: `PORT`) |\n| positional port | — | `run.sh 8081` sets `COSMOS_PORT` |\n| `BLOOD` | `blood` on `PATH` or `~/.blood/bin/blood` | Blood compiler |\n\n## Use with the Python SDK\n\n```python\nfrom azure.cosmos import CosmosClient, PartitionKey\n\nKEY = \"C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==\"\nclient = CosmosClient(\"http://127.0.0.1:8081\", credential=KEY)\n\ndb = client.create_database_if_not_exists(\"demo\")\ncontainer = db.create_container_if_not_exists(\n    \"items\", partition_key=PartitionKey(path=\"/pk\")\n)\ncontainer.create_item({\"id\": \"a\", \"pk\": \"p1\", \"value\": 1})\nprint(container.read_item(\"a\", \"p1\"))\nprint(list(container.query_items(\n    \"SELECT * FROM c WHERE c.pk = @pk\", parameters=[{\"name\": \"@pk\", \"value\": \"p1\"}],\n    enable_cross_partition_query=True,\n)))\n```\n\nAuthentication headers are accepted but not verified; use any disposable test\nkey. Gateway discovery (`GET /`) returns local writable and readable locations\npointing at the requested host and port.\n\n## Supported API\n\n- Gateway discovery and routing: `GET /` account/media/location metadata,\n  database-account health requests, container `pkranges` feed with a complete\n  single range, partition-key point operations, and single-partition query\n  filtering.\n- Databases and containers: create, read, replace, delete, list/query feeds,\n  existence conflicts, missing-resource `404`s, default container properties,\n  and replace without deleting items.\n- Items: create, read, replace, upsert, delete, list feed, and SQL query;\n  partitioned lookup by `id` plus logical partition key (including same `id` in\n  different partitions), hierarchical `MultiHash` partition keys, and\n  delete-all-items by partition key.\n- Typed JSON: documents and projections preserve strings (including Unicode),\n  integers/decimals, booleans, `null`, nested objects, arrays, and empty\n  containers, plus Cosmos system fields (`_rid`, `_self`, `_etag`, `_ts`, and\n  `_attachments`).\n- ETags and preconditions: quoted ETags change on every write; `If-Match` and\n  `If-None-Match` (including `*`) work for point reads, replaces, upserts,\n  deletes, patches, container/database replacements and deletes, and batch item\n  operations. Conditional reads can return `304`; failed write preconditions\n  return `412`.\n- SQL queries: parameterized queries (`@name`), `SELECT *`, projections,\n  aliases, `SELECT VALUE`, `DISTINCT`, `TOP`, `OFFSET`/`LIMIT`, `WHERE`, `ORDER\n  BY` (multiple keys and `ASC`/`DESC`), comparisons, boolean and arithmetic\n  operators, `IN`, `BETWEEN`, `LIKE`, `IS NULL`/`IS DEFINED`, array literals,\n  common string/numeric/array functions, and aggregates (`COUNT`, `SUM`, `MIN`,\n  `MAX`, `AVG`) with or without `VALUE`.\n- Feed pagination: `x-ms-max-item-count`, `x-ms-continuation`, page iterators\n  (`by_page`) for database/container/item feeds and queries, and continuation\n  tokens across pages.\n- Patch: `add`, `set`, `replace`, `remove`, `incr`, `move`, and `copy` with\n  nested object/array paths, array append (`/-`), JSON Pointer escaping, and\n  conditional `filter_predicate` (`from c where ...` or a bare predicate).\n- Transactional batches: `execute_item_batch` create/upsert/read/replace/patch/\n  delete operations, per-operation ETags, same-partition validation, atomic\n  rollback on failure, `424` failed-dependency responses, and\n  `CosmosBatchOperationError` index reporting.\n- TTL: container `defaultTtl` and item `ttl` (including `ttl: -1` override), with\n  lazy expiration applied on the next request.\n- Errors: Cosmos JSON error bodies and `x-ms-error-code` headers for malformed\n  JSON, invalid/missing ids, missing databases/containers/items, conflicts,\n  bad requests, invalid queries, precondition failures, wrong HTTP methods, and\n  unsupported routes.\n\n## Tests\n\nThe pytest suite starts the standalone server through `run.sh` on an ephemeral\nport and uses the `azure-cosmos` SDK from the repository's `.venv`:\n\n```sh\n.venv/bin/python -m pytest -q cosmos/tests\n```\n\nTo run against an already-running standalone server or the shared monolith\ncontainer, set `TEST_COSMOS_PORT`:\n\n```sh\nTEST_COSMOS_PORT=8081 .venv/bin/python -m pytest -q cosmos/tests\n```\n\nThe suite uses unique database names per test and deletes them afterwards, so it\ncan be reused against a long-lived test endpoint.\n\n## Limitations\n\n- State is in memory only, single-process, and not persisted.\n- Only one logical routing range is advertised; no physical partition splits,\n  merges, change feed, or multi-region failover.\n- Authentication/authorization signatures are not verified.\n- Not implemented: stored procedures, triggers, user-defined functions,\n  conflicts API, users/permissions, attachments/media, offers/throughput\n  management, unique-key enforcement, indexing-policy enforcement, computed\n  properties, vector/full-text/hybrid search, and cross-account paths.\n- SQL support is a practical subset for SDK tests: joins, subqueries, `GROUP\n  BY`, `HAVING`, object constructors, user-defined functions, spatial/vector\n  functions, and some built-in functions are not implemented. Unsupported SQL\n  returns `400 BadRequest` rather than silently returning wrong rows.\n- TTL expiration is applied lazily when requests arrive; no background timer\n  removes expired items.\n- Batch responses use the gateway's JSON operation-response array shape; the\n  full Cosmos multipart response format and nonzero `continue-on-error` batches\n  are not emulated.\n- Continuation tokens are opaque local offsets and are not valid across server\n  restarts.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "benmch/azure-emulator/emulator"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

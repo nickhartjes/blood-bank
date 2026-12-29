@@ -1,0 +1,71 @@
+{
+  "key": "vilmerfrost/bedit",
+  "owner": "vilmerfrost",
+  "repo": "bedit",
+  "path": "",
+  "repo_id": 1516576855,
+  "first_party": false,
+  "name": "bedit",
+  "version": "1.0.1",
+  "toolchain": "0.0.26",
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Process",
+    "Stdio"
+  ],
+  "entry": "bedit.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "btelemetry",
+      "source": "git",
+      "url": "https://github.com/vilmerfrost/btelemetry.git",
+      "tag": null,
+      "branch": null,
+      "rev": "eadbecc12be38da4d1345de07addf2e2ac8194b0",
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "bsafe",
+      "source": "git",
+      "url": "https://github.com/vilmerfrost/bsafe.git",
+      "tag": null,
+      "branch": null,
+      "rev": "bd21c96f58007b7b8d8dda26775241bd849f531b",
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Atomic multi-file & symbol-anchored Pure-Blood code editor for AI agents",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "834b7fa0ebc9086ff10dff97a0a93f4d5943f9bf",
+  "latest_commit": 1798574706,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bedit\n\nCreate files and edit exact text, line ranges or many files at once. One binary, as a command line\ntool and as an MCP server. Pure Blood `0.0.26`; no Python. macOS (arm64) and Linux (x86_64).\n\n```sh\nbedit create docs/notes.md --mkdir --content '# Notes'\nbedit replace src/app.ts --symbol Store.save --old 'return null' --new 'return row'\nbedit lines notes.md --insert-after 12 --new 'one more line'\nbedit batch edits.json --dry-run\n```\n\n- **A miss tells you what to fix.** It prints the closest lines and how they differ, so the second try works.\n- **`--symbol` replaces context.** The search stays inside one function, class, struct or method.\n- **All or nothing.** A batch is checked in full before the first write. A failed write puts every file back.\n- **No lost work.** A file that changed after it was read is not overwritten.\n- **Secrets are off limits**, for reading and for writing.\n\n## Install\n\nNeeds [Blood](https://github.com/anomalyco/blood) `0.0.26` and `clang` (on Linux also `lld`).\n\n```sh\ngit clone https://github.com/vilmerfrost/bedit && cd bedit\nblood build --release -o ./bedit\n./bedit torture-check --all\n```\n\nAs an MCP server, for example in Claude Code:\n\n```sh\nclaude mcp add bedit -- /path/to/bedit mcp --root /path/to/repo\n```\n\nThe tools are `bedit_create`, `bedit_replace`, `bedit_lines` and `bedit_batch`.\nSend one JSON-RPC message per line. Blank lines and notifications have no reply.\nIf `tools/call` lacks a nonempty string in `params.name`, the server returns error `-32602` with the request ID.\n\nAll four tools accept an optional `root` string for one call. Relative roots start at the server's first root.\nWith no startup `--root`, any existing unfenced directory is available. With `--root`, choose that directory,\na folder inside it, or a linked Git worktree of the same checkout. The worktree and Git's registration must\npoint to each other. A copied `.git` file is insufficient. A selected root disallows symlinks and `..` in file paths.\nFor a batch, put `root` beside `edits`. Omitting `root` keeps the server's original scope.\n\n## create\n\n`bedit create FILE (--content TEXT | --stdin) [--mkdir] [--overwrite] [--repo DIR] [--dry-run] [--json]`\n\nWrite UTF-8 exactly as supplied, including empty text and line endings. NUL bytes and input over 32 MiB\nare refused. Use `--repo` or `--root` to set the base. Missing folders require `--mkdir`. A dry run creates\nnothing. An existing file requires `--overwrite`. Creation is a standalone operation outside batches.\n\n```sh\nprintf 'hello\\n' | bedit create docs/hello.txt --stdin --mkdir --repo .\n```\n\nThis MCP call selects a worktree for one operation.\n\n```json\n{\"name\":\"bedit_create\",\"arguments\":{\"root\":\"../worktree\",\"file\":\"docs/hello.txt\",\"content\":\"hello\\n\",\"mkdir\":true}}\n```\n\nOnly `file` and `content` are required. The booleans `mkdir`, `overwrite` and `dry_run` default to false.\nThe MCP limit of 32 MiB applies to the whole encoded request line.\n\n## replace\n\n`bedit replace FILE --old TEXT --new TEXT`\n\nThe old text has to occur once. Otherwise `bedit` names every line it is on and writes nothing. Pick one with\n`--line N`, narrow the search with `--symbol NAME`, or take them all with `--all`.\n\n```\n$ bedit replace a.c --old 'int g(void) {\n    return 1;' --new '...'\nbedit: a.c: the old text is not in the file\n  closest: lines 4-5, 100% alike, only white space differs\n  5 file: \"\\treturn 1;\"\n  5 old:  \"    return 1;\"\n```\n\n`--symbol` takes a name or `Outer.inner` (`Outer::inner` works too). It reads `.blood`, `.py`, `.ts`, `.tsx`, `.js`,\n`.pyi`, `.mts`, `.cts`, `.jsx`, `.mjs`, `.cjs`, `.go`, `.rs`, `.c`, `.h`, `.sh`, `.bash` and `.zsh`. Brackets and names inside strings, comments,\nregular expressions, templates and here-documents do not count. Decorators, attributes and comments above a declaration\nare outside its range. When several symbols share a name, the error lists them. When the brackets of a file do not add up,\n`--symbol` refuses instead of guessing. In C, only the first branch of an `#if` is read, or the `#else` of an `#if 0`.\nTypeScript methods can return nested generic types such as `Map<string, Set<number>>`. A Rust file can start with `const`.\n\n## lines\n\n`bedit lines FILE`, with one of `--start N [--end M]`, `--insert-after N` or `--insert-before N`, and one of `--new TEXT`,\n`--new-file PATH`, `--stdin` or `--delete`.\n\nLines count from 1 and `--end` is included. `--insert-after 0` is the top. A missing last line end is added, except\nat the end of a file that has none.\n\n## batch\n\n`bedit batch SPEC.json`, or `bedit batch -` for standard input.\n\n```json\n[\n  {\"file\": \"src/a.ts\", \"op\": \"replace\", \"symbol\": \"load\", \"old\": \"retry(1)\", \"new\": \"retry(3)\"},\n  {\"file\": \"src/a.ts\", \"op\": \"insert\", \"start\": 1, \"new\": \"import { retry } from './retry'\"},\n  {\"file\": \"README.md\", \"op\": \"lines\", \"start\": 4, \"end\": 6, \"new\": \"One line for three.\"},\n  {\"file\": \"old.txt\", \"op\": \"delete\", \"start\": 1, \"end\": 2, \"sha256\": \"9f86d081884c\"}\n]\n```\n\n| `op` | Fields besides `file` and `sha256` |\n|---|---|\n| `replace` | `old`, `new`, and `all`, `line` or `symbol` |\n| `lines` | `start`, `end`, `new` |\n| `insert` | `new`, and `start` (before that line) or `end` (after that line, 0 for the top) |\n| `delete` | `start` and `end`, or `old` with `all`, `line` or `symbol` |\n\nEvery edit refers to the files as they are before the batch, so line numbers do not shift. Two edits of the same text are an\nerror. Unknown fields are an error. Edits are numbered from 0, and all failures are reported at once.\n\n## Edit options\n\nUse `--name=value` for values that start with `--` or equal `-h`. For example, `--new=--dry-run` inserts the\nliteral text `--dry-run`. Writing `--new --dry-run` instead exits 2 and leaves the file alone.\nOnly `mcp` accepts multiple `--root` options.\n\n| Option | Meaning |\n|---|---|\n| `--dry-run` | Prints a unified diff and the totals. Writes nothing. |\n| `--check-sha256 HASH` | For replace and lines, require a version by 12 to 64 hex digits. Use `sha256` for existing-file edits in a batch or MCP. |\n| `--root DIR` | The folder to stay in. Relative paths then start there. Default: the Git repository around the working folder. |\n| `--json` | Answers and errors as one JSON object on standard output. |\n| `--help` | Flags and examples of the command. |\n\n| Exit | Meaning |\n|---|---|\n| 0 | Done |\n| 1 | A torture check failed |\n| 2 | Bad flag, missing parent, file already exists, invalid text or size, failed match, missing file or line, read-only file |\n| 3 | A secret, `.git`, outside the allowed roots, a forbidden link or a non-regular file |\n| 4 | The file is not the version you read |\n| 5 | The disk failed. The message names any file that could not be put back and where its original is. |\n\nAfter 2, 3 and 4 no file has changed.\n\nLF in the old text matches CRLF in the file. New text takes the local line endings in either direction, including\nCRLF pasted into an LF file. An unterminated last line uses the previous line's style, or LF if there is none. All other bytes of\nthe file stay as they are, also when they are not UTF-8.\n\n## How a write works\n\nFor `create`, check the name and every parent before making folders. Open each folder by identity and\nlock the final folder. Write an exclusive temporary file (`O_CREAT | O_EXCL`, mode `0600`) and link it to\nthe new name. The link fails if another writer claimed the name first. Remove the temporary name.\nAn explicit overwrite uses the checked exchange below and refuses a file system without exchange support.\nNew folders use mode `0700` and may remain if a later step fails.\n\nExisting-file edits use the following steps.\n\n1. Read every file through [bsafe](https://github.com/vilmerfrost/bsafe), which proves that the open file is the one that was\n   checked. Resolve all edits in memory.\n2. Write each new version to a new file (`.bedit-*.tmp`, `O_EXCL`) in the folder of its target, with the mode of the original.\n3. Lock the folders with `flock`, so that one `bedit` at a time commits there. Stop if a target is no longer, byte for byte, the file that was read.\n4. Exchange the two names in one step (`renameatx_np` or `renameat2`). The original now has the temporary name. If it is not\n   the file that was read, another program wrote in between: exchange back and stop.\n5. When all are exchanged, delete the originals. When one fails, exchange the others back in reverse order.\n\nA file system without this exchange gets a hard link and a rename. That is as safe against a failed write, but leaves a\nmoment in which another writer's new file could be replaced.\n\n### Limits\n\n- Readers can see some files of a batch new and others old for the moment between two exchanges.\n- `SIGKILL` or a power cut in that moment can leave a batch half done, with the originals in `.bedit-*.tmp`. `bedit` does not\n  call `fsync`.\n- The new file belongs to you. Mode bits are kept; ownership by someone else, extended attributes and ACLs are not.\n- Files over 32 MiB are refused. Only `create` can add a file.\n\n## Safety\n\nA path is held against the fence as it is written and as it resolves. Environment files, private keys, `.ssh`, credential\nfiles and the other names in `bsafe` are refused, and so is everything in `.git`, hooks included. Creation rejects\nlinks and `..` components even with `--overwrite`. Other edits follow links within the root unless a per-call root\nwas selected. Links that lead out are refused. The answer never holds any text of a refused file. `--new-file`\nand a batch file may lie outside the root, but the fence applies to them too.\n\nThis keeps an agent from an accident. It is no sandbox: whoever runs `bedit` can also run other programs.\n\n## Speed\n\nFor `replace --all`, single-line replacements skip line-ending lookups. Multiline replacements reuse the line\nindex and prepare the LF and CRLF forms once across matches. On a single 64 KiB line containing `old,` 16,384\ntimes without a final newline, the median time for `bedit replace row.txt --old old --new new --all --dry-run --json`\nfell from 13.373 to 3.840 ms on macOS arm64 and from 14.727 to 4.301 ms on Linux x86_64. This compares\ncommit `8612a2a` with the optimized build over 21 alternating pairs after one warm-up pair, with telemetry\ndisabled and identical JSON required for each pair.\n\nMedian of 41 cold processes, start and exit included, as `bedit torture-check --all` prints it:\n\n| | macOS arm64 | Linux x86_64 |\n|---|---|---|\n| One file, with `--symbol` | 2.1 ms | 1.3 ms |\n| Batch over five files, with `--symbol` | 3.3 ms | 1.7 ms |\n| Peak memory | 2.9 MiB | 2.9 MiB |\n\nA call to a running `bedit mcp` skips the process start: a median of 0.28 ms on that Mac and 0.09 ms on that Linux machine.\nThe machines are one Apple silicon Mac and one 8-core server, both with other work running, and the files are small. Memory grows with the size of the file.\n\n## Telemetry\n\nEach call appends one line to a local file through [btelemetry](https://github.com/vilmerfrost/btelemetry): command, folder\nname, time, memory, bytes printed and exit status. Never arguments, paths or text. Nothing leaves the machine.\n`BLOODTOOLS_TELEMETRY=0` turns it off.\n\n`bedit mcp` records `mcp-create`, `mcp-replace`, `mcp-lines` or `mcp-batch` after each answer, with the time\nof that call, the bytes of its answer line and exit 0, or 1 for an error. The server itself, `tools/list`, unknown tools and\nother messages are not recorded.\n\n## Verify\n\n`blood check && blood lint && blood test` (39 tests), then `./bedit torture-check --all` (35 checks).\nThe suite needs Git for a temporary linked worktree. It checks concurrent creation and worktree access. The batch\nchecks include a third file with an invalid line, a stale hash or a directory that refuses writes. See [AGENTS.md](AGENTS.md).\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "key": "mattmiranda55/bloodylaravel/pkg/model",
+  "owner": "mattmiranda55",
+  "repo": "BloodyLaravel",
+  "path": "pkg/model",
+  "repo_id": 1510678458,
+  "first_party": false,
+  "name": "laravel.model",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "laravel.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "laravel.database",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "laravel.validation",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Laravel... but Bloody",
+  "topics": [],
+  "default_branch": "master",
+  "latest_sha": "f6f19149505b05b1ba7b31526d0b1ab19d2685566cda88879248eecc7072f870",
+  "latest_commit": 1798389059,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/model/README.md",
+  "readme": "# laravel.model\n\nModels: structs that read and write database rows, with relations, events, pagination and factories.\n\n```blood\n@derive(Eq, Show, laravel.model.Model)\npub struct User {\n    pub id: i64\n    pub name: str\n    @laravel.model.Model(hidden: true) pub password: laravel.hash.PasswordHash\n    @laravel.model.Model(default: true) pub votes: i64\n    pub created_at: laravel.time.Timestamp\n    pub updated_at: laravel.time.Timestamp\n    pub posts: laravel.model.HasMany<Post>\n}\n\n@derive(Eq, Show, laravel.model.Model)\npub struct Post {\n    pub id: i64\n    pub user_id: i64\n    pub title: str\n    pub user: laravel.model.BelongsTo<User>\n}\n\npub fn popular() -> Vec<User> needs { sql.Db } fails { laravel.Error } {\n    User.query()\n        .filter(User.c().votes.gt(100))\n        .with(User.c().posts.order_by(Post.c().id.desc()).limit(3))\n        .order_by(User.c().name)\n        .get()?\n}\n\npub fn publish(title: str) -> Post needs { laravel.model.Writes } fails { laravel.Error } {\n    let user = User.find_or_fail(1)?\n    let post = Post.create(Post.New { user_id: user.id, title: title.clone() })?\n    let _ = post.update { p => p.title = \"Second draft\" }?\n    post\n}\n```\n\nWrites need `sql.Db`, `laravel.model.Events`, `std.sys.Clock` and `std.sys.Random`, which the bundle `laravel.model.Writes` names. Provide `laravel.model.Events.None` when the application has no hooks.\n\n## From Laravel for Rust\n\n| Rust | Blood |\n| --- | --- |\n| `#[model]` | `@derive(laravel.model.Model)` |\n| `create!(User { name })` | `User.create(User.New { name })`. A missing column doesn't compile |\n| `update!(user { name })` | `user.update { u => u.name = name }` |\n| `User::name` | `User.c().name` |\n| `User::posts` | `User.c().posts` |\n| `user.posts` | `user.posts.get()?`, which fails when no query loaded it |\n| `user.posts().filter(..)` | `User.c().posts.of(user).filter(..)` |\n| A dotted `with` | `User.c().posts.with(Post.c().comments)` |\n| A scope method | A function from `Query<User>` to `Query<User>`, used with `.scope(popular)` |\n| Hooks and event listeners | One layer of `laravel.model.Events`, which matches on the model's name |\n| `quietly()`, `without_events` | `provide { laravel.model.Events.Muted } { .. }` |\n| `#[factory(User)]` | `impl laravel.model.HasFactory for User`, and `laravel.model.factory<User>(3)` |\n| An associated type for a relation's target | The type parameters of `Relation<P, R, S>`, and generated `collect` and `attach` functions that reach each field by name |\n\nAttributes, in `@laravel.model.Model(..)`:\n\n- On the struct: `table`, `route_key` and `morph`.\n- On a column: `column`, `key`, `default`, `hidden` and `soft_delete`.\n- On a relation: `foreign_key`, `local_key` and `hidden`, and for many to many also `table`, `related_key`, `pivot` and `pivot_timestamps`.\n\nAn application provides `laravel.pagination.Location.At(url, query_string)` around a handler that paginates, so links start at the request's address.\n\n## Ported\n\n- The derive: table names, typed columns, keys the database makes, UUID, ULID and application keys, timestamps, hidden fields, database defaults and JSON.\n- `find`, `find_or_fail`, `find_many`, `all`, `first`, `first_or_fail`, `sole`, `count`, `exists`, `pluck`, `value`, joins, ordering and typed conditions.\n- `create`, `create_many`, `insert`, `upsert`, `first_or_create`, `update_or_create`, `update`, `save`, `increment`, `decrement`, `delete`, `destroy`, `fresh`, `refresh`, `replicate` and `is`.\n- Events: `creating`, `updating` and `deleting`, which can change or stop a write, and `created`, `updated` and `deleted`, with `Changes` and snapshots. `Events.Fake` records them.\n- Soft deletes: `with_trashed`, `only_trashed`, `restore`, `force_delete` and `trashed`.\n- Relations: has one, has many, belongs to and many to many. `with` runs one query for each relation, nested ones and limits for each parent included. `with_count`, `with_sum`, `with_max`, `has`, `doesnt_have`, `load`, `load_many` and `load_count`.\n- Join rows: `attach`, `attach_with`, `detach`, `detach_all`, `sync`, `sync_without_detaching`, `toggle`, `update_pivot` and `pivots`.\n- Casts: timestamps, dates, decimals, UUIDs, `PasswordHash`, `laravel.db.Json<T>`, and enums with `@derive(laravel.model.EnumColumn)`.\n- `laravel.pagination`: `Paginator` and `SimplePaginator`, with Laravel's JSON and links.\n- Factories with a faker, states, sequences and `for_parent`.\n\n## Left out of the proof of concept\n\n- Polymorphic relations, has one or many through, one of many, and typed join row models.\n- Cursor pagination, and the metadata for Inertia's infinite scroll.\n- Encrypted columns, and custom casts beyond `laravel.db.IntoExpr` and `laravel.db.Decode`.\n- Hooks that are queued or that wait for the transaction to commit.\n- Reading in chunks or lazily.\n- Factories: `has`, `recycle`, parents in a definition, and `after_creating`. Create the parent first, then pass it to `for_parent`. Most of the faker's rarer methods are left out too.\n- A derive that fills a model from an input struct. Implement `laravel.model.Fill` for the struct instead.\n- Route model binding, and a model's own database connection.\n\n## Differences\n\n- Blood can't store closures, so a factory's count comes first, `factory<User>(3)`, and its states run at once.\n- `create_many` and factories don't open a transaction. Wrap them in `laravel.db.transaction`.\n- A model with a hidden column can't be read back from its own JSON.\n- Everything was tested on SQLite. The queries haven't run against PostgreSQL or MySQL.\nThe tests run on SQLite. `postgres_tests.blood` also runs models on the disposable PostgreSQL database of `LARAVEL_TEST_POSTGRES_URL` when it's set.\n\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mattmiranda55/bloodylaravel/pkg/auth",
+    "mattmiranda55/bloodylaravel/pkg/foundation",
+    "mattmiranda55/bloodylaravel/pkg/http",
+    "mattmiranda55/bloodylaravel/pkg/testing",
+    "mattmiranda55/bloodylaravel/skeleton"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

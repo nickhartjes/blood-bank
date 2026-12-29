@@ -1,0 +1,78 @@
+{
+  "key": "raghav-kochhar/bdictate/engine",
+  "owner": "Raghav-Kochhar",
+  "repo": "bdictate",
+  "path": "engine",
+  "repo_id": 1504955251,
+  "first_party": false,
+  "name": "transcribe",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Stdio",
+    "Env",
+    "Clock",
+    "Scheduler"
+  ],
+  "entry": "transcribe.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "blas",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "audio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Hotkey dictation for Windows in one program, written entirely in Blood. Hold Ctrl+Space, speak, and the unedited transcript is pasted where you type. The speech model runs on the CPU, offline, inside the program.",
+  "topics": [
+    "cohere-transcribe",
+    "dictation",
+    "local-first",
+    "push-to-talk",
+    "speech-to-text",
+    "voice-typing",
+    "windows",
+    "blood",
+    "offline"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7d7d1cff5a306b409efcd4010e7f850fafe866ff",
+  "latest_commit": 1798066251,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/README.md",
+  "readme": "# transcribe\n\nThe speech engine of [bdictate](../README.md), and a command-line program to use and check it by itself.\n\nSpeech to text with [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), on the CPU, written entirely in [Blood](https://github.com/anomalyco/blood). It uses no Python, no machine-learning library and no C math library.\n\n## Use\n\nYou need Blood 0.0.21, a CPU with AVX2, and `model.safetensors`, `tokenizer.json`, `samples.json` and `audio/` from the model page in one folder.\n\n```sh\nBLOOD_CPU=native blood build transcribe.main -o transcribe.exe\n./transcribe.exe MODEL_DIR en clip.wav more.wav\n./transcribe.exe --clean MODEL_DIR auto clip.wav\n```\n\nThe text goes to standard output, one line for each file; timings go to standard error. WAV files of any sample rate work. Audio longer than 35 seconds is cut at quiet places.\n\n`BLOOD_CPU=native` uses everything the building computer's CPU has, so the program may not start on an older one. Without it, the program runs on any CPU with AVX2 and takes about 28% longer on the one measured below.\n\n`BLOOD_THREADS=6` limits how many threads it uses.\n\nThe engine rounds the model's weights to 8 bits when it loads them. To do that once, and get a file of 473 MB instead of 912 MB that loads faster (0.20 s instead of 0.28 s, with CPU boost on), save the result and use its folder as `MODEL_DIR`:\n\n```sh\n./transcribe.exe tool shrink MODEL_DIR SMALL_MODEL_DIR\n```\n\nIt gives the same text. The file is still a `.safetensors` file: each rounded matrix `NAME` is `I8`, and `NAME.steps` holds what one step of each of its rows is worth.\n\n## Check\n\n```sh\nblood test                                # small tests, no model needed\n./transcribe.exe tool verify MODEL_DIR    # 28 official clips, both modes, against the published text\n./transcribe.exe tool time MODEL_DIR clip.wav\n```\n\n`tools.blood` lists the other tools.\n\n`verify` prints every difference and fails if more than 1 character in 1000 differs. Expect 52 of 56 transcripts to match, with 4 of 10194 characters different: 8-bit weights tip a few near-ties the other way.\n\n## Speed and accuracy\n\nMeasured on 2026-12-23 on an i5-11400H (6 cores, 2.7 GHz with boost off), against [transcribe.cpp](https://pypi.org/project/transcribe-cpp/) 0.6.0 running the same model on the CPU.\n\n| | 25.7 s clip | Loading | Errors on 599 clips |\n|---|---|---|---|\n| This | 0.72 s | 0.38 s | 883 |\n| transcribe.cpp, 4-bit (Q4_K_M), 6 threads | 1.59 s | 0.11 s | 894 |\n| transcribe.cpp, 8-bit (Q8_0), 8 threads | 2.34 s | 0.11 s | 882 |\n\nTimes are medians: 3 runs of this, and 3 runs of transcribe.cpp with 3 repeats in each. Errors are wrong words, or characters for Japanese, out of 16736 in FLEURS test clips in English, German, Japanese and Arabic. The same engine with exact 16-bit weights also makes 883.\n\nMany clips at once go faster, because the decoder works on 16 at a time: 48 clips, 449 s of audio, took 12 to 15 s. Peak memory is about 0.5 GB.\n\nWith CPU boost on (3.5 to 3.9 GHz), the 25.7 s clip takes 0.54 s and the 48 clips 7.9 s. transcribe.cpp takes about 1.2 s (4-bit) and 1.7 s (8-bit) for the clip.\n\ntranscribe.cpp loads faster because its weights are converted beforehand; this converts the original file every time it starts.\n\n## Files\n\n| File | What it does |\n|---|---|\n| `features.blood` | Audio to log-mel features, and cutting up long audio |\n| `encoder.blood`, `decoder.blood` | The two halves of the model |\n| `nn.blood` | Layers |\n| `quant.blood` | Matrix multiply by the model's weights, in 8 bits |\n| `matmul.blood` | Matrix multiply in `f32`, for the encoder's attention |\n| `weights.blood`, `tokenizer.blood` | Reading the model's files |\n| `engine.blood`, `main.blood` | The whole path, and the command line |\n\n## Differences from the official code\n\n- The official Python code adds a little random noise (\"dither\") to the audio. This does not, like NVIDIA NeMo, so `verify` compares with NeMo's published transcripts.\n- Chunks of pure digital silence are skipped. Without the added noise, the model makes up words for them.\n- Word timestamps are not implemented.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

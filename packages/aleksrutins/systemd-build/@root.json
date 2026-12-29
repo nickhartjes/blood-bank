@@ -1,0 +1,69 @@
+{
+  "key": "aleksrutins/systemd-build",
+  "owner": "aleksrutins",
+  "repo": "systemd-build",
+  "path": "",
+  "repo_id": 1508004273,
+  "first_party": false,
+  "name": "systemd_build",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "systemd_build.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "yaml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "91521193bed2aeee9e58ea19c3e4eadd3c430e27",
+  "latest_commit": 1798301891,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# systemd-build\n\nBuilds Git repositories as systemd units. It replaces [`cid`](https://git.farthergate.com/cid.git): there is no daemon, each build is a unit, and the logs are in the journal.\n\n- A job without an `image` runs as `build@REPO:REF.service`, under a dynamic user in the `systemd-build-users` group.\n- A job with an `image` runs in Docker, driven by `build-docker@REPO:REF.service`.\n\n## Build file\n\n`build.yml` (or `build.json`) in the root of the repository. It is `cid`'s format plus `image`:\n\n```yaml\nimage: node:alpine        # optional\nsources:                  # other repositories to clone alongside this one\n  - https://git.example.com/app.git\nsteps:\n  - name: build\n    dir: app              # optional, relative to the workspace\n    shell: bash           # optional, default sh\n    branch: main          # optional, only run for this branch\n    commands:\n      - npm ci\n      - npm run build\nartifacts:                # optional, files to keep if the build succeeds\n  - app/dist/app.tar.gz\n```\n\n`image` can also be built first:\n\n```yaml\nimage:\n  build: ./ci                                   # a directory in this repository\n# or\nimage:\n  build: https://git.example.com/my-image.git:/ # REPOSITORY:/DIRECTORY\n```\n\nThe repository being built is always checked out at the pushed branch, in a directory named after it. Listing it in `sources` is allowed but not needed. Each command runs in its own shell. Unknown keys are errors.\n\nWith an image, all steps share one container and run as root in it. The workspace is copied in, not mounted, so nothing reaches the host unless you add a volume (see `docker_run_args`).\n\n`artifacts` are paths relative to the workspace, each to one file; `tar` a directory first. There are no patterns. A missing file fails the build, unless a step was skipped for its branch. They go to `/var/lib/systemd-build/artifacts`, where the last 10 builds of each branch keep theirs.\n\n## Install\n\nNeeds systemd, Git and polkit, plus Docker for jobs with an image. Download the archive for your machine, `amd64` or `arm64`, from [Releases](https://github.com/aleksrutins/systemd-build/releases). It needs glibc 2.34 or newer. Unpack it and run the installer in it:\n\n```sh\ntar -xzf systemd-build-*-linux-amd64.tar.gz\ncd systemd-build-*-linux-amd64\nsudo ./install.sh\n```\n\nThe program and the web frontend's assets go under `/usr/local`. For another place, set `PREFIX` after `sudo`, which drops variables set before it:\n\n```sh\nsudo PREFIX=/opt/systemd-build ./install.sh\n```\n\n`PREFIX` can't be under `/home`, `/root`, `/run/user`, `/tmp` or `/var/tmp`, which the units can't see. If its `bin` is not in `PATH`, use the full path of `systemd-build` in hooks and commands. Units and configuration always go in `/etc`, and artifacts in `/var/lib/systemd-build`.\n\nTo build it yourself, use [Blood](https://github.com/anomalyco/blood) 0.0.19 and Clang 16+, then run `install.sh` the same way:\n\n```sh\nBLOOD_CPU=generic blood build -o systemd-build\n```\n\nThen set `repos` in `/etc/systemd-build.yml` to the URL or directory that holds your repositories. For a directory, the build users need permission to read it. Each build marks the repositories it clones from there as a Git `safe.directory` for itself, so that needs no setup.\n\n### Git hook\n\nIn each repository's `hooks/post-receive`:\n\n```sh\n#!/bin/sh\nexec systemd-build post-receive -b main\n```\n\nWithout `-b`, every branch is built. Commits with no build file are skipped. For a repository in a subdirectory of `repos`, add `-r org/app`.\n\nThe hook must run as the user `git`, which the polkit rule allows to start these units. Change the name in `/etc/polkit-1/rules.d/50-systemd-build.rules` if yours differs. **Don't** give that right to `systemd-build-users`: a build could then start Docker builds.\n\n### Deploying from a build\n\nThe system is read-only to a build. To let builds write to `/var/www`, make it writable by the group and add a drop-in with `systemctl edit build@.service`:\n\n```ini\n[Service]\nReadWritePaths=/var/www\n```\n\nFor jobs with an image, set `docker_run_args: [\"--volume=/var/www:/var/www\"]` in `/etc/systemd-build.yml`. That applies to every such job.\n\n### Web frontend\n\nA read-only site with every project, build, log and artifact. It has no login, so it listens only on a Unix socket that root can open:\n\n```sh\nsudo systemctl enable --now systemd-build-web.socket\n```\n\nTo reach it through Cloudflare, add it to the tunnel's `config.yml` and give its hostname an Access application. **Create the Access application first**: without one, the hostname is public.\n\n```yaml\ningress:\n  - hostname: builds.example.com\n    service: unix:/run/systemd-build-web.sock\n  - service: http_status:404\n```\n\nIf `cloudflared` doesn't run as root, let its user open the socket with `systemctl edit systemd-build-web.socket`:\n\n```ini\n[Socket]\nSocketUser=cloudflared\n```\n\nA tunnel that runs in a container needs the socket mounted into it.\n\n## Use\n\n```sh\nsystemd-build submit --wait app:main      # start a build by hand, as root\njournalctl -f -t systemd-build            # follow all builds\njournalctl SYSTEMD_BUILD=app:main         # one branch's builds\nsystemctl list-units 'build*@*'           # what is running\nsudo systemctl stop build@app:main        # cancel\n```\n\n`submit` picks the right unit. Names with a `-` or `/` are escaped in unit names; `systemd-escape --template=build@.service my-app:main` prints the result.\n\n## Behaviour to know about\n\n- **Pushes during a build:** a branch has one build at a time. If it moves meanwhile, the newest commit is built next and any in between are skipped. A push in the instant between that last check and the unit exiting can be missed; `submit` it.\n- **Limits:** builds time out after an hour (`TimeoutStartSec=`). `MemoryMax=` and similar settings in a drop-in cover `build@`, but not containers, which Docker runs outside the unit. Use `docker_run_args` for those.\n- **History:** the web frontend reads builds from the journal, so it goes back as far as the journal does (`SystemMaxUse=` in `journald.conf`). Builds from before it was installed are not shown.\n- **Secrets:** everyone who can open the web frontend sees what builds print, including the commands themselves.\n- **Isolation:** concurrent `build@` units share one dynamic user, `build`, so they are separate from the system but not strongly from each other. They can also change each other's artifacts, and any build can misreport its own result in the web frontend. Only build code you trust.\n\n## Source layout\n\nEach directory in `src` is a namespace, such as `systemd_build.job`:\n\n- `job` reads build files and runs builds. What it needs from outside is declared as services in `job/service`.\n- `git`, `host`, `docker`, `artifact` and `systemd/cli` provide those services.\n- `event` is what happens during a build, and `history` puts builds back together from it. Only `systemd/journal` knows how events are written in the journal.\n- `web` serves the frontend, and `web/page` is its HTML.\n- `cli` parses the command line and picks where a job runs. `live.blood` lists the other real implementations; tests provide fakes instead.\n- `spec`, `url`, `config`, `document` and `process` are small shared parts.\n\n## Tests\n\n`blood test` runs the unit tests. `test/e2e.sh` installs systemd-build and pushes to real repositories; it changes the system, so run it only on a throwaway machine. CI runs both on x86-64 and arm64, and installs from the archives it builds.\n\n## Releases\n\nPushing a tag that starts with `v` runs CI on it, then publishes a GitHub release with the two archives it tested and their `SHA256SUMS`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

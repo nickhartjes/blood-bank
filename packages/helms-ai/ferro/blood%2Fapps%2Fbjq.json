@@ -1,0 +1,51 @@
+{
+  "key": "helms-ai/ferro/blood/apps/bjq",
+  "owner": "Helms-AI",
+  "repo": "ferro",
+  "path": "blood/apps/bjq",
+  "repo_id": 1514602675,
+  "first_party": false,
+  "name": "bjq",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "bjq.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Ferro — Helms AI systems programming language (downstream of Helms-AI/blood).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0d3cb2ea1b163eb1d0f1ce29e275783731a2e974",
+  "latest_commit": 1798571681,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/apps/bjq/README.md",
+  "readme": "# bjq\n\n`bjq` runs jq filters over JSON files or standard input. It prints each result as JSON.\nUse `-c` for one result per line or `-r` to print strings without quotes.\n\n```sh\nbjq -r '.user.name' access.ndjson\nbjq -c 'select(.status >= 400) | {id, path, ms}' logs/*.ndjson\nbjq -c 'with_entries(.key |= ascii_downcase)' settings.json\nbjq -n 'builtins | length'\n```\n\nThe source targets jq 1.8.2. `bjq -n builtins` lists the same 226 names and arities,\nin the same order. The [differences below](#differences-from-jq) matter for scripts\nthat depend on error messages, raw argument bytes, or exact numerical results.\n\n## Running a filter\n\n```text\nbjq [options] [--] FILTER [FILE...]\n```\n\nA file operand of `-` reads standard input. JSON values can span lines or share one line.\n`-s` collects all the inputs into one array. `-n` runs the filter once on `null`, which\nlets `input` and `inputs` decide when to pull the next value.\n\n- **Flags:** `-c`/`--compact-output`, `-r`/`--raw-output`, `--raw-output0`, `-j`/`--join-output`,\n  `-a`/`--ascii-output`, `-C`/`--color-output` (plus `NO_COLOR`),\n  `-M`/`--monochrome-output`, `-S`/`--sort-keys`, `-s`/`--slurp`, `-R`/`--raw-input`,\n  `-n`/`--null-input`, `-e`/`--exit-status` (`0` truthy, `1` false/null, `4` no output),\n  `-b`/`--binary` (no-op; `bjq` always writes raw bytes without CRLF translation), `--seq`, `--stream`, `--stream-errors`, `--unbuffered`, `--tab`,\n  `--indent N` (`-1..7`), `-f`/`--from-file FILE`, `-L DIR` (module search path),\n  `--arg NAME VALUE`, `--argjson NAME JSON`, `--slurpfile NAME FILE`, `--rawfile NAME FILE`,\n  `--args`, `--jsonargs`, `--build-configuration`, `--`, `-h`/`--help`, `-V`/`--version`.\n- **Query language:** `.`, `.field`, `.\"key\"`, `.a.[0]`, optional `?`, `.[i]`, `.[-i]`,\n  `.[a:b]` (static and dynamic slice bounds, fractional floor/ceil rounding), `.[]`, `..`,\n  pipes, commas, `[...]`, `{k: e, shorthand, (expr): e}`, string interpolation and\n  `@text @json @html @uri @csv @tsv @sh @base64 @base64d` formats, `as` destructuring with\n  `?//` alternative patterns, `reduce`, `foreach`, `label $out` / `break $out`,\n  `try`/`catch`, `if`/`elif`/`else`, lexical `def name(a; $b): ...;`, `module` / `import` /\n  `include` (`.jq` code and `.json` data modules with search paths and metadata), `$ENV`,\n  `$ARGS`, and `$__loc__`.\n\nTry `bjq -nr 'builtins[]'` for the complete list of filters. The number after the slash\nis the argument count: `any/2` takes a generator and a test. For example,\n`bjq 'any(.items[]; .price < 10)' cart.json` stops at the first match.\n\n## Streams and limits\n\nThe reader takes input in 64 KiB chunks (or reads regular files up to a 16 MiB `stat_fd` hint in one buffer when running an eligible direct plan without `--unbuffered`). Simple field selections, projections and some\nfolds can read bytes directly. Other filters build the current JSON value. `--slurp`,\nsorting and a growing accumulator can keep much more than one record in memory.\n\n- Ordinary JSON parsing checks the same 10,000 stack slots as jq 1.8.2 at each opening\n  bracket or brace. An array uses one slot. An object with a pending field name uses\n  two. A scalar fits inside 10,000 arrays or 5,000 objects. A further `[]` there is a\n  parse error. The same check applies to `fromjson`.\n- `--stream` and `--stream-errors` use an explicit stack of path components. Streamed\n  paths and trees built by filters have a separate 65,536-level limit. Calls to user\n  functions also respect the process stack budget.\n- Writing an array index above 536,870,911 fails before padding the array. An index\n  below this ceiling can still need substantial memory. A read beyond the end returns\n  `null`.\n\n## Exit status\n\n`-e` reports the last result: 0 for a truthy value, 1 for `false` or `null`, and 4\nwhen the filter produced nothing. Command-line and I/O errors return 2, compilation\nerrors 3, and parse errors 5. A runtime error can be followed by a successful result\non the next input. `halt` and `halt_error` set their own status.\n\nAn input that cannot be opened is reported on stderr. A failed write to stdout stops\nevaluation. The default POSIX `SIGPIPE` can terminate the process; if the caller\nignores that signal, a broken pipe returns 2 with a diagnostic. Help output is best\neffort.\n\n## Differences from jq\n\n- On POSIX, file operands and file options accept raw path bytes. Filters, variable\n  names and `--arg` values must be valid UTF-8. jq can replace malformed argument\n  bytes with U+FFFD. `-L` also accepts raw directory names in `bjq`.\n- Global zero-width regex matches always return valid UTF-8 slices. For example, on\n  `\"éé\"` jq 1.8.2 can report a backwards offset and a replacement character for\n  `match(\"(?<=é)\"; \"g\")`. `bjq` keeps offsets in order and preserves both letters\n  when replacing such matches.\n- The special math functions are implemented in Blood. Rounding and very large\n  Bessel arguments can differ from the system math library. `cbrt` uses\n  `std.f64.cbrt`, so exact cubes such as `27 | cbrt` return `3` rather than a\n  system math library rounded value. `localtime` and `strflocaltime` read TZif\n  data from `TZ` or `/etc/localtime`, falling back to UTC. `strptime` uses a\n  portable POSIX C locale parser across platforms: `%V` accepts `1..=53`, `%Y`\n  overrides an earlier `%C`, `%j` derives missing month and day when another\n  date directive (such as a year) is also parsed (even when a weekday is also\n  parsed), `%U`/`%W` derive missing month and day when a weekday is also\n  parsed, and out-of-year rollovers normalize into the adjacent year only when\n  neither month nor day was explicitly parsed; `%s` interprets seconds in UTC,\n  and embedded NUL bytes do\n  not truncate the input or format.\n- Some long options also accept an attached value, such as `--indent=2`. Use\n  `--indent 2` in scripts shared with jq.\n- `bjq` flushes earlier results before reporting a runtime error. If a pipe\n  combines stdout and stderr, this can produce a different order from a\n  block-buffered jq. Use `jq --unbuffered` for the same ordering.\n- Destructuring patterns inside `path(...)` bind variables without adding keys to\n  the tracked path, matching upstream `jqlang/jq#3602` (which fixes `jqlang/jq#3128`;\n  in jq 1.8.2, destructuring inside `path(...)` can reject non-`null` inputs with\n  `Invalid path expression`, e.g. `path(. as {(\"a\",\"b\"):$x} | .)`).\n- When `HOME` is set to the empty string, `bjq` skips `~/.jq` and `~/` search entries\n  instead of resolving them against the current directory.\n- Version, help, build information and some diagnostics identify `bjq`. Diagnostic\n  wording can differ from the installed jq build.\n\n## Verification\n\nFrom the repository root, build a local binary and pass the reference executable\nexplicitly. Check `--version` on both first, especially when a shell alias wraps jq.\n\n```sh\nblood check apps/bjq\nblood lint apps/bjq\nblood test apps/bjq\nblood build bjq.main -o /tmp/bjq\n/tmp/bjq --version\n\"$JQ\" --version\ntools/bconform/check --diff --tool /tmp/bjq --counterpart \"$JQ\" bjq\n```\n\n## Benchmark against jq\n\nRun the interleaved benchmark against `jq` (and `jaq` if installed) with:\n\n```sh\nblood-dev bench-cli-suite --tool bjq --runs 6\n```\n\n## Layout\n\nRun `blood map apps/bjq` for the module layout and `blood show <symbol>` for signatures.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

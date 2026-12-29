@@ -1,0 +1,72 @@
+{
+  "key": "odonckers/botd/supervisor",
+  "owner": "odonckers",
+  "repo": "botd",
+  "path": "supervisor",
+  "repo_id": 1500953519,
+  "first_party": false,
+  "name": "supervisor",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "acp",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../acp",
+      "caps": [
+        "Process",
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "engine",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../engine",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A daemon and CLI for bots, tasks and sessions. Connect from Pulse or another client over an open protocol.",
+  "topics": [
+    "ai-agents",
+    "bots",
+    "cli",
+    "daemon",
+    "protocol",
+    "rust",
+    "tui"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f114c73fe8fc729e8983c991e5c0285dd3a34ac3",
+  "latest_commit": 1798348150,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "supervisor/README.md",
+  "readme": "# Supervised ACP turns\n\nUse Blood 0.0.22 on POSIX. Pin `supervisor` at `blood/supervisor` with\n`caps: [.Process, .Clock]`. Match the engine and ACP pins in package.lock.\nBuild the gate from that same revision and install it outside projects in\na directory protected from worker writes.\n\n```sh\n(cd gate && blood build -o botd-gate)\n```\n\n## Daemon contract\n\n1. One daemon owns the store, projection and process ledger. Recover active\n   turns before accepting work. For a queued turn commit `state.start(thread)`\n   with its effects, apply the fresh envelopes, and claim the matching\n   `harness.start_turn` once. Never dispatch duplicates or replay. Use a\n   stable claim marker across restarts. On uncertainty reconcile receipts.\n2. Take `ready` from `state.ready(thread)` and `start` from that thread's\n   committed turn_starting payload. Resolve `Profile { name, root, gate,\n   command, args, env, mode }` from trusted host policy. Verify executable\n   identity, canonical paths, project access, fixed model and tool constraints\n   before launch. Refuse unsupported settings. No default profile or trust.\n   Use approval_required with an approval-enforcing modeless agent (empty\n   mode) or read-only mode. Allow only necessary nonsecret KEY=VALUE entries.\n3. `supervisor.open(thread, ready, start, profile)` starts only the trusted\n   gate in the project with BOTD_AGENT=1. The gate waits on a private pipe.\n   Under the ledger lock durably register `live.pid()`, `live.pgid()`,\n   kernel start identity, server, thread and intended program before\n   `live.begin()`. On registration failure close without release. The gate\n   receives argv and env, adds BOTD_AGENT=1 and replaces itself with execve.\n   PID and group stay fixed. No shell or inherited environment.\n4. Budget one `live.poll()` per tick across workers, including idle ticks.\n   A bridge read may wait 5 ms. For each Update.rows payload, plan with\n   `state.fact(thread, payload)`, commit and apply before the next. Feed\n   fresh applied rows to `live.committed(thread, payload)`. Binding precedes\n   turn_running, which sends the prompt once. A matching resume binding\n   needs no new row. Forward transient delta only with client credit.\n5. While waiting, keep polling and serving clients. Authenticate and commit\n   answers and interrupts normally. Claim their effects before delivery to\n   the same live turn. Never synthesize approvals or transfer pending requests.\n6. On stop process final rows first. On any error, timeout or shutdown,\n   stop dispatch. Revoke grants, consume `live.close()`, retire the reaped\n   ledger entry and commit/apply `state.recover(thread)` to settle. Reap\n   verified stale groups at daemon startup. Never retry a claimed prompt.\n   Setup allows 30 s, a turn 30 min including approvals, cancellation 250 ms.\n\n## Opt-in follow-up\n\n`open` stays single-use. For a new unbound session use\n`open_reusable(thread, state, start, profile, claim)`. Pass the current\napplied engine, exact turn_starting payload and successful harness.start_turn\neffect key. The library checks the derived key. Only the owner can verify\nthe durable claim, registration and authorization. Register and begin as\nabove. Reserve any Heme follow-ups and IDs in the original launch environment.\n\n1. Commit and apply each returned row in order. Pass its exact applied payload\n   to `live.committed(thread, payload)` before polling again. Continue to\n   deliver only freshly claimed controls. Never replay answers.\n2. After end_turn commit and apply settlement through the engine. Call\n   `live.park(state)` once with the resulting projection. Settlement itself\n   is not an adapter fact. Close on false, including legacy peers, missing\n   acknowledgments, pending permissions or incomplete text/read history.\n3. Keep polling while idle. EOF, unexpected frames and 30 seconds from\n   completion are terminal. Revoke on policy or identity changes. Before\n   reusing, verify the same worker and ledger identity, project, tools,\n   model and access. Keep the original profile, including argv and env.\n4. Commit, apply and claim the next distinct start. Call\n   `live.next(thread, state, start, profile, claim)` on the parked handle.\n   Commit and apply its sole turn_running row before calling committed.\n   No new launch, grant or automatic dispatch occurs. On failure close and\n   recover without retry. ACP correlation does not guarantee peer history\n   support. The peer can still refuse a follow-up.\n\n## Verify\n\nRun from this directory with Clang 19. Native tests use an in-process\nengine with synthetic envelopes and real subprocesses. The daemon supplies\ndatabase durability, authorization and registration.\n\n```sh\nblood pkg fetch && blood pkg fetch --frozen\nblood check && blood test --engine vm && blood test --engine native\nblood lint\nbash qualify.sh\n```\n\nOn Linux set HEME_LAB to the absolute\n[TestLLM lab](https://github.com/odonckers/heme/blob/baef1625b3b6c22f0d65c4f2a3c4d8d25b55838e/runner/acp/README.md)\nthrough the heme-acp build. For loopback Chat tests set HEME_SOURCE to a clean\n[Heme checkout](https://github.com/odonckers/heme/blob/88c3327acb1970b90339f2b7a55e708227a4c246/runner/runtime/README.md)\nat that revision with Python 3.11+ and libcurl headers. Rerun `bash qualify.sh`.\n\nFor the offline paired read set HEME_CORRELATED to the absolute heme-test\nbinary built by the staging and build steps of Heme\n[8391423](https://github.com/odonckers/heme/blob/839142306ac996a771b8fda86c7ade3ac4228708/acp/tests/correlation.sh).\nRun `bash qualify.sh` with HEME_SOURCE and HEME_LAB unset.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "odonckers/botd/daemon"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "key": "coreyhaines31/blood-analytics",
+  "owner": "coreyhaines31",
+  "repo": "blood-analytics",
+  "path": "",
+  "repo_id": 1512880773,
+  "first_party": false,
+  "name": "analytics",
+  "version": "0.1.0",
+  "toolchain": "0.0.23",
+  "caps": null,
+  "entry": "analytics.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Open-source marketing primitive written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "5c29bfbec567836a5db8087a628606d01c11713b",
+  "latest_commit": 1798329423,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-analytics\n\nA tiny self-hosted pageview collector, written in [Blood](https://github.com/anomalyco/blood). One small binary serves a JavaScript snippet, stores pageviews and named custom events in a local file, and shows a report of pageviews, top pages, top referrers, top UTM campaigns and event counts for any date range, as JSON or a plain HTML page.\n\nIt is an open-source marketing primitive: no accounts, no hosted service, no database, no third-party scripts.\n\n> [!WARNING]\n> **Blood is early pre-alpha.** The language, its standard library and the `http` package change often, with no backward compatibility before 1.0. This project pins Blood **0.0.23**. Treat blood-analytics as an experiment, not production infrastructure.\n\n## What it collects, and what it doesn't\n\nEach pageview stores the time, the page's path, the host of the referring site, and the page URL's UTM parameters (`utm_source`, `utm_medium`, `utm_campaign`, `utm_content` and `utm_term`). A custom event also stores its name.\n\n- **No cookies.** The server never sends `Set-Cookie`, and the snippet uses no cookies, `localStorage` or `sessionStorage`.\n- **No query strings beyond UTM parameters.** `/pricing?email=ada@example.com&utm_source=news` is stored as `/pricing` with `utm_source` `news`. The snippet sends only the UTM parameters, and the server drops any other parameter it receives.\n- **No full referrer URLs.** `https://news.ycombinator.com/item?id=1` is stored as `news.ycombinator.com`. Links within your own site count as direct visits.\n- **No IP addresses or user agents.** The server reads the `User-Agent` header only to drop bots, and never stores it. Nothing identifies a visitor, so there are no unique-visitor counts.\n- **Nothing leaves your server.** The binary makes no outbound requests.\n\n## Build\n\nYou need Linux x86-64 (Haswell or newer) or macOS 15+ on Apple Silicon, and Clang 16 or newer.\n\n```sh\n# Install Blood (puts blood in ~/.blood/bin)\ncurl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\n# Build and test\ngit clone https://github.com/coreyhaines31/blood-analytics && cd blood-analytics\nblood test\nblood build -o analytics\n```\n\n`package.blood` pins the compiler to 0.0.23, so a newer `blood` switches to that version (and offers to download it). `package.lock` pins the `http` package and its dependencies.\n\n## Run\n\n```sh\n./analytics\n# analytics: listening on http://127.0.0.1:8787, storing events in analytics-events.tsv\n```\n\nSettings come from environment variables:\n\n| Variable | Default | Meaning |\n|---|---|---|\n| `ANALYTICS_PORT` | `8787` | Port to listen on |\n| `ANALYTICS_BIND` | `127.0.0.1` | `127.0.0.1` for this machine only, `0.0.0.0` for every interface |\n| `ANALYTICS_DATA` | `analytics-events.tsv` | The event file. It is created on the first pageview |\n| `ANALYTICS_REPORT_TOKEN` | unset | When set, the reports require this token |\n\nThe server stops cleanly on Ctrl-C or `SIGTERM`. It speaks plain HTTP, so put it behind a reverse proxy such as Caddy or nginx for HTTPS, for example at `https://stats.example.com`.\n\n## Add it to a site\n\n```html\n<script defer src=\"https://stats.example.com/a.js\"></script>\n```\n\nThe snippet sends one pageview when the page loads and one for each `history.pushState` or back/forward navigation, so single-page apps work too. It posts to `/e` on the server it was loaded from, using `navigator.sendBeacon`.\n\nTo record a custom event, such as a signup or a download, call `bloodAnalytics.track` with its name:\n\n```html\n<button onclick=\"bloodAnalytics.track('signup')\">Sign up</button>\n```\n\nA server can record one without the snippet: `POST /e` with `{\"n\": \"signup\", \"p\": \"/pricing\"}`. Event names are kept up to 64 bytes. Events count separately from pageviews.\n\n## Read the report\n\n- **HTML:** open `https://stats.example.com/report`. Pick a range with the date fields.\n- **JSON:** `GET /api/report?from=2026-12-01&to=2026-12-26`\n\n`from` and `to` are inclusive UTC dates. Without them the report covers the last 30 days. A range can span up to 366 days.\n\n```json\n{\n  \"from\": \"2026-12-25\",\n  \"to\": \"2026-12-26\",\n  \"pageviews\": 3,\n  \"days\": [\n    { \"date\": \"2026-12-25\", \"pageviews\": 1 },\n    { \"date\": \"2026-12-26\", \"pageviews\": 2 }\n  ],\n  \"top_pages\": [\n    { \"path\": \"/\", \"pageviews\": 2 },\n    { \"path\": \"/blog\", \"pageviews\": 1 }\n  ],\n  \"top_referrers\": [\n    { \"referrer\": \"news.ycombinator.com\", \"pageviews\": 1 }\n  ],\n  \"top_campaigns\": [\n    { \"campaign\": \"winter-sale\", \"pageviews\": 1 }\n  ],\n  \"events\": [\n    { \"name\": \"signup\", \"count\": 2 }\n  ]\n}\n```\n\nTop pages, referrers and campaigns list up to 10 entries each, counting pageviews only. `top_campaigns` groups pageviews by `utm_campaign`. `events` lists up to 10 custom event names, most frequent first.\n\nIf `ANALYTICS_REPORT_TOKEN` is set, send the token as `Authorization: Bearer <token>` or add `?token=<token>` to the report URL. Ingest stays open so any page can report a view. Without a token, anyone who can reach the server can read the reports.\n\n## Endpoints\n\n| Method and path | What it does |\n|---|---|\n| `GET /a.js` | The snippet |\n| `POST /e` | Stores one pageview, or a custom event when `n` is set. Body: `{\"p\": \"/path?utm_source=x\", \"r\": \"referrer URL\", \"t\": unix_ms, \"n\": \"signup\"}`; `r`, `t` and `n` are optional. Answers `204` |\n| `GET /api/report` | The report as JSON |\n| `GET /report` | The report as an HTML page |\n| `GET /` | Redirects to `/report` |\n\nThe server keeps the browser's timestamp when it is within a day of its own clock, and uses its own time otherwise.\n\n`POST /e` also answers `204`, but stores nothing, when the `User-Agent` contains `bot`, `spider`, `crawl`, `slurp`, `curl`, `wget`, `python-requests`, `python-urllib`, `go-http-client` or `scrapy`, ignoring case.\n\n## Storage\n\nEvents go to one append-only, tab-separated file, one line per pageview or custom event. The fields are the time, path, referrer host, `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term` and event name (empty for a pageview):\n\n```text\n1798310186007\t/pricing\tnews.ycombinator.com\tnews\temail\twinter-sale\t\t\t\n1798310190112\t/pricing\t\t\t\t\t\t\tsignup\n```\n\nLines written by earlier versions, with only the first three fields, still load. Back it up by copying the file. Delete lines to delete data. Lines that don't parse are skipped.\n\n## Limits of v1\n\n- Each report reads the whole event file, which is fine for small and medium sites (a million pageviews is roughly 50 MB).\n- Days are UTC.\n- Bot filtering matches a short list of User-Agent markers. Bots that pretend to be browsers still count, though most bots don't run JavaScript.\n- One process writes the file; don't run two servers on the same file.\n\n## Code\n\n| File | Contents |\n|---|---|\n| `main.blood` | Reads settings and starts the server |\n| `app.blood` | The snippet and the HTTP routes |\n| `store.blood` | Cleaning, encoding and appending events |\n| `report.blood` | Date ranges, counting, and the HTML page |\n| `*_tests.blood` | Tests, run with `blood test` |\n\n## Related\n\nThis is a small self-hosted collector. For hosted web analytics and revenue attribution, see [Headstream](https://headstream.app). If you want a tag manager that keeps tracking scripts outside your codebase and checks that they fire, see [TracerKit](https://tracerkit.com). [Magister](https://magistermarketing.com/) is a marketing agent platform that gives AI agents marketing context and tools.\n\n## Other Blood primitives\n\nOther small open-source tools in the same set of Blood primitives:\n\n- [blood-seo-crawler](https://github.com/coreyhaines31/blood-seo-crawler): crawls a site and reports SEO problems\n- [blood-forms](https://github.com/coreyhaines31/blood-forms): a single-binary endpoint that stores HTML form submissions\n- [blood-links](https://github.com/coreyhaines31/blood-links): a short-link and UTM redirector with click reports\n- [blood-email-verifier](https://github.com/coreyhaines31/blood-email-verifier): checks whether an email address can receive mail\n- [blood-sitemap](https://github.com/coreyhaines31/blood-sitemap): checks sitemaps and robots.txt, and generates sitemaps\n- [blood-structured-data](https://github.com/coreyhaines31/blood-structured-data): checks a page's JSON-LD structured data\n- [blood-og-image](https://github.com/coreyhaines31/blood-og-image): writes 1200x630 Open Graph PNG images\n- [blood-link-preview](https://github.com/coreyhaines31/blood-link-preview): reads a page's title, description, and Open Graph and Twitter tags\n- [blood-uptime](https://github.com/coreyhaines31/blood-uptime): checks a site's status, response time, and TLS certificate expiry\n- [blood-webhooks](https://github.com/coreyhaines31/blood-webhooks): stores incoming webhooks and forwards them with retries\n- [blood-invoice](https://github.com/coreyhaines31/blood-invoice): renders an invoice PDF from JSON\n- [blood-email-auth](https://github.com/coreyhaines31/blood-email-auth): checks a domain's SPF, DMARC, and DKIM records\n- [blood-llms-txt](https://github.com/coreyhaines31/blood-llms-txt): checks that a site's llms.txt exists and has the usual shape\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

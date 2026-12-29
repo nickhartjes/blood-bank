@@ -1,0 +1,75 @@
+{
+  "key": "kcc989/bloodsport/scripts/conformance/stride",
+  "owner": "kcc989",
+  "repo": "bloodsport",
+  "path": "scripts/conformance/stride",
+  "repo_id": 1514544344,
+  "first_party": false,
+  "name": "stride",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "bloodshot",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "animation",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "physics",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "fda4ff86fd1679eca49d992a53cebfa96f85b9c9",
+  "latest_commit": 1798515855,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "scripts/conformance/stride/README.md",
+  "readme": "# Stride · Articulated feet on a moving support\n\nUse this external lab to measure horizontal foot drift with a translating\nfloor. The [rotating-deck test](TURN.md) adds per-foot probes and a skinned robot. The application owns the gait, support decisions, transform history\nand fixed 60 Hz clock. The installed project uses just `physics`,\n`animation` and its `bloodshot` dependency. `physics` brings `bbox3d`. There is no host code.\n\n## Run\n\nUse Linux x86-64 with a C linker, Python 3.12, Chromium\nand the [pinned Blood setup](../../../docs/VALIDATION.md#reproduce-the-manual-suite).\nThe lab needs no native graphics driver, SDL, npm or asset download.\n\n```sh\nscripts/bootstrap.sh\nexport PATH=\"$PWD/.tools/blood:$PATH\"\npython3 -m venv .tools/stride-venv\nsource .tools/stride-venv/bin/activate\npython3 -m pip install Pillow==13.0.0 playwright==1.62.0\nexport CHROMIUM=/usr/bin/chromium\nscripts/conformance/stride/install.sh ../my-stride\ncd ../my-stride\npython3 -m http.server 8080 --bind 127.0.0.1 --directory web\n```\n\nOpen [Stride](http://127.0.0.1:8080/) and select Overreach. Follow the skinned robot link to inspect the rotating case. At tick 232\nthe target ring moves away from the straight leg. Select Jump to see the\nrings disappear during flight. The slider moves through the pose records.\nThe two panels show the same motion with forward kinematics (FK) and with\ninverse kinematics (IK) anchored to the moving deck. The readout includes\na third solve deliberately pinned to a fixed world point.\n\nStop the server with Ctrl+C. The installer already built and tested both\ntargets. Inspect `report.json`, `turn.json`, the PNGs, `trace.h` and `audit.json`.\nChange the movement, contact window or drop limit in `app/main.blood`.\nFrom the new directory run `python3 rebuild.py && python3 check.py && python3 turn.py` to\nverify changes independently of the checkout. Update the expected motion\nin the test if you change the experiment. The app ABI is version 1.0.\nCall `stride_motion` with 1,440 writable floats. Pass those six floats per\ntick to `stride_pose` with a separate 9,600-float output and mode 0 (FK),\n1 (deck) or 2 (world). Both return 240 ticks on success or zero on failure.\n\n## Measurement\n\nThe dynamic sphere represents the root's support proxy. The active contact\npair with a kinematic box gates the authored stance windows. The real\ndeck position at acquisition defines the moving anchor. It stays fixed\nin deck coordinates until release. On each tick the app reconstructs a\nfresh pose and uses the public `animation.contact_fade`, `pose_skin` and\n`plant_feet` functions. Two disjoint 0.48 + 0.48 m chains bend toward\na rotating pole. The visual root can drop by at most 50 mm at 0.6 m/s.\nThis correction never drives the solver body. No hidden world or character\ncontroller participates.\n\nEach tick contains two rows of 20 floats. Offsets 0, 3, 6 and 9 hold\nworld XYZ for hip, knee, tip and moving anchor. Offsets 12–19 hold weight,\nunreachable distance, visual drop, solve residual, deck X, active pair,\nroot X and root Z. FK has zero solver residual by convention. The test\nrecomputes geometric errors independently from the actual joint positions.\n\n* Root path sums horizontal distances in deck coordinates over the 47\n  internal steps of each interval. The reversal alternates direction\n  every eight ticks. The turn rotates the hips 180° over 47 intervals.\n* Drift is horizontal tip-to-anchor distance at full weight. Step slip\n  subtracts deck displacement from the same tip's horizontal displacement\n  across two consecutive full-weight ticks. Unreachable samples remain in\n  the totals. Penetration includes partial-weight and released feet too.\n* Native shared-library output drives Pillow. The WASM module drives\n  Canvas 2D in Chromium. These are projected skeleton diagnostics. The test\n  compares colored bone masks by intersection over union and independently\n  compares all numeric records. It does not time a GPU or evaluate a mesh.\n* Each CPU stage gets one warmup and 25 timed 240-tick calls, divided by\n  240. Reported p95 is the 24th ordered batch mean. It includes host call\n  overhead and amortized setup. Browser timestamps have limited resolution.\n  No rendering or screenshot time enters the measurements.\n\n## Translating fixture scope\n\nA point on each leg is constrained. The fixture does not model heel and\ntoe roll, separate foot collision shapes, moving stairs, rotating supports,\ncollision avoidance between legs or a production gait. The root proxy's\ncontact is shared by both stance windows. Smooth release and limited reach\ncan still cause visible penetration. The exaggerated final interval keeps\nits anchor past reach to expose this limit. A real application can shorten\nits stance window, change the next step or accept slip explicitly.\n\n## Measured limits\n\nMeasurements that name Chromium 156 or an older commit are from the previous\nsolver, Rapier. The current solver, bbox3d, gives slightly different numbers.\n\n![Tick 232. On the right, the anchored chain reaches full extension and still misses the ring.](overreach.png)\n\nThe [recorded run](reference.json) used Linux x86-64 and Chromium\n156.0.8078.79 at revision `8ce9a81d89abe23e96806d63051166e5b6f1473e`.\nThe native and browser poses matched across all 28,800 scalar values.\nThe five pairs of bone masks overlapped by 94.3% or more. The included\ncapture shows tick 232 with FK in orange and deck-relative IK in green.\n\n| Interval | Root path on deck, m | Fully weighted foot samples | FK peak drift, mm | Fixed-world IK, mm | Deck IK, mm | Deck IK peak step slip, mm |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n| Travel | 0.546 | 49 | 233.3 | 199.8 | <0.001 | <0.001 |\n| Rapid reversal | 0.920 | 51 | 137.0 | 200.0 | <0.001 | <0.001 |\n| Half turn | 0.351 | 50 | 256.7 | 150.0 | <0.001 | <0.001 |\n| Jump and landing | 0.468 | 21 | 267.4 | 150.0 | <0.001 | <0.001 |\n| Overreach | 2.722 | 51 | 1158.2 | 424.4 | 384.4 | 44.0 |\n\nNo foot had full weight during flight (ticks 150–176). In the long stride,\n28 of 51 fully weighted goals exceeded reach despite the 50 mm drop cap.\nPeak 3D shortfall was 477 mm. Across all phases the deepest tip penetration\nwas 41.1 mm in that interval and 10.1 mm in the jump interval. A small\nfully planted drift alone does not establish convincing transitions.\n\nOne repeat after the full suite completed measured these wall times per\nsimulated tick. Each sample is a batch mean as described above. The short\nbrowser calls are sensitive to timer precision and scheduling.\n\n| Stage | Linux median / p95, µs | Chromium WASM median / p95, µs |\n| --- | ---: | ---: |\n| World, steering and contact trace | 5.17 / 6.87 | 11.25 / 30.83 |\n| Pose with FK alone | 0.30 / 0.39 | 0.42 / 0.83 |\n| Pose with FK and deck IK | 1.16 / 1.89 | 2.50 / 6.25 |\n| Pose with FK and fixed-world IK | 1.24 / 2.07 | 3.75 / 17.08 |\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

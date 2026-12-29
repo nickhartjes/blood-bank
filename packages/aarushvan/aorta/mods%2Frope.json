@@ -1,0 +1,65 @@
+{
+  "key": "aarushvan/aorta/mods/rope",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/rope",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.rope",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "ui.doc",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/rope/README.md",
+  "readme": "# `aorta.rope`\n\nChunked UTF-8 text rope for large files in Aorta. Chunks target 8 KiB and never exceed 16 KiB,\nso a splice copies only the chunks touching the edit (plus the inserted/deleted bytes) and never\nflattens the file. Root byte and newline counts are cached; line lookup binary-searches the chunk\nprefix sums and range reads copy only the bytes requested.\n\n`package.blood` keeps `deps: [Dep { name: \"ui.doc\" }]`. `replace_clusters` calls\n`ui.doc.boundary`; the rope's `Delta` mirrors `ui.doc.EditDelta` because that struct's fields are\nprivate to `ui.doc`.\n\n## State and placement\n\nAll state lives in one `Rope` value (`chunks`, cached `bytes`/`newlines`, `rev`, `saved_rev`, undo/redo\nstacks, group pending changes). It has no linear handles, FFI, tasks, sockets or file descriptors and\nno hidden globals, so the app can keep it directly inside the `S` type of `ui.app.Runner.next`\n(`std.Storable`) or in a per-buffer record. It never touches the filesystem; the app decides when to\nload/save. A `Snapshot` is an owned independent copy at one revision (copying a snapshot costs\nO(bytes); it is not a shared/persistent view). History entries retain copies of inserted and removed\ntext bounded by `Limits.bytes`.\n\n## Calls\n\nConstruction and edits (all edits are byte-exact on UTF-8 scalar boundaries; invalid/reversed/\nout-of-bounds offsets, offsets inside a code point, and byte-identical no-ops return `.None` without\nchanging revision or history):\n\n```blood\nlet rope = Rope.new(move file_text)          // caches byte/newline counts, rev 0, clean\nlet rope = Rope.empty()\nlet d = rope.replace(at, end, text)          // Option<Delta>\nlet d = rope.insert(at, text)                // Option<Delta>\nlet d = rope.delete(at, end)                 // Option<Delta>\nlet d = rope.apply(base_rev, at, end, text)  // Option<Delta>, refuses stale base_rev\nlet d = rope.replace_clusters(at, end, text) // snaps with ui.doc.boundary (flattens once; not hot path)\n```\n\n`Delta { at, deleted_len, inserted_len, rev }`; `rev` increments once per applied splice.\n\nReads (no whole-file copy):\n\n```blood\nrope.len() -> u64\nrope.line_count() -> u64                 // cached newlines + 1\nrope.newline_count() -> u64\nrope.byte_at(at) -> Option<u8>\nrope.is_boundary(at) -> bool\nrope.slice(start, end) -> Option<str>    // invalid range or non-boundary -> None\nrope.push_range(start, end, mut out) -> bool\nrope.line_of(offset) -> u64\nrope.line_start(line) -> Option<u64>\nrope.line_span(line) -> Option<LineSpan>      // content, strips \\n and preceding \\r of CRLF\nrope.line_full_span(line) -> Option<LineSpan> // includes terminator\nrope.line_text(line) -> Option<str>\nrope.to_str() -> str                     // O(bytes) flatten\nrope.push_text(mut out)                  // append flatten to a str builder\n```\n\nHistory, groups, dirty/saved tracking, snapshots:\n\n```blood\nrope.begin_group()                       // group following splices into one undo entry\nrope.end_group() -> bool                 // true if a non-empty group closed\nrope.undo() -> Option<Delta>             // one splice or whole group (returns last step delta)\nrope.redo() -> Option<Delta>\nrope.undo_len(); rope.redo_len(); rope.clear_history(); rope.grouping()\nrope.set_limits(Limits { edits: 128, bytes: 4_194_304 }) // default Limits\nrope.rev(); rope.saved_rev(); rope.is_dirty(); rope.mark_saved()\nlet snap = rope.snapshot()               // Snapshot { rev, bytes, newlines, text }\nlet d = rope.restore(snap)               // Option<Delta>, undoable whole-document splice\nrope.last_delta() -> Option<Delta>\nrope.chunk_count() -> u64\n```\n\n## App integration (per frame / input / exit)\n\n- Load: read file as `str`, `Rope.new(move text)`, then `ui.doc.Document.new(rope.to_str(), limit)`\n  if the app also drives `ui.doc`.\n- Input: snap caret/selection offsets with `ui.doc.boundary` (or call `replace_clusters` for rare\n  edits), then `rope.replace(at, end, typed_text)`; mirror the same splice into `ui.doc.Document`\n  through its own `apply`. There is no per-frame work required by the rope: the app calls only\n  `rope.len()`, `rope.line_span(line)` / `rope.slice(...)` for visible lines, and `rope.is_dirty()`\n  for the tab marker when state changes.\n- Undo/redo: map the editor's command to `rope.undo()` / `rope.redo()`; use `begin_group` /\n  `end_group` around multi-caret or multi-line operations.\n- Save: write `rope.to_str()` (or chunk stream) and call `rope.mark_saved()` on success.\n  Revisions are monotonic, so undoing back to the saved revision still reports dirty until the\n  saved content is written and `mark_saved()` is called again.\n- Exit: drop `Rope`; no close call or background process exists. Snapshots are plain values.\n\n## Tests and measured behaviour\n\n`tools\\hb.ps1 -Lane rope check mods/rope` and\n`tools\\hb.ps1 -Lane rope test mods/rope --engine native`.\n\nThe suite covers seeded differential edits against a reference `str` model (240 steps x 8 seeds,\nLF/CRLF/Unicode/graphemes, empty edits, whole-document replacements, >8 KiB insertions), CRLF and\nUTF-8 boundary rejection, line spans vs a reference scan, grouped/nested undo/redo, history count\nand byte caps, snapshots/restore, `ui.doc.boundary` cluster snapping, a 1 MiB+ single line, and a\n1 MiB+ 8192-line file with 80 random edits and 200 undo/redo checks. The performance-report test\nprints native debug-build timings for a 1,064,960-byte / 16,385-line rope on the build machine:\nconstruction < 1 ms, 2,000 random 1-2 byte splices ~4 ms, 5,000 random `line_span` lookups ~10 ms\n(binary search + one chunk scan), snapshot < 1 ms, undoing all 2,000 splices ~2 ms. Re-run with\n`-k \"performance report\" --show-output` to measure locally; these are observations, not assertions.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app",
+    "aarushvan/aorta/mods/editorcore",
+    "aarushvan/aorta/mods/fileintegrity"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

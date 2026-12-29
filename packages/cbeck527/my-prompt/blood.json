@@ -1,0 +1,50 @@
+{
+  "key": "cbeck527/my-prompt/blood",
+  "owner": "Cbeck527",
+  "repo": "my-prompt",
+  "path": "blood",
+  "repo_id": 1091456646,
+  "first_party": false,
+  "name": "prompt",
+  "version": "0.4.2",
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": "prompt.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "git",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "50aea2044cb8102a06240655b45dd4a74a714f75",
+  "latest_commit": 1798439226,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/README.md",
+  "readme": "# my-prompt in Blood\n\nThis is a side-by-side rewrite of my-prompt 0.4.2 in [Blood 0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22).\nBlood is pre-alpha, so Rust still builds the releases and Home Manager package.\nAll three builds run independently and embed the same [Fish helper](../src/init/my-prompt.fish).\n\n## Build and compare\n\nFrom the repository root, start `nix develop .#blood -c fish`. The shell pins\nBlood, Clang, Rust, Git, direnv and hyperfine. Use a checkout with the `v0.4.2`\ntag so the original Rust build comes from the release source:\n\n```fish\nmkdir -p target/original target/blood\ngit archive v0.4.2 Cargo.toml Cargo.lock src | tar -x -C target/original\ncargo build --release --locked --manifest-path target/original/Cargo.toml\ncp target/original/target/release/my-prompt target/original/my-prompt\ncargo build --release --locked\ncd blood\nblood pkg fetch\nblood check\nblood test\nblood lint\nblood build --release --opt 3 --lto full -o ../target/blood/my-prompt\ncd ..\nscripts/smoke-release.sh target/blood/my-prompt 0.4.2\npython3 blood/compare.py\n```\n\nThe first build needs GitHub access. `package.lock` pins the Git library and\nits dependencies. On Linux, the Nix expression rebuilds Blood's standard library\nbecause setting the ELF interpreter changes the compiler identity. Outside Nix,\nuse the same Blood release and point `BLOOD_CC` at Clang 21.\n\n## What changed\n\nThe original Rust renderer started up to four Rayon workers on every invocation,\neven for the transient prompt's clock and `$`. Blood builds one line on the\ncalling thread. On a cache miss it starts `direnv status --json`, works on the\nother segments (including Git), then collects direnv before printing the branch.\nThe [linear lookup type](direnv.blood) makes the compiler check that a pending\nchild gets consumed.\n\nOptimized Rust uses the same scheduling idea. It records where direnv belongs,\nrenders Git, then inserts the result at that position. It also gives `gix` one\nworktree scan worker per 128 index entries, rounded up and limited to available\nCPUs. That keeps parallel scans for large repositories without paying for a\nworker per CPU in a small one. `RAYON_NUM_THREADS` only affects the original.\n\nAll three use the same `git status` command by default. The `--git-backend gix`\nspelling selects an in-process implementation: Rust's `gix` or Blood's `pkg/git`.\nThese libraries handle repository details differently. Blood also buffers the\nGit subprocess output up to its 128 MiB capture limit; Rust parses it line by line.\nBlood derives CLI and JSON parsers from types. [host.c](host.c) supplies POSIX\naccount lookups and uses C23 `#embed` for Fish. Help and diagnostic wording differ.\n\n## Rust saved about 1 ms on a typical prompt\n\nWith all 64 logical CPUs available, optimized Rust lowered the median in every\ncase compared with the original. On dirty Git with a direnv cache hit, it went\nfrom 8.22 to 7.18 ms. Blood took 7.58 ms. The two newer builds split the ten\nmedians evenly, but Blood had a lower p95 in nine cases. Small gaps varied by\nround: Blood won four of the six cached-direnv rounds despite its higher pooled\nmedian.\n\nEach cell shows **median / p95 in milliseconds** for a fresh process. Fish starts\nthe executable on every prompt, so these times include startup, argument parsing,\nrendering and exit. They exclude Fish itself. Rust Δ compares the two Rust medians.\n\n| Workload | Original Rust | Optimized Rust | Blood | Rust Δ |\n| --- | ---: | ---: | ---: | ---: |\n| Transient | 2.78 / 3.61 | 1.63 / 2.40 | 1.44 / 2.07 | −41.2% |\n| Outside Git | 5.65 / 6.66 | 4.50 / 5.47 | 4.45 / 5.24 | −20.3% |\n| Clean Git | 8.18 / 10.63 | 7.09 / 9.50 | 6.83 / 9.19 | −13.4% |\n| Dirty Git | 8.18 / 10.67 | 7.18 / 9.52 | 8.26 / 9.31 | −12.2% |\n| Dirty Git, 1,000 files | 24.75 / 34.16 | 22.08 / 34.11 | 22.14 / 34.03 | −10.8% |\n| Claude, dirty Git | 8.18 / 10.68 | 6.33 / 9.29 | 6.52 / 9.02 | −22.7% |\n| Dirty Git, external direnv | 8.44 / 10.84 | 8.11 / 9.96 | 7.46 / 9.80 | −3.9% |\n| Dirty Git, cached direnv | 8.22 / 10.69 | 7.18 / 9.58 | 7.58 / 9.34 | −12.7% |\n| In-process Git, 100 files | 13.28 / 16.57 | 6.43 / 8.16 | 3.82 / 5.79 | −51.6% |\n| In-process Git, 1,000 files | 15.05 / 19.52 | 9.32 / 12.00 | 19.26 / 32.26 | −38.1% |\n\n`strace -f` counted four new threads in the original Rust process for the\ntransient prompt and zero in optimized Rust and Blood. For in-process Git on\n100 files, the counts were 73, four and zero. Blood won that case in every\nround, while optimized Rust won every round at 1,000 files. The two Git\nlibraries make this a comparison of implementations, not just languages.\n\nRestricting the same host to four CPUs with `taskset -c 0,2,4,6 python3 blood/compare.py`\nreduced the gains. Optimized Rust beat the original on nine medians. On the\n1,000-file in-process case it took 11.63 vs 11.53 ms, with a lower p95 (16.15\nvs 17.56 ms). That was the only four-CPU case where optimized Rust beat Blood,\nwhich took 19.80 ms at the median. CPU affinity is not a separate machine.\n\nWith all CPUs available, `bench --no-color` averaged 5.47 ms, 5.04 ms and 5.14 ms\nrespectively for 100 cached-direnv renders **inside one process**. The stripped\nbinaries were 3.55 MiB, 3.50 MiB and 1.95 MiB, in the same order as the table.\n\n### How to read the measurements\n\n[compare.py](compare.py) creates temporary repositories under an isolated home.\nEach has 10 files per directory and 100 tracked files unless marked otherwise.\nDirty means one modified file and one untracked file. The direnv cases add an\nempty, allowed `.envrc`; the cache uses real `direnv status --json` output.\nClaude reads JSON on stdin and points at the dirty repo from outside it.\n\nBefore timing each case, the script checks for the expected segments and\ncompares stdout byte for byte with and without color. It runs `hyperfine -N`\nwith `--no-color` in all six orders of the three binaries. Each round uses 10\nwarmups and 50 timed launches per binary. It pools all 300 samples per binary\nper case, keeps outliers, and saves raw seconds in `target/blood/comparison.json`.\n\nMeasured on an Intel Xeon E5-2683 v4 with 64 logical CPUs available, Rust 1.98.1\n(original at `0407945`), Blood 0.0.22 with Clang 21.1.8, Git 2.55.0, direnv 2.37.1\nand hyperfine 1.21.0. All builds used full LTO, optimization level 3 and glibc 2.44.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

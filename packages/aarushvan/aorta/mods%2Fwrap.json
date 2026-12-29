@@ -1,0 +1,63 @@
+{
+  "key": "aarushvan/aorta/mods/wrap",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/wrap",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.wrap",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/wrap/README.md",
+  "readme": "# aorta.wrap\n\nSoft wrap layout for Aorta: logical lines become one or more visual rows, with a hanging\nindent on continuation rows, logical/visual cursor mapping, display-cell tabs and extended\ngrapheme boundaries. Everything is pure Blood over a `str` and plain numbers; the module owns no\nfiles, processes, windows or native handles.\n\n## State\n\n- `Config { width, tab_cols, hanging, word_wrap, enabled }` holds the view's wrap settings.\n  Defaults are `width: 80`, `tab_cols: 4`, `hanging: 0`, `word_wrap: true`, `enabled: true`.\n  `Layout.new` normalises them: `width` and `tab_cols` of 0 become 1, and `hanging` is clamped to\n  `width - 1` so a continuation row always has at least one content cell.\n- `Layout` is the built layout: its normalised `Config` plus a `Vec<VisualRow>` and the text\n  length. `VisualRow { line, first, start, end, x, cols }` is one half-open byte range\n  `[start, end)` of logical line `line`, excluding the LF, CRLF or lone CR terminator. `x` is the\n  display column where the row's text begins (0 on a first row, `hanging` on a continuation row)\n  and `cols` is its content width in display cells, so the occupied display range is\n  `[x, x + cols)`.\n- `VisualPos { row, col }` is a visual row index and a display column from the editor's left edge.\n  `Move { offset, row, col, goal }` is a vertical-movement result.\n- Every type contains only numbers, booleans and plain owned `Vec`/`str`-free data, so `Layout`\n  meets `std.Storable` and can live directly inside the `S` type of `ui.app.Runner.next`. No\n  handle must be kept outside it.\n\n## Calls the app makes\n\nOn open, resize, wrap-setting change or after a text edit (rebuild from the new text):\n\n```blood\nlet cfg = wrap.Config { width: pane_cells, tab_cols: tab_size, hanging: 2, word_wrap: true, enabled: true }\nlet layout = wrap.Layout.new(text, cfg)             // aorta.wrap.Layout.new\n```\n\n- `layout.len() -> u64` is the number of visual rows (always at least one).\n- `layout.get(row) -> Option<VisualRow>` and `layout.rows() -> Vec<VisualRow>` read rows for drawing.\n- `layout.config() -> Config` is the normalised configuration the layout was built with.\n- `layout.visual_pos(text, offset) -> VisualPos` is the canonical visual position of a logical\n  caret offset (clamped, snapped left to a grapheme boundary). At a soft wrap boundary it picks the\n  start of the later row. `layout.offset_to_visual(text, offset)` is the same call by another name.\n- `layout.visual_pos_on_row(text, offset, row) -> Option<VisualPos>` returns the position of an\n  offset on a particular row, including `offset == row.end` on a wrapped row (for End / selection\n  ends); `.None` when that row does not contain the snapped offset.\n- `layout.logical_at(text, row, col) -> Option<u64>` (alias `layout.visual_to_offset(text, pos)`)\n  is mouse hit testing: nearest grapheme boundary to display column `col` on visual row `row`.\n  Columns in the hanging indent or before the first cell clamp to the row start; columns past the\n  last cell clamp to the row end; an exact midpoint inside a wide, tab or multi-cell cluster picks\n  the later boundary.\n- `layout.row_of(text, offset) -> u64` is the canonical visual row of a logical offset.\n\nOn input:\n\n- Up / Down: `layout.move_up(text, offset, goal) -> Move` and\n  `layout.move_down(text, offset, goal) -> Move`, where `goal` is `Option<u64>`. Pass `.None` on\n  the first press to use the current caret column, then pass `.Some(previous.goal)` on later\n  presses. Assign `move.offset` to the logical caret and keep `move.goal` in view state.\n  `layout.move_vertical(text, offset, delta, goal)` is the `i64`-delta form (negative up, positive\n  down); movement stops at the first and last visual rows.\n- Home / End on a visual row: `layout.move_home(text, offset) -> u64` and\n  `layout.move_end(text, offset) -> u64` (they return byte offsets). Logical-line variants are\n  `layout.move_line_home` and `layout.move_line_end`. `layout.row_start(row)`,\n  `layout.row_end(row)`, `layout.line_start(line)`, `layout.line_end(line)`,\n  `layout.line_first_row(line)` and `layout.line_last_row(line)` return `Option<u64>`.\n- `wrap.snap(text, at) -> u64` floors any byte offset to an extended grapheme boundary, clamped to\n  the text length.\n\nEach frame (drawing):\n\n- For each visible visual row `r = layout.get(first_visual_row + i)` draw\n  `text[r.start..r.end]` starting at display column `r.x` (in cells, before the font's cell\n  width), with width `r.cols`. Paint the hanging margin left of continuation rows as editor\n  background. A selection slice is clipped per visual row using `layout.visual_pos_on_row` for\n  each selection edge (or `layout.visual_pos` for the canonical caret), so selections never cross\n  row gaps. Draw the caret at `layout.visual_pos(text, caret)`.\n\nOn exit:\n\n- No cleanup call; drop the `Layout` with the view state. Nothing is held outside `S`.\n\n## Behaviour notes\n\n- Display cells: a printable/simple grapheme takes `std.text.grapheme_width` cells, with a\n  zero-width cluster counted as one cell so it still has a cursor position. A tab advances to the\n  next multiple of `tab_cols` measured from the left edge of the visual row, so a tab stop on a\n  hung continuation row accounts for its `hanging` offset. A wide cluster whose width exceeds the\n  whole row takes an oversize row of its own and wrapping still makes progress.\n- Wrapping never splits an extended grapheme cluster: combining sequences, CJK characters, emoji\n  (including ZWJ and flag sequences) and CRLF remain whole. Offsets inside a cluster snap left.\n- `enabled: false` keeps one visual row per logical line regardless of width (the app can use\n  `cols` for horizontal scrolling). Empty lines and a trailing line terminator each produce a row.\n- `word_wrap: true` breaks after the last space or tab that fits on the row; a single word longer\n  than the remaining row is hard-broken. When a space itself would overflow, word wrap may keep\n  that one trailing whitespace cluster on the earlier row (so the row's `cols` can be one cell\n  over `width`) and start the next row on the word. Spaces that merely fit stay at the end of the\n  previous row. `word_wrap: false` always breaks before the cluster that would overflow.\n- At a soft wrap boundary the canonical caret (`visual_pos`) is at the start of the next row,\n  including its `x` hanging offset; `visual_pos_on_row(text, offset, earlier_row)` gives the end\n  of the earlier row. At a logical line end the caret is at the end of that line's last visual\n  row, before its terminator.\n- `line_first_row`/`line_last_row` scan the visual rows linearly; keep a small row-index binary\n  search in the app if it needs constant-time lookup by line. `owning_row` inside the module is\n  already a binary search.\n\n## Tests\n\nCommand run in `Aorta/`:\n\n```\ntools\\hb.ps1 -Lane wrap test mods/wrap --engine native\n```\n\nActual output:\n\n```\nok listed=0 picked=32 executed=32 passed=32 failed=0 skipped=0 refused=0\n```\n\nCovered: hard wraps with half-open ranges and canonical break mapping; empty lines, LF, CRLF,\nlone CR and a trailing terminator; wrapping disabled; word wrap at spaces, fallback hard breaks\ninside long words, trailing whitespace on overflow, multiple words; hanging indent, its clamping\nand continuation content width; tabs at row starts, mid-row, on hung rows and with zero size;\ncombining marks, CJK, emoji and a ZWJ family staying whole (including a wide cluster in a\none-cell layout); long mixed Unicode lines through the single-pass cluster fast path; round-trip\ncursor mapping and hit testing at every grapheme boundary for tabs and wide clusters; vertical\nmovement across soft rows, short rows and hanging indents with a kept goal column; visual and\nlogical Home/End; and `std.Storable` copying.\n\n## Known gaps\n\n- The module does not render text, choose fonts or measure shaped pixels; the app converts display\n  cells to pixels and draws the rows.\n- No word-break dictionaries or language segmentation: break opportunities are only ASCII space\n  and tab. Hyphens, punctuation and complex-script line breaking are not break opportunities.\n- No bidi reordering, text shaping, selection-painting helper, horizontal scrolling or incremental\n  per-line layout cache. `Layout.new` lays out the whole text each time the app rebuilds it.\n- The layout stores only the text length, not the text, so callers must pass the same `text` the\n  layout was built from to mapping and movement calls. Rebuild after every edit (or on the first\n  frame after a revision change) before reading it.\n- The module is not wired into `app/`; the app must make the calls above and add the dependency in\n  `app/package.blood` as the integrator decides.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

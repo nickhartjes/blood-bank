@@ -1,0 +1,53 @@
+{
+  "key": "aarushvan/aorta/mods/sync",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/sync",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.sync",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/sync/README.md",
+  "readme": "# aorta.sync — local settings profiles\n\nLocal export and import of Aorta editor preference profiles. No network, no cloud, no secrets\nand no changes to `settings.json`. Profiles are plain versioned JSON files in a folder the app\nchooses, and every write is either an exclusive create or an atomic replace.\n\n## Files\n\n- `package.blood` — package `aorta.sync`, caps `[.Fs]`, test caps `[.Env, .Fs]`.\n- `sync.blood` — the whole public API and its native tests, namespace `aorta.sync`.\n\n## What works\n\n- **Profile model** `Profile { name, font_size, tab_size, insert_spaces, trim_trailing_whitespace, autosave, theme }`,\n  with `Autosave { Off, OnFocusLoss, AfterDelay }` (wire words `\"off\"`, `\"focus\"`, `\"delay\"`).\n  `shell` and `compiler_path` are deliberately **not** part of a profile: they name programs on\n  the local machine and should not travel to another machine or person.\n- **Serialize** `to_json(p)` → readable pretty JSON ending in a newline, with `\"kind\": \"aorta.profile\"` and `\"version\": 1`.\n- **Parse / validate** `parse_profile(text)`:\n  - strict JSON with `deny_unknown_fields` (so a full `settings.json`, including `shell`, is refused),\n  - accepts a UTF-8 byte order mark, limited to `MAX_PROFILE_BYTES` (65,536 bytes),\n  - requires `kind` and `version`; missing preference keys take their defaults,\n  - checks `font_size` in 6..72, `tab_size` in 1..16, `theme` 1..64 bytes of non-control text,\n    `name` 1..48 bytes, no leading/trailing whitespace and no control characters,\n  - reports a `Problem { kind, field, message }` naming the field; `Problem.format()` is one sentence.\n- **File names** `file_name(name)` / `profile_path(dir, name)`: `profile-<lowercase hex of UTF-8 name>.json`.\n  A name can never contain a path separator, so it cannot escape the profile folder, and names are\n  case-sensitive and collision-free even on Windows.\n- **Store / list** `save_profile(dir, p, overwrite)`, `list_profiles(dir)`, `find_profile(dir, name)`, `must_find(dir, name)`.\n  - The folder is created lazily. A missing folder lists as empty.\n  - A new profile is written with `OpenHow.CreateNew` (exclusive); replacing requires `overwrite: true`\n    and uses `std.sys.Fs.write_atomic`. Without it the call fails with `ProblemKind.Conflict` and\n    the existing file is untouched byte for byte.\n  - Listing only reads `profile-*.json` regular files and checks that each file's name matches the\n    name inside. Broken, oversized, wrong-version, duplicated or misplaced files are reported in\n    `Catalog.skipped` and never changed or deleted. Unrelated files are ignored.\n- **Export** `export_to_file(path, p, overwrite)` to any user-chosen path. Refuses an existing file\n  with `ProblemKind.Conflict` unless `overwrite: true`; never creates parent folders.\n- **Conflict handling** `prepare_import(incoming, existing)` / `prepare_import_in(dir, incoming)` and\n  `import_profile(dir, incoming, resolution, confirm_overwrite)`:\n  - a free name is always saved;\n  - `Resolution.KeepExisting` leaves the stored profile and saves nothing;\n  - `Resolution.Replace` changes the stored profile only when `confirm_overwrite` is true (an\n    unconfirmed Replace saves nothing and keeps the original);\n  - `Resolution.Rename` saves the incoming profile under a free numbered name (`\"Work (2)\"`,\n    `\"Work (3)\"`, …), shortened on a character boundary to stay within 48 bytes, with `name`\n    updated to the new name.\n  - `Pending { incoming, conflict, existing, suggested }` describes the choice before anything is written.\n- **State for the app**: `State` (dir, profiles, skipped, pending, message, ok, problem) with\n  `State.open(dir)`, `State.reload`, `State.begin_text`, `State.begin_file`, `State.resolve`,\n  `State.cancel`, `State.export_file`. None of these can fail or trap; each leaves a sentence in\n  `message`, a flag in `ok`, and (on failure) a `ProblemKind` in `problem`, so a `.Conflict` tells the\n  app to ask for overwrite confirmation.\n- **Stdout/files** nothing is printed; only the profile folder and the explicit export path are\n  written, both inside temporary directories in tests.\n\n## App state and `std.Storable`\n\n`State` (and `Profile`, `Pending`, `Problem`) is made only of owned `str`, numbers, enums, `Vec` and\n`Option`; it holds no views, linear values, closures, timers or handles. It **does fit\n`std.Storable` for `ui.app.Runner`'s `S`** and may live directly in the app state. The test\n`State fits std.Storable for Runner state` checks this at compile time. Nothing needs to live outside `S`.\n\n## Integration calls (nothing in `app/` was changed)\n\nAdd to `app/package.blood` dependencies:\n\n```blood\nDep { name: \"aorta.sync\" }\n```\n\nAdd the state field to the runner's `S`:\n\n```blood\nsync: aorta.sync.State = aorta.sync.State {}\n```\n\nThe app picks a profiles folder under its own data folder, e.g. `std.path.join(s.store.root, \"profiles\")`.\n\n**Each frame:** no call into `aorta.sync`. Draw from `s.sync.profiles`, `s.sync.pending`\n(`incoming`, `existing`, `suggested`), `s.sync.skipped`, `s.sync.message`, `s.sync.ok`\n(`c.theme.c_text()` when true, `c.theme.c_error()` when false). There is no animation or async work.\n\n**On input / messages:**\n\n- Open or refresh the profile screen: `s.sync = aorta.sync.State.open(dir)` (or `s.sync.dir = dir; s.sync.reload()`).\n- Export the selected `p := s.sync.profiles[i]` to a user-chosen `path`:\n  `if s.sync.export_file(p, path, false) { done } else if s.sync.problem == .Some(.Conflict) { ask }`.\n  Only after the user confirms overwrite: `s.sync.export_file(p, path, true)`.\n- Import a user-chosen file: `if s.sync.begin_file(path) { ... }`. `s.sync.pending` is then filled.\n- Resolve a pending import (for a conflict show Keep existing / Save as `suggested` / Replace):\n  - `s.sync.resolve(.KeepExisting, false)`\n  - `s.sync.resolve(.Rename, false)`\n  - `s.sync.resolve(.Replace, false)` reports `.Conflict` in `s.sync.problem` and keeps `pending`;\n    only after the user confirms call `s.sync.resolve(.Replace, true)`.\n  - `s.sync.cancel()` clears `pending`.\n- Without `State`, call `aorta.sync.parse_profile(text)`, `to_json(p)`, `save_profile(dir, p, false|true)`,\n  `export_to_file(path, p, false|true)`, `list_profiles(dir)`, `import_profile(dir, p, .Rename, false)` directly.\n\n**On exit:** no call into `aorta.sync`. Every write happens synchronously inside the action call\nand is complete before it returns, so there is no pending buffer, timer, process or window to close.\n\n## Known gaps\n\n- There is no rendered settings/profile screen in this package; the app draws it from `State`.\n- Import replaces/renames whole profiles; it does not merge individual fields or auto-apply an\n  imported profile to live settings (the app copies the chosen `Profile` fields through its own\n  setting-change calls).\n- Theme is validated as a non-empty name, not against the app's registered theme list.\n- Overwrite protection is a confirmation argument plus exclusive-create / atomic-replace files;\n  there is no cross-process lock, so two editors saving the same profile at the same instant end\n  with one complete version or the other (never a torn file).\n- Profile names are compared case-sensitively and must match exactly.\n- `list_profiles` returns profiles in directory order (hex file-name order), not alphabetical order.\n- No delete or rename-a-stored-profile API; no encryption or signing (a profile is local plain JSON,\n  and should not be used to carry secrets).\n\n## Tests\n\nExact command, run from `Aorta`:\n\n```powershell\npowershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane sync test mods/sync --engine native\n```\n\nReal output (11 native tests, all using `std.r#test.TempDir` under the system temp folder and cleaned up):\n\n```text\nok listed=0 picked=11 executed=11 passed=11 failed=0 skipped=0 refused=0\n```\n\n`tools\\hb.ps1 -Lane sync check mods/sync` also prints `ok: check`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

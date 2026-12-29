@@ -1,0 +1,59 @@
+{
+  "key": "axiomhq/blood-axiom",
+  "owner": "axiomhq",
+  "repo": "blood-axiom",
+  "path": "",
+  "repo_id": 1510667745,
+  "first_party": false,
+  "name": "axiom",
+  "version": "0.1.3",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Send events and std.Log logs from Blood programs to Axiom",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "4558dfd1897d1013021241a05628eb73fd93723e",
+  "latest_commit": 1798153594,
+  "versions": [
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-axiom\n\nSend events and logs from [Blood](https://github.com/anomalyco/blood) programs to [Axiom](https://axiom.co). This library is experimental.\n\n**Blood's TLS and crypto code has not been audited.** Don't send secrets through it in production yet.\n\n## Try it\n\nYou need Blood 0.0.22, an Axiom dataset, and an API token that may ingest into it.\n\n1. Make a project: `blood new app && cd app`\n2. Replace `package.blood` with this:\n\n   ```blood\n   Package {\n       name: \"app\"\n       deps: [\n           Dep { name: \"axiom\", source: .Git { url: \"https://github.com/axiomhq/blood-axiom.git\", tag: \"v0.1.3\" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] },\n           Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },\n       ]\n       grants: [\n           Grant { via: [\"http\", \"schedule\"], caps: [.Clock] },\n           Grant { via: [\"http\", \"tls\"], caps: [.Fs] },\n           Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] },\n       ]\n   }\n   ```\n\n3. Replace `main.blood` with this, with your dataset's name:\n\n   ```blood\n   namespace app\n\n   @derive(std.Json)\n   struct Visit { path: str, status: u64 }\n\n   pub fn main() fails { std.sys.IoError, axiom.Error } {\n       provide { http.Client.Host } {\n           let client = axiom.Client.from_env()?\n           let status = client.ingest_events(\"my-dataset\", [\n               Visit { path: \"/\", status: 200 },\n               Visit { path: \"/nope\", status: 404 },\n           ])?\n           std.sys.Stdio.write_out(\"stored ${status.ingested}, refused ${status.failed}\\n\")?\n       }\n   }\n   ```\n\n4. Set `AXIOM_TOKEN` to your token.\n5. Run it: `blood pkg lock && blood run app.main`\n\nYou should see:\n\n```text\nstored 2, refused 0\n```\n\n## Pick a call\n\n| You have | Call |\n|---|---|\n| A list of events | `client.ingest_events(dataset, events)` |\n| Logs from `std.Log` | `client.with_logs(dataset) { logs => ... }` |\n| Events that keep coming | `client.ingest_channel(dataset, channel)` |\n| JSON, NDJSON or CSV as bytes | `client.ingest(dataset, bytes, .Ndjson)` |\n\nAn event is any type with `@derive(std.Json)`, or a `std.json.Value` if its shape varies.\n\n## Send your logs\n\nWrap your program in `with_logs`, and everything it logs through `std.Log` goes to Axiom:\n\n```blood\nnamespace app\n\nfn serve() needs { std.Log } {\n    std.Log.info(\"listening\", [.Uint(\"port\", 8080)])\n}\n\npub fn main() fails { axiom.Error } {\n    provide { http.Client.Host } {\n        let client = axiom.Client.from_env()?\n        client.with_logs(axiom.dataset_from_env()?) { logs =>\n            provide { std.Log.Null, axiom.Log(logs, .Info) } { serve() }\n        }\n    }\n}\n```\n\nSet `AXIOM_DATASET` to your dataset's name. The event looks like this:\n\n```json\n{\"port\":8080,\"_time\":\"2026-12-24T20:10:42.955424Z\",\"level\":\"INFO\",\"msg\":\"listening\"}\n```\n\n- `.Info` is the lowest level that is sent.\n- To log to stderr too, add `log.Stderr(log.Stderr.Config {})` from Blood's `log` package after `axiom.Log`.\n- Logs leave once a second, or as soon as there are 10,000. The rest leaves when `with_logs` ends, also when your code fails. A crash loses what is still waiting.\n- If 10,000 logs are waiting, logging waits too.\n- Problems with sending show up on stderr, starting with `[AXIOM|LOG]`. After a failure, sending starts again a second later.\n- If Axiom is down when your program ends, the last try can take 30 seconds.\n- Spans aren't sent. With `log.Stderr` after `axiom.Log`, logs inside a span have its `trace_id` and `span_id`.\n\n## Send events while your program works\n\n`ingest_channel` sends a batch once it has 10,000 events or a second has passed. It returns after you close the channel, so run it in a task of its own:\n\n```blood\nlet events: std.sync.Channel<Visit> = std.sync.Channel.new(10_000)\ndefer std.sync.Channel.release(move events)\nscope {\n    let sender = fork { client.ingest_channel(\"my-dataset\", events)? }\n    for path in [\"/\", \"/about\"] { let _ = events.try_send(Visit { path: path.clone(), status: 200 }) }\n    events.close()\n    match sender.join() {\n        .Ok(status) => std.sys.Stdio.write_out(\"stored ${status.ingested}\\n\")?,\n        .Err(e) => std.sys.Stdio.write_out(\"$e, lost ${e.lost}\\n\")?,\n    }\n}\n```\n\n`try_send` drops an event when the channel is full. `send` waits instead, which hangs if the sender has given up.\n\nFor smaller batches, pass a size as the third argument.\n\n## Set the time and add labels\n\nPut the time in a field called `_time`, or name another field. Axiom uses its own clock for events without one.\n\n```blood\nlet labels: Map<str, std.json.Value> = Map.new()\nlabels.insert(\"region\", .Str { value: \"eu-west-1\" })\nlet options = axiom.Options { timestamp_field: \"at\", event_labels: labels }\nlet status = client.ingest_events(\"my-dataset\", events, options)?\n```\n\n## Configure it\n\n| Variable | What it does |\n|---|---|\n| `AXIOM_TOKEN` | An API token (`xaat-`) or a personal token (`xapt-`) |\n| `AXIOM_DATASET` | The dataset, if you call `axiom.dataset_from_env` |\n| `AXIOM_ORG_ID` | Your organization, only for a personal token |\n| `AXIOM_EDGE` | A regional domain, such as `eu-central-1.aws.edge.axiom.co`. Needs an API token |\n| `AXIOM_EDGE_URL` | Like `AXIOM_EDGE`, but a whole URL |\n| `AXIOM_URL` | Another API address |\n\nTo set them in code, pass an `axiom.Config` to `axiom.Client.new`.\n\n## Handle errors\n\n- Check `status.failed` even when a call succeeds. Axiom can store some events and refuse others, and `status.failures` says why.\n- `error.kind` says what went wrong. For `.Limited`, `error.limit` says when you may send again.\n- Without an answer, or after a 5xx, requests are retried for up to 10 seconds. If only the answer was lost, Axiom stores the events twice. Set `retry: false` in `axiom.Config` to avoid that.\n- `ingest_channel` gives up after three failed sends in a row. Its error has the `status` so far and `lost`, the number of events it was holding.\n\n## Speed\n\nTime to encode, compress and hand over events, without a network:\n\n| Events in a request | Time |\n|---|---|\n| 1 | 3.6 µs |\n| 100 | 24 µs |\n| 10,000 | 1.5 ms |\n\nSending 1,000,000 logs with two fields each to a local server takes about 0.8 s.\n\nMeasured on an Apple M4 with Blood 0.0.22.\n\n## Good to know\n\n- This library only sends events and logs. It has no calls for queries, datasets, monitors or the rest of Axiom's API.\n- `ingest` sends bytes as they are, so compress them yourself and say how with `encoding`.\n- After a failed send, `ingest_channel` never grows a batch past its batch size.\n- A 429 without limit headers shows the server's message.\n- Certificate errors aren't retried.\n- A log's target is sent as `target`. The source line isn't sent, because `std.Log` doesn't know it.\n- Log times are in UTC.\n\n## Run the tests\n\n`blood test` needs no network and no token. `blood bench` runs the benchmarks.\n\n## Problems and license\n\nReport problems in this repo. The library is MIT licensed, see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

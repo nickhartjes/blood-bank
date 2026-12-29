@@ -1,0 +1,64 @@
+{
+  "key": "crqch/boodle",
+  "owner": "crqch",
+  "repo": "boodle",
+  "path": "",
+  "repo_id": 1507793362,
+  "first_party": false,
+  "name": "boodle",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Process",
+    "Stdio",
+    "Tty"
+  ],
+  "entry": "boodle.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "tui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "A Blood-language terminal client for Moodle - port of Noodle",
+  "topics": [
+    "blood",
+    "cli",
+    "moodle",
+    "moodle-client",
+    "terminal",
+    "tui"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3aa10e6aaf9cb68215fe9488b5bf58ce88b952e4",
+  "latest_commit": 1797984700,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# boodle\n\nA Blood-language port of [Noodle](../noodle), a terminal client for Moodle.\n\nThe network layer shells out to `curl` (system OpenSSL/GnuTLS) instead of using Blood's\npre-alpha, unaudited `pkg/tls`. Request URLs and form bodies (which carry passwords and\n`wstoken`s) are passed through `curl --config -` on stdin, never in argv or in a temp file.\nThe saved session is written atomically with mode `0600`.\n\n## Status\n\nPorted from Noodle's `moodle.rs`, `session.rs`, `paths.rs`, `config.rs`, `state.rs`,\n`cache.rs`, `dates.rs`, `appearance.rs`, `downloads.rs`, `fake.rs`, and `tui.rs`:\n\n- **CLI:** `auth` (seamless browser SSO via registered `boodle://` handler, `--manual` paste fallback, or\n  `--password`), `auth-callback <URL>` (desktop handler target), `status [--verify]`, `courses`, `fetch`,\n  `logout`, `config download-dir [PATH | --reset]`,\n  `config course-dir <COURSE> [PATH | --reset]`, `--help`, `--version`, and the TUI (`boodle` or\n  `boodle --fake`).\n- **Moodle client:** URL normalization, SSO launch URL/passport, mobile-token parsing,\n  password login, site info, courses, course contents (sections/modules/files), pages, forum\n  discussions/posts, assignment details + submission status, course assignments, authenticated\n  URLs, downloads, file-link detection/naming, and Moodle API error mapping (`invalidtoken` /\n  `tokenexpired`). HTML is stripped from course/section/module/forum/assignment content.\n- **Auth callback:** writes `$XDG_DATA_HOME/applications/boodle-auth.desktop` (or\n  `~/.local/share/applications`) and registers `x-scheme-handler/boodle` via `xdg-mime`/`gio`;\n  a `0600` Unix socket in `$XDG_RUNTIME_DIR/boodle/` receives the redirect from the browser.\n- **Persistence:** XDG paths, `0600` atomic session, `config.json` (theme, course themes,\n  app-wide download directory, per-course download directories), `state.json` (done markers,\n  weekly marks, attached local files and companion PDFs), `cache.json` (courses + sections keyed\n  by site and user).\n- **TUI (`pkg/tui`):**\n  - Sidebar with academic-term groups, only the current term open initially, archived toggle (`H`),\n    `/` live search (courses or current course content), favourites, progress, click/scroll\n    support, 10 colour themes with first-run picker and live preview.\n  - Course outline with sections, modules, current-week auto-open (other sections and undated\n    courses start collapsed), completion checkboxes, weekly marks (`m`), attached local files\n    (`a` with Tab path completion), fold/unfold (`Enter`/`Space`, `z`/`Z`).\n  - Detail views: module text/page content, file lists, URL/label pages, forum discussion\n    list and thread with attachments, assignment view with due date/status/grade, and text\n    preview for local files and downloaded text (HTML files are rendered as text).\n  - Actions: download file/all (`d`/`D`), open via `xdg-open` (`o`), open links (`g`, `1–9`\n    picker with authenticated Moodle URLs and `[FILE]`/`[LINK]` marking, `Space` mark, `a` all\n    files, `d`/`D` download), mark done (`x`), compile `.typ`/`.tex` (`c`), open/link companion\n    PDF (`p`/`P`), unlink local file (`Delete`), upcoming deadlines modal (`u`), settings modal\n    (`t`, including per-course download dir), help (`?`).\n  - Live network calls are synchronous (curl subprocess); startup loads disk cache, then\n    refreshes courses/sections before entering the TUI, and `r` refreshes on demand.\n\nNot ported yet: inline Kitty image preview (images open via `xdg-open`), `$EDITOR` launch\nfrom inside the TUI, and background/asynchronous refresh.\n\n## Build and test\n\nRequires Blood 0.0.19 and Clang 16+.\n\n```sh\nblood check\nblood test\nblood build -o ./boodle\nblood lint main.blood app.blood tui.blood tui_view.blood tui_tests.blood moodle.blood auth.blood \\\n  model.blood fake.blood dates.blood config.blood state.blood cache.blood appearance.blood \\\n  downloads.blood paths.blood session.blood error.blood\n```\n\n## Try it against the mock server\n\n```sh\npython3 scripts/mock_moodle.py 18765 &\nexport XDG_DATA_HOME=/tmp/boodle-xdg/data\nexport XDG_CONFIG_HOME=/tmp/boodle-xdg/config\nexport XDG_CACHE_HOME=/tmp/boodle-xdg/cache\n\n./boodle --fake                                    # offline demo TUI\nprintf 'ada\\ns3cret\\n' | ./boodle auth http://127.0.0.1:18765 --password\n./boodle                                           # live TUI against mock Moodle\n./boodle status --verify\n./boodle courses\n./boodle fetch http://127.0.0.1:18765/webservice/pluginfile.php/1/hello.txt\n./boodle logout\n```\n\n## Port notes (Rust -> Blood)\n\nEasy: `std.json` derives (missing `Option` fields decode as `None`), `std.enc` base64,\n`std.url`, `std.sys.spawn_stdin` + `PipeChild` for `curl --config -`, `AtomicFile` with mode\n`0600`, `std.test.TempDir`, and `?`/`catch` for error mapping.\n\nFriction worth knowing before extending the port:\n\n- `let mut` is gone; locals are mutable by default. `mut` appears only on params/call sites.\n- Signature order is `needs { .. } fails { .. }`, and a `needs` block is not a trailing\n  comma list across lines.\n- Borrowed match bindings need explicit `.clone()` when returned/stored; a `Vec` of `str`\n  loop needs `for c in move raw` plus a `move` parameter to move fields out.\n- `?` on a call with both a failure effect and an `Option` result unwraps the failure; use\n  `?? .None` or `match` for the `Option`.\n- Strings have no `\\` line continuation; use `\"\"\"` blocks.\n- Linear values (`PipeChild`, `AtomicFile`) must be consumed on every path; `errdefer` can't\n  double-own something a later `commit` consumes.\n- `std.url.push_query` assumes an existing `?`/`&`; `push_with_query` is the one that adds it.\n- `pkg/tui` callbacks (`draw`, `on`, `on_event`) inherit the enclosing `run_app` needs row,\n  so synchronous filesystem/process calls work inside the event loop.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

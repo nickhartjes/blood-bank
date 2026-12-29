@@ -1,0 +1,63 @@
+{
+  "key": "artistso/plasma-browser/engine/pkg/avif",
+  "owner": "artistso",
+  "repo": "Plasma-browser",
+  "path": "engine/pkg/avif",
+  "repo_id": 1514339471,
+  "first_party": false,
+  "name": "avif",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "color",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "131dd075a8665ca0df383430d969721460385ed2",
+  "latest_commit": 1798416097,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/pkg/avif/README.md",
+  "readme": "# AVIF in Blood\n\nNo host capabilities, external codecs or FFI in the decoder. The separate\n`probe` executable is for tests. The production path is `paint.probe` →\n`avif.probe_web` for natural dimensions, then `Encoded.decode` →\n`avif.decode_web` for **straight** sRGB RGBA8. Paint premultiplies once.\nThe web path ignores invalid and off-origin clean apertures, as Chrome 151\ndid in tests. `avif.probe` and `avif.decode` instead apply integral offsets\nand reject invalid apertures. The raw test outputs `planar` (container)\nand `keyframe` (low-overhead OBU stream) are uncropped, with planar samples\nin Y, U, V, A order, omitting absent planes, little endian above 8 bits.\n\n## Decisions and limits\n\n* [AVIF](https://aomediacodec.github.io/av1-avif/): resolve the primary item via\n  pitm, not the first mdat. Assemble iloc extents in order, including idat.\n  Resolve one grid level in dimg order, with either one auxiliary alpha\n  image/grid or one alpha item for each cell. For major brand avis, prefer\n  the first nonfragmented AV1 track sample and its auxiliary track to the\n  poster. No animation playback, inter-frame references, fragmented movies,\n  progressive layer selection, gain maps, sample transforms or pixel aspect\n  ratio correction. Not a validator; unknown boxes and properties may be\n  ignored and a successful header probe does not promise decodable tiles.\n* [AV1](https://aomediacodec.github.io/av1-spec/): shown independent first\n  frame only. See NOTICE for the source of normative constants. The symbol\n  decoder resets per tile. Prediction, entropy contexts and loop filter\n  metadata use padded sample/4×4 grids. The superblock traversal bounds the\n  partition recursion to 128→4; intra copy uses integer-luma block vectors.\n  DCTs use eight lanes on common 8/10-bit sizes; CDEF and Wiener filtering\n  use eight lanes. The decoder is single threaded.\n* 128 MiB input and aggregate extent budget, 65,536 metadata work units,\n  4,096 item IDs, 1,024 grid cells, 2,048 OBUs per item, 512 tiles per\n  frame. Each axis ≤16,384 pixels, image ≤16,777,216 pixels; grid including\n  clipped margins ≤33,554,432 pixels per layer. These are structural work\n  bounds, not a wall-clock timeout. Full planes and filter scratch can\n  still use hundreds of MiB near the limit.\n* Matrix/TRC RGB ICC v2/v4 sampled and parametric curves, not LUT profiles\n  or CMYK ICC. nclx is combined with sequence color info. Common SDR\n  matrices use byte chroma and Q6 coefficients, including saturated blue.\n  HDR uses the reference-white curve in [ST 2094-50, Annex C](https://doc.smpte-doc.org/st2094-50-private/main/),\n  with CLLI peak or a 1,000 nit fallback, not dynamic tone-map metadata.\n  No claim of exact Chrome color in all spaces.\n\n## Reproducing the checks\n\nFrom the repository root. Test data stays outside the checkout. Requires\nBlood, curl, Python 3, dav1d, avifdec, ImageMagick, and for the generated\nset avifenc, aomenc, FFmpeg and WideGamutRGB.icc (or set WIDE_ICC).\nThe Chrome checks use the lab's Node 24 CDP adapter.\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood check pkg/avif pkg/avif/probe pkg/paint\nblood test pkg/avif pkg/paint\nblood test pkg/engine -k AVIF\nblood build --release --symbols pkg/avif/probe -o /tmp/av\nd=$(mktemp -d)\npython3 pkg/avif/vectors.py \"$d/ivf\"\nmkdir \"$d/libavif\" \"$d/linku\"\ncurl -fsSL https://codeload.github.com/AOMediaCodec/libavif/tar.gz/5fe987bb5a79625e084b92675b7f4193a3ad815e |\n    tar xz -C \"$d/libavif\" --strip-components=3 --wildcards '*/tests/data/*.avif'\ncurl -fsSL https://codeload.github.com/link-u/avif-sample-images/tar.gz/c666a368b73006246694919b5dbcc078317af6cc |\n    tar xz -C \"$d/linku\" --strip-components=1 --wildcards '*.avif'\npkg/avif/fixtures.sh \"$d/gen\"\npython3 pkg/avif/compare.py /tmp/av \"$d\"/ivf/*.ivf\npython3 pkg/avif/compare.py /tmp/av \"$d\"/libavif/{,io/}*.avif\npython3 pkg/avif/compare.py /tmp/av \"$d\"/linku/*.avif\npython3 pkg/avif/compare.py /tmp/av \"$d\"/gen/av1/*\nnode pkg/avif/chrome.mjs /tmp/av \"$d\"/libavif/{,io/}*.avif\nnode pkg/avif/chrome.mjs /tmp/av \"$d\"/gen/raster/* \"$d\"/gen/av1/*.avif\npython3 pkg/avif/bench.py /tmp/av \"$d\"/ivf/*{quantizer-32,allintra}.ivf\npython3 pkg/avif/mutate.py /tmp/av 10000 \\\n  \"$d\"/libavif/{white_1x1,extended_pixi,draw_points_idat,animated_alpha_sample_without_shown_frame,clop_irot_imor}.avif \\\n  \"$d\"/ivf/*size-66x66.ivf \"$d\"/gen/av1/{screen,superres,segmentation}.ivf \"$d\"/gen/av1/d12-422.avif\n```\n\n## Measured 2026-12-24\n\nRelease decoder at f0b423c6 (timings, link-u, generated image and mutation runs at 11cc07d4 before the matrix-12 change). First frame only; no Argon streams.\n`compare.py` compares bytes, not a perceptual score. dav1d CLI 1.4.1\nfor IVF; [avifdec 1.4.2](https://github.com/AOMediaCodec/libavif/releases/tag/v1.4.2)\nwith dav1d 1.5.3 for AVIF. Use the stated version first on PATH: Ubuntu's\navifdec 1.0.4 differed on reversed grid order. Y4M omits alpha unless 8-bit\n444; in those cases the test recovers original-depth alpha from avifdec's\n16-bit PNG output, undoing orientation. Reference rejections are **not** passes.\n\n| Set | Exact | Different or decoder failed | Reference rejected |\n|---|---:|---:|---:|\n| Public AOM test-data AV1 IVF | 240 | 0 | 0 |\n| libavif tests/data including io | 56 | 0 | 8 |\n| link-u AVIF samples | 84 | 0 | 66 |\n| Generated AVIF and IVF | 17 | 0 | 0 |\n\n100,000 deterministic mutations, no observed trap or timeout. This is not\na proof against all malformed inputs.\n\n`chrome.mjs` compares straight image output composited over white at\nnatural size against Chrome 151.0.7922.108 canvas, not the full lab metric.\nOf the 56 libavif files Chrome displayed, 29 matched exactly; 6,146,585 of\n6,219,088 pixels were within two levels on every channel. 55/56 had at\nleast 99% within two; the exception was the 16-bit sample-transform file.\nAll 14 generated AVIFs matched exactly. Of 29 other raster inputs, 26\nmatched exactly including CMYK, progressive, orientation, alpha, first\nframes and ICO. Three wide-gamut inputs differed by at most two levels.\nJPEG XL was not enabled: Chrome rejected a cjxl-produced test image.\nSome legacy link-u inputs named 422 showed white in Chrome despite a\ndecodable picture in dav1d; we preserve the decoded image.\n\nAt bb5de96d, `tests/run minima --only avif --bin /tmp/bb-avif` had zero\npixel differences. `tests/run compare --category image --jobs 4 --keep\n--bin /tmp/bb-avif` passed the visual check on 38/42, including the AVIF\nformat page with zero changes. Only 15/42 passed all checks: rectangle\ndifferences include the format pages. This is not a before/after result.\n\n`bench.py` above: median isolated decode including planar packing, vs\nsingle-thread dav1d frame times using repeated copies of the same first\npacket and a null muxer. Shared 8-vCPU VM; timings vary. The **3× target\nwas not met**. For 10-bit quantizer-32: 29.43 vs 3.92 ms (7.5×); 8-bit\nquantizer-32: 14.76 vs 2.39 ms (6.2×); allintra: 19.95 vs 4.65 ms (4.3×).\nNext targets are the scalar deblock, prediction and entropy loops.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "artistso/plasma-browser/engine/pkg/avif/probe",
+    "artistso/plasma-browser/engine/pkg/paint"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

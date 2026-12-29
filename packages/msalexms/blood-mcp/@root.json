@@ -1,0 +1,52 @@
+{
+  "key": "msalexms/blood-mcp",
+  "owner": "msalexms",
+  "repo": "blood-mcp",
+  "path": "",
+  "repo_id": 1509891623,
+  "first_party": false,
+  "name": "mcp",
+  "version": "0.4.5",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Model Context Protocol (MCP) server library for Blood, over stdio and Streamable HTTP",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "json-rpc",
+    "mcp",
+    "model-context-protocol",
+    "mcp-server"
+  ],
+  "default_branch": "main",
+  "latest_sha": "ad28f9e7bbfdfbb362a8cb4af34777149d80f1ad",
+  "latest_commit": 1798294787,
+  "versions": [
+    "v0.4.5",
+    "v0.4.4",
+    "v0.4.3",
+    "v0.4.2",
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\".github/header.svg\" alt=\"blood-mcp: Model Context Protocol servers, over stdio and HTTP\" width=\"100%\"></p>\n\n# blood-mcp\n\n[![CI](https://github.com/msalexms/blood-mcp/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-mcp/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-mcp?color=d3202f)](https://github.com/msalexms/blood-mcp/releases) ![Blood 0.0.23](https://img.shields.io/badge/Blood-0.0.23-d3202f) ![Platforms: Linux, Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)\n\n**A [Model Context Protocol](https://modelcontextprotocol.io) server library for Blood, written from the specification.**\n\nYou write what the server offers; it speaks the protocol, over stdio or Streamable HTTP. It runs no\nother program, links no C library and has no dependencies.\n\nRequires Blood 0.0.23. With Blood 0.0.19, use [`v0.4.4`](https://github.com/msalexms/blood-mcp/tree/v0.4.4). Blood is pre-alpha, so expect this library to change with it.\n\n## Features\n\n- A text-tool server takes one layer and a call to `serve`.\n- Tools that answer with text, images, audio, links, embedded resources or structured data.\n- Resources, resource templates, prompts, completions, subscriptions, progress and paged lists.\n- Asking the client for input, a model sample or its roots (`InputNeeded`).\n- Current revision (2026-07-28) and the four earlier ones with an `initialize` handshake.\n- `http_answer` for Streamable HTTP without the sockets, so it fits in any HTTP server.\n- `client_config` prints the settings that make Claude Code, OpenCode or Cursor start your server.\n\n## Install\n\nIn your `package.blood`:\n\n```blood\ndeps: [\n    Dep { name: \"mcp\", source: .Git { url: \"https://github.com/msalexms/blood-mcp\", tag: \"v0.4.5\" }, caps: [.Stdio] }\n]\n```\n\nThen run `blood pkg lock`.\n\n## Quick start\n\n```blood\nlayer Mine(): mcp.Tools {\n    fn list() -> Vec<mcp.Tool> {\n        [mcp.Tool { name: \"hello\", description: \"Greets\", input_schema: \"{\\\"type\\\":\\\"object\\\"}\" }]\n    }\n    fn call(_name: str, _arguments: str) -> str fails { mcp.ToolError } {\n        \"hello\"\n    }\n}\n\npub fn main() -> u8 {\n    provide { std.sys.Host, Mine() } {\n        try { mcp.serve(\"mine\", \"1.0.0\")? } catch { std.sys.IoError { .. } => return 1 }\n    }\n    0\n}\n```\n\nArguments arrive as JSON text; read them with `std.json`.\n\n## Guide\n\n### Transports\n\nMCP defines two ways for a client to reach a server, and both are written here:\n\n- **stdio**: the client starts your program and they talk through its standard input and output.\n- **Streamable HTTP**: `http_answer(request, about, origins)` takes the request your HTTP server read\n  and gives the status, headers and body to send back. The socket is yours. A request with an `Origin`\n  that isn't in `origins` gets 403. Listen on 127.0.0.1 unless you check who the client is.\n\n### Beyond text tools\n\n`serve` is the short way. For the rest, provide these services and call `serve_all(about)`:\n\n| Service | What you write | If you don't offer it |\n| --- | --- | --- |\n| `Toolbox` | tools that answer with images, audio, files or data, or ask the client for input | `Toolbox.None()` |\n| `Resources` | a list, templates and `read` | `Resources.None()` |\n| `Prompts` | a list and `get` | `Prompts.None()` |\n| `Completions` | values for an argument being typed | `Completions.None()` |\n| `Session` | nothing: use `Session.Stdio()` | |\n\nWith your own `layer MyTools(): mcp.Toolbox` and `layer MyResources(): mcp.Resources`:\n\n```blood\nlet about = mcp.About { name: \"mine\", version: \"1.0.0\", resources: true, changes: true }\nprovide { std.sys.Host, mcp.Session.Stdio(), MyTools(), MyResources(), mcp.Prompts.None(), mcp.Completions.None() } {\n    try { mcp.serve_all(about)? } catch { std.sys.IoError { .. } => return 1 }\n}\n```\n\n- `progress(ask, done, total, message)` tells the client how far a call has got.\n- `changed(mcp.Change.Tools)` tells the clients that subscribed.\n- `fail mcp.InputNeeded { requests, state }` asks the user or the model something; the client calls\n  again with the answer in `ask.responses`. `state` comes back from the client, which could have\n  changed it.\n- `Resources.read` gets any URI the client sends: check it before you open anything.\n\n## API\n\n| Name | What it is |\n| --- | --- |\n| `serve(name, version)` | a stdio server with the tools of `Tools` |\n| `serve_all(about)` | a stdio server with everything `About` declares |\n| `handle`, `handle_all` | answer one message, for your own transport |\n| `http_answer(request, about, origins)` | Streamable HTTP; `sse_event`, `notification` and `goodbye` for subscriptions |\n| `About`, `Tool`, `Resource`, `Template`, `Prompt` | what the server is and offers |\n| `Answer`, `Content`, `text`, `image`, `audio`, `blob` | what it answers with |\n| `ToolError`, `Refused`, `Broken`, `InputNeeded` | what a call fails with |\n| `progress`, `changed` | messages the server sends by itself |\n| `client_config(client, name, command)` | settings for a client |\n\n## Platforms\n\nLinux and Windows. Every change is tested on Linux, with the example above over stdio.\n\n## Standards\n\n| Document | What is covered |\n| --- | --- |\n| [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) | what a server does, over stdio and Streamable HTTP, but for what is below |\n| MCP 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 | the same after an `initialize` handshake, `ping`, `resources/subscribe` and batches. Over HTTP, Streamable HTTP from 2025-03-26 on, not the older HTTP+SSE |\n| [JSON-RPC 2.0](https://www.jsonrpc.org/specification) | requests, notifications, batches and error codes |\n\nNot covered:\n\n- Logging, which 2026-07-28 deprecates and tells new servers not to adopt; authorization, which is\n  for your HTTP server; and the optional extensions.\n- For older clients, asking for input, and over HTTP sessions and the `GET` stream, which are optional.\n- `inputSchema` and `outputSchema` are sent, not checked: a tool gets the arguments as they came, and\n  should fail with a `ToolError` that says what is wrong with them.\n\n## Limits\n\n- Requests are answered one at a time, so by the time a cancellation is read there is nothing to\n  cancel but subscriptions.\n- Over stdio, a message longer than 4 MiB ends the server.\n- A completion gives the client 100 values at most.\n\n## Development\n\n```sh\nblood test\n```\n\n## Related\n\n- [blood-agent](https://github.com/msalexms/blood-agent): its client side lets an MCP server drive the terminals of an app.\n\n## Licence\n\nMIT, see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

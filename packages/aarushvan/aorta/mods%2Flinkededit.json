@@ -1,0 +1,51 @@
+{
+  "key": "aarushvan/aorta/mods/linkededit",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/linkededit",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.linkededit",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/linkededit/README.md",
+  "readme": "# aorta.linkededit\n\nLinked edit (paired tag rename) for HTML, XML and JSX-style markup: given text and a cursor\nposition or an explicit old/new tag name, find the matching partner tag and return minimal,\noffset-correct edits plus preview and applied text. Pure logic plus a plain `Session` state for\nlive \"rename both as you type\" UI. Not wired into `app/` here.\n\n## What works\n\n- **Scanning**: one byte pass finds real tags only. Comments (`<!-- -->`), CDATA (`<![CDATA[ ]]>`),\n  processing instructions (`<? ?>`) and declarations (`<!...>`) are skipped. Quoted attribute\n  values (`\"...\"` or `'...'`) may contain `>`, `<`, `/` or tag-looking text such as `</div>`.\n  Tag names accept ASCII letters, digits, `_`, `:`, `-`, `.`, `$`; offsets are byte offsets, so\n  multi-byte UTF-8 text before a tag keeps spans correct.\n- **Modes**:\n  - `Mode.Html`: names match ASCII case-insensitively; the HTML void elements `area base br col\n    embed hr img input link meta param source track wbr` are single tags even without `/>`.\n  - `Mode.Xml`: names match byte-exact; only `/>` makes a single tag.\n- **Pairing**: opening tags scan forward and closing tags scan backward, counting only tags of the\n  same name (`Open` +1, `Close` -1, self-closing/void ignored). Nested same-name tags pair with\n  their own depth; other names in between are ignored.\n- **Self-closing / void**: renaming one edits only its own name (`paired: false`, one edit).\n- **Minimal edits**: each edit replaces just the name bytes; attributes, whitespace and the rest\n  of the text are byte-identical. An edit whose replacement already equals the existing name\n  bytes is omitted, so a rename to the current name returns `edits: []`, `changed: false`.\n- **Refusals**: unmatched open/close, malformed text (unterminated tag, quote, comment, CDATA;\n  `<` that cannot start markup in XML), cursor not on a name, unknown named occurrence, invalid\n  new name and stale spans are all refused with `Outcome.Refused(Problem)`; no edits and the\n  original text are returned.\n- **Direct calls**: `rename_at(text, pos, new_name, mode)` and\n  `rename_named(text, old, new_name, mode, which)` (zero-based opening-tag occurrence).\n- **Session for live editing**: `begin_at` / `begin_named` capture the name spans; `set_name`\n  updates the draft; `preview(text, s)` and `apply(text, s)` return the current edits and new\n  text; `cancel` drops it. Spans are checked against the original name bytes each time, so an\n  edited buffer gives `Problem.Stale` instead of corrupting offsets.\n- **State**: `Session` (and every result type) is plain owned data and meets `std.Storable`; it\n  can live inside the `S` type of `ui.app.Runner.next`. Nothing linear is held, so nothing needs\n  to live outside `S`. (`Vec<Edit>` in `Renamed` is owned, cloned by `.clone()`.)\n\n## Test command and output\n\n```\nAorta\\tools\\hb.ps1 -Lane linkededit test mods/linkededit --engine native\nok listed=0 picked=23 executed=23 passed=23 failed=0 skipped=0 refused=0\n```\n\n`Aorta\\tools\\hb.ps1 -Lane linkededit check mods/linkededit` prints `ok: check`.\n\nTests are in `linked_tests.blood` (18 cases) and `linked_perf_tests.blood` (5 native perf/regression cases): nested same-name tags (two and three levels),\nattributes with `>`, `/` and `</div>` inside quoted values and multi-line tags, self-closing\ntags in both modes, HTML void elements versus XML, unmatched open/close, malformed tags and\nquotes, comments/doctype/PI/CDATA, cursor on open/close names and at exact name boundaries\n(and rejection on `<`, `>`, `/`, attributes, out of range), HTML case-insensitivity and XML\nexactness, case-only change, no-op and half-no-op renames, multi-occurrence named renames in\nboth modes, invalid replacement names list and recovery through `set_name`, session cancel and\nstale spans, `apply_edits` validation (sorted, non-overlapping, in bounds), `tag_at` spans/kinds,\nmulti-byte UTF-8 offsets, problem labels, and `std.Storable` bounds.\n\n## Known gaps\n\n- No UI hook (`ui.View`) is drawn here; the module is pure logic and state only. The app must\n  draw the rename prompt/status itself using `Problem.text()`.\n- Raw-text elements are not special-cased: inside `<script>` or `<style>` in HTML, tag-looking\n  text (for example `\"</div>\"` in a JS string) is scanned as markup.\n- JSX attribute expressions in braces (`prop={a > b}`) are not understood; only quoted values\n  can contain `>`. `{/* ... */}` comments are not skipped; use `{/*` only if it contains no tags.\n- Other-name nesting is ignored rather than validated, and HTML optional/implied close tags are\n  not inferred: `<a><b></a>` pairs `<a>` with `</a>`, and `<p>a<p>b` reports both opens unmatched.\n- `<![CDATA[` and `<!--` must be exact ASCII; `<![cdata[` is treated as a declaration.\n  Doctype internal subsets containing `>` are not handled.\n- Declarations end at the first `>`, so internal subsets that contain `>` are not handled.\n- Replacement names are restricted to the ASCII start/continue characters listed above;\n  non-ASCII tag names (valid in XML) are refused with `BadName`.\n- `begin_named` counts only paired opening tags; to rename a self-closing/void tag use\n  `begin_at`/`rename_at` on its name.\n\n## API\n\n### Types\n\n- `Mode { Html, Xml }`, `Kind { Open, Close, SelfClose, Void }`\n- `Tag { kind, tag_lo, tag_hi, name_lo, name_hi }` (byte offsets: whole tag and name span)\n- `Edit { lo, hi, text }` (replace bytes `lo..hi` with `text`; edits sorted by `lo`, non-overlapping)\n- `Problem { NoTag, NotFound, UnmatchedOpen { at }, UnmatchedClose { at }, Malformed { at }, BadName, Stale }`\n  with `Problem.text(p) -> str`\n- `Renamed { paired, open_lo, open_hi, close_lo, close_hi, edits, text, changed }`\n- `Outcome { Renamed(Renamed), Refused(Problem) }`\n- `Session { active, mode, paired, open_lo, open_hi, close_lo, close_hi, open_name, close_name, new_name, problem }`\n\n### Pure functions\n\n- `tag_at(text, pos, mode) -> Option<Tag>` — tag whose name span contains/touches byte offset `pos`\n  (`name_lo <= pos <= name_hi`).\n- `valid_name(name) -> bool`\n- `idle() -> Session`\n- `begin_at(text, pos, new_name, mode) -> Session`\n- `begin_named(text, old, new_name, mode, which) -> Session` — `which` is zero-based in document\n  order among opening tags named `old`; `old` is case-insensitive under `Mode.Html`.\n- `set_name(mut s, new_name)` — update draft while the user types.\n- `cancel(mut s)` — deactivate; later preview/apply return `Refused(NoTag)`.\n- `preview(text, s) -> Outcome` / `apply(text, s) -> Outcome` — identical; `apply` is the accept call.\n- `rename_at(text, pos, new_name, mode) -> Outcome`\n- `rename_named(text, old, new_name, mode, which) -> Outcome`\n- `apply_edits(text, edits) -> Option<str>` — validates order/bounds/non-overlap; `.None` if invalid.\n\n### Calls the app makes\n\n- **Per frame / render**: nothing required. Read `s.active`, `s.new_name`, `s.problem` to show the\n  rename prompt; call `preview(buffer_text, s)` when showing the live result (or reuse the last\n  `Outcome`). `Renamed.edits` gives the exact spans to underline/highlight; `Renamed.text` is the\n  preview if the editor can show a ghost buffer.\n- **On input (start)**: user invokes rename at the caret: `s = begin_at(text, caret_byte, \"\", mode)`\n  (or `begin_named(text, old, \"\", mode, which)`). Store `Session` in `S`.\n- **On input (each keystroke)**: `set_name(mut s, draft)` then `let o = preview(text, s)`; if\n  `o` is `.Renamed(r)` and `r.changed`, replace the buffer with `r.text` on accept or render the\n  preview. If `.Refused(p)`, keep the buffer and show `Problem.text(p)`.\n- **On input (accept/Enter)**: `let o = apply(text, s)`; on `.Renamed(r)` apply `r.edits` to the\n  document (or set text to `r.text`) as one undo step, then `cancel(mut s)`. On `.Refused` show\n  the label and keep the session.\n- **On input (Escape)**: `cancel(mut s)`.\n- **On exit**: nothing to release; `Session` is plain `Storable` data inside `S`.\n\n### App-side wiring not done here\n\nAdd `aorta.linkededit` to the app package deps and a `Session` field to the app's `S`; call the\nfunctions above from the key/message handler. No changes to `app/`, `core/`, `pkg/`, `std/` or\nother mods are required for the logic to work.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

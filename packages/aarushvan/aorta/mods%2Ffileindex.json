@@ -1,0 +1,66 @@
+{
+  "key": "aarushvan/aorta/mods/fileindex",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/fileindex",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.fileindex",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "walk",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/fileindex/README.md",
+  "readme": "# aorta.fileindex\n\nIncremental, cancellable Quick Open file index. It replaces the blocking walk in\n`app/palette.blood` (`App.sync_files` / `walk_files(..., 20_000)`) with a small state machine: every\ncall does a bounded amount of directory walking, and the app decides how often to advance it.\n\n## What works\n\n- **Incremental first scan.** `Index.start(root)` opens a `pkg/walk` walk; `Index.step(budget)`\n  consumes at most `budget` walk entries. Each regular file is appended to `paths` immediately, so\n  Quick Open can show the growing list while scanning. `budget == 0` uses `DEFAULT_STEP` (256).\n- **Refresh without a half list.** Calling `start` again with the same root keeps the current\n  `paths` visible and fills a private pending list. When the pass finishes, the pending list is\n  swapped in whole and `rev` rises once. If the refresh is cancelled, the old list stays untouched.\n- **Cancellation.** `Index.cancel()` abandons a pass. Partial results of a first scan remain\n  visible and usable; a cancelled refresh leaves the previous list intact. `step` then does no work\n  until the next `start`. `Index.reset()` cancels and clears everything to `.Idle`.\n- **Root switching.** `start` with a different root clears `paths` at once (`rev` rises) and begins\n  a first scan. `start(\"\")` resets to `.Idle` with an empty list.\n- **Same ignore policy as the search index, plus heavy build/cache folders.** `pkg/walk` with\n  `GitIgnorePolicy.Always` and `hidden = true`: `.gitignore`, `.ignore`, `.rgignore` and\n  `.git/info/exclude` apply, hidden entries such as `.github/ci.yml` and `.gitignore` are indexed,\n  and `.git` is skipped. Directories named `.blood`, `target`, `dist`, `.venv` and `__pycache__`\n  are always excluded at any depth (files with those names are still indexed). Those five names\n  are one brace glob (`{.blood,target,dist,.venv,__pycache__}/`) rather than five separate exclude\n  rules, so the walker does one match and one rule copy per visited entry instead of five; on a\n  warm 21,000-file test workspace this cut a full walk from ~23 ms to ~20 ms, and a tree with\n  nested `.gitignore` files from ~26 ms to ~23 ms (macOS arm64, native engine). Paths are\n  workspace-relative with `/` separators.\n- **Pre-sized lists.** `start` reserves room for the pending/visible list it is about to grow\n  (from the previous list on refresh, or a modest initial batch on a first scan) and the walker\n  reuses its root string instead of cloning it twice, which cuts reallocations and peak RAM on\n  100,000+ file trees.\n- **Bounded and honest.** `max_files` (default `100_000`, enough for a 100,000-file monorepo;\n  `0` = unlimited, set with `set_max_files`) caps files per pass. When the cap is hit the pass ends\n  `.Ready` with `full = true`.\n- **Frame-budgeted stepping.** `Index.step_for(budget_ns)` walks in slices of `SLICE_ENTRIES`\n  (32) between clock reads and returns after about `budget_ns` nanoseconds (at least one slice),\n  so a frame never waits for a whole directory or tree. `Index.step(budget)` still counts entries.\n  Unreadable roots/directories are counted in `errors`; the walk continues past unreadable\n  subdirectories. A missing root ends `.Ready`, empty, with `errors > 0`.\n- **Plain data, `std.Storable`.** `Index` owns the walk and all lists itself. No thread, process,\n  channel, window or linear handle is created, so nothing has to live outside the app's `S`.\n\n## Public API (`namespace aorta.fileindex`)\n\n```blood\npub const DEFAULT_MAX: u64 = 100_000\npub const DEFAULT_STEP: u64 = 256\npub const SLICE_ENTRIES: u64 = 32\n\n@derive(Copy, Eq, Show) pub enum State { Idle, Scanning, Ready, Cancelled }\n@derive(Copy, Eq, Show) pub struct Step { visited: u64, added: u64, finished: bool, state: State }\n\npub struct Index {\n    pub root: str\n    pub paths: Vec<str>          // relative, '/' separators, visible at all times\n    pub state: State\n    pub scanned: u64             // files collected by the current pass\n    pub errors: u64              // unreadable entries recorded by the current pass\n    pub full: bool               // stopped at max_files\n    pub rev: u64                 // rises whenever visible paths change\n    pub max_files: u64\n    // private: pending refresh list, refresh flag, walker\n}\n\npub fn Index.new() -> Index\npub fn Index.set_max_files(mut idx: Index, max_files: u64)\npub fn Index.start(mut idx: Index, root: str)\npub fn Index.step(mut idx: Index, budget: u64) -> Step needs { std.sys.Fs }\npub fn Index.step_for(mut idx: Index, budget_ns: u64) -> Step needs { std.sys.Fs }\npub fn Index.cancel(mut idx: Index)\npub fn Index.reset(mut idx: Index)\npub fn Index.is_scanning(idx: Index) -> bool\npub fn Index.is_ready(idx: Index) -> bool\npub fn Index.is_idle(idx: Index) -> bool\npub fn Index.is_cancelled(idx: Index) -> bool\npub fn Index.len(idx: Index) -> u64\n```\n\n`Index.step` is the only call that needs `std.sys.Fs`; `start` only builds the lazy walker.\n\n## App integration (`app/` is not changed by this module)\n\nAdd to `app/package.blood`:\n\n```blood\nDep { name: \"aorta.fileindex\" }\n```\n\nKeep the index inside `S` (`std.Storable`), next to the palette:\n\n```blood\npub index: aorta.fileindex.Index = aorta.fileindex.Index.new()\n```\n\nRequired calls:\n\n- **On folder open / \"Open Folder\":** `s.index.start(s.root.clone())` (an empty root resets).\n- **On \"Go to File\" / palette open:** if `s.index.root != s.root || s.index.state is .Idle` call\n  `s.index.start(s.root.clone())`. To force a fresh listing call `start` with the same root; that is\n  the refresh path and keeps the old list usable until the swap.\n- **Each frame (inside `App.update` or `draw`, not only while the palette is open):**\n  `let step = s.index.step(256)` (or `step(0)` for `DEFAULT_STEP`). Do it once per frame; never\n  loop `step` until done on the UI thread. Then, if the palette is open and\n  `step.added > 0 || step.finished || step.visited > 0`, publish a snapshot:\n  `s.palette.set_files(s.index.paths.clone(), listing)` where `listing` is `.NoFolder` for `.Idle`,\n  `.Loading` for `.Scanning` with no visible paths yet, and `.Ready` once paths exist or the pass\n  is `.Ready`/`.Cancelled`. Using `rev` (`last_rev != s.index.rev || last_state != s.index.state`)\n  avoids rebuilding the palette when nothing visible changed.\n- **On Escape / palette close (optional):** `s.index.cancel()` stops a scan that is no longer\n  wanted. Partial or previous paths remain. The app may also let the scan finish in the background.\n- **On exit / folder close:** `s.index.reset()` (or `s.index.start(\"\")`). No other teardown exists.\n\nReplace `App.sync_files` (the `walk_files(s.root, \"\", mut files, 20_000)` call) with the frame\nstep above so Ctrl+P no longer walks the folder synchronously.\n\n## State and `S` in `ui.app.Runner.next`\n\n`Index` is entirely owned plain data (`str`, `Vec`, numbers, enums, `Option<walk.Walk>`); the test\n`new index is idle, storable and empty` checks `std.Storable` at compile time. There are no linear\nhandles, views, closures, files, processes or timers, so nothing has to live outside `S`. The only\nresource is the in-progress walker value, dropped by `finish`, `cancel`, `reset`, a new `start`, or\ndropping the state.\n\n## Tests\n\nFrom `Aorta`:\n\n```powershell\ntools\\hb.ps1 -Lane fileindex check mods/fileindex\ntools\\hb.ps1 -Lane fileindex test mods/fileindex --engine native\n```\n\nReal output on 2026-12-28 (macOS arm64, native engine):\n\n```\nok: check\nok listed=0 picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0\n```\n\n`fileindex_tests.blood` uses real temporary directories (`std.r#test.TempDir`) for: defaults and\nthe `Storable` bound; one-entry steps growing a first scan and ignore rules for `.gitignore`,\n`.git`, hidden files and nested folders; exact heavy-folder exclusion (pruned directories versus\nsimilarly named folders that must stay indexed); cancellation of a first scan keeping partial\npaths; refresh seeing added and removed files without exposing a half list (including cancel during\nrefresh); `max_files` capping and `full`; empty root, missing root with errors; switching roots and\nresetting mid-scan.\n\n## Known gaps\n\n- No filesystem watcher or per-file events: \"incremental\" means the initial walk is sliced into\n  bounded steps and refreshes are explicit rescans. `pkg/watch` can later drive targeted updates.\n- Cancellation is checked between walk entries. One `walk.Walk.next()` call can list a whole\n  directory, so a single enormous directory is the smallest unit of delay; `budget` counts walk\n  entries, not milliseconds. For a strict frame-time cap the app should call `step` with a small\n  budget (for example 64) once per frame.\n- `paths` arrives in walk order, not sorted; the palette already ranks with `core/fuzzy`.\n- A pass that ends because the file count equals `max_files` reports `full = true` even if the walk\n  happened to have no more files.\n- No persisted cache between runs, and no integration with `aorta.search`'s own `Files`/`serve_index`\n  path is included here.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

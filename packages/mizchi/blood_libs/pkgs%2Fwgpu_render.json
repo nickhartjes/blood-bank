@@ -1,0 +1,115 @@
+{
+  "key": "mizchi/blood_libs/pkgs/wgpu_render",
+  "owner": "mizchi",
+  "repo": "blood_libs",
+  "path": "pkgs/wgpu_render",
+  "repo_id": 1510346724,
+  "first_party": false,
+  "name": "wgpu_render",
+  "version": "0.1.4",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "wgpu",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "raster2d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "maxrects",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "render_graph",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "geom3d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "scene3d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Experiments in Blood with a WAL-backed KV store, model checking, WebAssembly, FlatBuffers, SIMD image processing and Parquet",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "d0677dd1d2e676ea4598778d129eddac45e9be9c",
+  "latest_commit": 1798545538,
+  "versions": [
+    "wgpu_render-v0.1.4",
+    "wgpu_render-v0.1.3",
+    "wgpu_render-v0.1.2",
+    "wgpu_render-v0.1.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkgs/wgpu_render/README.md",
+  "readme": "# wgpu_render\n\nDraw [raster2d](../raster2d) canvases and [scene3d](../scene3d) stages with [wgpu](../wgpu). Based on [Kagura's native renderer](https://github.com/mizchi/kagura/tree/main/platform_native/gfx_wgpu_native) and its [Blood port](https://github.com/mizchi/gamedesign/tree/main/experiments/blood/native).\n\nRun `just wgpu-demo` to render the [lighthouse example](../../tests/wgpu/demo.blood) with and without post-processing. The two PNG files are `dist/wgpu/beacon-postfx.png` and `dist/wgpu/beacon.png`. See the [example manifest](../../tests/wgpu/package.blood) for FFI permissions and the [wgpu setup guide](../wgpu) for native dependencies.\n\n```blood\nfn frame() -> raster2d.Image needs { wgpu.Setup, wgpu.Frame } fails { wgpu_render.NoGpu } {\n    let r = wgpu_render.Renderer.offscreen()?\n    defer r.close()\n    let target = r.make_offscreen(129, 64)?\n    defer target.close()\n    let c = raster2d.Canvas.new()\n    c.begin(129, 64, raster2d.BLACK)\n    c.rect(10.0, 10.0, 40.0, 20.0, raster2d.WHITE)\n    r.render(c, target.screen)?\n    target.read(r)?\n}\n```\n\nProvide `wgpu.Setup` and `wgpu.Frame` at the call site. To select a backend or power preference, pass an `AdapterOptions` to `Renderer.offscreen_with`. The selected adapter and its limits are in `r.info`. If you already have an instance and adapter, `Renderer.new` takes ownership of both on success.\n\nReuse the renderer, target and canvas between frames. Rendering submits commands asynchronously. Reading the target waits for completion and returns tightly packed row-major RGBA8 pixels, including for widths that need GPU row padding. Close the target and scene resources before closing their renderer. `NoGpu.what` identifies the failed operation.\n\n- `r.add(image)` uploads an image. Use its ID for sprites or an atlas, then call `r.sync(mut atlas)?` to upload dirty regions. `r.add_target(w, h)` allocates a texture for `Canvas.draw_to`.\n- `r.add_mipmapped(image)?` registers a static sprite or mesh texture. It builds the mip chain once on the GPU and uses trilinear filtering regardless of `image.smooth`. The renderer reuses the [blitter](../wgpu#texture-blits) for later uploads. These images stay outside the automatic atlas. Use `r.add` for editable atlas pages.\n- `Scenery.new(r, shadow_size, samples)` accepts 1 or 4 samples. Register meshes with `scenery.add(r, mut stage, mesh, image)?`. Use image 0 for white. `r.render_scene(mut scenery, stage, canvas, target.screen)?` draws the scene and then the canvas. Lighting, shadow maps, skinning, sky and particles use the same stage data as Kagura.\n- `r.stats` and `scenery.stats` report the draw counts. Vertex and index buffers grow on demand. Pipelines are cached across frames.\n\nUse [wgpu_glfw](../wgpu_glfw) to present the same drawing commands in an X11 window.\n\n## Post-processing\n\nSet `r.post_fx` before rendering. For a window use `app.renderer.post_fx`. The default is `.None`, which draws directly to the destination. The effects follow [Kagura's post-processing shaders](https://github.com/mizchi/kagura/tree/5c487c91/engine/postfx).\n\n```blood\nr.post_fx = .Some(wgpu_render.PostFx {\n    tonemap: .ACES, exposure: 1.1, bloom_threshold: 0.95, bloom_intensity: 0.65\n    ssao: .Some(wgpu_render.Ssao { radius: 6.0, bias: 0.008, intensity: 0.65 })\n    fog: .Some(wgpu_render.Fog { color: [0.06, 0.13, 0.25], start: 0.31, end: 0.65 })\n    fxaa: true\n})\nr.render_scene(mut scenery, stage, canvas, target.screen)?\nr.post_fx = .None\n```\n\n`render_scene` processes the 3D scene before drawing the canvas, keeping the HUD sharp. `render` processes the canvas itself and skips depth effects. Both produce opaque output when enabled. Draws into `Canvas.draw_to` textures are unchanged.\n\n1. The scene renders to a full-resolution RGBA16Float texture. With `ssao` or `fog`, one pass uses the camera depth already drawn by the scene. Four-sample MSAA uses the nearest depth per pixel. With SSAO, another pass first gathers it into an R32Float texture, because each pixel reads 32 depths. SSAO samples eight neighbors within a radius in pixels. Fog uses projected depth from 0 (near) to 1 (far), with `start < end`.\n2. Positive `bloom_intensity` enables brightness extraction and two nine-tap Gaussian passes at half width and height. Set it to zero to skip all three.\n3. One pass adds the bloom, applies exposure and tone mapping (`.ACES`, `.Reinhard` or `.Linear`), then applies the optional vignette, red hit flash and sRGB conversion. Use `output_srgb` for linear colors going to a non-sRGB display attachment. Set `hit_flash` between 0 and 1.\n4. Optional FXAA smooths edges at full resolution. It defaults to off.\n\n`r.post_passes()` reports the extra draws separately from the canvas and scene statistics. Each pass draws one full-screen triangle. All passes share the frame's command encoder and submission. The renderer reuses intermediate textures and bind groups across parameter changes, rebuilding them when dimensions, format, depth source or active passes change. Disabling the effects frees intermediate textures on the next render. Shader modules and pipelines stay cached until `r.close()`.\n\nRun `just wgpu-demo --bench` to compare the same 960 × 600 lighthouse with 4× MSAA and shadows, first without effects and then with all six passes. Each run warms up for five frames and reports medians over 100 frames in microseconds. Submit time covers `render_scene`, and total time includes the device wait after every frame. Stage construction, readback and PNG encoding are outside the timer.\n\n## Automatic sprite batching\n\nBy default, the renderer packs small images into one GPU texture when consecutive quads share a render target, blend mode and clip. Keep using the IDs from `r.add(image)` and the same `Canvas`. Sprites keep their original order, including translucent overlaps. Even alternating two different images can become one draw. Inspect `r.stats.draws` after rendering to see the actual count.\n\n- Images up to 256 × 256 pixels are eligible. A 1024 × 1024 RGBA8 page (4 MiB) is allocated on demand. The renderer keeps the original textures for 3D and separate draws. A second vertex stream stores 8 bytes per vertex on batched frames.\n- The shader clamps UVs within each source image and preserves nearest or linear filtering. Adjacent regions need no padding. Linear filtering may vary by a rounding step. `r.sync(mut atlas)?` updates dirty pixels in both copies.\n- Render targets, indexed triangles, larger images and images that do not fit on the page use the original path. There is no eviction. A frame with a single batch skips the extra stream.\n- Call `r.set_auto_atlas(false)` to disable the optimization, or `r.set_auto_atlas(true)` to re-enable it. Resources already allocated remain available until `r.close()`.\n\nRun `just wgpu-bench` to compare both paths with 10,000 alternating sprites at 1920 × 1080. It checks pixel equality and draw counts, then prints the median time in microseconds for each stage across 100 measured frames per mode. The CPU column includes canvas construction through queue submission. The wait column measures the blocking wait for completion. Readback and warmup are excluded. The benchmark waits after each frame, so the total measures latency with one frame in flight.\n\n## Static batches and post-processing\n\nCall `Scenery.add_static` once per opaque static batch on an adapter supporting compute and indexed indirect drawing. Omit these instances from subsequent `Stage.put` calls after successful registration. Each compute dispatch compacts two independent instance lists and writes the camera and shadow counts. The indirect first instance is always zero. Model order is preserved across batches. Instance order inside each batch is unspecified, so avoid transparent or overlapping coplanar surfaces. Native `Stats.vertices` only counts direct draws. The WebGPU profiler reads both indirect counts asynchronously.\n\nThe [post-processing code](post.blood) uses [render_graph](../render_graph) to allocate intermediate textures and order passes. Shadow and main rendering still precede post-processing. A new target or effects configuration invalidates the cached post plan.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mizchi/blood_libs/engine",
+    "mizchi/blood_libs/pkgs/gltf_render",
+    "mizchi/blood_libs/pkgs/wgpu_glfw",
+    "mizchi/blood_libs/tests/game/lantern",
+    "mizchi/blood_libs/tests/game/model",
+    "mizchi/blood_libs/tests/wgpu/bench",
+    "mizchi/blood_libs/tests/wgpu/kagura"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

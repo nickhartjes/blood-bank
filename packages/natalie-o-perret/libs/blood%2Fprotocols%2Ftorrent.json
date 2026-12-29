@@ -1,0 +1,65 @@
+{
+  "key": "natalie-o-perret/libs/blood/protocols/torrent",
+  "owner": "natalie-o-perret",
+  "repo": "libs",
+  "path": "blood/protocols/torrent",
+  "repo_id": 1515338398,
+  "first_party": false,
+  "name": "torrent",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Net",
+    "Clock",
+    "Random",
+    "Fs",
+    "Env",
+    "Stdio",
+    "Process",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Libraries and protocol implementations in Blood, Gleam, Go and Roc.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b2dbac9973daf02940c707e674fe1d35c69ccf2",
+  "latest_commit": 1798515954,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/protocols/torrent/README.md",
+  "readme": "# torrent\n\nBlood ports of the Roc and Go torrent libraries' bencode, metainfo, tracker,\npeer wire, bitfield, piece and sequential download paths.\nSHA-1 comes from `std.crypto.sha1`. There is no separate crypto implementation.\n\n[Ecosystem comparison](../../../docs/ecosystem/blood.md#protocolstorrent)\n\n## Use\n\n- `torrent.bencode.decode`, `decode_prefix`, `encode`: binary values and dictionary\n  keys, signed 64-bit integers, canonical encoding, sorted unique keys, byte-offset\n  errors and a 64-level nesting limit\n- `torrent.metainfo.read`: single-file and multi-file metainfo, piece-count and\n  length validation, optional metadata, ordered deduplicated trackers\n- `MetaInfo.info_bytes`, `info_hash`: the original `info` dictionary bytes and\n  their SHA-1, including unknown fields. Hashing never rebuilds the dictionary\n- `torrent.bitfield.Bitfield`: high-bit-first piece availability with checked wire\n  length and spare bits\n- `torrent.wire.handshake`, `read_handshake`, `encode`, `decode`: typed BEP 3\n  messages, keepalives, unknown extension messages and consumed-byte counts\n- `torrent.tracker.announce_url`, `read`, `announce`: binary query escaping,\n  compact IPv4 and dictionary peer lists, HTTP status checks, bounded responses,\n  redirects and tracker errors\n- `torrent.piece.State`: 16 KiB block requests, choke/reset retries, out-of-order\n  storage, duplicate handling and verification before exposing piece data\n- `torrent.peer.Connection`: nonblocking sockets, partial reads/writes,\n  poll-based deadlines and explicit close\n- `torrent.download`: tracker and peer failover, five outstanding requests per\n  piece, availability/choke tracking, progress deadlines, completed/stopped\n  announcements and a callback for verified writes at contiguous torrent offsets\n- `torrent.cli.Output` in the separate CLI package: private staging, safe\n  multi-file layout, cross-file writes, atomic no-replace publication and cleanup\n\n```blood\nlet meta = torrent.metainfo.read(bytes)?\ntorrent.download(meta) { offset, verified => output.write(offset, verified)? }?\n```\n\n`download` needs `http.Client`, `std.sys.Net`, `Poll`, `Clock`, `Dns` and `Random`.\nIt propagates sink failures. Task-scope cancellation is checked during peer I/O\nand between tracker/peer attempts. Peer I/O polls in slices of at most 100 ms.\nOnly accepted requested blocks reset the 30-second progress deadline.\n\nMetainfo and pieces are limited to 64 MiB. Peer frames and tracker replies are\nlimited to 4 MiB. Tracker replies expose at most 50 peers.\nOnly hash-verified pieces reach the destination.\n\n## Workspace setup\n\nAdd both `protocols/torrent` and `protocols/torrent/app` to the root\n`Workspace.members`, and these grants to the workspace that owns the HTTP dependency:\n\n```blood\ngrants: [\n    Grant { via: [\"http\", \"schedule\"], caps: [.Clock] }\n    Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n    Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n]\n```\n\nThen run `blood pkg lock`. `package.blood` declares the first-party `http`\ndependency. It brings `schedule`, `tls` and `tls.io` transitively.\nIf the workspace already depends on `tls` or `tls.io` directly, keep its authority on that `Dep` edge instead of the corresponding transitive grant.\nBlood's crypto and TLS libraries are early pre-alpha and unaudited.\n\n`torrent` is a library package. The runnable entry and filesystem store belong to\nthe `torrent.cli` package under `app/`, matching the Go library/command split.\nBlood's default linter then correctly treats the protocol exports as library APIs.\nNo lint rules are disabled and no extra entry flags are needed.\nOnly the CLI package declares FFI, for the two native publication calls.\n\n## CLI and verification\n\nFrom the workspace root:\n\n```sh\nblood check\nblood test protocols/torrent\nblood lint\nblood build torrent.cli.main -o protocols/torrent/torrent-cli\nprotocols/torrent/torrent-cli info FILE.torrent\nprotocols/torrent/torrent-cli download [-o OUTPUT] FILE.torrent\npython3 protocols/torrent/local_integration.py protocols/torrent/torrent-cli\nblood bench protocols/torrent/benchmarks.blood --samples 5 --warmup-ms 10 --min-ms 10\n```\n\nTests use generated bytes, fake HTTP clients and loopback TCP peers.\nThe Python integration test exercises the compiled CLI with a real loopback HTTP\ntracker, reordered/duplicate blocks, corrupt-peer failover, multi-file output,\nchoke retries, bad peer messages, tracker failover and existing-output protection.\nIt also checks that no destination appears during transfer, corrupt later pieces\nnever publish earlier verified pieces, concurrent destination creation wins over\npublication, and SIGINT/SIGTERM clean up stalled transfers.\nNo public torrent traffic is needed.\n\nBenchmarks cover 300,000 small bencoded dictionaries, a 4 MiB piece stored and\nSHA-1 verified, and 1,000 16 KiB peer piece frames. Inputs are built outside the\nmeasured loops from black-boxed runtime sizes. Successful results are asserted.\n\n## Output safety\n\nThe CLI validates the complete layout before exclusively creating `OUTPUT.part`\nbeside the destination. Single-file staging is mode `0600`, and multi-file staging\nuses a mode `0700` directory. Existing destinations, staging paths and symlinks are\nnever overwritten or removed.\n\nAfter all pieces verify, publication uses Linux `renameat2(RENAME_NOREPLACE)` or\nmacOS `renamex_np(RENAME_EXCL)`. The destination check is atomic with the rename.\nThere is no check-then-replacing-rename fallback. A destination created while the\ntransfer runs is preserved, and only the staging output is removed on failure.\nSIGINT/SIGTERM cancel and join the transfer before removing staging output.\n\n## Limits and differences\n\n- SIGKILL or a host crash can leave `OUTPUT.part`, never a partial final\n  destination. Remove a stale staging path manually after checking its contents\n- Atomic publication is implemented for Linux and macOS and fails closed on\n  unsupported platforms or filesystems. It is not a crash-durability guarantee\n- Multi-file names are validated conservatively across Unix and Windows rules.\n  Case-insensitive duplicate paths are rejected even on case-sensitive filesystems\n- Downloads are sequential, visit each distinct peer once and keep one piece in\n  memory. There is no resume database, seeding, UDP tracker, DHT, magnet or\n  extension-protocol client\n- HTTPS uses the native HTTP/TLS stack. Tests do not contact external trackers or\n  exercise TLS, macOS, Windows or live IPv6 sockets\n- Open only torrents you trust. Like the Go client, the CLI permits trackers and\n  peers on private networks, including loopback addresses\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "natalie-o-perret/libs/blood/protocols/torrent/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

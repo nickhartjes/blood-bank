@@ -1,0 +1,51 @@
+{
+  "key": "aarushvan/aorta/mods/sticky",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/sticky",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.sticky",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/sticky/README.md",
+  "readme": "# aorta.sticky\n\nSticky scroll scope computation: pure, deterministic, language-agnostic functions that turn\ndocument lines plus a viewport `top` and `height` into the scope headers to pin above the code.\n\n## What works\n\n- **Brace scopes**: `{` ... `}` blocks, with inclusive ranges ending on the matching `}` row.\n  Braces inside `\"...\"`, `'...'`, `` `...` ``, `//` line comments and `/* ... */` block comments\n  (including block comments spanning rows) are ignored.\n- **Allman braces**: a line holding only `{` (plus optional whitespace or a trailing `//` comment)\n  attaches its scope to the previous non-blank line, so `fn f()` is the header rather than `{`.\n- **Indentation scopes**: a code-bearing line whose next code-bearing line is indented more opens\n  a scope that ends on its last body row. Blank lines and comment-only lines never open, extend or\n  close a scope and are excluded from the end row. Tabs advance to the next multiple of\n  `TAB_COLS` (4).\n- **Merging**: when a brace scope and an indentation scope share a header row, they are emitted\n  once with the wider end and kind `.Brace`. In brace languages the enclosing inner scopes are\n  otherwise found by indentation as well, so both cues agree.\n- **Viewport rules**: `compute(lines, top, height)` returns scopes enclosing row `top` whose\n  header row is strictly above `top` (a header that is still on screen is drawn as a normal\n  line), outermost first. It returns empty for an empty document, `height == 0`, or `top` past the\n  last row. A closing-brace row is still inside its brace scope.\n- **Text helper**: `compute_text(text, top, height)` splits with `std.text.lines` and calls\n  `compute`; a final newline adds no row and empty text has no rows.\n\n## Public API (`namespace aorta.sticky`)\n\n- `const TAB_COLS: u64 = 4`\n- `enum ScopeKind { Brace, Indent }` (`@derive(Copy, Eq)`)\n- `struct Scope { pub header: u64, pub end: u64, pub indent: u64, pub kind: ScopeKind }`\n  (`@derive(Copy, Eq)`); `header` is the row to draw, `end` the inclusive last row of the scope,\n  `indent` the header's indentation columns.\n- `indent_of(line: str) -> u64` - indentation columns of a line (tabs expanded).\n- `scopes(lines: [str]) -> Vec<Scope>` - every scope in the document, ordered by header row,\n  shared headers merged.\n- `enclosing(lines: [str], row: u64) -> Vec<Scope>` - scopes containing `row` inclusive,\n  outermost first; empty when `row` is past the last line.\n- `innermost(lines: [str], row: u64) -> Option<Scope>` - last entry of `enclosing`.\n- `compute(lines: [str], top: u64, height: u64) -> Vec<Scope>` - sticky headers for the viewport.\n- `compute_text(text: str, top: u64, height: u64) -> Vec<Scope>` - same from a whole string.\n- `struct StickyIndex` - reusable scope-stack index for scroll frames: `new`, `rebuild(lines)`,\n  `ensure(lines, revision) -> bool`, `all()`, `scope_count()`, `compute(top, height)`,\n  `enclosing(row)` and `innermost(row)`. Build/ensure once per document revision, then indexed\n  lookups binary-search sorted headers and walk a parent chain in O(log n + depth) with no line\n  rescan; `builds` counts full scans and does not change during lookups.\n\nA `Vec<str>` argument is accepted wherever `[str]` is declared (auto-borrow).\n\n## Calls the app makes\n\nOn open: nothing.\n\nEach frame (drawing, after the document rows and viewport are known):\n- Build or reuse `rows: Vec<str>` from the buffer's row spans (strip the line ending, exactly as\n  `Buffer.row_span` does), or pass the whole text to `compute_text`.\n- `let sticky = aorta.sticky.compute(rows, top_row, visible_rows)` where `top_row` is the first\n  visible document row and `visible_rows` is the editor viewport height in rows.\n- For `i` in `0..sticky.len()`: draw `rows[sticky[i].header]` as the `i`-th pinned row above the\n  document (normally at `y = i * line_height`). `sticky[i].end` can be used to dim or cap stale\n  scopes; `sticky[i].indent` is available for optional guide alignment.\n\nOn input: no calls of its own. Editing, scrolling or resizing only changes what is passed to\n`compute` on the next frame.\n\nOn exit: no cleanup call and no process or OS resource is held.\n\n## State\n\nThere is no stateful object. `Scope` is `Copy`, and `Vec<Scope>` holds only integers and an enum,\nso both fit in the `S` type of `ui.app.Runner.next` (`std.Storable`); the app may cache the last\n`(text revision, top_row, visible_rows)` and its `Vec<Scope>` directly in `S`, or keep a\n`StickyIndex` and call `ensure` plus `compute` per scroll row. Nothing needs to live outside it. Tests take the packages `aorta.sticky` and (through the test harness) `std.text`.\n\n## Known gaps\n\n- `compute`/`scopes` rescan all lines on every call, O(rows) with a small constant; for very large\n  documents keep a `StickyIndex` built once per document revision, which turns scroll-frame lookups\n  into O(log n + depth) with zero rescans.\n- The brace scan is lexical, not a parser: braces in raw/multiline strings, heredocs, regex\n  literals or preprocessor tricks are treated as code. `#if 0` style disabled blocks are not\n  understood.\n- Indentation scopes are heuristic: multiline expressions such as a wrapped function call or a\n  continuation line are treated as scopes. Brace scopes are lexical, so brace-shaped data in\n  strings that span rows is not recognised.\n- Allman detection only recognises a line that is exactly `{` with optional whitespace or `//`\n  comment; `{ /* note */` is attached to its own row.\n- Only spaces and tabs count as indentation; other Unicode whitespace is treated as code.\n- Sticky headers are chosen from the single row `top`, not from the first non-blank visible row;\n  a blank row at the end of an indentation body shows only the outer scopes.\n- Scope depth is unbounded; the caller decides how many pinned rows fit in the viewport.\n\n## Test command and output\n\nFrom `Aorta`:\n\n```\npowershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane sticky test mods/sticky --engine native\n```\n\nReal output:\n\n```\nquery-v2 test scope=workspace\nok listed=0 picked=29 executed=29 passed=29 failed=0 skipped=0 refused=0\n```\n\n`tools\\hb.ps1 -Lane sticky check mods/sticky` reports `ok: check`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

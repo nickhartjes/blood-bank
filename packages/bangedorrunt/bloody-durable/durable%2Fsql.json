@@ -1,0 +1,95 @@
+{
+  "key": "bangedorrunt/bloody-durable/durable/sql",
+  "owner": "bangedorrunt",
+  "repo": "bloody-durable",
+  "path": "durable/sql",
+  "repo_id": 1510664520,
+  "first_party": false,
+  "name": "durable.sql",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "durable.actors",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood port of elm-effect-rs: effects, durable journal, durable engine, XState machines",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "508272b00205970e4b6e2aba771cc9f461109e67",
+  "latest_commit": 1798539535,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "durable/sql/README.md",
+  "readme": "# durable.sql\n\nPer-actor SQLite storage and journaled SQL steps for `durable.actors`, built on\nBlood's `sql`, `sql.sqlite`, and `bsqlite` packages. Pure Blood 0.0.25; there\nis no ORM, connection pool, Postgres, MySQL, or Ignite layer.\n\nGuides: [durable actors guide](../../docs/guides/durable-actors.md),\n[Golem mapping](../../docs/guides/golem-mapping.md),\n[host services guide](../../docs/guides/host-services.md), and\n[upstream docs parity](../../docs/guides/upstream-parity.md).\n\n## What it does\n\n- One SQLite database per actor at\n  `<root>/actors/<type>/<id>.sqlite`. Type and id are safe path segments;\n  other strings become a BLAKE3 hash segment (`h_...`), so `..` and slashes\n  stay inside the actor root.\n- Direct helpers: `exec`, `exec_script`, `migrate`, `query`, `query_as<T>`,\n  `scalar_i64`, `scalar_text`, and `check`.\n- Journaled actor steps: `step_exec` and `step_query` record a result through\n  `ActorCtx.replay_step` / `record_step`. Replay returns the recorded change\n  count or rows without running SQL again.\n- `SqlValue` values (`Null`, `Bool`, `Int`, `Real`, `Text`, `Blob`) with\n  `to_sql` / `from_sql` and constructors `SqlValue.text`, `.int`, `.bool`,\n  `.null`.\n- SQL errors map to `ActorError` with code `sql_error`.\n\n## Quick start\n\n```blood\n@derive(sql.Row)\nstruct NoteRow {\n    pub body: str,\n}\n\nprovide { std.sys.Clock.Live, std.sys.MemFs } {\n    durable.sql.exec_script(\"/data/app\".clone(), \"Note\".clone(), \"n1\".clone(),\n        \"CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT)\")?\n    let inserted: i64 = durable.sql.exec(\n        \"/data/app\".clone(), \"Note\".clone(), \"n1\".clone(),\n        \"INSERT INTO notes(body) VALUES(?)\",\n        [durable.sql.SqlValue.text(\"hello\".clone())])?\n    assert inserted == 1i64\n    let rows: Vec<NoteRow> = durable.sql.query_as<NoteRow>(\n        \"/data/app\".clone(), \"Note\".clone(), \"n1\".clone(),\n        \"SELECT body FROM notes\", [])?\n    let count: i64 = durable.sql.scalar_i64(\n        \"/data/app\".clone(), \"Note\".clone(), \"n1\".clone(),\n        \"SELECT COUNT(*) FROM notes\", [])?\n    let status: str = durable.sql.check(\n        \"/data/app\".clone(), \"Note\".clone(), \"n1\".clone())?\n    assert status == \"ok\"\n}\n```\n\n## Journaled steps in an actor handler\n\n```blood\nfn write_note(mut ctx: durable.actors.ActorCtx) -> Result<str, durable.actors.ActorError>\n    needs { std.sys.Clock, std.sys.Fs } {\n    let _ = durable.sql.step_exec(\n        mut ctx,\n        \"/data/app\".clone(),\n        \"insert\".clone(),\n        \"INSERT INTO journal(body) VALUES(?)\",\n        [durable.sql.SqlValue.text(ctx.input.clone())])?\n    let rows: Vec<Vec<durable.sql.SqlValue>> = durable.sql.step_query(\n        mut ctx,\n        \"/data/app\".clone(),\n        \"count\".clone(),\n        \"SELECT COUNT(*) FROM journal\",\n        [])?\n    .Ok(\"${rows.len()}\")\n}\n```\n\nEach `step_exec` / `step_query` records its statement and parameters as the\nstep input. Repeating the same call replays the stored result. Changing the\nSQL, parameters, or root for an existing step name returns the actor's\n`bad_value` replay error.\n\n## Migrations\n\n`migrate(root, actor_type, actor_id, Vec<sql.Migration>)` uses Blood's SQL\nmigration runner and returns the number of migrations applied. A second run\nwith the same migrations returns `0`. `exec` and `migrate` can create missing\nactor directories; the package opens SQLite with `busy_ms = 1000`.\n\n## Limits\n\n- SQLite is single-node file storage. Do not share a database file between\n  processes or actors; each actor id maps to one file under `<root>`.\n- There is no connection pool, ORM, query profiler, or Postgres/MySQL/Ignite\n  adapter.\n- Journaled steps must run inside an actor handler that can suspend and\n  replay; direct `exec` / `query` calls are not journaled.\n- `step_exec` / `step_query` record the result after the SQL call; a process\n  crash during that call can rerun the statement on recovery. Use idempotent\n  statements or unique keys when that matters.\n\n## Files\n\n| File | Role |\n| --- | --- |\n| `types.blood` | `SqlValue`, conversions, `StepRequest` |\n| `lib.blood` | Path mapping, direct SQL helpers, migrations, integrity check, journaled steps |\n| `sql_tests.blood` | Five tests: path safety, CRUD/typed rows/integrity, actor isolation, migrations, journaled replay |\n\nRun `blood test durable.sql` from the repository root.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

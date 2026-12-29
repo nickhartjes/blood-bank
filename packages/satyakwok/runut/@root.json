@@ -1,0 +1,71 @@
+{
+  "key": "satyakwok/runut",
+  "owner": "satyakwok",
+  "repo": "runut",
+  "path": "",
+  "repo_id": 1512995824,
+  "first_party": false,
+  "name": "runut",
+  "version": "0.4.0",
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": "runut.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "loggen",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "loggen",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Finds where failed requests first went wrong in your logs",
+  "topics": [
+    "blood-lang",
+    "cli",
+    "debugging",
+    "logfmt",
+    "logs",
+    "blood",
+    "json",
+    "log-analysis",
+    "observability",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "bf8c57e3bcac4b04fea07011b04029fb15daf3df",
+  "latest_commit": 1798380735,
+  "versions": [
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# runut\n\n[![A folded log opens. A red line runs from the last error back to the first problem, a warning in payments: db pool empty, waited 480ms.](docs/runut.gif)](https://runut.satyakwok.dev)\n\n[![Verified on Blood 0.0.25](https://awesome-blood.pages.dev/badges/satyakwok/runut.svg)](https://awesome-blood.pages.dev/projects/satyakwok/runut)\n\nFinds failed requests in JSON or logfmt logs, groups them by the first problem\nseen, and shows one example timeline for each group. You do not give it a\nrequest ID or a healthy log to compare with. The logs can also be `.gz` files.\n\n**[runut.satyakwok.dev](https://runut.satyakwok.dev)**: see how it works, or\ntry it on your own log. It runs in the page, and your log stays in your browser.\n\n[Example](#example) | [Install](#install) | [Use](#use) |\n[What it reads](#what-it-reads) | [How it works](#how-it-works) |\n[Limits](#limits)\n\n## Example\n\nFour services log the same requests. `gateway` has the most errors, but it\nis not where the trouble starts:\n\n```text\n$ runut gateway.log orders.log payments.log stock.log\n40 failed requests, first problem seen in payments:\n  db pool empty, waited <n>ms\n  first 2026-01-05T10:00:05.318Z, last 2026-01-05T10:00:15.185Z\n  example 7e40c08aa508fea8, 10 lines:\n      10:00:05.002  gateway   info   POST /checkout from user 3628  gateway.log:1995\n      10:00:05.005  orders    info   order started for cart 8e6f9d39-80a0-41ff-a63b-976d18ebdd5f  orders.log:1997\n      10:00:05.008  stock     info   reserve sku 0ef2fdf5 x2  stock.log:2001\n      10:00:05.014  stock     info   reserved in 9ms  stock.log:2004\n      10:00:05.018  payments  info   charge 96.96 EUR  payments.log:2009\n    > 10:00:05.318  payments  warn   db pool empty, waited 474ms  payments.log:2124\n      10:00:05.818  payments  error  charge failed: no db connection  payments.log:2324\n      10:00:05.820  orders    error  payment call failed for cart 8e6f9d39-80a0-41ff-a63b-976d18ebdd5f  orders.log:2322\n      10:00:05.822  gateway   error  upstream orders returned 500 [status 502]  gateway.log:2323\n      10:00:05.823  gateway   error  POST /checkout failed for user 3628 [status 502]  gateway.log:2324\n\n[...]\n\n4 files, 24,082 lines, 0 skipped (not JSON or logfmt), 75 failed requests, 0 failed lines without an ID\n```\n\n`>` marks the first problem seen. `[...]` stands for two more groups, of 25 and\n10 requests. The logs come from the [generator](#development) in this repo.\n\n## Install\n\nOn Linux, download the program. It is one static file, so it runs on any distro.\nOn arm64, change `x86_64` in the first line to `arm64`. On macOS,\n[build from source](#build-from-source).\n\n```sh\nname=runut-0.4.0-linux-x86_64\nurl=https://github.com/satyakwok/runut/releases/download/v0.4.0\ncurl -fL -O \"$url/$name.tar.gz\" -O \"$url/SHA256SUMS.txt\"\nsha256sum --ignore-missing -c SHA256SUMS.txt\ntar -xzf \"$name.tar.gz\"\nmkdir -p ~/.local/bin\ncp \"$name/runut\" ~/.local/bin/\n~/.local/bin/runut --version\n```\n\nTo type only `runut`, `~/.local/bin` has to be in your `PATH`.\n\n### Build from source\n\nYou need [Blood](https://github.com/anomalyco/blood) 0.0.24 and Clang 16 or\nnewer. On macOS you need version 15 or newer and Apple silicon.\n\n```sh\ngit clone https://github.com/satyakwok/runut\ncd runut\nblood build --release runut.main -o ./runut\nmkdir -p ~/.local/bin\ncp runut ~/.local/bin/\n```\n\n## Use\n\nGive it the logs of all services that handle the same requests:\n\n```sh\nrunut gateway.log orders.log payments.log\nrunut --json *.log\nrunut app.log app.log.1.gz\ncat app.log | runut\n```\n\nFrom containers:\n\n```sh\ndocker compose logs --no-color | runut\ndocker logs api 2>&1 | runut\nkubectl logs deploy/api | runut\n```\n\n`docker compose logs` has the lines of all services, so runut can follow a\nrequest from one to the next. The service is the name before `|`. `docker logs`\nneeds `2>&1`, or the lines a program wrote to standard error are missing, and\nthose are often the errors.\n\nThe files Docker keeps on disk (`*-json.log`) work too, and so does the journal,\nwith or without `-o json`:\n\n```sh\njournalctl -u api -o json | runut\n```\n\n| Option | What it does |\n|---|---|\n| `--id NAME` | sets the field that holds the request ID |\n| `--all` | shows all groups, not only the 10 biggest |\n| `--json` | prints the same data as JSON |\n| `--keep-warnings` | uses every warning, also the [common ones](#common-warnings-are-skipped) |\n| `--version` | prints the version. Please add it to bug reports |\n\nWith no file, or with `-`, it reads standard input. Exit code 0 means it ran,\nalso when it found failures. 2 means wrong use or a file that cannot be read.\n\n\"No failed requests found\" means runut understood every file. If it could not\nread more than half of the lines in one of them, or no line there has a level\nor status it knows, it prints \"Cannot tell if requests failed\" and why. Empty\nlines and empty files do not count. With `--json` the reason is in\n`cannot_tell`.\n\n## What it reads\n\nOne JSON object or one logfmt entry (`key=value key=value`) per line. Other\nlines are skipped and counted. The logs of Fastify (pino), winston, structlog\nand Go's slog work.\n\nSome tools put text before each line. runut takes it off when the line is not\nJSON or logfmt by itself:\n\n| From | Looks like |\n|---|---|\n| docker compose | `api-1  \\| {...}` |\n| Kubernetes log files | `2026-12-27T10:00:02.5Z stdout F {...}` |\n| stern | `api-7d9f api {...}`, also with the namespace first |\n| `kubectl logs --prefix` | `[pod/api-7d9f/api] {...}` |\n| journalctl | `Dec 27 10:00:02 host api[12]: {...}`, also with `-o short-iso` |\n| only a time | `2026-12-27T10:00:02.5Z {...}` |\n\nA line without a service gets the name before `|`. A line without a time gets\nthe one before it, if that has a time zone. Color codes in that text are fine.\nOther text before a line is not taken off, so normal text with a brace in it is\nstill skipped. For stern, the pod name has to end like the ones Kubernetes\nmakes. Long lines that Kubernetes cut into parts are skipped.\n\nDocker's files on disk and `journalctl -o json` put each line as text inside\nanother JSON object. runut reads the line inside. If that has no time, it uses\nthe one around it. Docker cuts lines longer than 16 KB into parts, and those are\nskipped.\n\nThe same logs as gzip files work too, for example from log rotation. runut\nlooks at the first bytes, not at the name. When the file name is used as the\nservice, `.gz` at the end is left out.\n\n| What | Field names, the first one found is used |\n|---|---|\n| time | `time`, `ts`, `timestamp`, `@timestamp`, `@t`, `Timestamp`: RFC 3339, or Unix seconds or milliseconds |\n| level | `level`, `severity`, `lvl`, `log.level`, `SeverityText`, `@l`, in any case |\n| message | `msg`, `message`, `event`, `Body`, `@m`, `@mt` |\n| service | `service`, `service.name`, or else the file name |\n| status | `status`, `statusCode`, `res.statusCode`, `StatusCode`, `DownstreamStatus`, `http.response.status_code`, `httpRequest.status` |\n| request ID | the list below |\n\nA line can have more than one ID. The first name in this list is used:\n\n1. `request_id`\n2. `requestId`\n3. `trace_id`\n4. `traceId`\n5. `correlation_id`\n6. `reqId`\n7. `RequestId`\n8. `req_id`\n9. `x-request-id`, in any case\n10. `req.id`\n11. `TraceId`\n12. `trace.id`\n13. `@tr`\n14. `logging.googleapis.com/trace`, only the part after the last `/`\n\nAll of them but `req.id` and `trace.id` also work inside `mdc`. A span ID or a\nuser ID is never used. `--id NAME` replaces the list.\n\nA name with a dot is the same as an object: `\"log.level\":\"error\"` or\n`\"log\":{\"level\":\"error\"}`. That works for `--id` too, like `--id ctx.job`.\n\nThese names cover ECS, the OpenTelemetry log fields, the compact JSON of\nSerilog, Google Cloud, Traefik access logs, pino-http and logback. OTLP files,\nwhich start with `resourceLogs`, are not read.\n\nLevels can be words, also like `Information`, `err` or `panic`, or the numbers\nof pino.\n\n## How it works\n\n1. A line is failed if its level is error or fatal, or its status is 500 or\n   more. A request is failed if one of its lines is.\n2. All lines of a failed request, from all files, are sorted by time. The\n   first problem is the earliest line with level warn, error or fatal, or with\n   status 500 or more.\n3. Requests with the same service and message are one group. UUIDs, hex\n   values and numbers in the message are replaced by `<id>`, `<hex>` and\n   `<n>`.\n\n### Common warnings are skipped\n\nA warning can be in every kind of request. So\nrunut compares it with the requests that did not fail. It is skipped if its\nshare in failed requests is less than 2 times its share in successful ones, or\nif fewer than 3 failed requests have it. A warning that no successful request\nhas is never skipped. With fewer than 20 successful requests nothing is skipped.\nSkipped warnings are always listed:\n\n```text\nSkipped warnings, about as common in requests that did not fail:\n  gateway: token expires soon\n    in 33.3% of failed requests (25 of 75), 24.8% of successful ones (725 of 2,925)\n    came before the first problem in 25 failed requests\n  Use --keep-warnings to use them.\n```\n\n### Short IDs stay in one process\n\nFastify counts `req-1`, `req-2` and so on in\neach process. So a short counter ID only joins lines with the same file and the\nsame `pid`. Longer IDs join lines in all files.\n\n### Failed lines without a request ID\n\nThey are grouped by service and message in a\npart of their own. That part shows failures, not first problems.\n\n## A test with real services\n\nThree small services on one machine (Fastify, Python, Go with SQLite), with a\nlocked database, a stopped service and a frozen one. 1,241 requests failed.\nrunut found all of them and put 1,215 in the right group. The other 26 were\nwrong because the service that was stuck logged nothing while it waited, so\nanother service logged a problem first.\n\n## Speed\n\n192 MiB of generated logs (1.4 million lines, 12 cores, files already in the\npage cache) took 0.60 s and 23 MB of memory with the Linux file.\n\n## Limits\n\n- \"First problem seen\" is not the cause. The cause may not be in the logs.\n- The order between services depends on their clocks. If one clock is off by\n  a second, the wrong service can come first.\n- A harmless warning that is 2 or more times as common in failed requests can\n  be picked as the first problem. A real warning that is also common in\n  successful requests can be skipped.\n- Short IDs that are shared between services, like `17`, are not joined. Use\n  long, unique IDs. In Fastify that is the `genReqId` option.\n- Without a `pid` in the log, a restart inside one file can mix two requests\n  with the same short ID. runut prints a `WARNING` when that is possible.\n- A failure that logs no error level and no status of 500 or more is not seen.\n- A time without a time zone cannot be read. Such lines are shown last and\n  marked `no time`.\n- It keeps at most 500,000 failed requests, 1,500,000 of their lines and 20,000\n  groups, and skips lines longer than 16 MiB. It compares warnings in at most\n  500,000 requests, then in a sample. The output says when a limit is reached.\n\nLog files are never changed. Standard input is copied to a private temp file,\nand gzip files are unpacked into it, because runut reads everything twice. The\nfile is gone when runut ends. It needs as much room as the unpacked logs.\n\n## Development\n\n```sh\nblood check\nblood test\nblood lint\n```\n\nTo make the logs of the example:\n\n```sh\nmkdir logs\nblood run loggen.main -- logs 7 3000 40 25 10\n```\n\nThe website is in `site/` and `web/`. `site/build.sh OUT` tests it and builds it\ninto the folder `OUT`. It also needs Node and `wasm-ld`, which is part of LLD.\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "satyakwok/runut/web"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "key": "helms-ai/ferro/blood/apps/bdu",
+  "owner": "Helms-AI",
+  "repo": "ferro",
+  "path": "blood/apps/bdu",
+  "repo_id": 1514602675,
+  "first_party": false,
+  "name": "bdu",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "bdu.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "terminal",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "ui.tokens",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "walk",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Ferro — Helms AI systems programming language (downstream of Helms-AI/blood).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0d3cb2ea1b163eb1d0f1ce29e275783731a2e974",
+  "latest_commit": 1798571681,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/apps/bdu/README.md",
+  "readme": "# bdu\n\nFast, pure-Blood interactive and scriptable disk usage analyzer (`0` `unsafe`, `0` `.copy()`, `0` C files in `apps/bdu/`).\n\nIts interactive TUI links `pkg/terminal` (zero C sources: POSIX host wait/wake/size and\nabnormal-exit cleanup live in `std/rt/term_exit/` (including `host.blood`); Windows calls\n`kernel32` directly with `std/rt/term_exit/win_exit.blood`), and directory walking uses `pkg/walk` (zero\nC sources; binds Darwin's `getattrlistbulk` syscall on macOS). The scan, reports and exports are\npure Blood.\n\n## Highlights\n\n- **Interactive async streaming TUI:** Paints immediately before any filesystem call finishes, streams live byte/file/dir counters during scanning, surfaces paths wedged in the kernel after 2 seconds, and exits cleanly within 12 ms on `q` / `Esc` even when a worker is blocked in `openat`.\n- **Safe deletion:** Interactive delete (`d`, disabled under `-r` / `--read-only`) traverses the parent chain with `O_NOFOLLOW` `DirFd` handles (`open_dir_at_nofollow_bytes` + `remove_tree_at_bytes`), refuses root deletion, and requires explicit `[y]` confirmation.\n- **Native batched kernel scan:** Uses batched `getattrlistbulk(2)` on macOS (eliminating per-entry `fstatat` `proc_fdlock` contention across 18+ cores) and `getdents64` + `statx(AT_STATX_DONT_SYNC)` (each entry statted once, in its parent, so a mount's real identity is known before descent) on Linux, over lock-free per-worker LIFO stacks and shallow-half work stealing up to 32 workers. A single huge directory — a million files in one folder — fans its one-stat-per-entry loop out to four stat helpers at record boundaries of the chunk just read, so its wall time falls with the cores instead of staying on one thread (`~2.0 s -> ~0.85 s` for 1M files on the same box as `du`'s `2.4 s`).\n- **Hardlink & mount awareness:** Deduplicates hardlinks by `(dev, ino)`, charging each inode once to the lowest common ancestor of its names so totals never depend on scan order; the root-to-parent `(dev, ino)` chain rides in each `DirJob` (so a worker that steals a job still sees ancestors it never walked), a bind mount of the scan root inside itself repeats an ancestor and is skipped rather than counted twice (no `-L` needed), and symlink cycles terminate the same way; supports `-x` / `--one-file-system`, `--exclude-caches` (`CACHEDIR.TAG`: the cache directory itself and the tag are left out, and nothing below is walked), `--exclude-kernfs` (`/proc`, `/sys`, `/dev`), and repeatable `-E` / `--exclude GLOB`.\n- **Script & `ncdu` interop:** `--json`, `--tree`, `--flat`, `--by-ext`, `--paths-only`, `-0` / `--print0`, plus `ncdu` JSON v1 export (`-o`) and import (`-f`).\n\n## Run\n\nInstall it with `brew install anomalyco/tap/bdu`, `yay -S bdu-bin` on Arch, or an archive from\n[Anomaly Releases](https://anoma.ly/release/bdu/cli/stable.json), then:\n\n```sh\nbdu [OPTIONS] [PATH...]\n```\n\nEvery operand is scanned in order; hardlinked inodes and already-walked directories are shared\nacross operands, so `bdu . sub` and `bdu sub .` count each file once, exactly like GNU `du`.\nA file operand names an inode directly, so `bdu f f` and `bdu a/x b/y` print the first name once\n(unless `-l` asks for every name).\n\n## Options\n\n| Flag | Description |\n|---|---|\n| `--top N` | Show top `N` entries (default `20`; unlimited for `--tree` / `--paths-only` / `-0`) |\n| `--json` | Emit compact structured JSON summary |\n| `--by-ext` | Breakdown by file extension; on its own it prints only that table |\n| `--flat` | Single ranked list of directories and files |\n| `--tree` | Indented tree with subcell Unicode bars |\n| `-d, --max-depth N` | Limit output depth to `N` levels |\n| `--min-bytes SIZE` | Only show entries `>= SIZE` (e.g. `10M`, `1.5G`) |\n| `-a, --apparent` | Use apparent file sizes instead of disk blocks (dust-style; unlike GNU `du -a/--all`, it does not list every file) |\n| `--si` | Format sizes using base-1000 SI units |\n| `-s, --summarize` | Print one total line per path (GNU `du` line format) |\n| `-c, --total` | Add a grand total line after the per-path lines |\n| `-H, --dereference-args` | Follow symlinks listed on the command line only (last of `-H`/`-L`/`-P` wins) |\n| `-L, --dereference` | Follow symlinks everywhere, including inner symlinked directories (cycles are skipped; last of `-H`/`-L`/`-P` wins) |\n| `-P, --no-dereference` | Do not follow any symlinks (default; last of `-H`/`-L`/`-P` wins) |\n| `-S, --separate-dirs` | For directories do not include size of subdirectories (GNU `du` line format) |\n| `--inodes` | List inode usage counts instead of block sizes (GNU `du` line format; deduplicated unless `-l`) |\n| `--time` | Show newest modification time (`YYYY-MM-DD HH:MM`, local time) per directory or subtree (GNU `du` line format) |\n| `-l, --count-links` | Count every hard-linked name instead of once per inode (including duplicate `-L` targets) |\n| `-b` | Apparent bytes with block size 1 (like `du -b`) |\n| `-k` | Print 1 KiB blocks (GNU `du` default unit) |\n| `-m` | Print 1 MiB blocks |\n| `-B, --block-size SIZE` | Scale sizes by `SIZE` before printing (GNU `du -B`; `K`/`KiB` = 1024, `KB` = 1000) |\n| `-h, --human-readable` | Human sizes (like `du -h`); on its own it prints the ranked view, not the TUI |\n| `-t, --threshold SIZE` | Only print entries `>= SIZE` (or `<= \\|SIZE\\|` if negative, excluding `-0`; `--tree` always keeps the root and `-o` exports unfiltered) |\n| `--sort size\\|name\\|count` | Order ranked rows by size, name, or item count |\n| `--paths-only` | Print matching paths only (largest first) |\n| `-0, --print0` | NUL-delimited paths (implies `--paths-only`) |\n| `-j, --threads N` | Worker threads for parallel scan (`0` = auto) |\n| `-E, --exclude GLOB` | Exclude entries matching `GLOB` (repeatable) |\n| `--exclude-caches` | Leave out directories containing `CACHEDIR.TAG` (and the tag) entirely |\n| `--exclude-kernfs` | Skip virtual kernel filesystems (`/proc`, `/sys`, `/dev`) |\n| `-x, --one-file-system` | Do not cross filesystem boundaries |\n| `-o, --export-json FILE` | Export `ncdu` JSON v1 (`-` for stdout) |\n| `-f, --import-file FILE` | Import `ncdu` JSON v1 (`-` for stdin) |\n| `-r, --read-only` | Disable delete in interactive TUI |\n| `--no-tui` | Force non-interactive output even on a TTY |\n\n### Sizes, links, and JSON\n\n- A single `(dev, ino)` is counted once. Its bytes go into the totals of the lowest common\n  ancestor of the directories that name it, so sibling directories sharing an inode each keep\n  only their own blocks; the file row that shows the bytes is the name a serial depth-first walk\n  reaches first, and every other name shows `0`. `-l`/`--count-links` counts each name instead.\n- `-L` descends inner symlinked directories too. Without `-l` a directory target is counted\n  once by `(dev, ino)`, and so is a file reached through a symlink (even when the file's link\n  count is 1); with `-l` each name is counted again. A target that would revisit an ancestor is\n  always skipped, so symlink cycles terminate cleanly.\n- A file operand shares one inode set with the directories scanned after it, so `bdu a/x b` with\n  `b/y` hardlinked to `a/x` counts that inode once, exactly like `du`.\n- `-a, --apparent` follows `dust` and switches to apparent byte sizes; unlike GNU `du -a`/`--all`,\n  it does not list individual files.\n- `-H, --dereference-args` follows only symlink operands on the command line (leaving inner\n  symlinks unfollowed), and `-P, --no-dereference` is the default; when combined with `-L`, the\n  last flag wins.\n- `-s`, `-c`, `-k`, `-m`, `-b`, `-B`, `-S`, `--inodes`, and `--time` print GNU `du` line format,\n  rounding up to whole blocks; `-b` implies apparent size at block size 1, `-B SIZE` scales\n  whatever size the row carries (`-B1` is allocated bytes, `-B1K` kibibytes, `-B1KB` kilobytes),\n  `-S` counts each directory's own entry plus direct non-directory files (and limits `--time` to\n  those entries) while `-c`'s `total` still covers the full subtree, `--inodes` prints raw inode\n  counts (or compact human counts with `-h`/`--si`) with hardlink deduplication unless `-l` is set,\n  `--time` inserts a tab-separated `YYYY-MM-DD HH:MM` local modification timestamp, and\n  `-t`/`--threshold` drops per-path rows below `SIZE` (or above `|SIZE|` when negative), leaving `-c`'s total unfiltered. `-h` switches those lines to `du -h`'s compact `4.0K` /\n  `1.2G` sizes, and `bdu -sh dir` prints one line on stdout.\n- `--exclude-caches` is decided in the parent directory: a directory carrying `CACHEDIR.TAG` is\n  excluded itself, its tag is never listed, and nothing inside it is walked, so neither adds to\n  any total.\n- Every `DirJob` carries its whole root-to-parent `(dev, ino)` chain, so a worker that steals a\n  directory still checks the ancestors it never walked. A directory whose identity is one of its\n  own ancestors — a bind mount of the scan root inside itself — is skipped without `-L`, exactly\n  like a symlink cycle.\n- `--json` is always valid RFC 8259 UTF-8 and parses with `jq`: a name it cannot carry becomes\n  U+FFFD in `\"name\"` / `\"path\"`, and that same entry gains `\"name_raw_hex\"` / `\"path_raw_hex\"`\n  (lowercase hex of the exact bytes) so two files whose lossy names collide stay distinct and\n  reversible. A scan root whose bytes are not UTF-8 does the same with `\"root_raw_hex\"`.\n  `--paths-only` and `-0` keep the exact original bytes.\n- `-o` writes a name as the exact bytes the filesystem holds, the way `ncdu 2.9.2` writes one:\n  only JSON syntax is escaped (`\"`, `\\`, and control bytes as `\\u00XX`), so bytes `0x80..0xff`\n  appear raw and a valid UTF-8 name is byte-for-byte unchanged. The export round-trips through\n  `bdu -f` and `ncdu -f` with the original names.\n- `--json` carries `\"total_entries\"` (how many rows the uncapped `entries` view has) and\n  `\"truncated\": true` whenever `--top` cut rows away, so a script can tell a complete list from\n  its first twenty.\n- `--json` always prints one JSON document: a scan root that cannot be opened answers\n  `\"error\"` with zero counts and exits `1`, so stdout still parses.\n- The `-f` importer reads an `ncdu` 2.9 export whose names are not UTF-8 (ncdu writes raw\n  bytes): names are kept as bytes for `--paths-only` and escaped or replaced for display and\n  `--json`, instead of failing the whole import with `ncdu parse error: str`. An import is\n  capped at 256 MiB and refused at byte 0 unless it starts with `[`, so an endless stream fails\n  instead of exhausting memory.\n\n## Interactive TUI Keys\n\n- `j` / `k` or `Up` / `Down` — move selection\n- `Enter` / `l` / `Right` — open directory\n- `h` / `Backspace` / `Left` — parent directory (climbs up to `/`)\n- `s` / `A` / `n` / `C` — sort by disk size, apparent size, name, or item count\n- `a` / `t` — toggle apparent size / directories-first\n- `g` — cycle heat bar / percent view\n- `/` — live substring filter (`Enter` keep, `Esc` clear)\n- `d` — delete selected entry (`y` to confirm; disabled under `-r`, and refused when the\n  terminal is too small to paint the confirmation, so `y` never confirms a prompt nobody saw)\n- `r` — rescan current tree\n- `?` / `q` / `Esc` — toggle help / quit\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

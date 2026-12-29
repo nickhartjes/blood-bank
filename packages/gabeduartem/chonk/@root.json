@@ -1,0 +1,96 @@
+{
+  "key": "gabeduartem/chonk",
+  "owner": "GabeDuarteM",
+  "repo": "chonk",
+  "path": "",
+  "repo_id": 1510211937,
+  "first_party": false,
+  "name": "chonk",
+  "version": null,
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": "chonk.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "ansi",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "terminal",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui.tokens",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "afd4da524fe1b47b0bc34b73b797e7bc1bdedca2",
+  "latest_commit": 1798544521,
+  "versions": [
+    "v0.1.7"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# chonk\n\nchonk keeps a Linux machine busy without overloading it. Put `chonk run --` in front of a heavy command, and the command starts when there's enough free memory and CPU for it.\n\n![`chonk top` in a terminal: graphs of the memory and the CPU, the queues, running, waiting and finished jobs, and the output of the selected job](docs/top.png)\n\nIt's made for machines where several coding agents, or people, start builds and test suites at the same time. Without a queue, those runs fill the memory and slow each other down. With a fixed \"two jobs at a time\" limit, the machine sits half idle. chonk looks at how full the machine is and starts as many jobs as fit.\n\n```console\n$ chonk run -- bun run check\nchonk: this is job 12. If you lose it, `chonk wait 12` picks it up again\nchonk: job 12 is waiting: memory is too full\n...\n$ echo $?\n0\n```\n\n`chonk run` shows the command's output and ends with its exit code, so scripts and agents can use it in place of the command itself.\n\nchonk is new, and so is [Blood](https://blood-lang.org), the language it's written in. Expect rough edges.\n\n## Install\n\nThere are no packages yet, so you build it yourself. You need Linux with cgroup v2, `clang`, musl (`musl-dev` on Debian and Ubuntu, `musl` on Arch), and Blood 0.0.26. Other Blood versions may not build it, because the language still changes with every release.\n\n```sh\nblood pkg fetch\nmake build\ninstall build/chonk ~/.local/bin/\n```\n\nThe program doesn't need anything else installed, so you can copy it to other machines with the same kind of processor.\n\nThere's nothing to set up. The first command starts a small daemon in the background.\n\n## Use it\n\n| Command | What it does |\n| --- | --- |\n| `chonk run -- COMMAND` | Waits for room, runs the command, shows its output and ends with its exit code |\n| `chonk status` | Shows what's running, what's waiting and why, and the jobs that finished last. `--json` prints it for scripts |\n| `chonk status 12` | Shows only that job, with its whole folder and command |\n| `chonk top` | Shows the machine and the jobs live in the terminal: memory, CPU, queues, why jobs wait, and the output of the job you select |\n| `chonk wait 12` | Shows job 12's output until it's done and ends with its exit code |\n| `chonk logs 12` | Prints job 12's output so far |\n| `chonk cancel 12` | Stops job 12, or takes it out of the queue |\n| `chonk pause` | Starts nothing new until `chonk resume`. Running jobs carry on |\n\n`chonk run` takes these options before the `--`:\n\n| Option | What it does |\n| --- | --- |\n| `-q light` | Uses another queue. The default is `heavy` |\n| `--protected` | Never stops the job to free memory. Use it for work that can't be cut off and run again, such as a database migration |\n| `--alone` | Runs the job with nothing else from the queues, for benchmarks |\n| `--memory 4G` | Says how much memory the job needs. Without it, chonk uses what the same command needed last time, or 2 GB for a command it has never seen |\n\nA single argument with spaces in it runs in a shell, so `chonk run -- 'make && make test'` works.\n\n### Tell your agents\n\nAdd something like this to your `AGENTS.md` or `CLAUDE.md`:\n\n```md\nRun builds, type checks and test suites through `chonk run -- COMMAND`, and quick ones through `chonk run -q light -- COMMAND`. It may wait before it starts, so don't use a short timeout. If you lose the command, `chonk wait JOB` picks it up again. If it says that the job was interrupted, run it again if you still need the result.\n```\n\n## How it decides\n\n**Starting.** A job starts when memory use is below 70% and the memory that the job needs fits below 85%. chonk goes by what the command needed last time. A command it has never seen counts as 2 GB for its first minute (at most 15% of the memory, which is less on a small machine), and after that as what it really uses. Heavy commands like that also wait for each other's first minute, because some turn out much bigger. A CPU that's over 90% busy holds new jobs too. When none of your jobs are running, the first one in line starts as long as memory is below 85%.\n\n**Light jobs.** Jobs in the `light` queue skip the line. They start as soon as they fit below 85%, no matter how busy the CPU is, and up to 8 run at once. A command that needed 2 GB or more last time waits in line like a heavy one.\n\n**Waiting too long.** Light jobs could keep taking the memory that another job is waiting for. Once a job has waited 3 minutes and only light ones are in its way, chonk saves room for it, and later light jobs only start if there's enough for both. Jobs that have waited 10 minutes go first, in the order they came, and one that still needs memory by then holds back the heavy ones behind it. It also keeps a place in its queue, so later jobs from there only start if there's another one. It no longer waits for light jobs that have run for 10 minutes themselves, since those may never end. If nothing but those is running, it starts as long as memory is below 85%, even if it doesn't fit. A busy CPU doesn't hold it back either when only light jobs are running.\n\n**Running alone.** An `--alone` job waits until no other job runs. Other jobs can still start in the meantime, but once it has waited 10 minutes, it holds back the ones behind it.\n\n**Stopping.** When memory stays over 85% for a minute, or over 90% for 10 seconds, chonk stops the job that started last and puts it back in the queue. The job gets 15 seconds to clean up. Anything it moved to a session of its own (with `setsid`, for example) is left alone until the rest of the job is gone, then gets 5 seconds to finish by itself before chonk stops it too. That way a script's helper can still remove a container. The job runs again from the start after a minute, and that wait doubles each time. After being stopped three times, a job is protected. chonk never stops the oldest job, so at least one always gets to finish. A slow disk doesn't keep chonk from stopping jobs, even when the rest of it has to wait for a write.\n\nA job that chonk may stop has to be safe to run twice. Use `--protected` for the others.\n\n**When something dies.** Jobs don't depend on the terminal, the agent or the daemon that started them. If the daemon crashes, running jobs carry on, and the next command starts a new daemon that picks them up. If the machine restarts, chonk marks the jobs as interrupted and doesn't run them again by itself.\n\n## Exit codes\n\n| Code | Meaning |\n| --- | --- |\n| the command's own | The command ran and ended |\n| 128 + N | Signal N killed the command |\n| 75 | The job was interrupted, for example by a restart. chonk says so on stderr, since a command can end with 75 too |\n| 125 | chonk itself couldn't do what you asked |\n| 127 | The command couldn't start |\n| 130 | Someone cancelled the job |\n\n## Configure it\n\nchonk reads `~/.config/chonk/config.toml` and picks up changes within a second or so. When the file has a mistake, chonk keeps the last good version and `chonk status` says what's wrong. If the daemon starts with a mistake in the file, there is no good version yet, so no job starts until you fix it. You only need to write down what you want to change. These are the defaults:\n\n```toml\nkeep = \"7d\"               # how long finished jobs and their logs stay\n\n[memory]\nstart_below = 70          # percent\nreap_above = 85           # stop a job when memory stays over this...\nreap_after = \"1m\"         # ...for this long\ncritical_above = 90\ncritical_after = \"10s\"\nsettle = \"1m\"             # how long memory must be low again after stopping a job\n\n[cpu]\nhold_above = 90           # percent\n\n[reap]\ngrace = \"15s\"             # time to clean up before a job is killed, see Stopping above\nbackoff = \"1m\"            # wait before the first new try, doubles every time\nbackoff_max = \"1h\"\nprotect_after = 3         # a job stopped this often is protected\n\n[start]\nwarmup = \"1m\"             # how long to watch a command chonk hasn't seen before...\nassume = \"2G\"             # ...and the memory it counts as until then, at most 15% of all of it\nsave_room_after = \"3m\"    # how long a job waits before later light jobs have to leave it room\novertake_for = \"10m\"      # how long others can pass a job before it gets its turn\n\n[queues.heavy]\n\n[queues.light]\npriority = 10\nmax_jobs = 8\nskip_line_under = \"2G\"\n```\n\n### Add a queue\n\nAny `[queues.NAME]` section adds a queue. All of its settings are optional:\n\n| Setting | What it does |\n| --- | --- |\n| `priority` | Queues with a higher number go first. The default is 0 |\n| `max_jobs` | The most jobs that run at once |\n| `max_memory` | The most memory that its jobs use together, like `\"8G\"` |\n| `protected` | Never stops its jobs to free memory |\n| `background` | For things that run until you stop them, such as dev servers. `--alone` doesn't wait for them. They're protected too, unless you set `protected = false` |\n| `skip_line_under` | Jobs that need less memory than this skip the line, and so do commands chonk has never seen. The others wait as if `priority` were 0 |\n\n### Keep some memory for yourself\n\nchonk counts the whole machine and every cgroup limit it runs under, and goes by the fullest one. Set `memory.limit` to have it count on less:\n\n```toml\n[memory]\nlimit = \"24G\"\n```\n\n### In a container\n\nA container often can't see its own memory limit, or shares one with other containers. Mount the cgroup folder that has the limit into the container as read-only, and point chonk at it:\n\n```toml\n[memory]\ncgroup = \"/host-cgroup\"\n```\n\nchonk then goes by that folder alone.\n\n## Good to know\n\n- CPU use only counts the cores that chonk may run on, which matters in a container that's limited to some of them.\n- Memory use leaves out the file cache, because Linux gives that back when programs need it.\n- chonk writes job output, commands and folders to `~/.local/state/chonk`, which only you can read. It never writes a job's environment to disk.\n- What chonk itself has to say goes to stderr, so stdout only has the command's output.\n- The command's stdout and stderr both end up on stdout, in the order they were written. Commands can't read from stdin.\n- When a command ends, chonk stops everything that it left running in the background, and only then ends itself. What runs in a session of its own gets 5 seconds to finish first. Start things that should stay, like a dev server, as a job of their own in a `background` queue.\n- Jobs get their umask and `ulimit` from the daemon, not from where you ran `chonk run`.\n- On a machine you use over SSH, run `loginctl enable-linger` once. Without it, systemd may stop your jobs when you log out.\n- Ctrl-C stops `chonk run` but not the job. Use `chonk cancel` for that.\n- Inside a job, `chonk run` runs the command right away, because the job already has its place.\n\n## Work on it\n\n```sh\nmake check   # types and lint\nmake test    # unit tests\nmake e2e     # runs the real program against made-up memory numbers\n```\n\nThe end-to-end tests don't put load on your machine. They point chonk at a folder with fake cgroup files.\n\nThe daemon starts in [daemon.blood](src/daemon.blood), and `src/daemon/` holds what it decides with. What `chonk` prints is in `src/client/`. The process that runs a single job is [keeper.blood](src/keeper.blood).\n\nEverything specific to Linux is behind the `Machine` service in [model.blood](src/model.blood) and lives in [linux.blood](src/linux.blood). Another operating system needs its own version of that one file.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

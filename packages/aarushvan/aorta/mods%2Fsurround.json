@@ -1,0 +1,63 @@
+{
+  "key": "aarushvan/aorta/mods/surround",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/surround",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.surround",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta.graphemes",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/surround/README.md",
+  "readme": "# aorta.surround\n\nWrap a selection with quotes, brackets or HTML/XML-style tags, and unwrap or change an existing\nsurround. Pure text and byte-offset logic; the app applies the returned text and selection.\n\n## What works\n\n- **Pairs**: single quote, double quote, backtick, `()`, `[]`, `{}` and `<>` (`Pair`, `all_pairs()`,\n  `wrap_pair`, `change_pair`). Custom open/close strings also work through `wrap`/`change`\n  (for example `\"/*\"`, `\"*/\"`).\n- **Tags**: `Tag.new(name, attrs)` builds `<name attrs>` / `</name>`; `wrap_tag`, `change_tag`.\n  Attributes are trimmed and joined after one space; an empty attrs string gives `<name>`.\n  Tags with quoted attributes containing `>`, nested same-name tags, and namespaced names\n  (`x:tag`) are parsed correctly.\n- **Selections**: byte offsets are clamped to `0..text.len()` and floored to UTF-8 character\n  boundaries; reversed `anchor`/`caret` inputs are normalized forward. Returned offsets are\n  always forward (`anchor <= caret`).\n- **Non-empty selection**: the pair goes around the selected text and the returned selection\n  covers the original selected text inside the pair (`anchor` at content start, `caret` at\n  content end). Multiline selections wrap as-is; nothing is re-indented or aligned.\n- **Empty selection**: inserts `open + close` and places the caret between them\n  (`anchor == caret == lo + open.len()`). For a tag, the caret sits between `<tag ...>` and\n  `</tag>`. An empty `open` and `close` is a no-op (`changed == false`).\n- **Unwrap with a non-empty selection**: removes delimiters immediately outside the selection\n  (`(hi)` selected as `hi` -> `hi`) or delimiters that delimit the selection itself\n  (`(hi)` selected whole -> `hi`); the returned selection covers the content. If delimiters are\n  not adjacent to or delimiting the selection, the text is unchanged.\n- **Unwrap at a caret (empty selection)**: removes the innermost enclosing pair or tag. Quotes\n  and brackets scan outward (brackets are nesting-aware; escaped quotes are skipped), tags are\n  matched by name with nesting. The caret stays on the same content offset.\n- **Angle brackets**: `<...>` is only treated as a pair at a caret when the inner text does not\n  start or end with whitespace, so `a < b c > d` comparisons are not unwrapped while generics\n  such as `Vec<u64>` are.\n- **Change**: replaces an existing surround (pair or tag) with a new pair or tag while keeping\n  the selection or caret on the same content; offsets are remapped through both delimiter\n  lengths. With no existing surround it falls back to `wrap`. Changing to identical delimiters\n  reports `changed == false`.\n- **State**: `State` remembers the last delimiters (`remember`, `remember_pair`,\n  `remember_tag`) for `State.repeat`.\n- **Storable**: `State`, `Done`, `Tag` and `Pair` are plain owned data and work inside the `S`\n  type of `ui.app.Runner.next` (`std.Storable`); the tests check the bounds at compile time.\n  Nothing is linear and nothing needs to live outside `S` — there are no handles, views,\n  closures, OS resources or files. `State` is optional; the app can also call the stateless\n  functions directly. All functions are deterministic; no files, network, clock or globals.\n\n## Test command and output\n\n```\nAorta\\tools\\hb.ps1 -Lane surround check mods/surround\nok: check\n\nAorta\\tools\\hb.ps1 -Lane surround test mods/surround --engine native\nok listed=0 picked=15 executed=15 passed=15 failed=0 skipped=0 refused=0\n```\n\nTests cover: `std.Storable` bounds; every delimiter; empty selection at start, middle, end and\nempty text; multiline selection and multiline tags; wrapping inside existing text; reversed and\nout-of-range offsets; multi-byte characters and non-boundary offsets; custom delimiters; tag\nattributes and default attrs; unwrap by selection outside/inside and unchanged cases; unwrap at\ncaret for every pair kind, nested brackets, nested and attributed tags, namespaced tags, escaped\nquotes and multiline quotes; unmatched tags; angle comparison vs generics; change for pair/tag\nboth ways and fallback wrap; state remember/repeat and independence of clones; and a\nwrap -> change -> unwrap round trip on a multiline selection.\n\n## Known gaps\n\n- No UI view, keybinding, menu or input handler is included; the module is not wired into\n  `app/`. The app maps keys to the calls below and applies the returned text.\n- \"Change\" is a two-call flow: the app supplies the new delimiters/tag (for example from a\n  palette or prompt). There is no interactive surround picker or cycling of delimiter types.\n- Quotes are matched by nearest unescaped quote on each side; apostrophes in prose (for example\n  `don't`) can be mistaken for a quote surround at a caret. No language-aware string parsing.\n- HTML comments, doctypes, processing instructions, CDATA and self-closing tags are not\n  surrounds; self-closing tags are skipped, so `<br/>x` has no tag surround.\n- Unwrap with a non-empty selection does not search farther outward: delimiters must touch the\n  selection or delimit it. Only an empty caret scans enclosing delimiters.\n- Wrapping does not re-indent or add newlines for multiline selections, and does not escape\n  delimiters already present in the selected text.\n- `Done.text` is the whole new text; the app decides how to turn that into a document edit\n  (and should preserve undo grouping as it sees fit).\n\n## API (`namespace aorta.surround`)\n\nTypes:\n\n- `@derive(Copy, Eq, Show) pub enum Pair { Single, Double, Backtick, Paren, Bracket, Brace, Angle }`\n- `@derive(Eq) pub struct Tag { pub name: str, pub attrs: str = \"\" }`\n- `@derive(Eq) pub struct Done { pub text: str, pub anchor: u64, pub caret: u64, pub changed: bool }`\n- `pub struct State { pub open: str = \"(\", pub close: str = \")\" }`\n\nFunctions:\n\n| Call | Returns | Meaning |\n|---|---|---|\n| `Pair.open(p)` / `Pair.close(p)` | `str` | Delimiters of `p`. |\n| `all_pairs()` | `[Pair; 7]` | Every built-in pair in menu order. |\n| `Tag.new(name, attrs)` | `Tag` | Trimmed name and attributes. |\n| `Tag.open(t)` / `Tag.close(t)` | `str` | `<name attrs>` / `</name>`. |\n| `State.new()` | `State` | Defaults to parentheses. |\n| `State.remember(mut s, open, close)` | `()` | Remember custom delimiters. |\n| `State.remember_pair(mut s, p)` | `()` | Remember a built-in pair. |\n| `State.remember_tag(mut s, t)` | `()` | Remember a tag. |\n| `State.repeat(s, text, anchor, caret)` | `Done` | Wrap with remembered delimiters. |\n| `clamp_offset(text, at)` | `u64` | Clamp and floor to a UTF-8 boundary. |\n| `bounds(text, anchor, caret)` | `(u64, u64)` | Normalized forward selection. |\n| `wrap(text, anchor, caret, open, close)` | `Done` | Wrap selection with custom delimiters. |\n| `wrap_pair(text, anchor, caret, p)` | `Done` | Wrap with `Pair`. |\n| `wrap_tag(text, anchor, caret, t)` | `Done` | Wrap with `Tag`. |\n| `unwrap(text, anchor, caret)` | `Done` | Remove surrounding pair/tag if found. |\n| `change(text, anchor, caret, open, close)` | `Done` | Change existing surround, or wrap if none. |\n| `change_pair(text, anchor, caret, p)` | `Done` | Change to `Pair`. |\n| `change_tag(text, anchor, caret, t)` | `Done` | Change to `Tag`. |\n\n## App integration calls\n\nNo module state is required for one-shot wrapping. Optionally put\n`surround: aorta.surround.State` in the app's `S` (`std.Storable`) with `State.new()`;\neverything else is passed in and returned as `Done` (`std.Storable` as well). Nothing linear\nmust live outside `S`.\n\n- **On input** (for example a \"Wrap selection\" key or palette command), with the open buffer's\n  text `text`, and `(lo, hi) = buf.sel()` (forward byte offsets from `Buffer.sel`):\n\n  ```blood\n  // Pick the call for the command; each returns a Done.\n  let d = aorta.surround.wrap_pair(text, lo, hi, .Double)      // quotes/brackets\n  let e = aorta.surround.wrap_tag(text, lo, hi, aorta.surround.Tag.new(\"div\", \"class=\\\"box\\\"\"))\n  let f = aorta.surround.change_pair(text, lo, hi, .Brace)    // change, or wrap if none\n  let g = aorta.surround.unwrap(text, lo, hi)                 // unwrap; empty selection = caret\n  // If using State (s.surround is the app state field):\n  s.surround.remember_pair(.Paren)\n  let h = aorta.surround.State.repeat(s.surround, text, lo, hi)\n  ```\n\n  If `d.changed`, replace the buffer text with `d.text` (through the buffer/document edit path\n  so undo and dirty tracking still work), then set `buf.anchor = d.anchor` and\n  `buf.caret = d.caret`. Reindex/caches happen through the app's normal edit path. If\n  `!d.changed`, leave the buffer untouched (the returned selection is the normalized input).\n\n- **Each frame**: no calls. Rendering and keybinding registration are app-owned; nothing in this\n  module needs polling, timers or background work.\n- **On exit**: no calls; there is nothing to release. All values are ordinary owned data and are\n  dropped with `S`.\n\nApp-side changes needed (not done here): add `aorta.surround` to the app package deps, add the\nkey/palette commands, and route `Done` through the existing buffer edit and selection update\npath. No changes to `core/`, `pkg/`, `std/` or other mods are required.\ned.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

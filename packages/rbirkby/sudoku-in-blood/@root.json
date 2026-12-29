@@ -1,0 +1,41 @@
+{
+  "key": "rbirkby/sudoku-in-blood",
+  "owner": "rbirkby",
+  "repo": "sudoku-in-blood",
+  "path": "",
+  "repo_id": 1513086165,
+  "first_party": false,
+  "name": "sudoku",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Stdio",
+    "Fs"
+  ],
+  "entry": "sudoku.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Peter Norvig's sudoku solver ported to Blood",
+  "topics": [
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "14bc0ca62fcf0e7a6c8f7a60a6e8ae09968d6109",
+  "latest_commit": 1798326500,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Sudoku Solver in Blood Lang\n\n[sudoku.blood](sudoku.blood) is a single-file port of Peter Norvig’s\n[Solving Every Sudoku Puzzle](https://norvig.com/sudoku.html). The goal is to\nmake the algorithm easy to compare with the [Python 3 version](sudoku.py),\nnot to produce the fastest possible solver. Both propagate constraints, then\ntry the square with the fewest remaining choices using depth-first search.\n\n## Run it\n\nFrom the directory containing the puzzle files:\n\n```sh\npython3 sudoku.py\nblood check\nblood test\nblood run --release\n```\n\nPython runs its unit test before the benchmarks. To match the benchmark\ninterpreter, use `python3.15 sudoku.py` if `python3` points to another version.\nBlood runs the unit test separately with `blood test`. Use `blood run` for\ndevelopment and `blood run --release` for performance comparisons.\n\n## Python vs. native Blood\n\nThe release build solved **3.3–3.4× as many puzzles per second as Python**\nwhile using **88% less peak resident memory**. The development build solved\n22–23% fewer puzzles per second on the hard and hardest sets. Its easy-set\nresults varied more, ranging from 402 to 543 puzzles per second.\n\n| Solver | [Easy (50)](easy50.txt) | [Hard (95)](top95.txt) | [Hardest (11)](hardest.txt) | Peak RSS (MiB) |\n| --- | ---: | ---: | ---: | ---: |\n| CPython 3.15.3 | 681 | 196 | 518 | 17.05 |\n| Blood development | 413 | 151 | 405 | 4.09 |\n| Blood release | 2,282 | 653 | 1,726 | 2.11 |\n\nThe three dataset columns show puzzles per second (higher is better).\nPeak RSS is the most physical memory the process used across all three\ndatasets (lower is better). The dataset names are Norvig’s, not a ranking\nof how much search each puzzle requires.\n\n## What the data types cost\n\nA dictionary can hold strings or bitmasks, as can a vector. We varied\nsquare lookup and candidate storage independently in four native release builds.\n\n| Square lookup | Candidates | Easy (Hz) | Hard (Hz) | Hardest (Hz) | Peak RSS (MiB) |\n| --- | --- | ---: | ---: | ---: | ---: |\n| String-keyed map | String (this port) | 2,282 | 653 | 1,726 | 2.11 |\n| String-keyed map | Bitmask | 4,450 | 1,318 | 3,322 | 2.06 |\n| Indexed vector | String | 5,292 | 1,518 | 4,051 | 1.88 |\n| Indexed vector | Bitmask | 21,902 | 6,794 | 15,991 | 1.84 |\n\nOn the 95 hard puzzles, bitmasks alone roughly doubled throughput and\nindexing alone gave a 2.3× speedup. Combining them gave **10.4× the\nthroughput** of this port and reduced peak RSS by **13%**.\nIndexing avoids hashing square names, while masks let the solver test\nand remove candidates with bit operations instead of string operations.\n\n## WebAssembly\n\nUnder Node.js 26.15.1, the Wasm release build reached **70–80% of native\nBlood’s throughput** and solved **2.3–2.7× as many puzzles per second as CPython**.\nAll 156 solutions matched the native release build exactly.\n\n| Wasm build | Easy (Hz) | Hard (Hz) | Hardest (Hz) | Module (KiB) | Linear memory (KiB) | Node peak RSS (MiB) |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n| Map + string (development) | 503 | 154 | 416 | 536.3 | 1,280 | 61.27 |\n| Map + string (release) | 1,593 | 508 | 1,377 | 231.4 | 1,280 | 63.47 |\n| Map + bitmask (release) | 2,553 | 845 | 2,268 | 228.6 | 1,216 | 64.44 |\n| Vector + string (release) | 3,791 | 1,412 | 3,846 | 124.6 | 1,152 | 60.20 |\n| Vector + bitmask (release) | 12,344 | 5,286 | 13,966 | 167.2 | 1,152 | 63.58 |\n\nModule size is the uncompressed Wasm file on disk. Linear memory is the\ncapacity of the module’s memory at exit, not the amount of live solver data.\nPeak RSS includes the entire Node.js process, including V8 and the module.\n\nTo reproduce the first two rows with Blood and Node.js 26:\n\n```sh\nsh bench-wasm.sh --dev\nsh bench-wasm.sh --release\n```\n\n[bench-wasm.sh](bench-wasm.sh) builds a temporary copy for `wasm32-wasip1`.\nBlood 0.0.23’s usual file reader does not link on this target, and\n`std.perf.now_ns()` returns zero. The script feeds the same files through\nstdin and uses the WASI monotonic clock around each call to `solve`.\nThe solver itself is unchanged.\n\n## Why keep dictionaries and strings?\n\nNorvig’s `values['C2'] == '137'` tells you immediately that row C, column 2\ncan contain 1, 3, or 7. Blood’s `Map<str, str>` preserves that meaning:\n`values.get(\"C2\")` looks up the same candidate string. The unit and peer\ntables use the same labels, so a test or debugger can refer to `C2` directly.\n\nThe indexed bitmask equivalent is `values[19] == 0b001000101`. To read it,\nyou need to know that squares are numbered from zero in row-major order and\nthat the lowest bit represents digit 1. Strings also make the propagation\nrules visible: `current.contains(digit)` tests membership,\n`current.replace(digit, \"\")` removes a choice, and `remaining.len() == 1`\nidentifies a forced move. That direct correspondence is why this port keeps\nthe slower representation.\n\n## Benchmark method\n\nWe ran each solver five times on an Apple M1 Pro with macOS 27.3.1,\nCPython 3.15.3 (uv-managed arm64 build) and Blood 0.0.23 (`d1b78d0b`).\nThe tables show medians. Every run solved all 156 fixed puzzles.\nWe omitted the random batch from temporary copies of both programs because\nthey generate different puzzles.\n\n- **Throughput:** Each program times parsing and search, including construction\n  of its returned solution. File I/O, display and validation are outside the timer.\n- **Native memory:** We used `/usr/bin/time -l` on each fresh process and divided\n  maximum resident set size in bytes by 1,048,576. We ran CPython directly\n  and used standalone executables from `blood build --dev` and\n  `blood build --release` so compilation was excluded. RSS includes the\n  interpreter or runtime, startup, input and validation, not just solver data.\n- **Wasm:** Each run started a fresh Node.js 26.15.1 process (V8 14.6),\n  with no warm-up. Module loading and instantiation happened before timing;\n  any JIT compilation during a solve counted. We divided Node’s\n  `process.resourceUsage().maxRSS` in KiB by 1,024 to report MiB.\n\nThe three alternative Blood builds were temporary experiments, not modes\nin this repo. All used the same propagation rules and search order. The\nvector variants numbered squares 0–80 in row-major order and used indices\nfor units and peers. The bitmask variants used the low nine bits of a\n`u64` and tried digits in ascending order.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

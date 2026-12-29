@@ -1,0 +1,62 @@
+{
+  "key": "voidfab/bloodmagic/tools/bm_cli_scaffold",
+  "owner": "voidfab",
+  "repo": "bloodmagic",
+  "path": "tools/bm_cli_scaffold",
+  "repo_id": 1508349565,
+  "first_party": false,
+  "name": "bm_cli_scaffold",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Process",
+    "Stdio"
+  ],
+  "entry": "bm_cli_scaffold.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "ui lib written in 🩸- gpu primitives, plugin architecture, single-source shaders, and zero-import wasm + wgpu studio playgrounds.",
+  "topics": [
+    "apple-metal",
+    "apple-silicon",
+    "audio-synthesis",
+    "blood",
+    "blood-lang",
+    "graphics",
+    "macos",
+    "metal",
+    "shaders",
+    "ui-library",
+    "webassembly",
+    "webgpu",
+    "wgsl"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c23ccf28f9e8010b178c32d4fa304534a3dc2d54",
+  "latest_commit": 1798571820,
+  "versions": [
+    "v4.0.0",
+    "v3.2.0",
+    "v3.1.0",
+    "v3.0.0",
+    "v2.0.0",
+    "v1.0.0"
+  ],
+  "license": "MIT",
+  "stars": 15,
+  "archived": false,
+  "fork": false,
+  "readme_path": "tools/bm_cli_scaffold/README.md",
+  "readme": "# bm_cli_scaffold\n\nGenerate a Blood 0.0.26 project for the [BloodMagic](https://github.com/voidfab/bloodmagic) component libraries. Choose a fresh output directory for each project. The generator writes `workspace.blood` and `LICENSE` at the destination root as well as the named package.\n\n## Build the CLI\n\nRun these examples from the BloodMagic repository root. Project names start with a lowercase ASCII letter and contain up to 48 lowercase letters, digits or underscores.\n\n```sh\nout=\"$(mktemp -d)\"\nblood build bm_cli_scaffold.main --dev -o \"$out/bloodmagic\"\n\"$out/bloodmagic\" --list-templates\n```\n\n## Desktop and GPUI\n\nThe default `--desktop` template uses `bm_app`, `bm_theme`, `bm_effects` and `bm_devtools`. It starts with `ThemeService.PostIndustrial`. The `--gpui-plugin` template includes plugin descriptors, the WASM sandbox and a Rust host example for C ABI v4.\n\nEach generated native workspace lists the local libraries needed for its template. Copy the matching `libs` directory once before resolving the workspace.\n\n```sh\n\"$out/bloodmagic\" new surface_desktop --desktop --out \"$out/desktop\"\ncp -R libs \"$out/desktop/\"\n(cd \"$out/desktop\" && blood pkg lock && blood check surface_desktop && blood test surface_desktop)\n\n\"$out/bloodmagic\" new surface_gpui --gpui-plugin --out \"$out/gpui\"\ncp -R libs \"$out/gpui/\"\n(cd \"$out/gpui\" && blood pkg lock && blood check surface_gpui && blood test surface_gpui)\n```\n\nSee the [GPUI guide](../../docs/guides/gpui-embedding.md) to build the separate Metal library for the Rust host.\n\n## Native window and browser\n\nThe `--wasm` starter draws the same interactive signal inspector in native Blood and zero-import Blood WASM. It needs no local library copy. Both targets use one painter, six palettes, a movable probe and a playback clock. The browser respects reduced motion.\n\n```sh\n\"$out/bloodmagic\" new surface_wasm --wasm --out \"$out/browser\"\ncd \"$out/browser\"\nblood pkg lock\nblood test surface_wasm\nblood build surface_wasm_native.main --release --opt 3 -o ./inspector\n./inspector --smoke\n./inspector --rgba still.rgba\nblood build surface_wasm --target wasm32-unknown-unknown --emit cdylib --release --opt 3 -o surface_wasm/web/surface_wasm.wasm\npython3 -m http.server 8000 --directory surface_wasm/web\n```\n\nOpen `http://localhost:8000/`. See [Industrial components](../../docs/guides/industrial-components.md) for the native theme, edge and motion APIs.\n\nRun `./inspector` to open the native window. Use keys 1–6 to change palettes,\nSpace for playback and the arrow keys to move the probe. Edit `surface_wasm/src/scope.blood`\nto change both views. The raw still is 1200 × 700 RGBA8. Include the compiled module\nin the generated site's Pages deployment.\n\nThe CLI bundles the shared browser loader so it works outside a checkout.\nAfter changing `src/browser.blood`, rebuild the CLI and run\n`\"$out/bloodmagic\" --print-loader > docs/shared/blood_surface.js` from the\nBloodMagic root. The scaffold test checks byte-for-byte agreement.\n\n### Several surfaces on one page\n\nThe first `canvas[data-blood]` supplies the default view. A page with one surface needs no other choices. For deep links to other views, see [Map Atlas](../../docs/web_map_studio/index.html) and [atlas_entry](../../web/atlas_entry/src/entry.blood).\n\nThe default canvas can specify `data-default=\"?mode=0\"` and `data-entry=\"entry.wasm\"`. An empty address uses the default immediately. If a search or fragment is present, the shared loader runs the entry module before requesting any surface assets. The module has no imports. Its `entry(input:[u8], mut out:[u8])->u32` export receives up to 4,096 UTF-8 bytes of search and fragment. Return the number of output bytes including the first byte, which chooses the panel. A zero length signals an error.\n\n- Panel 0 keeps the original markup.\n- Panels 1 through 255 copy a local `<template data-panel=\"1\">` or its numbered equivalent into the canvas parent. Include the canvas, its inputs and the accessible controls. Keep the loading message and templates outside that parent.\n- The remaining bytes hold the initial query for Blood. Only the selected surface reads assets. The entry module supplies neither markup nor module paths.\n\nUse normal page links to change families. A new page starts a new instance. Keep controls that need to share in-memory data on the same surface.\n\n## Show progress for deferred files\n\nThe shared loader cancels a deferred file after 30 seconds without incoming data. A long transfer can finish while bytes continue to arrive. With streaming responses, add an optional `file_progress(id:u64,slot:u32,received:u32,total:u32)` export to show how much of a file has arrived. The total is zero when the response has no usable length, including compressed responses.\n\nUse `supply` to decide when a file is ready. A byte count alone cannot establish that a transfer succeeded. A module can also request the leading bytes with `prefix_length` and receive them through `supply_prefix` to show a verified preview.\n\n## Wrap a binary in a Mac app\n\n```sh\n\"$out/bloodmagic\" bundle ./bloodmagic-signal09 Signal09.app dev.example.signal09 \"Signal 09\"\n```\n\nThis writes `Info.plist`, copies the binary and signs the app for this computer only. It replaces an earlier app at the same path and refuses any other folder.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

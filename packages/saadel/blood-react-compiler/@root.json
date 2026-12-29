@@ -1,0 +1,51 @@
+{
+  "key": "saadel/blood-react-compiler",
+  "owner": "saadel",
+  "repo": "blood-react-compiler",
+  "path": "",
+  "repo_id": 1509227810,
+  "first_party": false,
+  "name": "brc",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "brc.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A TSX/JSX React Compiler written in Blood",
+  "topics": [
+    "blood-lang",
+    "jsx",
+    "react-compiler",
+    "tsx",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d00ad6b9628c238c66e407c5ad6fa54b6f6449e1",
+  "latest_commit": 1798474453,
+  "versions": [
+    "v0.7.0",
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 5,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"assets/logo.svg\" alt=\"blood-react-compiler logo\" width=\"136\" height=\"136\" />\n</p>\n\n<h1 align=\"center\">blood-react-compiler (<code>brc</code>)</h1>\n\n<p align=\"center\">An auto-memoizing TSX/JSX compiler written in <a href=\"https://blood-lang.org\">Blood</a>.</p>\n\n<p align=\"center\">\n  <strong>1.05 MB</strong> native binary · <strong>79.1 KB</strong> gzipped WASM (<code>imports: []</code>) · <strong>200/200</strong> official Meta fixtures · <strong>27/27</strong> runtime execution parity\n</p>\n\n<p align=\"center\">\n  <a href=\"https://saadel.dev/brc/\"><strong>Live Playground</strong></a> · <a href=\"#vite-plugin\"><strong>Vite Plugin</strong></a> · <a href=\"#benchmarks\"><strong>Benchmarks</strong></a> · <a href=\"#parity\"><strong>Parity</strong></a>\n</p>\n\n---\n\n## Before / After\n\n```tsx\n// Input (TSX)\ninterface BadgeProps {\n  label: string;\n  count?: number;\n}\n\nexport function Badge({ label, count = 0 }: BadgeProps) {\n  return <span className=\"badge\">{label}: {count}</span>;\n}\n```\n\n```jsx\n// Output (brc compile)\nimport { c as _c } from \"react/compiler-runtime\";\n\nexport function Badge({ label, count = 0 }) {\n  const $ = _c(3);\n  let t0;\n  if ($[0] !== label || $[1] !== count) {\n    t0 = <span className=\"badge\">{label}: {count}</span>;\n    $[0] = label;\n    $[1] = count;\n    $[2] = t0;\n  } else {\n    t0 = $[2];\n  }\n  return t0;\n}\n```\n\nStatic allocations emit React's sentinel guard (`Symbol.for(\"react.memo_cache_sentinel\")`). `useMemo` and `useCallback` are unwrapped directly into `$[i]` cache slots; `\"use no memo\"` opts out at file or function level.\n\n## Vite Plugin\n\n`vite-plugin-brc` wraps the freestanding 79.1 KB WASM module with zero dependencies and VLQ Source Map v3 support:\n\n```js\n// vite.config.js\nimport brc from \"./vite-plugin-brc/index.js\";\n\nexport default {\n  plugins: [brc()],\n};\n```\n\nSee [examples/vite-react-app/](examples/vite-react-app/) for a working React 19 + Vite setup.\n\n## Benchmarks\n\n600 generated TSX components (51,000 lines, 1.27 MB) across state/effects, `useMemo`/`useCallback` lists, and conditional forms ([bench/gen_corpus.py](bench/gen_corpus.py)). Measured on Apple Silicon (median of 3 runs):\n\n| Compiler | Scope | Total | ms/file | Peak RSS | Artifact |\n|---|---|---:|---:|---:|---|\n| `babel-plugin-react-compiler` (Node 22) | Full production React Compiler | **5,523.6 ms** | 9.206 | 322.5 MiB | 15 MB `node_modules` |\n| `oxc-transform-react` (Rust, `--release`) | TS + JSX transform (no memoization) | **20.3 ms** | 0.034 | 5.6 MiB | 2.9 MB binary |\n| **`brc`** (Blood 0.0.25, `--release`) | Parse + HIR/SSA + reactive scopes + codegen | **19.7 ms** | 0.033 | 5.0 MiB | **1.05 MB** bin / **79.1 KB** gz WASM |\n\n*`oxc-transform-react` does not perform auto-memoization and is included as a native Rust TSX/JSX baseline.*\n\n## Parity\n\n### Official Meta React Compiler Suite\n\n| Slice / Check | Passing |\n|---|---:|\n| **200-fixture slice: All 4 checks** | **200 / 200** |\n| **200-fixture slice: Decision parity** (`## Error` vs `## Code`) | **200 / 200** |\n| **200-fixture slice: Valid JS/JSX** (TypeScript parser) | **200 / 200** |\n| **200-fixture slice: IR invariants** (`verify_ssa` + `verify_cache_slots`) | **200 / 200** |\n| **200-fixture slice: Memoization parity** (matches Meta's `_c(N)` decision) | **170 / 170** |\n| **100-fixture slice: All 4 checks** (`85/85` memoization) | **100 / 100** |\n\n### Runtime Execution Parity\n\n`node scripts/run_runtime_parity.mjs` executes **27/27** uncompiled vs. `brc`-compiled components across 3 renders using a `react/compiler-runtime` shim, asserting deep-equal output on render 1, strict `===` cache hits on render 2 (same props), and fresh recomputation on render 3 (changed props).\n\n## Architecture\n\nFlat `u32`-indexed arena storage throughout (`Vec` pools, no recursive heap graphs):\n\n- [`src/lexer.blood`](src/lexer.blood) — Span-based TSX/JSX lexer\n- [`src/parser.blood`](src/parser.blood) — Arena AST, TS stripping, Rules-of-React checks, directives\n- [`src/hir.blood`](src/hir.blood) — CFG lowering (`BasicBlock`, `HirInstr`, loops, closure captures)\n- [`src/ssa.blood`](src/ssa.blood) — Dominance, Phi insertion, DFS renaming, `verify_ssa`\n- [`src/reactive.blood`](src/reactive.blood) — Reactivity/mutability inference, scope merging, `$[i]` allocation\n- [`src/codegen.blood`](src/codegen.blood) — `react/compiler-runtime` emitter, JSON dumps, `verify_cache_slots`\n- [`src/main.blood`](src/main.blood) — CLI using typed effects (`needs { std.sys.Fs }`)\n- [`wasm/src/lib.blood`](wasm/src/lib.blood) — Freestanding `wasm32-unknown-unknown` exports (`imports: []`)\n\n## Usage\n\n```sh\n# Check, test, and build native binary\nblood check --all-errors\nblood test\nblood build brc.main -o brc --release\n\n# Compile files or directories\n./brc compile fixtures/01_basic_prop.tsx\n./brc compile fixtures/01_basic_prop.tsx --dump-hir\n./brc compile fixtures/01_basic_prop.tsx --dump-scopes\n./brc compile ./src --out ./dist\n\n# Build freestanding WASM (requires wasm-ld)\nBLOOD_WASM_LD=/path/to/wasm-ld \\\n  blood build brc_wasm --target wasm32-unknown-unknown --emit cdylib --opt z --lto full -o playground/brc.wasm\n\n# Run parity suites\npython3 scripts/fetch_official_fixtures.py && python3 scripts/run_parity.py\nnode scripts/run_runtime_parity.mjs\n```\n\n## Notes\n\n- **Purity annotations:** Mark external functions with `// @brc-pure fnA, fnB` (memoizable) or `// @brc-impure fnC` (forces bailout).\n- **Alias analysis:** Full worklist DFS follows alias chains and cross-branch `PhiNode` cycles without fixed hop limits.\n- **Non-React declarations:** Top-level `class`, `function*`, and `@decorator` declarations are preserved as valid JS. `switch` lowers its discriminant into SSA and emits the switch body verbatim.\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "saadel/blood-react-compiler/wasm"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

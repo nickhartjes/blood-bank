@@ -1,0 +1,55 @@
+{
+  "key": "aarushvan/aorta/mods/bindings",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/bindings",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.bindings",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/bindings/README.md",
+  "readme": "# aorta.bindings\n\nReads VS Code `keybindings.json` (JSONC) into Aorta shortcut actions, with multi-step\nchords, exact modifier matching and basic `when` clauses. Pure Blood, no UI and no file access\nexcept the path passed to `load_keybindings` / `Engine.load_file`.\n\nFiles: `package.blood` (`aorta.bindings`, caps `.Fs`, test caps `.Env, .Fs`),\n`binding.blood` (code and tests), `README.md`.\n\n## Public API (namespace `aorta.bindings`)\n\nTypes:\n- `ChordStep { key: ui.KeyIn, ctrl: bool, shift: bool, alt: bool, meta: bool }` (Copy, Eq)\n- `KeyError { reason: str }` (Eq)\n- `Issue { line: u64, column: u64, message: str }` (Eq)\n- `CompareOp { Eq, Ne }` (Copy, Eq)\n- `WhenOp { Const { value }, Ref { name }, Not, And, Or, Compare { name, op, value }, In { name, negate, values } }`\n- `WhenExpr { valid: bool, empty: bool, source: str, priv ops }`\n- `Context { priv values: Map<str, str> }`\n- `Binding { command: str, args_json: Option<str>, keys: Vec<ChordStep>, when_text: str, when: WhenExpr, line: u64 }`\n- `Catalog { bindings: Vec<Binding>, issues: Vec<Issue>, loaded: bool }`\n- `ShortcutAction { command: str, args_json: Option<str>, binding: u64 }`\n- `Outcome { None, Pending { steps: u64 }, Run { action: ShortcutAction }, Cancelled }`\n- `Engine { catalog: Catalog, priv pending: Vec<ChordStep> }`\n- `const MAX_CHORD_STEPS: u64 = 4`\n\nFunctions:\n- `parse_chord(text: str) -> Vec<ChordStep> fails { KeyError }`\n- `ChordStep.from_input(key: ui.KeyIn, mods: ui.Mods) -> ChordStep`\n- `parse_when(text: str) -> WhenExpr` (never fails; `valid == false` on unsupported/malformed text)\n- `WhenExpr.eval(w: WhenExpr, ctx: Context) -> bool`\n- `Context.new() -> Context`\n- `Context.set(mut c: Context, name: str, value: str)`\n- `Context.set_bool(mut c: Context, name: str, value: bool)`\n- `Context.for_platform(is_mac: bool, is_windows: bool, is_linux: bool) -> Context`\n- `Context.raw(c: Context, name: str) -> Option<str>`\n- `Context.truthy(c: Context, name: str) -> bool`\n- `parse_keybindings(text: str) -> Catalog` (never fails or traps)\n- `load_keybindings(path: str) -> Catalog needs { std.sys.Fs }` (never traps)\n- `Engine.new(move catalog: Catalog) -> Engine`\n- `Engine.load(mut e: Engine, text: str)`\n- `Engine.load_file(mut e: Engine, path: str) needs { std.sys.Fs }`\n- `Engine.pending(e: Engine) -> u64`\n- `Engine.cancel(mut e: Engine)`\n- `Engine.key(mut e: Engine, key: ui.KeyIn, mods: ui.Mods, ctx: Context) -> Outcome`\n- `Engine.input(mut e: Engine, ev: ui.InputEvent, ctx: Context) -> Outcome`\n\n## What works\n\n- JSONC: `//` and `/* */` comments, trailing commas, UTF-8 BOM, JSON string escapes including\n  surrogate pairs. Malformed JSON never traps: `loaded == false`, no bindings, one `Issue` with\n  1-based line/column.\n- Entry validation: non-object entries, missing/empty/non-string `key` or `command`,\n  non-string `when`, bad key names/modifiers and unsupported `when` clauses are skipped and\n  reported in `issues`; valid entries around them still load.\n- Keys: `ctrl`/`control`, `shift`, `alt`/`option`, `cmd`/`command`/`meta`/`super`/`win`/`windows`;\n  named keys enter/return, escape/esc, backspace, delete/del, tab, space, home, end,\n  pageup/up/down/left/right (+ `arrow*` and `page_*` spellings), `f1`..`f12`; single characters\n  and `plus`/`minus`; `ctrl++` means Ctrl and `+`. Case-insensitive names; lone letters folded\n  to lowercase.\n- Chords: space-separated steps up to 4, e.g. `\"ctrl+k ctrl+s\"`; `Ctrl+K Ctrl+S` also works.\n- `when`: `&&`, `||` (with `&&` binding tighter), `!`, parentheses, `true`/`false`, bare keys\n  (truthy unless missing, empty, `\"false\"` or `\"0\"`), `==`/`!=` with quoted or bare values,\n  `in [...]` and `not in [...]`. Absent keys are unequal to every value and false in `in`.\n  Unknown keys are simply absent. `Context.for_platform` sets `isMac`, `isWindows`, `isLinux`,\n  `isWeb`.\n- Matching: modifiers must match exactly (`ctrl`, `shift`, `alt` = `mods.opt`, `meta` = `mods.cmd`).\n  ASCII letter keys match either case; a binding containing `shift` also matches the US-layout\n  shifted character (for example `shift+1` matches incoming `!`). A complete match beats a chord\n  prefix. Among matching bindings the last one in the file whose `when` is true wins. While a\n  chord is pending, a key matching no active extension clears the chord and returns `.Cancelled`\n  (the key is consumed, not reprocessed); `Escape` cancels the same way.\n- `args` is returned as compact JSON text in `ShortcutAction.args_json` (numbers keep their\n  original spelling); no `args` gives `.None`. Duplicate object keys: last wins for\n  `key`/`command`/`when`/`args`, as in JSON.\n- `load_keybindings` / `Engine.load_file`: missing/unreadable files and invalid UTF-8 return a\n  catalog with `loaded == false` and one issue; they never trap.\n\n## App wiring (no app files were changed)\n\nState: add `bindings: aorta.bindings.Engine` and `keys: aorta.bindings.Context` to `App`\n(or any other state passed to `Runner.next`). `Engine` and `Context` hold only `str`, `Vec`,\n`Map`, `Option` and plain values, with no views, closures, function pointers, linear handles or\nFFI, so both meet `std.Storable` and fit the `S` of `ui.app.Runner.next`. No linear handle needs\nto live outside it.\n\nStartup (once, after `App` is built):\n```blood\ns.bindings = aorta.bindings.Engine.new(aorta.bindings.load_keybindings(path))\ns.keys = aorta.bindings.Context.for_platform(is_mac, is_windows, is_linux)\n```\nwhere `path` is the user's `keybindings.json` path (for example\n`%APPDATA%\\Code\\User\\keybindings.json` on Windows or\n`~/Library/Application Support/Code/User/keybindings.json` on macOS). Optional refresh when the\nfile changes: `s.bindings.load_file(path)` or `s.bindings.load(text)`.\n\nEach frame: **no call**. The module draws nothing and keeps no frame state.\n\nOn input, before the key reaches the editor (for example wherever `App` turns a raw key press\ninto `Msg.Key`, or from a root `v.on_input` `.Key` handler):\n```blood\nlet outcome = s.bindings.input(ev, s.keys)          // or s.bindings.key(key, mods, s.keys)\nmatch outcome {\n    .Run { action } => { /* dispatch action.command, parse action.args_json if present; consume the key */ }\n    .Pending { .. } => { /* consume the key; show chord hint if desired */ }\n    .Cancelled => { /* consume the key */ }\n    .None => { /* fall through to editor / other shortcuts */ }\n}\n```\nSet the context keys the user's clauses mention before calling, for example\n`s.keys.set_bool(\"editorTextFocus\", true)`, `s.keys.set(\"editorLangId\", \"rust\")`,\n`s.keys.set_bool(\"inQuickOpen\", s.palette.open)`.\n\nOn exit: **no call**; dropping `App` frees the catalog and any pending chord. No processes or\nfiles are left open.\n\n## Known gaps\n\n- Only user `keybindings.json` is read; there is no built-in default keymap. Removals\n  (`\"key\": \"-ctrl+k\"`) are reported and skipped.\n- Regex `when` operators `=~` / `!~`, the `match` operator, the `in`/`not in` non-list form,\n  and numeric/boolean typed comparisons are not supported; such clauses make the entry invalid\n  and it is skipped with an issue.\n- `when` context keys are not computed or validated by this module; the app supplies them.\n- No `insert` key, no `f13`+, no mouse keys, chords longer than 4 steps, or sequences beyond\n  two keys are special-cased.\n- Shifted-character matching uses the US keyboard layout; other layouts rely on the app's\n  `KeyIn.Char` value equalling the unshifted character.\n- Key repeat, `when` re-evaluation mid-chord beyond the next key check, and command dispatch\n  itself are left to the app. `.Cancelled` does not re-deliver the key as a fresh binding.\n- `Context.raw` distinguishes absent (`None`) from empty (`Some(\"\")`).\n\n## Test command and real output\n\nFrom `Aorta`:\n\n```\npowershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane bindings test mods/bindings --engine native\n```\n\nReal output (13 tests: chords, bad chords, JSONC, malformed JSON, bad entries, when clauses,\nplatform keys, single-key modifier/shift matching, precedence and when selection, chords and\ncancel, exact-vs-chord, load/input wrapper, temporary-file load):\n\n```\nok listed=0 picked=13 executed=13 passed=13 failed=0 skipped=0 refused=0\n```\n\n`check` output: `ok: check`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app",
+    "aarushvan/aorta/mods/keyui",
+    "aarushvan/aorta/mods/registry"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

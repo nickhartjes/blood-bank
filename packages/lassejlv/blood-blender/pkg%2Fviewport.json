@@ -1,0 +1,88 @@
+{
+  "key": "lassejlv/blood-blender/pkg/viewport",
+  "owner": "lassejlv",
+  "repo": "blood-blender",
+  "path": "pkg/viewport",
+  "repo_id": 1509993991,
+  "first_party": false,
+  "name": "viewport",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "viewport.compare.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "parity",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "geom",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "2e83d870a934cb5394f8aeae7cdf6dfb9ce48086",
+  "latest_commit": 1798291951,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 12,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/viewport/README.md",
+  "readme": "# Viewport\n\nDraw a `Scene` of meshes and objects from `scene.blood`. Objects index the mesh\narray; object IDs and mesh IDs are stable within a renderer. Increase a mesh's\n`revision` when its shape, sharp edges, colour attributes or material indices\nchange, and its `flags_revision` when its selection or other marks change.\nProvide one corner vertex and edge per loop, plus a final face offset equal to\nthe loop count. Optional arrays are either empty or cover their whole domain.\n\n```blood\nlet r = viewport.Renderer.open()?\ndefer r.close()\nlet view = viewport.View.new(960.0, 720.0)\nlet _ = r.draw(scene, view, viewport.Look {})?\nlet bytes = r.png()?\n```\n\nProvide `viewport.gpu.Driver` at the root. For a window, call `ui.want_gpu()`\nbefore opening the window and pass the pair from `Window.gpu_device()` to\n`Renderer.open`. After each draw hand `r.texture()` to `Window.show_texture`\non that same device. Use the physical pixel size of the view. View coordinates\nare bottom-left; `pixels()` and the PNG have a top-left origin.\n\nDraw with `Frame { quality: .Moving }` when navigating. For progressive\nantialiasing use `.Still { restart: true }` on a scene or settings change, then\n`.Still { restart: false }` until `draw` returns true. Camera and mesh revision\nchanges restart automatically. `.Whole` runs all samples at once. In a camera\nview set `picture: true` to omit the frame and mask. For matcaps use `set_matcap`\nwith linear RGBA in bottom-up order and an empty array for absent highlights.\n\n`object_at` reads the visible surface ID, excluding overlay lines. Use `trim`\nafter unloading a scene to evict meshes absent from the latest draw. Release\nthe renderer once, with `close`, before closing its window.\n\n## Strokes\n\nThe last argument of `draw` takes `Inks`: layers of Grease Pencil strokes as shapes in pixels, laid over the solid picture with their opacity, blend mode and masks, and hidden by what is nearer. `ui.view3d.strokes(context, view)` makes them for a document. They depend on the view, so make them anew for each picture. They are left out over the picture of another engine (`Frame.under`), which is in display colours already.\n\n## Handles and annotations\n\n`Gizmo { pivot, translate: XYZ, rotate: XYZ, scale: XYZ }.handles(view.matrices())`\nprojects the tools for the given pivot and orientation. Draw `handles.ink` as the\nlast argument to `draw`; `handles.hit(pointer)` returns a tool and constraint\nmask from that same geometry. Set masked axes to zero to hide or lock them.\n\nSet `look.overlay.labels` to `Labels { names: true, verts: true }` (or `edges`,\n`faces`, `only_selected`). The small built-in ASCII font draws up to 1024\non-screen labels; unsupported glyphs show `?`. The separate `labels` function\nreturns the original UTF-8 strings and projected anchors for the interface.\n\n`viewport.gpu` can also be used alone, as `pkg/eevee` does: compute pipelines, storage, 3D, cube and\nmipmapped textures, views of one mip, and shaders from text made while the program runs\n(`shader_text`, in the language `shader_language` names). A pipeline's `binds` must be exactly the\nbindings its shader uses. Binding 16 is taken by Metal.\n\nThe Linux driver uses wgpu-native 29 over Vulkan. Run the included GPU tests\nwith `VIEWPORT_GPU_TEST=1 BLOOD_CC=clang-19 blood test pkg/viewport` on a\nmachine with the driver installed. Pure tests do not require a display.\n\nOn macOS `Renderer.open()` uses the system default Metal device, just like\nthe UI. The window can present `r.texture()` without lending a command queue;\nthe renderer waits for the texture's last writer before handing it over.\nAfter editing WGSL, run `cargo run --locked --manifest-path pkg/viewport/tools/metal/Cargo.toml`\nto refresh the checked-in MSL. This is a build-time Naga adapter, not a runtime\ndependency: it preserves explicit binding indices and emits the ordered table\nof storage-buffer sizes used by Metal's bounds checks.\n\n## Picking\n\n`Picker.new(scene, view, .Edge).pick(.Click(point))` returns zero or one\n`Hit { object, index }` in bottom-left device pixels. Other domains are\n`.Object`, `.Vertex`, `.Face`; area gestures are `.Box(a,b)`, `.Circle(at,r)`\nand `.Lasso(path)`. Reuse the picker for a stroke until geometry, selection or\nthe view changes. It projects geometry once, then rasterizes IDs and depth on\nthe CPU only inside the queried rectangle. For individual solid object clicks\non large scenes prefer `Renderer.object_at`.\n\n`PickOptions { through: true }` tests edit elements without occlusion. Object\ncircle and lasso use origins and box selects all touched objects by default;\n`object_geometry: true` uses actual geometry instead. The 96 comparisons in\n`select_fixture_tests.blood` use exact IDs from Blender's live OpenGL window.\n\n## World clipping\n\n`view.clip_border(a, b)` projects bottom-left device-pixel corners into four\nworld planes. They remain fixed when the view moves. Or assign up to six\n`view.clip_planes` directly: each stores `(nx, ny, nz, w)` and keeps points\nwith `n · p + w >= 0`. Zero planes do nothing. `view.clear_clip()` disables\nall six. Rebuild the picker after changing clipping. The GPU cuts fragments\non interpolated world positions; the picker intersects edges and polygons\nwith the same half-spaces before rasterization.\n\nThe oracle uses the saved Layout projection, compares every coefficient\n(distance terms divided by view distance), and allows 3e-4 absolute error.\nBlender constructs the normals from differences of f32 near-plane corners:\ntheir precision is limited by the eye distance divided by clip start\n(`18.39 / 0.01 × 2⁻²³ ≈ 2.2e-4`). Blood instead transforms the planes directly.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "lassejlv/blood-blender/app",
+    "lassejlv/blood-blender/pkg/eevee",
+    "lassejlv/blood-blender/pkg/eevee_check",
+    "lassejlv/blood-blender/pkg/eevee_render",
+    "lassejlv/blood-blender/pkg/mcp",
+    "lassejlv/blood-blender/pkg/ui.view3d",
+    "lassejlv/blood-blender/tools/viewport_window"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

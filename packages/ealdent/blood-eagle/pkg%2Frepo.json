@@ -1,0 +1,40 @@
+{
+  "key": "ealdent/blood-eagle/pkg/repo",
+  "owner": "ealdent",
+  "repo": "blood-eagle",
+  "path": "pkg/repo",
+  "repo_id": 1516950477,
+  "first_party": false,
+  "name": "repo",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A painless web framework written in Blood, inspired by Phoenix framework (Elixir).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b1dceeabc3a41dc80e14ba067ad9db44285a7d8",
+  "latest_commit": 1798564653,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/repo/README.md",
+  "readme": "# A bounded repository queue\n\nA shareable HTTP worker can send a typed command to a resource that must stay inside its own task. This is useful for [Blood's SQL database service](https://github.com/anomalyco/blood/blob/v0.0.25/pkg/sql/db.blood), whose layers can run in a scoped task but cannot back a shareable service directly. The queue requires no SQL, filesystem or HTTP dependencies.\n\n```blood\nlet queue = repo.Queue.new<u64, u64>(16)?\ndefer queue.release()\nlet sender = queue.sender()\ndefer sender.release()\nscope {\n    let owner = fork { repo.run<u64, u64>(queue, { n => n * 3 }) }\n    defer { queue.close(); std.tasks.Task.join_ok<()>(move owner) }\n    let reply = repo.call<u64, u64>(sender, 14)?\n    assert reply == 42\n}\n```\n\nProvide a native task pool around the scope. Borrow the sender in a shareable application layer. Use one owner per queue for resources requiring serialization, one operation per call and owned, portable values. Keep transactions on the owner by making each transaction a single command. A reply can itself be a `Result` carrying a domain error.\n\nThe capacity limits **waiting** commands, in addition to the current operation. A full queue returns `.Busy` immediately. A closed queue or cancelled wait returns `.Closed`. The latter does not say whether the operation completed. Make retries idempotent when required. The owner never blocks on delivery to a departed caller. Each operation must bound its own work. A slow one can delay all users of that resource. Use independent owners for unrelated resources.\n\nClose admission before joining the owner. A normal close drains accepted commands. Releasing the last sender also closes admission. Release the queue after joining, including on error. Run `blood test pkg/repo` for the concurrency contract.\n\n## Bound how long a caller waits\n\nUse [`repo.call_for<Q, R>(sender, move command, timeout_ns)`](deadline.blood) to limit the reply wait after admission. An atomic claim shared by owner and caller settles a race at timeout. This adds one shared allocation to the timed path. Untimed calls use no claim. A timeout of zero skips admission.\n\n| Wait error | What happened | Can this command still change state? |\n| --- | --- | --- |\n| `Busy` | All waiting slots were full. | No |\n| `Closed` | Admission closed or the caller departed before ownership passed. | No |\n| `Expired` | The caller withdrew the command before execution. | No |\n| `Unconfirmed` | The owner took responsibility before the caller stopped waiting. | Yes |\n\nUse `repo.call_while<Q, R>(sender, move command, allowance)` to\nrecheck an external budget during a wait. The callback returns the\nnumber of nanoseconds until the next check, or zero to stop. It runs\nbefore admission and after a slice expires. The ordinary reply path\nreturns as soon as the owner answers. Each call sends at most one\ncommand. A slice expiring never resubmits it.\n\nThe caller owns the clock and cancellation policy. Include the time\nleft until an absolute deadline when choosing a slice. A callback\nthat always returns a positive duration can wait indefinitely.\nKeep the callback short and independent of the database owner. See\n[the library read window](../../examples/library/repository.blood).\nThe repository itself gains no clock, HTTP or scheduler dependency.\n\nA withdrawn command occupies its queue slot until an owner sees it. Already running work needs its own database or service deadlines. An unconfirmed write may have committed. Use a stable idempotency key or check its outcome before retrying.\n\n## More than one reader\n\nWhen the resource supports parallel reads, run several scoped tasks calling `repo.run` on a separate shared read queue. Each command goes to one available owner. Completion order can differ from submission order. The handlers must be interchangeable. Keep writes and transactions that need serial ownership on one writer queue. The read queue and write queue can have different admission limits.\n\nClose the queue once and join **all** its owners before releasing it. A receiving owner interrupted by cancellation closes the shared queue and refuses queued calls. Already claimed commands can finish independently. [Tests](deadline_tests.blood) keep a reader blocked while a second reader completes and check both sides of a timeout.\n\n## Make a sequence of writes atomic\n\nSend one composite command to a repository owner when all its steps must commit together. The [named transaction runner](transactions/README.md) accepts a bounded list of application commands, a typed initial value and a callback that runs each command on the current SQL transaction. The caller receives a committed result or an error identifying the point of failure. Independent queue admissions can be interleaved with another caller's operations.\n\n## Scope list queries and load related records\n\n[Queries](queries/) builds predicates and deterministic pages from typed Blood tables. An application supplies the access predicate and the fields available for filters and ordering. Batched association queries apply the predicate to every batch and cap the total number of child rows. This package is independent of the mailbox. It can run on a repository owner, directly inside a transaction or anywhere else with `sql.Db`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ealdent/blood-eagle/examples/library",
+    "ealdent/blood-eagle/examples/sessions",
+    "ealdent/blood-eagle/pkg/session/sql"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

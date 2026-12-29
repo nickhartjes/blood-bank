@@ -1,0 +1,70 @@
+{
+  "key": "mentioum/decision-mcp/pkg/mcp.http",
+  "owner": "Mentioum",
+  "repo": "decision-mcp",
+  "path": "pkg/mcp.http",
+  "repo_id": 1516989593,
+  "first_party": false,
+  "name": "mcp.http",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "jsonrpc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Use local decision models from MCP agents and REST clients. Typed questions, versioned rubrics and on-demand inference.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "4abfccbf881813099512bccaebc7243adde670f6",
+  "latest_commit": 1798570841,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/mcp.http/README.md",
+  "readme": "# mcp.http\n\nA stateless, tools-only Streamable HTTP server for Blood. Mount it inside a Blood HTTP application and implement the tool calls. The package handles JSON-RPC framing, protocol negotiation, discovery, tool listings, and MCP result envelopes. It has no dependency on the decision gateway, an inference engine or Python.\n\n## Run a complete example\n\nWith [Blood 0.0.26](https://github.com/anomalyco/blood/blob/v0.0.26/README.md#get-started), Git and Clang 16+, run these commands from the [repository root](../..).\n\n```sh\nblood pkg fetch\nblood run echo.main\n```\n\nConnect a Streamable HTTP client to `http://127.0.0.1:8190/mcp` with no credentials, or send a request from another terminal using curl 7.82+.\n\n```sh\ncurl --fail-with-body http://127.0.0.1:8190/mcp \\\n  -H 'Accept: application/json, text/event-stream' \\\n  --json '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"echo\",\"arguments\":{\"message\":\"Hello\"}}}'\n```\n\nThe response carries the same message in `result.structuredContent` and as JSON text in `result.content[0].text`.\n\n## Use it in your own project\n\nUse Blood 0.0.26. In a new directory, save the following as `package.blood` and copy [the echo program](../../examples/echo/main.blood) into `main.blood`. For an existing workspace, merge the dependencies into the member package and the grants into `workspace.blood`.\n\n```blood\nPackage {\n    name: \"echo\"\n    entry: \"echo.main\"\n    toolchain: \"0.0.26\"\n    deps: [\n        Dep {\n            name: \"mcp.http\"\n            source: .Git {\n                url: \"https://github.com/Mentioum/decision-mcp.git\"\n                tag: \"v0.2.0\"\n                path: \"pkg/mcp.http\"\n            }\n            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]\n        }\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n    ]\n    grants: [\n        Grant { via: [\"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nRun `blood pkg lock`, `blood check --frozen`, and `blood run echo.main`. Commit the generated `package.lock` to pin the source revision and hashes. The grants above are for Blood's HTTP dependency. The MCP adapter itself opens no sockets and reads no configuration.\n\n## API\n\nCreate one `mcp.http.Server` at startup. Declare each tool with a name, description and object input schema. For example, derive `std.Json` and `std.JsonSchema` on a `Message` struct and use `Message.json_schema()`. Output schemas and behavioral annotations are optional. Duplicate or invalid names and non-object schemas produce `mcp.http.BadCatalog` at startup.\n\nCall `server.receive(req)` in your handler. It returns one of two outcomes.\n\n```blood\nmatch server.receive(req) {\n    .Reply(response) => response\n    .Call(call) => {\n        let args = call.decode<Message>() ?? return call.error(\"Supply a message string\")\n        call.success(args)\n    }\n}\n```\n\n- `.Reply` is a complete `http.Response`. Return it unchanged.\n- `.Call` exposes the registered `call.name`, raw JSON object `call.arguments`, and `call.decode<T>()`. Dispatch on the name when serving multiple tools. Your application validates constraints and owns any side effects.\n- `call.success(object)` accepts a JSON-encodable object. `call.text(message)` returns plain text. `call.error(message)` reports an application error with `isError: true`. Avoid sending private inputs or backend errors in messages.\n\n## Transport contract\n\nThe host chooses the route and listener, validates Host, sets request limits, and applies any access control. The echo example binds only to loopback. The adapter rejects browser Origin headers. Keep slow tool handlers off the HTTP reactor. The [decision gateway](../../gateway/http.blood) uses Blood's worker pool for this.\n\nThe adapter uses Blood's `http` and `jsonrpc` packages directly. It owns the `mcp.http` namespace. Blood 0.0.26 refuses a local package nested under a fetched package's name, so this workspace does not import the separate `mcp` core.\n\n- Handshake clients can use `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. Supported revisions are 2025-03-26, 2025-06-18 and 2025-11-25.\n- The 2026-07-28 revision uses `server/discover`, per-request metadata, and matching `MCP-Protocol-Version`, `MCP-Method` and tool-call `MCP-Name` headers. Discovery and list results use a zero-duration private cache policy.\n- One JSON-RPC message per POST. Requests receive JSON responses. Notifications and incoming responses receive HTTP 202. GET and DELETE return 405. No session ID is allocated. JSON-RPC batches, server-initiated messages, SSE streams, progress, resumability, prompts and resources are outside this package's scope.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mentioum/decision-mcp/examples/echo",
+    "mentioum/decision-mcp/gateway"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

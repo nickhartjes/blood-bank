@@ -1,0 +1,59 @@
+{
+  "key": "nicolasmertens/blink-blood/bench",
+  "owner": "nicolasmertens",
+  "repo": "blink-blood",
+  "path": "bench",
+  "repo_id": 1515445649,
+  "first_party": false,
+  "name": "entitybench",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Stdio",
+    "Env"
+  ],
+  "entry": "entitybench.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "blink",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A lightweight native Blood library for saved HTML, porting Blink parsing, CSS, text and responsive images for agents. Includes Chromium parity tests and benchmarks.",
+  "topics": [
+    "blink",
+    "blood",
+    "chromium",
+    "css-selectors",
+    "html-extraction",
+    "html-parser"
+  ],
+  "default_branch": "main",
+  "latest_sha": "93c011d6ec82047f15c9253cfb9e52621f1bad74",
+  "latest_commit": 1798482799,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "BSD-3-Clause",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bench/README.md",
+  "readme": "# How to reproduce the measurements\n\nFor the data and tables see [RESULTS.md](RESULTS.md). There are two\nquestions here. What does it cost to get a particular answer from a local\nHTML string? What happens when we isolate one actual Blink algorithm from\nthe rest of Chrome? The first comparison includes all the features each\nprogram has to load. The second isolates a decoder with different runtime\nand adapter code. Neither experiment predicts the cost of a new browser\nwith complete Chromium compatibility.\n\n## Run locally\n\nUse a normal Linux x86-64 account with a working browser sandbox. Follow\n[the setup and verification instructions](../docs/TESTING.md). Use a\nprocessor with x86-64-v3 for the C++ reference flags. The extra tools are\nClang++ with C++20 and the standard C++ headers, GNU `time` at\n`/usr/bin/time`, `strip`, `taskset` and readable Linux process accounting\nfor your own workers and their descendants. If a browser child cannot be\nmeasured, the run fails. Keep browser protections enabled.\n\n```sh\nexport CHROME=/path/to/chrome-headless-shell-linux64/chrome-headless-shell\nmake fixtures\nmake verify verify-small\ntaskset -pc $$\n# Substitute one allowed logical CPU for 6 in both commands.\nmake native CPU=6\nmake benchmark CPU=6\nmake report\ncat build/RESULTS.md\n```\n\n`make benchmark` writes `build/browser.json`. `make native` writes\n`build/native.json`. `make report` requires a full set of captures. For a\nshort smoke test use `taskset -c 6 node bench/run.mjs --quick` after both\nreaders are built. It writes `build/smoke.json` separately.\n\nCheck the published numbers without running a browser or downloading inputs.\n\n```sh\npython3 bench/report.py bench/data/browser.json bench/data/native.json | cmp - bench/RESULTS.md\n```\n\n## Static page tasks\n\n[fixture.mjs](fixture.mjs) generates a bird atlas with 8, 128 or 1,024\narticles. A page contains a title, description, landmarks, headings, links,\nformatting, character references and hidden spans. All HTML is local,\nscript-free and generated from fixed strings. The four tasks are distinct.\n\n| Task | Blood | Chrome Headless Shell |\n| --- | --- | --- |\n| `links` | Parse and list raw hrefs and text. | Parse with DOMParser, query all matching anchors and read the same fields. |\n| `snapshot` | Parse and apply the documented agent reading policy. | Apply a separate JavaScript implementation of the policy to a new inert DOM. |\n| `innertext` | Parse, resolve the supported styles and collect text. | Write the synthetic page into an empty live document and read `document.body.innerText`, including the layout work needed by the getter. |\n| `lookup` | Keep a parsed document with the optional ID index. Return the first matching element ID. | Keep an inert DOM and a map of elements to document-order IDs. Use `querySelector` and return the same ID. |\n\nLookup loads one page and rotates selectors for eight different articles\nnear the end. Parsing, building the ID map and the first query are included\nin the first-answer time. Warm requests send just the selector and command.\nThe other tasks rotate eight different, equal-length documents and parse a\nfresh page on every request. Pages and responses are checked for distinct\nvariants to catch stale answers.\n\n[run.mjs](run.mjs) starts a separate Node client and a fresh worker per\ntrial. It cycles through all six worker orders, changing the starting\norder by workload. There are seven trials per worker and workload. Workers\nrun sequentially on the same logical CPU. Each trial observes the first\nanswer, six more warmup requests, then 25 timed requests. File caches are\nleft alone. First-answer latency measures process startup with ordinary\nOS caching, including Chrome profile creation and reference function setup.\nIt excludes spawning the common Node client and preparing fixtures. Each\nfresh Chrome worker has an empty profile and a single offline tab.\n\n[trial.mjs](trial.mjs) uses the same Node clock and includes outgoing\nserialization, local pipes, the actual operation, return transport and\nparsing the returned JSON. The reader uses newline-delimited JSON. Chrome\nuses a DevTools pipe with a function registered once. It returns serialized\nJSON through the protocol. This extra protocol work is part of the task\ncost. There is no network, screenshot, external stylesheet or page script.\n\nValidation happens outside request timing. The driver serializes the\nreturned values in the common Node client and compares SHA-256 digests of\nevery input variant and every full answer. It checks the loaded page and\nelement count for lookup. A changed binary, different payload, wrong\nanswer, wrong browser revision or missing sample fails the run. Byte counts\nrefer to the HTML and the common JSON answer, excluding transport framing.\n\n### Memory and aggregation\n\nThe sampler enumerates children of every thread below the worker and reads\n`/proc/PID/smaps_rollup`. It includes Chrome renderer, utility and zygote\nprocesses. It omits the same Node caller on both sides. Proportional set\nsize (PSS) counts private pages in full and shared resident pages in\nproportion to their use. Private memory is Private_Clean plus Private_Dirty.\nMeasurements are taken after the first response, after warming, midway\nthrough the timed series and at its end. These are snapshots. They can miss\nshort peaks and depend on other processes sharing libraries on the machine.\n\nReported warm latency is the median of seven per-worker medians. P95 uses\nthe nearest rank in each worker and then the median across workers.\nStartup, PSS and private values are medians across the seven trials.\n[Raw application data](data/browser.json) retain microseconds, KiB,\nprocess counts, executable hashes and input and answer hashes.\n\n## Native character-reference comparison\n\n[The reference generator](../tools/native_reference.py) checks the source\nmanifest and stages the original Blink entity parser and prefix search\nnamespaces with their license headers. [adapter.cc](adapter.cc) provides a\ncursor over complete input, the required string and vector operations, a\nname table from the pinned CSV and UTF-8 output. It does not link the full\nrenderer. [main.blood](main.blood) calls the native Blood decoder directly.\nThe C++ reference is confined to this experiment.\n\n[native.mjs](native.mjs) builds three inputs of at least 128 KiB. They\ncover prose, a mixture of numeric, named and malformed references and all\n2,231 named spellings. Both programs read the same bytes once and decode\n128 times, alternating text and attribute rules. Both return a running sum\nof lengths and sampled bytes and the complete final output. Separate probes\ncompare each context including ambiguous endings. Any byte difference\nfails. Seven pairs alternate which implementation runs first. Timings\ninclude `/usr/bin/time`, launch, pipes, all passes, final output and exit.\nHere the memory measure is GNU time's maximum RSS for one process. It\ncounts resident pages differently from PSS. See [the full native\ncapture](data/native.json) for user and system time and all individual runs.\n\n## Build and environment for this capture\n\n- Source and harness at [e66d86c](https://github.com/nicolasmertens/blink-blood/tree/e66d86c65cf1ff41de8b7e658c1d2f86d24a1027), measured on 2026-12-28.\n  A subsequent [diagnostic change](https://github.com/nicolasmertens/blink-blood/commit/f70c938c49f86ba106f0a5b9d20eaf53eb347c31)\n  limits the error message when decoder outputs differ. It does not\n  change either executable or the timing boundaries.\n  [The source record](../docs/UPSTREAM.md) and [setup](../docs/TESTING.md)\n  give exact Chromium, compiler and fixture pins.\n- AMD EPYC-Rome, Ubuntu 24.04.4 Linux x86-64 host, kernel\n  `6.8.0-138-generic`, logical CPU 6, Node v26.14.0. CPU affinity constrains\n  scheduling. It does not reserve a physical core or stabilize its frequency.\n- Blood 0.0.23 with Clang 23.1.8 on Debian forky/sid. The regular reader\n  uses `--release --opt=3`. The compact profile uses `--release --opt=z`.\n  Both have the same capabilities and pass the same checks. The decoder uses\n  `--release --opt=3`. See the [Makefile](../Makefile) for the complete\n  C++20 `-O3 -march=x86-64-v3` command, section collection and strip steps.\n- GNU binutils `2.47.50.20261212-1`, libc6 `2.44-7`, libstdc++6\n  `17-20261212-2` and time `1.10-0.1`. Both decoder programs ran inside\n  the same restricted environment. The Blood executables depend directly\n  on libc. The C++ adapter also links libstdc++, libgcc_s and libm.\n- The capture ran Blood workers and their Node client inside an already\n  started unprivileged, offline container with one CPU and 1 GiB memory.\n  Chrome ran sandboxed on the host with the same Node binary and CPU\n  affinity, without the container memory cap. The optional `BLOOD_TRIAL`\n  hook starts that client's `bench/trial.mjs` with the same arguments.\n  Container launch is outside the clock. The default commands use the same\n  local environment for both clients. Library versions and process isolation\n  can change the results. Repeated measurements will differ.\n- Sizes are byte lengths of the exact executable files. Both native builds\n  are stripped. The official Chrome binary is used as distributed.\n  Shared libraries, resources, profiles, debug files and toolchains are\n  excluded. A browser contains many features this reader cannot provide.\n  These sizes do not compare equivalent feature sets or installed packages.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "key": "timmy6942025/reuse-server/blood/audio-eval",
+  "owner": "Timmy6942025",
+  "repo": "reuse-server",
+  "path": "blood/audio-eval",
+  "repo_id": 1503610762,
+  "first_party": false,
+  "name": "blood_audio_eval",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_audio_eval.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "audio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "flac",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Speech enhancement on Modal GPUs: NVIDIA's RE-USE (SEMamba) model behind a `reuse` CLI, a local web console and an HTTP API. Any length, stereo kept, batch mode, YouTube links, cost estimates up front — about 13–20¢ per audio-hour.",
+  "topics": [
+    "audio-processing",
+    "denoising",
+    "dereverberation",
+    "mamba",
+    "modal",
+    "pytorch",
+    "speech-enhancement",
+    "speech-restoration"
+  ],
+  "default_branch": "main",
+  "latest_sha": "973250f8c5ac0ec22e8dacb87a87a205bcc7f500",
+  "latest_commit": 1798397206,
+  "versions": [],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/audio-eval/README.md",
+  "readme": "# blood-audio-eval\n\nA native [Blood](https://github.com/anomalyco/blood) 0.0.23 prototype for RE-USE:\naudio quality evaluation, listening-sample export, a native WAV/FLAC front-end and\na benchmark harness. It is exploratory and opt-in; production code is unchanged.\n\n## What it does\n\n- **`metrics`** — SI-SDR, LSD, HF band energy difference and BS.1770-4 QA\n  (integrated/max-momentary LUFS, true peak, LRA, RMS, crest, spectral bands,\n  stereo correlation, DC, clicks, clipped samples) of a candidate against a\n  reference, with the reference stated next to every number.\n- **`compare`** — direct candidate-vs-production comparison against the same\n  reference: prod vs ref, cand vs ref, cand vs prod, deltas and worst 1 s frame.\n- **`listen`** — writes aligned production/candidate/reference WAV excerpts\n  (24-bit PCM), `NOTES.md` (settings, metrics with references, listening\n  protocol, caveats), `listening-notes.md` template and `manifest.json`.\n- **`bench`** — times native WAV decode/encode (16/24/32-bit float), FLAC\n  decode/encode (`pkg/flac`), QA (`pkg/audio`), SI-SDR, LSD and per-frame SI-SDR\n  with warmup, repeats and median/min/max.\n- **`transcode`** — native front-end: decode WAV/FLAC and write FLAC (16/24-bit)\n  or WAV (16/24-bit PCM or 32-bit float). Lossless round-trips are bit-exact.\n\n## Requirements\n\n- Blood 0.0.23 toolchain:\n  `export PATH=\"$HOME/.blood/toolchains/v0.0.23:$PATH\"` (do not change the global\n  `~/.blood/default` symlink).\n- Dependencies are pinned in `package.lock` to `refs/tags/v0.0.23`\n  (`pkg/audio` with `.Fs`, `pkg/flac`).\n- After upgrading the toolchain, run `blood pkg fetch` once to refresh the locked git\n  dependencies (0.0.23 bumps the receipt domains and disables Git `replace` refs).\n  The workspace cache now lives outside the checkout under `<cache>/v1/ws/<key>/f36/`\n  and locked packages under `<cache>/v1/pkgs/`; `.blood/` is no longer used.\n\n## Build and test\n\n```sh\nblood pkg lock\nblood pkg fetch\nblood check\nblood test\nblood lint\nblood build -o blood-eval\n```\n\n## Usage\n\n```sh\nblood-eval metrics --ref REF.wav --cand CAND.wav [--json] [--no-qa]\nblood-eval compare --ref REF.wav --prod PROD.wav --cand CAND.wav [--json] [--no-qa]\nblood-eval listen --prod PROD.wav --cand CAND.wav --out DIR [--ref REF.wav] [--seconds 10] [--at worst|start|SEC] [--json]\nblood-eval bench --wav FILE.wav [--flac FILE.flac] [--ref REF.wav] [--repeat 3] [--json]\nblood-eval transcode --in FILE --out FILE [--bits 16|24|32] [--json]\n```\n\n`--bits 32` is 32-bit float WAV; FLAC output supports 16 or 24 bits.\n\n## Metric definitions (what each number compares against)\n\n| metric | compares | definition |\n|---|---|---|\n| SI-SDR | candidate vs reference (interleaved, all channels) | `10 log10(max(||αr||², 1e-12) / max(||c-αr||², 1e-12))`, `α = <c,r>/<r,r>`; matches `experiments/eval/evaluate.py:si_sdr` |\n| LSD | candidate vs reference (mono mix) | mean over frames of RMS of `20 log10` magnitude-spectrum difference, Hann 2048 / hop 512, each frame floored 60 dB below its own peak; matches `scripts/eval_quality.py:lsd` |\n| HF band diff | candidate minus reference (mono mix) | energy above 12 kHz, first `min(n, 2^20)` samples, symmetric Hann, zero-padded power-of-two FFT |\n| worst 1 s frame SI-SDR | candidate vs reference | minimum SI-SDR over 1 s windows every 0.5 s; when every frame is identical (> 100 dB), the loudest frame |\n| QA metrics | absolute (no reference) | `pkg/audio` `analyze_qa`: BS.1770-4 LUFS, 4x true peak, LRA, spectral bands, clicks, clipping; mono clips are measured as dual-mono and corrected by -3.0103 LU (and halved clipped counts) |\n\nThe 40 dB SI-SDR guardrail against fp32 is a floor, not proof of quality parity.\nUse `compare` on the same held-out recordings and settings, inspect the worst\nframe/clip, and listen to the exported samples.\n\n## Implementation notes and v0.0.23 API gaps\n\n- `pkg/audio`'s `Buffer`, `WavClip`, `LufsStats` and `QaReport` fields are still\n  private in 0.0.23 with no public sample accessors, so an external package cannot\n  read decoded samples or LUFS fields directly (0.0.23 only made `Chord.notes`\n  public and added `Chord.count`, neither used here). This prototype parses WAV\n  itself, uses `pkg/flac` for FLAC (public `Audio`/`Format` fields), and obtains QA\n  metrics by round-tripping through a 32-bit float WAV into `audio.decode_wav` +\n  `audio.analyze_qa` + `QaReport.to_json()` (parsed with `std.json.Cursor`).\n- `pkg/audio`'s `fft_radix2_inplace` recomputes twiddles per frame; the prototype\n  uses its own f64 radix-2 FFT plan with precomputed twiddles, which matches\n  numpy's FFT to ~1e-13 dB on SI-SDR/LSD.\n- `pkg/gpu` is a host-agnostic resource/lease/cache layer with a simulator and\n  `pkg/shader` is WGSL fragment shaders with a CPU interpreter; 0.0.23 still has\n  no CUDA/PTX compute backend, so it cannot replace the L40S CUDA kernels.\n- `pkg/flac` is the standout and is unchanged in 0.0.23 (same `blake3` hash as\n  0.0.22): native FLAC encode is ~2.1-3.0x faster than ffmpeg/soundfile on a\n  600 s mono 16-bit clip with a slightly smaller output, and bit-exact; decode is\n  on par with soundfile but slower than ffmpeg.\n\n## Benchmark driver\n\n`experiments/blood/bench_compare.py` runs this prototype and the production\nPython/ffmpeg path on the same files, verifies bit-exactness, compares metric\nagreement, and renders a Markdown/JSON report. See `experiments/blood/RESULTS.md`\nfor the measured numbers; listening samples are written with `listen` and kept out of git.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

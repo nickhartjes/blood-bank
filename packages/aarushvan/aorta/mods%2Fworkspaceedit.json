@@ -1,0 +1,51 @@
+{
+  "key": "aarushvan/aorta/mods/workspaceedit",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/workspaceedit",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.workspaceedit",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/workspaceedit/README.md",
+  "readme": "# aorta.workspaceedit\n\nPreview of an LSP workspace edit for symbol rename. It groups server edits by file, validates\ntheir UTF-16 ranges against current text, skips stale revisions, refuses overlaps atomically and\nreturns the resulting text per file. It draws no UI, reads no files and writes nothing; the app\nowns the preview panel and applies the accepted texts through its normal edit path.\n\n## Files\n\n- `workspaceedit.blood` - types and `preview`, `line_starts`, `position_to_byte`,\n  `range_to_bytes`, `valid_position`, `Problem.text`.\n- `workspaceedit_tests.blood` - in-memory tests for grouping, UTF-16, line endings, stale\n  revisions, atomic rejection and overlaps.\n\n## State placement\n\nEverything here is plain owned data with no linear handles, so a `Ready`, `Outcome`, or the list\nof `FilePreview`s can be kept in the app's `S` type of `ui.app.Runner.next` (`std.Storable`)\nwithout changes. The module itself keeps no state. Nothing has to live outside `S`.\n\n## Calls the app makes\n\n### On input: when a rename reply arrives\n\nConvert each `aorta.lsp.FileEdit` into one `FileChange`. `aorta.lsp.Spot` has fields `line`\nand `col`; for each `t` in `file.edits` with `t.span.start` as `s` and `t.span.end` as `e`:\n\n```blood\nFileChange {\n    path: file.path\n    rev: file.rev                    // Option<u64>; pass the open document revision\n    edits: [TextEdit {\n        range: Range {\n            start: Position { line: s.line, character: s.col }\n            end: Position { line: e.line, character: e.col }\n        }\n        new_text: t.text\n    }]\n}\n```\n\nThis assumes the server's negotiated encoding is UTF-16.\n\nCollect the current text of every file the edit names (open buffer text and revision; the app may\nalso supply disk text with any revision number for closed files) into `Vec<Document>`, then:\n\n```blood\nlet outcome = aorta.workspaceedit.preview(docs, changes)\nmatch outcome {\n    .Preview(ready) => {\n        // ready.files: one FilePreview per file, in first-seen path order\n        //   .path, .rev, .edits (UTF-8 byte Edit { lo, hi, new_text }), .text, .changed\n        // ready.skipped: Vec<Skipped { path, rev }>, one per skipped stale FileChange\n    }\n    .Rejected(problem) => {\n        // Nothing is applied or previewed. Problem.text(problem) gives a status line.\n    }\n}\n```\n\n`preview` never fails and never blocks. The caller may recompute it when the rename popup text\nchanges or a document revision changes; a new reply simply replaces the held `Outcome`.\n\n### Every frame\n\nNo module call is required. Draw the held `Ready` files/edit counts and `skipped` count from\napp state, and show `Problem.text(p)` for a `Rejected` outcome. On accept, apply each\n`FilePreview.text` as a whole-buffer replacement (or apply its byte `edits`), all files or none.\n\n### On exit\n\nNothing to close, release or join.\n\n## Behaviour\n\n- **Grouping:** repeated `FileChange` entries for the same exact path are merged into one file,\n  in first-seen path order. All edits of a file are sorted by byte start before applying.\n- **Stale revisions:** a `FileChange` with `rev = Some(n)` is skipped as a whole when the\n  document's `rev` is not `n` or when no document is supplied for that path; it is listed in\n  `Ready.skipped`. If the same path also has a current change, only the current change applies.\n  `rev = None` is checked against the supplied text as current (and refused as `UnknownFile` if\n  no document is supplied). If every change is stale, `.Preview` succeeds with no files.\n- **UTF-16 validation:** lines end at LF, CRLF or lone CR (LSP rules). A line past the last line,\n  a character past the line's content (including columns inside CR/LF), a column inside a\n  surrogate pair (the middle of a 4-byte UTF-8 character) and a reversed range are invalid.\n  Valid positions become UTF-8 byte offsets; byte 0 is line 0, character 0.\n- **Overlaps:** after sorting, two edits conflict when they strictly overlap\n  (`next.lo < prev.hi`) or when both are zero-length inserts at the same point. Touching ranges\n  and an insert at the start or end of a replaced range are allowed and ordered naturally.\n- **Atomic refusal:** any non-stale edit with an invalid range or overlap, or any path without a\n  revision and no `Document`, returns `.Rejected` and no preview; valid files from the same\n  workspace edit are not returned. `Problem` is `UnknownFile { path }`, `BadRange { path, edit }`\n  (input edit index within the file's merged edits, or original order for a single change) or\n  `Overlap { path, first, second }` (merged input indices within the file, ordered by\n  `(lo, hi, ix)` text order).\n- **No-ops:** edits are kept in `FilePreview.edits`; `changed` is true only when the resulting\n  text differs from the current text.\n\n## Tests\n\n```powershell\ntools\\hb.ps1 -Lane workspaceedit test mods/workspaceedit --engine native\n```\n\nReal output:\n\n```text\nok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0\n```\n\nCovered: repeated per-file changes grouped and sorted; UTF-16 surrogate pairs, BMP non-ASCII,\nemoji rename and rejection inside a pair; LF/CRLF/lone CR and trailing empty line; stale whole\nchanges skipped while current files apply, stale and current entries for one path, all-stale;\ninvalid line/character/reversed ranges and atomic refusal across files; strict/nested overlaps,\nsame-point inserts, insert inside a replacement, touching ranges and inserts at replacement\nedges, overlap hidden by input order; unknown file; no-op edit.\n\n## Known gaps\n\n- No file I/O, save, undo history, version bumping or UI. The app must supply current documents\n  and apply the returned texts; applying several files is the app's responsibility (all or none).\n- Only UTF-16 positions are accepted. UTF-8/UTF-32 servers need conversion before calling.\n- Stale is only detected from the revision number carried by the change. A `rev = None` change\n  against text that moved is caught only if its range falls out of bounds; otherwise it applies\n  to whatever is at those offsets.\n- Overlap is checked within one file only; paths are matched byte-exact, so differently spelled\n  paths to the same file are treated as different files.\n- No JSON decoding of `WorkspaceEdit`; the app or `aorta.lsp` supplies `FileChange` values.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

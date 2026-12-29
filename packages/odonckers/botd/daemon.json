@@ -1,0 +1,141 @@
+{
+  "key": "odonckers/botd/daemon",
+  "owner": "odonckers",
+  "repo": "botd",
+  "path": "daemon",
+  "repo_id": 1500953519,
+  "first_party": false,
+  "name": "daemon",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "daemon.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "supervisor",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../supervisor",
+      "caps": [
+        "Process",
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "botd_cli",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../cli",
+      "caps": [
+        "Stdio",
+        "Clock",
+        "Fs",
+        "Env",
+        "Random",
+        "Process"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "acp",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../acp",
+      "caps": [
+        "Process",
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "botd_store",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../store",
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "auth",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../auth",
+      "caps": [
+        "Fs",
+        "Env"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "botd_config",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../config",
+      "caps": [
+        "Fs",
+        "Env"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "engine",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../engine",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A daemon and CLI for bots, tasks and sessions. Connect from Pulse or another client over an open protocol.",
+  "topics": [
+    "ai-agents",
+    "bots",
+    "cli",
+    "daemon",
+    "protocol",
+    "rust",
+    "tui"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f114c73fe8fc729e8983c991e5c0285dd3a34ac3",
+  "latest_commit": 1798348150,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "daemon/README.md",
+  "readme": "# Local botd qualification\n\nUse Blood 0.0.22, Clang 16 or later, Python 3.9 or later and PostgreSQL 17 with libpq. On macOS, use the Xcode command line tools and put the Homebrew PostgreSQL 17 bin directory first on PATH. From the repository root, run the following in a fresh checkout.\n\n```sh\ncd blood/daemon\nexport LIBRARY_PATH=\"$(pg_config --libdir)${LIBRARY_PATH:+:$LIBRARY_PATH}\"\nblood pkg fetch\nblood pkg fetch --frozen\nblood check\nblood test --engine vm\nblood test --engine native\nblood build -o botd\n(\n  cd qualification\n  blood pkg fetch\n  blood pkg fetch --frozen\n  blood build -o probe\n  blood build probe.fixture.main -o fixture\n)\ngit diff --exit-code -- package.lock qualification/package.lock\n```\n\nFetch first so the compiler can record provenance in a new home. The second fetch checks the lock. Use the initialization script from the exact store revision in the lock.\n\n```sh\nstore=a015c8f005d2f2d2fe20e5c79ce2e932e8151468\ngit fetch origin \"$store\"\nschema=$(mktemp)\ngit show \"$store:blood/store/initialize.sql\" > \"$schema\"\npython3 test_wire_isolated.py \"$schema\"\npython3 test_tasks.py \"$schema\"\n```\n\nThe test uses a fresh temporary cluster, local sockets only and a non-superuser schema owner denied advisory locks. Use a short checkout path to fit the UNIX socket limit. The synthetic launcher starts the fixture under PID 1 to make the ancestry reproducible. It tests rejection of a marked peer, then verifies operator access before testing invalid hellos. A forbidden response in a positive control means peer verification failed. Keep the checks enabled.\n\nFor a manual check, set HOME and all XDG roots to private test directories. Set BOTD_DATABASE_URL to a libpq connection string for an isolated initialized test database. Run `./botd serve`, then `./botd status` from the same environment. The socket is `$XDG_RUNTIME_DIR/botd/server.sock`, falling back to `$XDG_STATE_HOME/botd/run/server.sock`. The instance lock is `$XDG_DATA_HOME/botd/server.lock`. Terminate the foreground process with SIGINT or SIGTERM.\n\n## Local contract\n\nOnly verified local operators can connect. The daemon rechecks authority before requests and protected writes. It holds the data lock and the separate 0600 `owner.lock` in the private state directory `botd/processes` from before restore through shutdown. The daemon is the only writer. Restart after a store disconnect or unexpected log advance and retry with the same command ID.\n\n`read_task` returns the shell summary and committed [task detail](../../docs/specs/wire/frames.md#tasks) for a local operator. Each read scans the event log in pages.\n\nWire v1 returns committed receipts, including rejections and empty ranges. `item_output` reads the committed command or tool result by thread and item. `inspect_turn` returns `turn_observation` with status `unavailable` until live evidence exists. Without host configuration messages stay queued.\n\n## Synthetic dispatch\n\nRun `python3 -B test_dispatch.py` with Blood 0.0.22, PostgreSQL 17 tools, Clang and libcurl 7.83+ headers. On macOS set `PATH=\"$(brew --prefix postgresql@17)/bin:$PATH\"` and export `LIBRARY_PATH=\"$(pg_config --libdir)\"`. The check builds the pinned gate, Heme 4516754 and daemon. It uses disposable SQL, local Wire and synthetic Chat. Run the separate follow-up check below for correlated prompts.\n\n- Set `BOTD_HEME_ROOT` to a private absolute directory. Set `BOTD_HEME_GATE` and `BOTD_HEME_BIN` to trusted absolute executables outside it.\n- Set `BOTD_HEME_PROFILE` and `BOTD_HEME_MODEL` to match the session. Set `BOTD_HEME_PORT` for unauthenticated HTTP on 127.0.0.1. Partial configuration fails startup.\n- Trust the project. Use a fresh session with `approval_required`, exactly `[\"read\"]` tools and a text prompt. The default supports one active process, one prompt per binding and up to one read. No resume, provider discovery, credentials or remote listener.\n\nThe daemon claims the start and syncs the gate leader, group and kernel start identity before release. Registration covers only this supervised path. Before binding Wire, restart checks the pending claim, configured program, owner, group and Linux or Darwin start identity before stopping a surviving group. Incomplete records or unverifiable exits block restart. Use a reaping init. Recovery settles claimed work without resending prompts or answers.\n\n### Synthetic follow-up\n\nRun `python3 -B test_daemon_followup.py` from this directory. It builds the locked daemon and gate with Heme 4516754, then checks two prompts, separate approvals, cancellation, recovery, revocation and the 30-second idle timeout in disposable clusters.\n\nOnly `BOTD_HEME_FOLLOWUP=1` opts in. The same worker can take one additional prompt after a successful settled answer if both peers negotiated turn correlation. The launch reserves two inbox messages, four assistant messages and two permission IDs total. Each read needs its own decision. A different thread waits while the single worker is parked.\n\nSettlement retires the first claim before reuse. The daemon checks the original scope and process identity, claims the new start, syncs the registration for that turn and commits running before sending. Without a pending claim, restart waits for the parked worker to exit on EOF and refuses an uncertain exit. Closed bindings stay queued on later prompts. There is no process resume.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

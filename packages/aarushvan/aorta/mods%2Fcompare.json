@@ -1,0 +1,51 @@
+{
+  "key": "aarushvan/aorta/mods/compare",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/compare",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.compare",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/compare/README.md",
+  "readme": "# aorta.compare\n\nSide-by-side text compare model: aligned left/right rows, intra-line changed byte ranges, and\nwrapping next/previous navigation over change hunks. Pure owned data; no files, threads or UI.\n\n## What works\n\n- **Aligned rows**: `compare` / `compare_with` split both texts into lines and align them with a\n  Myers line diff after anchoring on lines unique to each side. A replace block pairs as many\n  lines as both sides have (`Changed`), then the remaining left lines are `Removed` and remaining\n  right lines are `Added`. Every left and right line appears once, in order.\n- **Line endings**: `\\r\\n` and `\\n` compare equal, a leading UTF-8 BOM is ignored, and a missing\n  final newline is not reported as a change. A trailing newline does not add an empty row.\n- **Intra-line ranges**: each `Changed` row carries `left_spans` and `right_spans` of half-open\n  byte ranges where that line differs from its partner. Ranges are found by a character-level\n  Myers diff and always land on UTF-8 character boundaries, so slicing the line at `start..end`\n  is safe. `Added`/`Removed` rows carry a whole-line span on their present side.\n- **Hunks**: hunks are maximal runs of changed rows merged across at most `hunk_gap` (default 3)\n  unchanged rows. Each `Hunk` gives its row range (`first_row..end_row`), the left/right line\n  start and count (an insertion has `left_count == 0`), and drives `next_hunk`/`prev_hunk`.\n  Navigation wraps, remembers the selection in `Compare.active`, and starts at the first hunk\n  (`next_hunk`) or last hunk (`prev_hunk`) when nothing is selected.\n- **Bounded cost**: line diffing is capped per region by `Options.max_edits` (default 600). A\n  region exceeding the cap becomes one row-for-row changed block and sets `Compare.budget_hit`\n  instead of searching further. Unique-line anchoring splits large mostly-equal files so sparse\n  edits stay exact and fast. Intra-line diffing is capped by `Options.max_inline_edits` (default\n  160); lines longer than `Options.max_inline_bytes` (default 8192 bytes) skip inline matching\n  and report the unmatched middle as changed. Row count is linear in the input lines, and trace\n  memory is bounded by the edit caps.\n\n## State and lifetime\n\n`Compare` contains only `Vec`, numbers, enums and `Option` (no channels, views or handles), so it\nfits directly in the app state `S` of `ui.app.Runner.next` (`std.Storable`). The app may also keep\nthe two source texts and any line cache beside it; the model stores line numbers only.\n\n## API\n\nTypes:\n\n- `Span { start, end }` with `Span.len()`\n- `RowKind { Same, Changed, Added, Removed }`\n- `Row { kind, left, right, left_spans, right_spans }` — zero-based line numbers, `.None` when\n  absent on that side\n- `Hunk { first_row, end_row, left_start, left_count, right_start, right_count }`\n- `Options { max_edits, max_inline_edits, max_inline_bytes, hunk_gap }`, `Options.standard()`\n- `Compare { rows, hunks, budget_hit, .. }` (selection is private)\n\nCompare and inspect:\n\n- `compare(left, right) -> Compare`\n- `compare_with(left, right, options) -> Compare`\n- `Compare.row_count(c) -> u64`, `Compare.hunk_count(c) -> u64`\n- `Compare.active_hunk(c) -> Option<u64>`\n- `Compare.current(c) -> Option<Hunk>`, `Compare.hunk(c, index) -> Option<Hunk>`\n- `Compare.focus(mut c, index) -> bool` (false keeps the old selection), `Compare.blur(mut c)`\n\n## Integration calls\n\n- **On open/compare**: call `let mut cmp = compare(left_text, right_text)` once the two texts are\n  available (or `compare_with` with app limits). Keep `cmp` in `S`.\n- **Each frame**: read `cmp.rows`, `cmp.hunks`, `cmp.budget_hit`, `cmp.active_hunk()` and\n  `Compare.current(cmp)` to draw the two line columns, highlight `left_spans`/`right_spans`, and\n  scroll to the selected hunk's `first_row`. No per-frame work mutates the model.\n- **On next/previous input**: call `let idx = Compare.next_hunk(mut cmp, ..)` or\n  `Compare.prev_hunk(mut cmp, ..)`; when it returns `.Some(i)`, use `Compare.hunk(cmp, i)` or\n  `Compare.current(cmp)` to scroll to `h.first_row` and show hunk `i` of `cmp.hunks.len()`.\n- **On jump/click in a hunk list**: `Compare.focus(mut cmp, i)`; clear with `Compare.blur(mut cmp)`.\n- **On exit**: nothing to close or release; `Compare` is plain owned data.\n\n## Test command and output\n\n```\nAorta\\tools\\hb.ps1 -Lane compare check mods/compare\nok: check\n\nAorta\\tools\\hb.ps1 -Lane compare test mods/compare --engine native\nok listed=0 picked=85 executed=85 passed=85 failed=0 skipped=0 refused=0\n```\n\nTests cover identical text, intra-line insertions/replacements, Unicode boundary safety,\nadded/removed and paired replace blocks, CRLF/BOM/final-newline handling, hunk merging and\ninsertion hunks, wrapping navigation and focus, large mostly-equal files, very different large\nfiles hitting the bounded fallback, inline caps and long lines, randomized edit alignment, hashed\nline interning and byte-level prefix/suffix skipping on long lines.\n\n## Known gaps\n\n- No UI view or app wiring lives here; this module is the model only.\n- `Compare` keeps line numbers and spans, not copies of the text; the app renders text from its\n  own line arrays.\n- A missing final newline is intentionally not shown as a difference.\n- When `budget_hit` is true, the oversized region is paired row-for-row rather than aligned\n  optimally; callers can surface `budget_hit` if they want to indicate a simplified alignment.\n- Intra-line diffing is character-based, not word-based; a replacement highlights the changed\n  characters (after trimming the common prefix and suffix), not whole words.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,77 @@
+{
+  "key": "bangedorrunt/bloody-durable/durable/execution",
+  "owner": "bangedorrunt",
+  "repo": "bloody-durable",
+  "path": "durable/execution",
+  "repo_id": 1510664520,
+  "first_party": false,
+  "name": "durable.execution",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "durable.stream",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood port of elm-effect-rs: effects, durable journal, durable engine, XState machines",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "508272b00205970e4b6e2aba771cc9f461109e67",
+  "latest_commit": 1798539535,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "durable/execution/README.md",
+  "readme": "# durable.execution\n\nDurable execution primitives in pure Blood: runs, leases, generation fences,\nretries with backoff, parks and signals, cron planning, a journaled effect log\nwith crash recovery, and a journaled-effect runtime.\n\nBuilt on `durable.stream` (journal streams and the file store) and Blood's\nstandard library. No Rust, C, or FFI.\n\nFull guide: [`docs/guides/durable-execution.md`](../../docs/guides/durable-execution.md).\nUpstream guides: [Rivet mapping](../../docs/guides/rivet-mapping.md),\n[Golem mapping](../../docs/guides/golem-mapping.md), and\n[upstream docs parity](../../docs/guides/upstream-parity.md).\nAgent skill: [`skills/durable-execution/SKILL.md`](../../skills/durable-execution/SKILL.md).\n\n## What it does\n\n- **Runs and phases**: `Pending → Running → Parked → Running → Settled /\n  Failed / Cancelled / Unknown`, with an 18-edge golden transition table\n  (`state.blood`) and typed rejections for every illegal move.\n- **Leases and fences**: claim with expected generation, heartbeat that\n  extends the lease without moving the fence, settle/expire/reconcile guarded\n  by generation, stale-fence rejection, and `Unknown` for uncertain outcomes.\n- **Retries and backoff**: fixed and exponential policies with a cap (factor\n  below 2 is flat; factor 2 doubles);\n  `plan_retry` exhausts exactly past the attempt budget; `step_retry` retries\n  within one attempt and records the final outcome.\n- **Parks and signals**: `park_until` with a wait ceiling and overdue resume,\n  `due_wakes` ordered by `(until, key, park generation)`, latched signals with\n  dedupe, `await_signal` parking, and cancel clearing pending signals.\n- **Cron**: 5-field parser (`minute hour day-of-month month day-of-week`,\n  ranges, lists, steps, names), `next_after_ms`, `latest_at_or_before_ms`,\n  latest/skip policies, and deterministic `fire_key` / `child_key` /\n  `step_key` helpers.\n- **Journal**: rows, effects and an append-only event log; file-backed\n  journals persist an atomic snapshot and mirror every event into a\n  `durable.stream` journal stream (`runs/<blake3(key)>/journal`), so a fresh\n  process recovers from either the snapshot or the stream log.\n- **Idempotent effects**: `run_effect` replays recorded outcomes without\n  calling the effect again, rejects replay divergence on changed input,\n  replays recorded failures as failures, and records each effect once.\n- **Runtime**: `RunCtx` (`step`, `step_retry`, `park`, `signal`,\n  `await_signal`, `set_state`), `execute_run`, `tick` (due wakes), `recover`\n  (re-drives Running runs and drains due wakes; expired leases are reclaimed by\n  `claim_checked`/`expire_lease`, and unknown runs require `reconcile`).\n- **Saga**: LIFO rollback planning over completed steps, compensation keys,\n  and idempotent compensation tracking.\n- **Joins and rollover**: fail-fast `plan_join`, `continue_as_new`,\n  `start_guarded` with input digest, `cancel_children`.\n\n## Layout\n\n| File | Role |\n| --- | --- |\n| `types.blood` | Errors, phases, effect states, options, outcomes, rows, records |\n| `state.blood` | Transition table, park/attempt/claim/heartbeat/settle checks, backoff, retry, saga, due wakes, join |\n| `cron.blood` | Cron parser, next/latest tick, policies, key helpers |\n| `journal.blood` | Journal rows/effects/events, snapshot + stream persistence, recovery |\n| `engine.blood` | `Engine`: start, park, wake, cancel, drain, claim, heartbeat, settle, expire, reconcile, signals, guarded start, continue-as-new, effects |\n| `runtime.blood` | `RunCtx`, `run_effect`, `execute_run`, `tick`, `recover` |\n| `engine_tests.blood` | Engine tests (22) |\n| `runtime_tests.blood` | Runtime tests (12) |\n| `cron_tests.blood` | Cron tests (7) |\n| `state_tests.blood` | Pure state/plan tests (9) |\n| `verify_tests.blood` | `pkg/verify` models, mutation gates, property tests (12) |\n\n## Quick start\n\n```blood\nfn step_upper(input: str) -> Result<str, str> {\n    .Ok(\"${input}!\")\n}\n\nfn handler(mut ctx: durable.execution.RunCtx) -> Result<str, str> {\n    let a: str = ctx.step(\"greet\", \"hello\", step_upper)?\n    let b: str = ctx.step(\"shout\", a.clone(), step_upper)?\n    .Ok(\"${a}|${b}\")\n}\n\nlet e: durable.execution.Engine = durable.execution.Engine.new_memory()\nlet opts: durable.execution.StartOptions = durable.execution.StartOptions.default()\nlet policy: durable.execution.BackoffPolicy = .Fixed { delay_ms: 100u64 }\nlet rep: durable.execution.RunReport = durable.execution.execute_run(\n    mut e, \"run-1\".clone(), 1000u64, opts, policy, handler)?\n```\n\nA run that parks (`ctx.park(until_ms)` or `ctx.await_signal(name, until_ms)`)\nreturns with `outcome == \"parked\"`; call `execute_run` again at or after\n`until_ms` (or after `Engine.signal`) to resume. `tick` and `recover` drive\nmany runs at once.\n\nFile-backed engine:\n\n```blood\nlet e: durable.execution.Engine = durable.execution.Engine.new_file(\"/var/lib/chie/runs\".clone())\n```\n\nA complete runnable demo is in\n[`examples/execution_demo.blood`](../../examples/execution_demo.blood).\n\n## Verification\n\n`blood test durable.execution` runs 73 tests:\n\n- **Engine tests (22)**: start idempotence and terminal refusal, park/wake,\n  cancel, due wakes, claim/heartbeat/settle fences, lease expiry, unknown and\n  reconcile, signals and await, guarded start, continue-as-new, cancel\n  children, journal persistence and recovery from snapshot and streams,\n  effects and events.\n- **Runtime tests (12)**: two-step settle and recorded effects, retry replay\n  without re-calling effects, park/resume, await signal, backoff then\n  dead-letter, `step_retry`, recorded failed step replay, replay divergence,\n  state persistence, tick, recover, saga.\n- **Cron tests (7)**: parser forms and errors, next tick, latest tick,\n  policies, key helpers, DST-free civil math.\n- **State tests (9)**: 18-edge golden table, phase names, park ceiling,\n  attempt reconcile table, claim/heartbeat/settle fences, backoff/retry,\n  LIFO saga, join, due-wake ordering.\n- **Verify tests (12)**: three `pkg/verify` models with conformance SUTs over\n  the real `Engine` and `run_effect`:\n  - `FenceSpec` (claim/heartbeat/settle/expire/reconcile/cancel):\n    exhaustive safety + conformance, plus 8 planted bugs caught by\n    `verify.breaks` (`allow_terminal_mutation`, `skip_stale_fence`,\n    `skip_lease_fence`, `heartbeat_moves_fence`, `skip_exhaustion`,\n    `expire_stays_running`, `reconcile_wrong_outcome`, `cancel_not_terminal`).\n  - `ParkSpec` (park/wake/signal/cancel/take):\n    exhaustive safety + conformance, plus 7 planted bugs caught by\n    `verify.breaks` (`park_on_terminal`, `wake_not_parked`,\n    `park_gen_always_bumps`, `signal_no_wake`, `signal_no_dedupe`,\n    `cancel_keeps_signals`, `take_keeps_pending`).\n  - `EffectSpec` (effect replay/divergence/failure/record-once):\n    exhaustive safety + conformance, plus 4 planted bugs caught by\n    `verify.breaks` (`replay_calls_again`, `divergence_calls`,\n    `failed_replays_ok`, `record_twice`).\n  - Property tests: exponential backoff monotonic/capped, park ceiling and\n    overdue resume, cron next tick strictly after and within one period,\n    retry exhaustion/cap, LIFO saga rollback, fail-fast join.\n- **Regression tests (11)**: cron overflow inputs, stale snapshot overlay,\n  corrupt snapshot fallback, journals with more than 1024 stream events,\n  park survival across snapshot loss with terminal signal clearing, rejected\n  fences/heartbeats preserving a live park, prepared-row reuse preserving\n  digest and clearing park, runtime signal consumption, `consume_signals`,\n  a deterministic 30-trial journal recovery sweep, and `recover_from_streams`\n  clearing stale in-memory journal state.\n\n## Benchmarks\n\n`blood bench -k bench_` from the repository root (benchmarks live in the\n[`benchmarks`](../../benchmarks) package; Blood 0.0.25, `-O3`, Apple arm64; median\nns/iter):\n\n| Benchmark | ns/iter | p95 ns/iter | Peak RSS |\n| --- | ---: | ---: | ---: |\n| `bench_plan_park` | 0.25 | 0.26 | 2.0 MiB |\n| `bench_plan_retry` | 1.98 | 2.03 | 2.0 MiB |\n| `bench_backoff` | 1.96 | 2.00 | 2.0 MiB |\n| `bench_cron_next` | 38.64 | 40.38 | 2.1 MiB |\n| `bench_saga_rollback` | 99.49 | 102.37 | 2.0 MiB |\n| `bench_journal_put_row` | 127.23 | 130.80 | 7.0 MiB |\n| `bench_journal_rows_snapshot` | 2112.19 | 2170.26 | 2.7 MiB |\n| `bench_engine_park_wake` | 574.17 | 581.95 | 17.7 MiB |\n| `bench_engine_start_settle` | 652.47 | 669.53 | 19.5 MiB |\n| `bench_engine_claim_heartbeat` | 827.22 | 857.88 | 17.4 MiB |\n| `bench_runtime_execute` | 1979.00 | 2054.37 | 22.5 MiB |\n| `bench_runtime_replay` | 2582.44 | 2736.59 | 4.5 MiB |\n\nEngine/runtime benchmarks reset the in-memory engine every 4096 iterations so\npeak RSS reflects steady-state work rather than unbounded key accumulation.\n\n## Using it from another package\n\n```blood\nDep {\n    name: \"durable.execution\"\n    source: .Git { url: \"https://github.com/bangedorrunt/bloody-durable.git\", rev: \"0830e61915fb7c924122bb50d7811b9c94b4c958\", path: \"durable/execution\" }\n    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]\n}\n```\n\nIt depends on `durable.stream` (and through it `http`); see the root README\nfor the workspace grants those packages need. From a local checkout use\n`.Path { path: \"../bloody-durable/durable/execution\" }`.\n\n## Limits and notes\n\n- Time is always passed in as `now_ms`; the engine never reads the wall clock.\n- The in-memory journal keeps all events; file-backed journals snapshot and\n  append to per-run `durable.stream` streams.\n- `recover_from_streams` sorts events by `seq` with a stable `sort_by`\n  (`O(n log n)`); `due_wakes` uses the same stable sort by\n  `(until_ms, key, park_generation)`. Recovery is still intended for startup,\n  not hot-path reads.\n- `Engine` is single-writer per instance; cross-process coordination is the\n  caller's job (the generation fence rejects stale writers).\n- Saga compensation is planned and journaled by `durable.execution`; the\n  workflow layer (`durable.workflow`) drives the actual compensation calls.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "bangedorrunt/bloody-durable/benchmarks",
+    "bangedorrunt/bloody-durable/durable/workflow",
+    "bangedorrunt/bloody-durable/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

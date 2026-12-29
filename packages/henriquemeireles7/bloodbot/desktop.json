@@ -1,0 +1,81 @@
+{
+  "key": "henriquemeireles7/bloodbot/desktop",
+  "owner": "henriquemeireles7",
+  "repo": "bloodbot",
+  "path": "desktop",
+  "repo_id": 1512745111,
+  "first_party": false,
+  "name": "bloodbot_desktop",
+  "version": "0.5.0",
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Env",
+    "Stdio",
+    "Clock",
+    "Net",
+    "Process"
+  ],
+  "entry": "bloodbot_desktop.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "ui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "ui.app",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Subscription-native AI Agent OS and Mission Control written in Blood: Claude, Codex, Gemini, OpenCode, Kanban board, and MCP bridge.",
+  "topics": [
+    "agent-os",
+    "ai-agents",
+    "blood",
+    "blood-lang",
+    "claude-code",
+    "codex",
+    "gemini",
+    "mcp"
+  ],
+  "default_branch": "main",
+  "latest_sha": "24ca89e7288292f65e57629b9a80589d67bc61fe",
+  "latest_commit": 1798550436,
+  "versions": [
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.2",
+    "v0.4.1",
+    "v0.4.0",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "desktop/README.md",
+  "readme": "# BloodBot v0.5.0 Native Desktop Shell (`desktop/`)\n\nPure-Blood GPU-accelerated desktop shell for **BloodBot Mission Control**, built on Blood `0.0.23` and `pkg/ui` (`ui.app.run` + `ui.kit` + `ui.WindowHost`).\n\nIt connects directly to the local `bloodbotd` daemon at `http://127.0.0.1:${BLOODBOT_PORT:-7777}` over `std.sys.Net` and provides:\n- **Conversation LRU cache (`src/cache.blood`)**: transcripts keyed by `thread_id` under thread-count and byte budgets. Reopening a cached chat paints immediately (the 100-message reopen is timed in `shell_flow_tests.blood`, printed as `BENCH reopen_100_msgs_us=...`) and a `SyncActive` runs after the first frame when the cache is stale. A thread's `updated_ms` from `GET /api/threads` is its cache revision: when the server moves past it the entry is marked stale and resynced on open. Unsent composer drafts are kept per chat.\n- **Cmd+K / Ctrl+K command palette (`src/palette.blood`)**: one ranked list (exact prefix > word boundary > substring > subsequence) over chats, agents, the current side chat, quick actions (new chat, activity, `/btw`, approvals, dictation, read aloud) and settings (light/dark theme, live sync). Up/Down/Enter/Escape navigate; opening it focuses the query field.\n- **`/btw` side chats (`src/sidechat.blood`)**: a drawer anchored to the latest message of the open chat (Cmd+B or the `/btw` button). It only plans requests to the daemon's side-chat API and applies the responses: `GET/POST /api/threads/{id}/side-chats`, `GET/PUT /api/threads/{id}/side-chat-draft`, `GET/POST /api/side-chats/{id}/messages`. After a send, the shell requests an isolated reply for the saved message with a single POST to `/api/side-chats/{id}/reply`. Reopening and checking reply status are read-only. A failed send puts the text back in the draft; closing saves the draft on the server.\n- **Chat and dictation**. Send queues a turn for the open chat. If delivery is uncertain, the draft stays in the composer. Read Aloud speaks the latest assistant reply. On macOS, Dictate asks for consent and requires on-device recognition. Finish Dictation appends speech to the draft. Stop Voice and chat switches cancel recording or playback. The shell uses an owner-only temporary file per utterance and unlinks it on finish or cancellation. Simulated audio supports testing turn-by-turn calls. The native controls support dictation and playback.\n- **Live events (`src/stream.blood`)**: `pulse`, `run_delta`, `run_done`, `approval`, `wait_woken` and `invalidate` SSE frames, `Last-Event-ID` resume, capped reconnect backoff, Queue badge (`pending_approvals + active_runs + open_waits`) and deduplicated alerts.\n\nCode layout: `src/shell.blood` holds the pure state and update logic, `src/view.blood` draws both themes and binds the shortcuts, and `src/main.blood` does only IO (HTTP, the voice helper process, files). Live sync polls every 3 s once the first message has been handled (`ui.app.run` has no start hook; the first load happens before the window opens).\n\nEnvironment: `BLOODBOT_PORT` (daemon port), `BLOODBOT_API_TOKEN`, `BLOODBOT_THEME=light` (start in light mode), `BLOODBOT_VOICE_HELPER` (helper path, default `bloodbot-voice` on `PATH`), `BLOODBOT_VOICE_DRIVER=sim`.\n\n## Prerequisites\n\n### macOS 15+ (Apple Silicon — Metal)\n1. **Xcode Command Line Tools 16.3+** (`xcode-select --install`) for Metal SDK, Swift, and Clang 16+.\n2. **Blood 0.0.23** installed (`blood --version` reports `0.0.23`).\n3. Ensure `bloodbotd` is running locally:\n   ```sh\n   bloodbot serve --host 127.0.0.1 --port 7777\n   ```\n4. Optionally build the macOS voice/dictation helper (`ReadAloud.swift`). The script does nothing on other systems:\n   ```sh\n   cd desktop\n   sh build-voice.sh\n   export BLOODBOT_VOICE_HELPER=\"$PWD/bloodbot-voice\"\n   ```\n   The shell starts the helper with a private session file. Launch the shell from this environment to use it. Dictation records for up to 25 seconds. If no text appears, check Microphone and Speech Recognition in macOS Privacy & Security, and confirm that on-device recognition is available for your language.\n   ```sh\n   cd ..\n   ```\n5. Build the native shell and bundle into `~/Applications/BloodBot.app`:\n   ```sh\n   cd desktop\n   blood pkg fetch\n   blood build --release -o bloodbot-desktop\n   cd ..\n   bloodbot app install --dock --native\n   ```\n   Or install in menu-bar-only mode (`LSUIElement = true`):\n   ```sh\n   bloodbot app install --menubar --native\n   ```\n\n### Linux (x86_64-v3 / arm64 — Vulkan + `wgpu-native`)\n1. **Clang 16+** (`export BLOOD_CC=$(which clang)`).\n2. **Vulkan loader & GPU driver** (e.g. `libvulkan1`, `mesa-vulkan-drivers` or NVIDIA Vulkan ICD) and **`wgpu-native`** library available on your linker path (`LD_LIBRARY_PATH` / `/usr/local/lib`).\n3. Wayland or X11 development runtime libraries (`libwayland-client0` / `libx11-6`).\n4. Start `bloodbotd` and build:\n   ```sh\n   bloodbot serve --host 127.0.0.1 --port 7777 &\n   cd desktop\n   blood pkg fetch\n   blood build --release -o bloodbot-desktop\n   ./bloodbot-desktop\n   ```\n\n## Offline Verification Suite (`shell_tests.blood`, `verify_tests.blood`, `shell_flow_tests.blood`)\nThe cache, palette, side-chat routes, SSE reconnect and simulated-audio voice flows run without display, network or audio hardware. `shell_flow_tests.blood` also renders the shell headlessly in light and dark mode (default, palette, side chat, mic consent, activity sidebar), checks layout and contrast, presses Cmd+K and checks focus, and times the 100-message reopen. The headless and timing tests use host effects, so they are tagged `native` and need the native engine:\n```sh\ncd desktop\nblood check\nblood test --engine vm --skip-tag native   # pure state tests\nblood test               # everything, native\n```\n\n## Headless / Server-Only Environments\nOn Linux servers without a GPU or display server, run `bloodbot serve` and open the built-in zero-build Mission Control Web UI at `http://127.0.0.1:7777` (served from `web/index.html`).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "key": "tedin7/blood-dicom",
+  "owner": "tedin7",
+  "repo": "blood-dicom",
+  "path": "",
+  "repo_id": 1511980169,
+  "first_party": false,
+  "name": "dicom",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood DICOM Part 10 reader, Window/Level RGBA8 renderer, and PHI anonymizer with WebAssembly target",
+  "topics": [
+    "blood",
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "64cdaaf51b443269f238891daac6a5778129d0ea",
+  "latest_commit": 1798560787,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-dicom\n\n[![BloodPkg](https://bloodpkg.org/badge/tedin7/blood-dicom.svg)](https://bloodpkg.org/pkg/tedin7/blood-dicom/)\n\nPure-Blood DICOM Part 10 reader, window/level RGBA renderer, and PHI anonymizer, with a standalone WebAssembly (`wasm32-unknown-unknown`) wrapper in `wasm/`.\n\n> Independent community project, not part of Blood.\n\n## Installation\n\n```sh\nblood pkg add github:tedin7/blood-dicom@v0.1.0\n```\n\n## Capabilities & Safety\n\n- Pure library (`dicom`) requires `caps: []` and uses zero `unsafe` code.\n- Defensive bounds on all untrusted binary inputs:\n  - `MAX_FILE_BYTES`: 256 MiB\n  - `MAX_NESTING_DEPTH`: 32 sequence levels\n  - `MAX_ELEMENTS`: 200,000 elements\n  - `MAX_ELEMENT_LENGTH`: 256 MiB\n  - `MAX_DIMENSION`: 16,384 px per side\n  - `MAX_PIXELS_PER_FRAME`: 67,108,864 px (8192×8192)\n  - `MAX_FRAMES`: 4,096\n  - `MAX_RGBA_BYTES`: 256 MiB\n\n## Supported Features\n\n### Transfer Syntaxes\n- Explicit VR Little Endian (`1.2.840.10008.1.2.1`)\n- Implicit VR Little Endian (`1.2.840.10008.1.2`)\n- Explicit VR Big Endian (`1.2.840.10008.1.2.2`)\n- Compressed transfer syntaxes (JPEG/JPEG2000/RLE/Deflated/etc.): metadata inspection succeeds (`is_compressed: true`), while pixel rendering returns `DicomError.UnsupportedTransferSyntax`.\n\n### Value Representations & Sequences\n- Standard 2-byte explicit length VRs.\n- Extended 4-byte explicit length VRs: `OB`, `OD`, `OF`, `OL`, `OV`, `OW`, `SQ`, `SV`, `UC`, `UN`, `UR`, `UT`, `UV`.\n- Defined-length and undefined-length (`0xFFFFFFFF`) sequences (`SQ`) and items (`FFFE,E000`, `FFFE,E00D`, `FFFE,E0DD`), plus encapsulated pixel fragment parsing.\n\n### Metadata & JSON Serialization\nExtracts `PatientName`, `PatientID`, `PatientBirthDate`, `PatientSex`, `StudyDate`, `Modality`, `StudyDescription`, `SeriesDescription`, `InstitutionName`, `TransferSyntaxUID`, `Rows`, `Columns`, `BitsAllocated`, `BitsStored`, `HighBit`, `PixelRepresentation`, `SamplesPerPixel`, `PlanarConfiguration`, `PhotometricInterpretation`, `WindowCenter`, `WindowWidth`, `RescaleSlope`, `RescaleIntercept`, `NumberOfFrames`, plus `element_count`, `sequence_count`, `has_pixel_data`, and `is_compressed`.\n\nJSON output is serialized with `std.json.Writer` (RFC 8259 string escaping; non-finite floats emitted as `null`).\n\n### Pixel Rendering (`RGBA8`)\n- Uncompressed 8-bit, 12-bit (both packed 12-bit and 12-in-16-bit), and 16-bit grayscale:\n  - `MONOCHROME1` (inverted) and `MONOCHROME2`\n  - Signed and unsigned (`PixelRepresentation` 0/1), respecting `BitsStored` and `HighBit`\n  - `RescaleSlope` and `RescaleIntercept`\n  - Configurable `WindowCenter` / `WindowWidth`, falling back to DICOM tag values or automatic min/max when width `<= 0`\n  - Multi-frame selection (`RenderOptions.frame`)\n- Uncompressed 8-bit RGB (`SamplesPerPixel == 3`), interleaved (`PlanarConfiguration == 0`) and planar (`PlanarConfiguration == 1`).\n\n### PHI Anonymizer\nScrubs/replaces identifying tags recursively across top-level elements and nested `SQ` sequences:\n- Entire patient group `0010,*` (`0010,0010` → `patient_name`, `0010,0020` → `patient_id`, `0010,0030` cleared when `replace_dates` is true, all other `0010,*` cleared/emptied)\n- Group `0008` identifying tags: `0050`, `0080` (replaced with `institution_name`), `0081`, `0082`, `0090`, `0092`, `0094`, `0096`, `1040`, `1048`, `1049`, `1050`, `1052`, `1060`, `1062`, `1070`, `1072`, `1155`\n\nEmits a valid DICOM Part 10 byte stream with a 128-byte zero preamble, `\"DICM\"` magic, Explicit VR LE group `0002` with recalculated `0002,0000` group length, even-length VR-appropriate padding on every element, and dataset preserved in its original transfer syntax.\n\n## Usage\n\nAdd the package to `package.blood` (replace tag with a published release tag):\n\n```blood\nPackage {\n    name: \"app\"\n    deps: [\n        Dep { name: \"dicom\", source: .Git { url: \"https://github.com/tedin7/blood-dicom\", tag: \"v0.1.0\" }, caps: [] }\n    ]\n}\n```\n\nExample:\n\n```blood\nlet meta = dicom.inspect(bytes)?\nlet json = dicom.inspect_json(bytes)?\nlet img = dicom.render_rgba(bytes, dicom.default_render_options())?\nlet anon = dicom.anonymize_default(bytes)?\n```\n\n## WebAssembly (`wasm_dicom`)\n\nBuild the standalone `wasm32-unknown-unknown` cdylib (zero host imports):\n\n```sh\nblood build wasm_dicom --target wasm32-unknown-unknown --emit cdylib -o dist/blood_dicom.wasm\n```\n\nExports:\n- `alloc(size: u32) -> ptr` (16-byte aligned, returns `0` on failure or `size == 0`)\n- `dealloc(ptr, size: u32)`\n- `dicom_inspect_json(in_ptr, in_len, out_ptr, out_len) -> i32`\n- `dicom_render_rgba(in_ptr, in_len, frame, wc, ww, out_rgba_ptr, out_rgba_len, out_dims_ptr, out_dims_len) -> i32`\n- `dicom_anonymize(in_ptr, in_len, out_ptr, out_len) -> i32`\n\nReturn values `>= 0` are byte counts written. Negative values are error codes:\n- `-1`: parse / malformed / bounds error\n- `-2`: unsupported (compressed or unknown) transfer syntax\n- `-3`: missing pixel data\n- `-4`: unsupported pixel format\n- `-5`: frame out of range\n- `-6`: image too large\n- `-7`: output buffer too small (`dicom_render_rgba` still writes `[width, height]` to `out_dims` when space allows)\n\nIn JavaScript, treat returned pointers as unsigned (`ptr >>> 0`) and recreate typed-array views after any allocation that may grow `memory.buffer`.\n\n## Build & Test\n\n```sh\nblood check --all-errors\nblood test --release\nblood lint\nblood build wasm_dicom --target wasm32-unknown-unknown --emit cdylib -o dist/blood_dicom.wasm\n```\n\n## Limits & Disclaimer\n\n- **Uncompressed pixel data only.** Compressed transfer syntaxes (JPEG, JPEG 2000, RLE, Deflated, etc.) are detected for metadata inspection but cannot be decoded to pixels.\n- **Not a medical device.** This library is **not** intended for clinical diagnosis, patient care, or regulatory compliance.\n- **Anonymization scope.** The anonymizer scrubs a well-defined baseline set of identifying tags; it does not perform full DICOM PS3.15 de-identification profiles, UID remapping tables, private-tag auditing, or burned-in pixel text removal. Always validate outputs for your privacy requirements.\n- Built with pre-alpha Blood (`0.0.19`); APIs may change before Blood 1.0.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n\n## Notes\n\nDeveloped with AI assistance.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "tedin7/blood-dicom/wasm"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,106 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/journal-state-replay",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/journal-state-replay",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_journal_state_replay",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_utxo_key_codec",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_state",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_persistence",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_storage_revision_replay",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_storage_journal",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/journal-state-replay/README.md",
+  "readme": "# Journal-backed UTXO state transition replay (Blood v0.0.22)\n\nThis package connects the already tested Blood logical UTXO diff adapter and\nthe bounded Blood filesystem journal, without changing either. It is a\nsynthetic/offline storage integration milestone, not a node, consensus\nvalidator, RocksDB replacement, or migration utility.\n\n## Sources and design boundary\n\nPinned Rusty Kaspa v2.3.0 references (in the supplied checkout):\n\n- `consensus/src/model/stores/utxo_set.rs`: outpoint key serialization.\n- `consensus/core/src/tx.rs`: UTXO entry and its serialization fields.\n- `consensus/src/model/stores/selected_chain.rs`: reciprocal chain-index and\n  chain-hash mappings, and highest-index value.\n- `consensus/src/model/stores/virtual_state.rs`: virtual-state store and\n  versioned key.\n- `consensus/src/pipeline/virtual_processor/processor.rs`: virtual-state/\n  selected-chain processing and database batch consistency.\n- `consensus/core/src/utxo/utxo_diff.rs`: logical additions/removals.\n\nThe exact prior implementations in sibling packages\n`storage-codec`, `storage-value`, `utxo-state`, `utxo-persistence`,\n`storage-revision-replay`, and `storage-journal` are dependencies.\nTheir README files give the source anchors and detailed codec limitations.\nNo previous source was changed. The durable disk formats remain the lab-local\nKBP10DB! / KBPWAL01 formats, not Kaspa database files.\n\n## API and recovery\n\n- `create(cp,wal,witness)` builds a canonical revision-zero snapshot from a\n  complete logical UTXO/metadata witness via the actual prior replay adapter,\n  then makes a durable journal pair.\n- `plan(base, expected, old, diff, next_meta, reverse)` validates the entire\n  old logical witness at the exact generation, uses the actual\n  forward/inverse `kaspa.replay.prepare`, independently stages its batch with\n  `kaspa.journal.encode_frame`, checks full after-image equality, and keeps\n  the valid before/after snapshots, canonical WAL frame, and next witness in\n  a private Plan. Reversal advances generation rather than rewinding it.\n- `before_image`, `after_image`, `next_witness`, `planned_frame` expose\n  copies for inspection. `restore_plan` reconstructs the same plan from a\n  previously retained canonical preimage, expected generation, and logical\n  intent/witness (including nonzero revisions). Keeping that receipt\n  durably is the caller's responsibility; it is not stored by this adapter.\n- `classify` and `inspect` replay the actual underlying WAL; compare complete\n  canonical snapshot bytes including generation; and report BeforeClean,\n  BeforeMatchingTail, BeforeForeignTail, AfterClean, AfterTail, or Diverged.\n  Invalid or fully corrupt journals refuse, never become a clean result.\n  Matching partial tail means only that every extant nonzero byte matches\n  the planned physical frame and no data follows zero fill. A shared short\n  prefix (even zero-only) cannot identify a transaction, so it is a\n  **candidate**, not proof of intent or external acknowledgement.\n- `commit` only appends at the exact clean before-image, verifies the actual\n  returned after-image and reopens it. Exact clean after-image is recognized\n  without appending again (image equivalence, not transaction-ID identity).\n  Other generations/same-generation foreign images and any incomplete tail\n  reject. NeedsCheckpoint and CommitUnknown propagate explicitly.\n- `discard_candidate_tail` is a separate explicit step only after\n  *caller-side external reconciliation*. It will not discard a foreign\n  suffix, any tail after the intended after-image, complete corruption, or\n  a divergent state. It verifies the exact clean before-image after durable\n  truncation/checkpoint. It never routes a normal commit through discard.\n- `checkpoint` accepts only either exact clean boundary; verifies the\n  unchanged exact image on reopen. It delegates stable file replacement\n  ordering to the actual prior journal rather than implementing a new\n  persistence format.\n\n## Verified\n\nReproducible harness:\n\n```sh\nmkdir -p /path/to/workspace-scratch/journal-tests\nexport TMPDIR=/path/to/workspace-scratch/journal-tests\n# For native, configure the verified LLVM 19 stage / BLOOD_CC as appropriate.\npython run_tests.py /path/to/blood vm\npython run_tests.py /path/to/blood native\n```\n\nHarness copies the actual sibling source into a temporary declared workspace,\nchecks copied bytes against originals, prints SHA-256, and forces offline\ncompilation. No network resolution or external data. It runs\n`blood check`, the package's test lane, and `blood lint adapter`.\n\nVerified Blood 0.0.22 VM: **6/6 pure tests**. Native: **11/11**, including\nreal TempDir create/write/stable checkpoint/reopen, exact no-extra-write\nretry, inverse revision, foreign and matching incomplete suffix refusal,\nexplicit permitted candidate discard, and rejection of unrelated\npost-transition tail. Native simulator cut sweeps:\n\n| Operation | Cut edges | State checks |\n|---|---:|---:|\n| Actual forward logical transition + durable WAL append | 10 | 336 |\n| Actual inverse logical transition + durable WAL append | 10 | 336 |\n| Actual checkpoint rollover | 10 | 336 |\n| **Total** | **30** | **1,008** |\n\nEach interrupted forward/inverse replay verified the complete old or new\nlogical witness with the correct generation, including matching partial-tail\nclassification, never a hybrid state. Checkpoint cuts retained the exact\nnew state. Pure tests also exercise same-generation foreign-image rejection,\nstale/wrong/malformed preimage, restoration of identical frame bytes,\nmissing/extra witness rows, metadata-pair rejection, complete corruption,\nand old-WAL/new-checkpoint recovery. Check and lint clean.\n\n## Remaining limitations / next gates\n\n- Inherits all prior caps, including a 256-row, 1 MiB snapshot, 128-row batch\n  sides, 64 WAL frames and 8 MiB journal. Whole after-images make this a slow,\n  small lab model, not a deployable node-scale storage solution.\n- Single writer with private, stable canonical paths/parent directory is an\n  explicit contract; no interprocess locks, concurrent mutation safety,\n  path-alias confinement, or atomic two-name bootstrap. An incomplete initial\n  pair is not silently repaired. All files used during tests were synthetic.\n- CRC is an accidental-corruption check, not authentication. Simulated\n  filesystem cut checks are evidence for that model, not hardware guarantees.\n- Virtual-state data is still an opaque marker; validating reciprocal\n  chain mappings is not full selected-chain ancestry/consensus validation.\n  No real DB import, full Kaspa node storage, pruning/UTXO commitments, network,\n  signing, keys or funds. Complete consensus serialization, validated full\n  block/state transitions, multi-store transaction coordination, scalable\n  durable engine integration, lock/ownership, explicit durable intent and\n  recovery protocol, and independent real-data interoperability tests remain\n  prerequisites.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-persistent-chain-index",
+    "mrzeku2000xttt/blood-kaspa/blood-port/block-state-commitment",
+    "mrzeku2000xttt/blood-kaspa/blood-port/committed-utxo-replay",
+    "mrzeku2000xttt/blood-kaspa/blood-port/node-state-replay-service",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-snapshot-advance"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

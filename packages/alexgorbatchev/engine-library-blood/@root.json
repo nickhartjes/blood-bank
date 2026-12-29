@@ -1,0 +1,62 @@
+{
+  "key": "alexgorbatchev/engine-library-blood",
+  "owner": "alexgorbatchev",
+  "repo": "engine-library-blood",
+  "path": "",
+  "repo_id": 1516616037,
+  "first_party": false,
+  "name": "engine_library",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": [
+    "Fs",
+    "Process",
+    "Random",
+    "Env",
+    "Clock"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "audio_metadata",
+      "source": "git",
+      "url": "https://github.com/alexgorbatchev/audio-metadata-blood.git",
+      "tag": null,
+      "branch": null,
+      "rev": "5b65c7532146d2eed39d8742e3f7d3efa84a1529",
+      "path": null,
+      "caps": [
+        "Process",
+        "Fs",
+        "Env",
+        "Clock",
+        "Random"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Engine DJ collection databases, playlists, and snapshots for Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "c173b1a45efc0873c2eba075cd6b75853e8dfa7e",
+  "latest_commit": 1798563868,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Engine Library for Blood\n\nRead and maintain standalone Engine DJ SQLite collections. This library ports the collection storage contract from the MIT-licensed Engine CLI Rust library and uses the canonical Engine 3.0.2 schema shipped with Go Engine CLI v2.12.2. The Go CLI uses djtools v0.4.0 for interchange and native performance data, and its own database services for collection edits, snapshots, and origin-aware playlist membership.\n\n## Requirements\n\nUse Blood 0.0.26, SQLite CLI 3.53.4 or a compatible build exposing `-noinit`, `-ifexists`, `-nofollow` and `-safe`, and the POSIX `link` utility. For metadata refresh, supply FFprobe in `audio_metadata.Tools`. The verified environment is macOS arm64. Set `sqlite` explicitly if the system version lacks these flags. SQLite receives input over a pipe with startup files disabled. Connections are per operation with a five-second busy timeout.\n\n## Installation\n\nAdd the following dependency and grants to the consumer's `package.blood`. The example pins the verified revision with the collection snapshot and restore APIs. If the consumer already depends on `audio_metadata` directly, root the audio grants there instead.\n\n```blood\nPackage {\n    name: \"collection_consumer\"\n    toolchain: \"0.0.26\"\n    caps: [.Fs, .Process, .Random, .Env, .Clock]\n    deps: [\n        Dep { name: \"engine_library\", source: .Git {\n            url: \"https://github.com/alexgorbatchev/engine-library-blood.git\",\n            rev: \"0f1ec5f6778ae0f8d1659f07ac64298aa9354739\",\n        }, caps: [.Fs, .Process, .Random, .Env, .Clock] },\n    ]\n    grants: [\n        Grant { via: [\"engine_library\", \"audio_metadata\"], caps: [.Process, .Fs, .Env, .Clock, .Random] },\n        Grant { via: [\"engine_library\", \"audio_metadata\", \"cli_deps\"], caps: [.Fs, .Env, .Process] },\n        Grant { via: [\"engine_library\", \"audio_metadata\", \"shazam\"], caps: [.Process, .Fs, .Env, .Clock, .Random] },\n    ]\n}\n```\n\nRun `blood pkg lock`, `blood --frozen pkg fetch`, and `blood --frozen test --engine native`. Tests need a filesystem and process provider such as `provide { std.sys.Host }`.\n\n```blood\nlet db = engine_library.open(\"Engine Library/Database2/m.db\", false)?\nlet root_playlists = engine_library.playlists(db, 0)?\nlet tracks = engine_library.tracks_json(db)?\n```\n\n## Operations\n\n| API | Behavior |\n| --- | --- |\n| `open`, `open_database`, `create` | Validate and open existing collection or side databases without migrating them. Explicit creation initializes native 3.0.2 tables, indexes, triggers, views and a fresh database UUID. |\n| `tracks_json`, `track_json`, `insert_track` | Read native columns and nulls, or allocate a track and its local origin and performance row. Track lookup returns an array of zero or one row. |\n| `playlists`, `memberships` | Read saved linked order. Disconnected heads are traversed by ID and cycles return an error. Membership keeps unresolved origins and reports the corresponding local ID when present. |\n| `create_playlist`, `reorder_playlists`, `reorder_memberships`, `add_membership`, `remove_membership` | Atomically update links. Reorders require an exact permutation of native IDs. Add resolves local track IDs to persistent origin identity. Remove takes a membership entity ID. |\n| `resolve_media`, `refresh_metadata` | Resolve paths relative to the database, with containment under a caller-supplied root. Refresh from a caller-authorized local MP3, WAV, FLAC, Ogg, Opus or AIFF, preserving absent tags and source audio bytes. The caller supplies the duration unit. |\n| `performance_json`, `set_performance` | Read native performance columns as nullable hex and update one caller-supplied opaque BLOB field without altering adjacent fields. |\n| `snapshot` | Use SQLite's online backup for a single database and verify it before publishing to a previously absent path. Use this operation to restore a snapshot to a new location. |\n| `restore(source, destination)` | Restore a verified SQLite image into an existing writable database through SQLite's backup API. Pass handles from `open` or `open_database`. |\n| `snapshot_library(library, output, sqlite=\"sqlite3\")` | Publish a complete snapshot under a new `backup_*` directory within an existing output directory. Captures immediate `Database2/*.db` and root `*.db` files, plus regular files under `Artwork`. Returns the snapshot path. |\n| `restore_library(snapshot_path, library, sqlite=\"sqlite3\")` | Restore the `Database2`, `Root`, and `Artwork` sections into an existing library directory. Creates missing files and section directories. Files absent from the snapshot are left in place. |\n| `query_json`, `transaction`, `sql_text`, `sql_blob` | Compose trusted SQL for native artwork, smartlists, history, and interchange. Queries accept one result set and use read-only connections. Transactions accept DML and run as one SQLite immediate transaction; keep transaction control, PRAGMAs and shell commands out of the input. Encode caller-controlled text and blobs through the provided helpers. |\n\nThe library leaves performance blobs opaque. The SQLite CLI adapter captures query output in memory. Metadata refresh is a local probe and database update. Application and device validation require separate fixtures.\n\n## Import existing tracks as a playlist\n\nUse `review_playlist_import_target(db, title, parent_id) -> PlaylistImportTarget` during review. Pass `0` for the root. Store the full JSON-serializable target with the ordered `Vec<PlaylistImportTrack>`. Each track holds its local `id`, exact stored `path`, and nullable `origin_track_id` and `origin_database_uuid` as read from the reviewed Track row.\n\nCall `import_playlist(db, target, tracks) -> PlaylistImportResult` with a writable handle. It takes a SQLite immediate write lock before checking the collection UUID, reviewed ancestors and sibling links, title availability, and exact track rows. The destination must have an unambiguous sibling chain and persisted ancestors. Supply at least one track and omit repeated entries during review. A track with both origin columns NULL uses its local ID with the collection UUID if no explicit origin shadows it. Partial or ambiguous origins are rejected. The mutation changes the former tail link, if present, and creates one persisted, explicitly exported playlist and its ordered membership rows.\n\nThe result contains the committed playlist, its edit timestamp, the previous tail with its nullable native parent and link, and the entity IDs, successors and origins of every new membership. The new playlist ID is the previous tail's successor after apply. Use those identities with caller-owned snapshots, receipts and undo guards. Stale reviews and write failures roll back the database transaction. An interrupted SQLite process can leave the commit outcome uncertain.\n\nThe caller owns M3U decoding and source review, path normalization and ambiguity checks beyond exact stored paths, media disposition, Smartlist policy, Desktop exclusion, and history and undo execution. Import leaves saved Smartlist rows and media files in place.\n\n## Collection restore and recovery\n\nHold exclusive write access for the restore, including file and directory changes, and use a caller-owned snapshot output directory. Each database snapshot includes committed WAL pages as of its own backup. Quiesce collection writers for a consistent point across databases and artwork. This library covers the standard Engine collection sections. Engine CLI companion state, Desktop protection, and application undo remain the caller's responsibility.\n\nRestore stages and checks the incoming files and previous destination images before applying the first replacement. Existing databases must be readable SQLite files. Resolve pending rollback journals before running the operation. Restore refuses symlink files, hard-linked destinations, and unexpected SQLite sidecars. A database with a different page size from an existing WAL destination may require a separate offline migration.\n\nEach existing database is restored in a SQLite transaction. A collection restore publishes files individually. On a write error, `RestoreError.Interrupted` gives the completed destinations in order, the destination whose write was attempted, the pending destinations, and a private recovery directory. Inspect the failed destination before retrying or rolling back, since a process error can occur after a commit. Pending files retain their contents. A section directory created during the attempted write can remain.\n\nThe recovery directory uses numbered slots in `completed`, `failed`, `pending` order starting at zero. Single-file restore puts those files directly in the recovery directory. Each slot has the prior image at `original/database` if the destination existed and the staged image at `incoming/database` until it is consumed by an artwork replacement. Use `restore` to put back an original database. For artwork, replace the file from its original image. A slot without an original represents a previously absent file. Delete the recovery directory after reconciliation. If writes finish and recovery image cleanup fails, `Error.Cleanup` reports the directory with `published: true`. Recovery reporting covers returned operation errors. Process crashes and power loss can interrupt the collection between publications.\n\n## Verification\n\n`just check` runs frozen typechecking, lint, and native tests using synthetic SQLite databases and a generated FLAC. The tests exercise origin-aware ordering, uniqueness constraints and rollback, committed WAL snapshots and restores, damaged-source preflight, recovery after a locked destination, opaque blob nullability, path containment, and metadata refresh. No media or database binaries are distributed.\n\nMIT, with Alex Gorbatchev and Nate Randa attribution in [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "alexgorbatchev/djtools-blood"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

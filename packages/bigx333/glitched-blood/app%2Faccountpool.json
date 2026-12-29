@@ -1,0 +1,124 @@
+{
+  "key": "bigx333/glitched-blood/app/accountpool",
+  "owner": "bigx333",
+  "repo": "glitched-blood",
+  "path": "app/accountpool",
+  "repo_id": 1512455474,
+  "first_party": false,
+  "name": "nova.accountpool",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "nova.protocol",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "nova.store",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "nova.store.sqlite",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "nova.rpc",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "http",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Glitched Nova, a Mac app and daemon for running coding agents side by side, ported from Go to Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "6fb968d6bee7e7ef9379a7f621cd56b1d6d1ef62",
+  "latest_commit": 1798377112,
+  "versions": [],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "app/accountpool/README.md",
+  "readme": "# nova.accountpool\n\nSends Claude and Codex traffic through a pool of subscription and API-key accounts. Ports `internal/daemon/accountpool`.\n\n```blood\nprovide { http.DnsLookup, http.Client.Reactor(nova.accountpool.pool_http_config()), nova.accountpool.PoolTime.Wall, MyPoolHost,\n          nova.accountpool.Pool.Live(data_dir, nova.accountpool.PoolOptions { parent: read_parent_pool(url, token) }) } {\n    Pool.start()?\n    // Fork Pool.run() beside the server: it checks usage every five minutes.\n    // Add the PoolRoutes layer to the server's routes.\n    Pool.stop()\n}\n```\n\n- **`PoolHost`** is the daemon's part: the enrolled hosts' names, and being told that something changed.\n- **Give the pool its own `http.Client.Reactor`.** `Pool.stop()` ends every request on it.\n- **`Pool.stop()` is final.** To start again, provide a new `Pool.Live`.\n- `Pool.*` has one function for each `pool.*` method, plus `session_routing` for starting providers.\n- **Relays:** accept the socket at `RELAY_PATH` and run `Pool.attach_relay()` under `RelayPipe.Socket(reply)`. On the owner's side, write a `RelayPipe` layer over the connection to the other daemon and run `Pool.serve_relay(host_id)`. Its `attached` is called when the other side starts to use it.\n\nA package that depends on this one needs `allow_ffi: true` in its `Dep`.\n\n## Files\n\n| File | Has |\n|---|---|\n| `core.blood` | `Pool`, its options and shared state, `PoolTime`, `PoolHost` |\n| `service.blood` | The operations, session routing, start and stop |\n| `routes.blood` | The routes on `nova.rpc`'s server |\n| `forward.blood` | One request's way through the accounts; usage checks |\n| `routing.blood` | Which account comes next, and which conversation belongs to which account |\n| `refresh.blood` | Token refreshes, shared and shielded from clients that leave; quota updates |\n| `adapter.blood`, `upstream.blood` | What differs between the providers; requests to them |\n| `quota.blood`, `request_body.blood`, `credentials.blood` | Pure: usage windows, conversations and models in a request, tokens |\n| `secrets.blood` | The files in `account-pool/secrets` |\n| `login.blood` | Signing in to Claude and ChatGPT |\n| `parent.blood`, `relay.blood`, `link.blood` | Parent pools, direct or over HTTP/2 on a relay |\n\n## Credentials\n\nThey are only in `<data>/account-pool/secrets` (directory 0700, files 0600), as plain JSON like the original's. The database, RPC results and logs never have them. A client's own credentials are dropped before a request goes on, and a relay carries none.\n\nA refresh token works once. So a refresh runs inside a `defer`, which nothing cancels, and its result is stored even if the client has left.\n\n## Differences from Go\n\n- The body limit of 256 MiB answers 413 before the body is read. Go answers 400 after it.\n- Provider requests ask for no compression, where Go asks for gzip and unpacks it. They send `Accept: */*` when the client sent no `Accept`.\n- An answer that streams holds one of the server's slow workers, and a relay's owner serves at most 64 requests at a time. More wait. All requests of one relay hold at most 512 MiB.\n- A relay ends when its peer has 32 MiB of answers unread, sends a million frames in a row that do nothing, or has given up 10,000 requests more than it finished. A sandbox may be hostile.\n- What an error says about a failed connection is worded differently.\n\n## Checking it\n\n`blood test app/accountpool` uses a provider in memory, and real sockets for streaming.\n\n`probe/compare.py POOL_BLOOD POOL_GO` runs the port and the original against one fake provider. Clients' answers, the provider's requests, database rows and secret files have to be the same. Then each lends its pool to the other over a relay. `probe/package.blood` and `probe/main.go.txt` are the two programs; put the Go one in `cmd/poolprobe` of a copy of the original.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "bigx333/glitched-blood/app/accountpool/probe",
+    "bigx333/glitched-blood/app/server"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

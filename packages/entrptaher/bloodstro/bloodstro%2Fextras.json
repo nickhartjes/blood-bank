@@ -1,0 +1,74 @@
+{
+  "key": "entrptaher/bloodstro/bloodstro/extras",
+  "owner": "entrptaher",
+  "repo": "bloodstro",
+  "path": "bloodstro/extras",
+  "repo_id": 1509410988,
+  "first_party": false,
+  "name": "bloodstro.extras",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "brotli",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "bloodstro.content",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../content",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "48361ec6f2d3ba815a1cdb2c4cb25d8d9aab13db",
+  "latest_commit": 1798559360,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bloodstro/extras/README.md",
+  "readme": "# bloodstro.extras\n\nAstro-parity extras that sit beside the core runtime. Everything here is library code that core (rt/cli) calls;\nnothing in this package starts a server.\n\nNamespaces: `bloodstro.extras.{i18n,env,security,cookies,minify,compress,img,code,util}`.\nThe package depends on `image`, `brotli` and `bloodstro.content` (read-only, for the highlighter).\n\n## Testing\n\n```text\nbash bloodstro/extras/scripts/standalone.sh test extras   # blood test in a private workspace copy of extras + content\nbash bloodstro/extras/scripts/build-assets.sh             # re-minify the router and prefetch scripts after editing them (needs esbuild)\nbash bloodstro/extras/test/browser/run.sh                 # router and prefetch in headless Chromium\n```\n\n`standalone.sh` leaves the shared `package.lock` untouched. The browser tests use Python Playwright with the\nvirtualenv in `../islands/.venv`.\n\n## How core should call each piece\n\n### Build pipeline order (static or server-build)\n1. render page HTML,\n2. `html = bloodstro.extras.minify.minify(html)` (config `compressHTML`),\n3. CSP: `let c = Csp.strict(); c.hash_inline(html)`; then either `c.meta_tag()` into `<head>` (static) or keep `c` for the\n   header (do this on the final HTML, since hashes cover exact script/style bytes; minify first),\n4. write files, then `bloodstro.extras.compress.precompress_dir(\"dist/client\", 256)` as the last build step\n   (writes `.gz` and `.br` beside each text file only when at least 5% smaller; skips `.gz`/`.br`/images).\n\n### Per request (server output)\n```\nlet tag = security.etag(body)                       // strong ETag \"<20 hex blake3>\"\nif security.if_none_match(req.header(\"if-none-match\"), tag) { return 304 }   // handles W/, lists, *\nresp.header(\"ETag\", tag)\nresp.header(\"Cache-Control\", security.cache_control(path))   // /_bs/* immutable 1y, rest must-revalidate\nfor kv in security.security_headers(HeaderOptions { csp: .Some(c) }) { resp.header(kv.0, kv.1) }\n// for static files prefer the precompressed sibling: pick .br if Accept-Encoding has br, else .gz, send Content-Encoding.\n```\n`security_headers` returns `(name, value)` pairs: X-Content-Type-Options, X-Frame-Options, Referrer-Policy, Permissions-Policy,\nCOOP, CORP, HSTS (set `hsts_max_age: 0` on plain-http dev servers) and `Content-Security-Policy` when `csp` is set.\n\n### Cookies (`Astro.cookies`)\n```\nlet ck = cookies.Cookies.from_header(req.header(\"cookie\"))   // ctx.cookies\nck.get(\"sid\") / ck.has(\"sid\")\nck.set(\"sid\", v, CookieOptions { http_only: true, secure: true, same_site: .Some(\"lax\"), max_age: .Some(3600) })  // false = rejected (bad name/attr)\nck.delete(\"sid\", \"/\", .None)\nfor h in ck.headers() { resp.add_header(\"Set-Cookie\", h) }   // one header per cookie, do not join with commas\n```\n\n### Images (`<Image>` / `<Picture>`)\n```\nlet op = img.Optimizer { out_dir: \"dist/client/_bs/img\", cache_dir: \".bloodstro/cache/img\" }   // url_prefix defaults to /_bs/img/\nlet (html, variants) = op.img(src_bytes, \"hero\", img.Options { widths: [400, 800, 1600], alt: \"...\", format: .Auto, quality: 80 })\nlet (html, variants) = op.picture(src_bytes, \"hero\", opts, [.Webp], .Jpeg)\n```\nNeeds `std.sys.Fs`. Files are `<stem>-<10 hex blake3 of output>-<w>x<h>.<ext>` under `/_bs/img/` (immutable-cacheable);\nre-encodes are skipped through the disk cache keyed by source hash + size + format + quality + fit + matte.\n`render(...)` is the pure (no files) variant. Formats: output jpeg (lossy 4:2:0), png, webp (lossy VP8 from\n`imgwebp.blood`, lossless VP8L at quality 100), qoi, and `Auto` (smallest of jpeg/webp/png); input png, jpeg, gif\n(first frame), webp, bmp, qoi, ppm. AVIF needs the optional `avifenc` binary (`BLOODSTRO_AVIFENC`, else `PATH`);\nwithout it an `.Avif` request writes lossy WebP and a warning. EXIF orientation of a JPEG is applied before resizing.\nNever upscales; `fit`: Cover, Contain, Fill, Inside; `width`/`height` attrs always emitted (no layout shift);\n`loading=\"lazy\" decoding=\"async\"` by default, `priority: true` gives `eager` + `fetchpriority=\"high\"`.\n\n### Client router and prefetch (`<ClientRouter />`, `data-astro-prefetch`)\nThe sources are `assets/bs-router.js` and `assets/bs-prefetch.js`; `scripts/build-assets.sh` minifies them into\n`assets/dist/bs-router.min.js` (7.2 KB raw, 3.1 KB gzip) and `assets/dist/bs-prefetch.min.js` (2.9 KB raw, 1.4 KB gzip).\nBoth minified files are committed, so a build that uses the router or prefetch needs no extra step; run the script\nagain after editing either source.\nCore copies the minified files to fingerprinted `/_bs/bs-router.<hash>.js` (wrapped in a once-only guard) and\n`/_bs/bs-prefetch.<hash>.js`, and emits\n`<script src=\"...\"></script>` in `<head>` of pages whose layout uses `<ClientRouter />` / enables prefetch.\n- Router: intercepts same-origin `<a>` clicks, GET/POST forms, back/forward; opt out with `data-bs-reload`; keep an element\n  across pages with `data-bs-persist=\"id\"`; keep a head element with `data-bs-keep`; scripts run once per page load unless\n  `data-bs-rerun`. Events on `document`: `bs:before-preparation` (cancelable), `bs:before-swap`, `bs:after-swap`, `bs:page-load`.\n  `window.bsNavigate(url, {replace})`. Uses `document.startViewTransition` when present. Add `<meta name=\"view-transition\" content=\"same-origin\">`\n  for cross-document transitions, and name elements with CSS `view-transition-name` (core maps `transition:name` to it).\n- Prefetch: `data-bs-prefetch=\"tap|hover|viewport|load|false\"` on links; `<meta name=\"bs-prefetch\" content=\"hover\">` plus\n  `<meta name=\"bs-prefetch-all\">` sets the default for links without the attribute. Honors Save-Data and 2g.\n  Load it after the router so the response is handed to the router (`window.__bsPF`); alone it uses `<link rel=prefetch>`.\n- Server contract: fetches carry `x-bs-router: 1` (and `x-bs-prefetch: 1` when prefetching); nothing needs to change in the\n  response. A response that is not `text/html` makes the router do a normal navigation.\n\n### Code component (`<Code code lang wrap inline />`)\n```\ncode.render(src, code.Options { lang: \"rust\", line_numbers: true, mark: \"2,4-6\", title: \"main.rs\", wrap: false, inline: false })\n```\nSame `pre.bs-code` markup as markdown fences. Stylesheet: `bloodstro.content.highlight_css() + code.extra_css()` once in the global CSS.\n\n### i18n and env\n- `i18n.I18n` (`new`, `add_locale`, `url`, `absolute_url`, `relative_url_list`, `locale_for_host`, `preferred_locale(accept_language)`,\n  `route_check(path, is_asset)` returning the middleware decision, `fallback_for`): Astro's `astro:i18n` helpers.\n- `env.validate / env.load(fields, dir, mode)`: `astro:env` schema (`Field.str/num/int/flag/choice`, client vs server, secret vs public,\n  `.env` layering). `Env.client_module()` emits the public client module source; `Env.secret_names()` for log redaction.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "entrptaher/bloodstro/bloodstro/cli",
+    "entrptaher/bloodstro/bloodstro/loaders"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

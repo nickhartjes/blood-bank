@@ -1,0 +1,80 @@
+{
+  "key": "aarushvan/aorta/mods/lsp",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/lsp",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.lsp",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Process",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "aorta.locations",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/lsp/README.md",
+  "readme": "# aorta.lsp\n\nLanguage server client for Aorta: JSON-RPC framing over stdio, document sync, diagnostics,\nand definition, hover, references, symbols, rename, format and completion requests. The module\ndraws no UI; the app owns every panel, mark and edit application.\n\n## Configuring the server in the desktop app\n\nThe app starts a server only on **LSP: Start Server**, and only when the workspace is trusted.\nThe executable is chosen by a User setting in `<data folder>/User/settings.json`:\n\n```jsonc\n{\n  // Absolute path, or a program name found on PATH. Aorta starts it with --stdio.\n  \"aorta.lsp.command\": \"C:/Tools/clangd.exe\"\n}\n```\n\n- When the setting is absent, the app looks for the default `aorta-lsp` on `PATH`.\n- Workspace settings (`.vscode/settings.json`) are never read for this command, trusted or not,\n  so opening a folder cannot choose which executable runs.\n- If no configured executable is found, **LSP: Start Server** shows a status message naming\n  `aorta.lsp.command` and `settings.json` instead of starting a missing program.\n- Editing the setting is picked up on the next **LSP: Start Server** (or at startup/settings\n  reload) without restarting Aorta.\n\n## Files\n\n- `wire.blood` - positions in UTF-8/UTF-16/UTF-32, file URIs, text edits and JSON field helpers.\n- `client.blood` - `Client`, the plain-data state the app keeps and polls. It never blocks.\n- `link.blood` - `Link` and the `serve` task that owns the server process and the two queues.\n- Framing (`Content-Length`) comes from `core/lspframe.blood` (`aorta.Framer`,\n  `aorta.lsp_encode`).\n\n## State placement\n\n- **Inside the app's `S` type (`std.Storable`)**: `Client`. It holds only owned data (`Server`,\n  status, capabilities, documents, pending tickets, problems, queued messages and events) and\n  no linear handle, so `S { lsp: Client, .. }` passes `ui.app.Runner.next` unchanged.\n- **Outside `S`**: `Link` (linear channels, atomics and wait flag). Keep it beside the runner\n  state in the window/application object, not inside `S`. The `serve` task borrows `Link`\n  while it runs; `Link.release` is called only after that task has ended.\n\n## Calls the app makes\n\nTimes (`now`, `at`, `since`) are nanoseconds from one steady clock (for example\n`std.perf.now_ns()`); the same clock must be used for every call.\n\n### Once, after the user trusts the project\n\n```blood\nlet link = Link.new()\nlet client = Client.new(Server {\n    program: \"path/to/language-server\"   // absolute path, or a name found on PATH\n    args: [\"--stdio\"]                    // optional\n    root: projectRoot                    // absolute; the server runs here\n    language: \"blood\"                    // languageId sent with documents\n})\n// Fork this once next to the UI loop; it blocks only in this task.\nfork { serve(link) }\n```\n\nA server is never started from an opened project without the app calling `Client.start`.\n\n### Every frame\n\n```blood\nlet events = client.poll(link, now)      // Vec<Event>; never blocks\nfor event in events {\n    match event {\n        .Status => { /* read client.status() to update the status line */ }\n        .Problems { path } => { /* read client.problems(path) / all_problems() */ }\n        .Reply { reply } => { /* one Reply per ticket; match reply.answer */ }\n        .Notice { level, text } => { /* 1 error, 2 warning, 3 information */ }\n    }\n}\nlet sleep_ms = client.wait_ms()          // pass to the runner's idle wait\n```\n\n`poll` drains up to 64 server notes, runs timers (restart backoff, start/reply deadlines,\nbatched document uploads) and hands queued messages to the `serve` task.\n\n### On input\n\n```blood\nclient.start(now)                              // first start, or retry after .Failed\nclient.open(path, rev, text)                   // buffer opened or reloaded from disk; returns bool\nclient.change(path, rev, text)                 // every edit; cheap, uploads are batched; returns bool\nclient.saved(path, now)                        // after writing the buffer to disk\nclient.close(path)                             // buffer closed: didClose, pending requests dropped\nlet ticket = client.ask(path, .Hover { at: byteOffset }, now)   // Option<u64>\nclient.cancel(.Hover)                          // optional: give up on the pending request of a kind\n```\n\n`Ask`: `.Completion { at }`, `.Hover { at }`, `.Definition { at }`,\n`.References { at, declaration = true }`, `.Symbols`, `.Rename { at, name }`,\n`.Format { tab = 4, spaces = true }`. `at` is a UTF-8 byte offset into the text last given to\n`open`/`change`; the client converts it to the negotiated column encoding.\n\nEnable commands only when `client.offers(kind)` is true. Completion may open automatically on\ncharacters returned by `client.triggers()` (for example `.`). A newer request of the same\n`Kind` replaces the older one; editing, closing or losing the server drops requests with\n`.Dropped`.\n\n### Reading answers\n\n- `.Completion { items, incomplete }`: each `Item` has `label`, `kind`, `detail`, `docs`,\n  `filter`, `sort`, `edit` (a byte `Change { lo, hi, text }`) and `extra` edits (for example an\n  import). Apply `extra` first, then `edit`, adjusting offsets or using them in one batch.\n- `.Hover { text, lo, hi }`: markdown/plain text and byte range (`lo == hi == at` when the\n  server gave no range).\n- `.Places { places }`: definition or references; each `Place` has `path`, protocol `span` and\n  the `enc` to decode it. For an open file convert with `span_bytes(text, span, enc)`; open\n  files are already named with the app's path spelling.\n- `.Symbols { symbols }`: outline entries with byte `lo..hi` (the name) and `from..to` (the\n  declaration), `depth`, `kind`, `name`, `detail`.\n- `.Edits { files }`: rename or formatting. Each `FileEdit` has `path`, optional `rev` (the\n  open-document revision it fits) and `edits`; apply all files or none, using\n  `apply_edits(text, edits, enc)`. A stale version or dirty open document yields `.Dropped`;\n  file-moving renames yield `.Failed`.\n- `.Empty`, `.Failed { why }`, `.Dropped`.\n\nDiagnostics: `client.problems(path)` returns `Option<Problems { path, rev, enc, list }>`.\nEach `Problem` has protocol `span`, byte `lo..hi` at `rev` (both 0 when the file was not open),\n`severity` (1 error, 2 warning, 3 information, 4 hint), `code`, `source`, `message`. Hide or\nshift marks when the buffer's current revision differs from `rev`; the client already ignores\n`publishDiagnostics` for older uploads and for dirty text. `Client.all_problems()` lists every\nfile for a problems panel.\n\nStatus: `client.status()` is `.Off`, `.Starting`, `.Ready`, `.Waiting { at, why }` (restarts at\n`at`, with exponential backoff; four crashes inside two minutes become `.Failed`) or\n`.Failed { why }` (no automatic retry; the app re-enables the command after `start`).\n\n### On exit\n\n```blood\nclient.stop()              // queue .Stop for the server task\nLink.stop(link)            // set quit, close queues; serve asks politely then kills\n// join the serve task first, then:\nlet _ = Link.wait(link, 3_000_000_000)\nLink.release(link)         // after the task has ended\n```\n\n`Link.ended(link)` reports whether the task has ended; `Link.wait` is for exit only.\n\n## Protocol behaviour\n\n- Frames use `Content-Length` in UTF-8 bytes (via `core/lspframe.blood`); the task is the only\n  place that blocks on pipes and it bounds every write and the shutdown goodbye.\n- `initialize` advertises UTF-8, UTF-16 and UTF-32 positions and `positionEncoding` from the\n  reply selects conversion; `initialized` is sent before documents are uploaded.\n- Document sync is full-text `didOpen`/`didChange` (any server sync mode accepts it),\n  `didSave` with text when `includeText` is requested, and `didClose`. Documents over\n  `MAX_DOC` (4 MiB) are refused.\n- Server-to-client requests (`workspace/configuration`, `workspace/workspaceFolders`,\n  `workspace/applyEdit`, `window/*`, `client/registerCapability`) are always answered;\n  `applyEdit` is refused because Aorta only applies edits the user asked for.\n- Requests left unanswered past the reply limit are cancelled and failed; late or wrong\n  generation replies are ignored.\n\n## Tests\n\n```powershell\ntools\\hb.ps1 -Lane lsp check mods/lsp\ntools\\hb.ps1 -Lane lsp test mods/lsp --engine native\n```\n\nTests cover position encoding and edits, URI round trips, the initialize handshake, hover and\ndefinition conversion, diagnostics version/dirty/close rules, stale and replaced requests,\ncancellation, error replies, completion/rename/format/symbol decoding, crash backoff, restart\nand stop, server-to-client answers, and the `serve` task reporting a missing program. The task\nis not exercised against a live fake language-server process; framing itself is covered by the\ncore `lspframe` tests and the client is driven with injected notes in the native tests.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

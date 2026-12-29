@@ -1,0 +1,123 @@
+{
+  "key": "nostr-net/bloodstr/pkg/nostr/relay",
+  "owner": "nostr-net",
+  "repo": "bloodstr",
+  "path": "pkg/nostr/relay",
+  "repo_id": 1514591567,
+  "first_party": false,
+  "name": "nostr.relay",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "nostr",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "wsocket",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "negentropy",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ratelimit",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "deb5dd5e82cfadd791c7d8c9282d734d1be65b90",
+  "latest_commit": 1798523794,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/nostr/relay/README.md",
+  "readme": "# nostr.relay\n\n> [!WARNING]\n> **Blood's cryptography and TLS are early pre-alpha and unaudited. Do not use `wss://` in production.** APIs will change.\n\nA Nostr relay inside a program: `run` serves while its body runs and drops every connection on the way out.\n\n## Example\n\n```blood\n/// Takes events of `member` only; everything else is left to the policy it wraps.\npriv layer MembersOnly(member: nostr.PublicKey): nostr.relay.Policy needs { nostr.relay.Policy } {\n    fn write(event: nostr.Event, context: nostr.relay.Policy.Context) -> nostr.relay.Policy.Write {\n        if event.pubkey != member { return .Refuse { prefix: .Restricted, message: \"members only\" } }\n        nostr.relay.Policy.write(event, context)\n    }\n    ..\n}\n\n/// Sends one frame and answers the relay's next one.\npriv fn ask(mut conn: wsocket.Conn, message: nostr.ClientMessage) -> nostr.RelayMessage\n    needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { wsocket.Error, std.json.Bad } {\n    conn.send(.Text(std.json.encode(message)))?\n    answer(mut conn)?\n}\n\npriv fn answer(mut conn: wsocket.Conn) -> nostr.RelayMessage\n    needs { std.sys.Net, std.sys.Poll, std.sys.Random } fails { wsocket.Error, std.json.Bad } {\n    loop {\n        match conn.recv(.Some(std.time.seconds(10)))? {\n            .Text(text) => return std.json.decode<nostr.RelayMessage>(text)?,\n            _ => (),\n        }\n    }\n}\n\n@tag(\"live\")\ntest \"a relay for one member\" {\n    provide { std.sys.Host, std.tasks.PoolTasks, nostr.relay.Defaults } {\n        let keys = nostr.Keys.generate()?\n        defer keys.wipe()\n        provide { MembersOnly(keys.public_key()) } {\n            let limits = nostr.relay.Limits { max_connections: .Some(100) }\n            // Port 0, the default, picks a free one.\n            nostr.relay.run(address: std.sys.SocketAddr.localhost(0), limits: limits) { relay =>\n                let conn = wsocket.connect(std.url.parse(relay.url().as_str())?)?\n                defer conn.abort()\n                let note = nostr.Draft { kind: .TextNote, content: \"Hello from Blood\" }.sign(keys)?\n                assert ask(mut conn, .Event(note.clone()))? == .Ok { event_id: note.id, accepted: true, message: \"\" }\n\n                let subscription = nostr.SubscriptionId.new(\"notes\")\n                let filter = nostr.Filter { kinds: .Some([.TextNote]) }\n                assert ask(mut conn, .Req { subscription_id: subscription.clone(), filters: [filter] })?\n                    == .Event { subscription_id: subscription.clone(), event: note.clone() }\n                assert answer(mut conn)? is .Eose { .. }\n\n                // The program publishes too, and the subscription receives it.\n                let news = nostr.Draft { kind: .TextNote, content: \"News\" }.sign(keys)?\n                assert relay.publish(news.clone())? == .Stored\n                assert answer(mut conn)? == .Event { subscription_id: subscription, event: news }\n            }?\n        }\n    }\n}\n```\n\n## What is in it\n\n- `run(..) { relay => .. }` serves `ws://`; `run_tls(move server, ..)` serves `wss://` with a `tls.TlsServer`.\n- The settings are labels of one record, `Config`: `address`, the public `url`, `auth` (NIP-42), `gift_wraps`, `owner`, `blocked_kinds`, `min_difficulty` (NIP-13), `limits`, `rates` (`ratelimit.Config` per connection and kind of message) and `info`.\n- The body's `Relay` answers `url`, `address`, `clients` and `is_running`, and does `publish` (store and send), `broadcast` (send only), `serve` (a socket upgraded elsewhere) and `shutdown`.\n- Events are kept in the ambient `nostr.Store`. For NIP-62 requests naming this relay, configure the store with the same `relay_url` as the relay's public `url`. `nostr.Store.Memory` alone applies only global requests (`ALL_RELAYS`). Requests to vanish addressed to this relay are verified and sent to the store regardless of posting privileges.\n- `Policy` decides what is stored and answered. `Policy.Open` accepts everything; a layer that wraps it overrides `write` or `read`.\n- A connection can authenticate up to 64 keys with the same NIP-42 challenge. `Policy.Context.public_key` is the most recent; `context.is_authenticated(key)` checks all of them.\n- The NIP-11 document is served over HTTP on the same port.\n- NIPs 01, 09, 11, 13, 40, 42, 45, 50, 62, 70 and 77. What is deleted, searched or made to vanish is up to the store.\n\n## Wiring\n\n`std.sys.Net` does not say who is connected, so the relay asks libc's `getpeername`: a program adds `allow_ffi: true` to its `nostr.relay` dependency and provides `nostr.relay.HostPeers` (or `nostr.relay.Peers.Unknown`, when addresses are of no use).\n\n```\nprovide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, nostr.relay.HostPeers, nostr.Store.Memory, nostr.relay.Policy.Open } { .. }\n```\n\nTests of clients provide `nostr.relay.Defaults` beside the host and the tasks. A relay that misbehaves needs nothing special: a `read` policy that widens the filter serves events nobody asked for, one that refuses closes subscriptions, and `handshake_delay` makes a relay slow to answer.\n\n## License\n\nMIT, see [LICENSE](../../../LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "nostr-net/bloodstr/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

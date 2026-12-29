@@ -1,0 +1,81 @@
+{
+  "key": "adonm/blood-aws",
+  "owner": "adonm",
+  "repo": "blood-aws",
+  "path": "",
+  "repo_id": 1508762194,
+  "first_party": false,
+  "name": "aws",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "xml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood (caps: [], zero unsafe, zero FFI) AWS SigV4 signer, S3 ListObjectsV2/multipart XML, S3 Tables & Iceberg REST helpers, and multi-cloud URI resolver (hf/gs/az/r2)",
+  "topics": [
+    "blood-lang",
+    "aws",
+    "blood",
+    "cloud-storage",
+    "iceberg",
+    "multi-cloud",
+    "object-storage",
+    "s3",
+    "s3-tables",
+    "sigv4",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1b4293d28b0542d0db85edb6ee6f38eca4427f39",
+  "latest_commit": 1798371278,
+  "versions": [
+    "v0.2.3",
+    "v0.2.2",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-aws (`aws`)\n\nPure-[Blood](https://github.com/anomalyco/blood) (`caps: []`, zero FFI) **AWS Signature Version 4 (`AWS4-HMAC-SHA256`)** request signer, **S3 URI & XML** helpers (`ListObjectsV2` and multipart uploads), **Amazon S3 Tables** ARN / control-plane / Iceberg REST catalog helpers, and **multi-cloud URI resolver** (`hf://`, `gs://`, `az://`, `abfs://`, `abfss://`, `r2://`).\n\n## Features\n\n- **AWS Signature Version 4 (`sign_v4`, `presign_v4`)** — header signing and query-string presigned URLs (`X-Amz-Algorithm=AWS4-HMAC-SHA256`, `X-Amz-Expires` bounds-validated `1..=604800`, optional STS `X-Amz-Security-Token`, `PayloadHash` modes `.Hashed(bytes)` / `.Unsigned` / `.Prehashed(hex)`), RFC 3986 percent-encoding (`aws_uri_encode`), canonical query/header sorting & deduplication, and UTC `YYYYMMDDTHHMMSSZ` formatting (`format_amz_date`) — verified bit-for-bit against the official Amazon S3 `GetObject` SigV4 and presigned URL test vectors.\n- **S3 URIs, Typed Request Builders & XML** — `S3Uri.parse` (`s3://`, `s3a://`, `s3n://`) with path-style and virtual-hosted-style URL formatting (`S3Uri.to_http_url`), SigV4-signed S3 request builders (`s3_get_object_request`, `s3_head_object_request`, `s3_put_object_request`, `s3_delete_object_request`, `s3_list_objects_v2_request`, `s3_presign_object_url`), pure-Blood `pkg/xml`-backed XML helpers for `ListObjectsV2` (`parse_list_objects_v2_xml`), batch `DeleteObjects` (`build_delete_objects_xml`, `parse_delete_objects_xml`), multipart uploads (`parse_initiate_multipart_upload_id`, `build_complete_multipart_xml`), and structured S3 XML errors (`parse_s3_error_xml`, `S3XmlError`).\n- **Structured Error & Retryability Classification** — `S3XmlError.is_retryable()`, `is_throttled()`, `is_not_found()`, `classify()`, `is_retryable_http_status()` (`408`, `429`, `500`, `502`, `503`, `504`), `is_retryable_aws_error_code()` (`SlowDown`, `RequestTimeout`, `InternalError`, `ServiceUnavailable`, `Throttling*`), `classify_aws_error()`, and `is_retryable_aws_response()`.\n- **Amazon S3 Tables & Iceberg REST** — strict ARN parsing (`S3TableBucketArn.parse`), SigV4-signed `GetTable`, `ListNamespaces`, `ListTables`, and Iceberg REST `loadTable` request builders (with optional local endpoint overrides), plus zero-allocation `std.json.Cursor` response parsers (`parse_s3table_info_json`, `parse_s3tables_namespaces_json`, `parse_s3tables_list_tables_json`).\n- **Multi-Cloud Object URIs** — translates `hf://` (datasets, models, spaces, `@revision`), `gs://` (OAuth bearer or S3-compatible HMAC SigV4), `az://` / `abfs://` / `abfss://` (SAS tokens, bearer tokens, `.dfs.` → `.blob.` host rewriting), and `r2://` (Cloudflare R2 with `region = \"auto\"` SigV4) into HTTPS URLs and auth headers (`resolve_cloud_uri`, `sign_cloud_sigv4`).\n- **Pure Blood** — `caps: []`, pure-Blood `pkg/xml` dependency, no C dependencies, no unsafe code; unit + `verify.property` property-based test coverage.\n\n> **Pre-alpha crypto note:** Blood's `std.crypto` primitives (`sha256`, `hmac_sha256`) are currently unaudited pre-alpha implementations — **not for production** security-critical workloads.\n\n## Installation\n\nAdd `aws` to your Blood package (targets Blood `v0.0.25`):\n\n```sh\nblood pkg add --name aws github:adonm/blood-aws@v0.2.0\n```\n\nOr add the dependency directly in `package.blood`:\n\n```blood\ndeps: [Dep { name: \"aws\", source: .Git { url: \"https://github.com/adonm/blood-aws.git\", tag: \"v0.2.0\" } }]\n```\n\n## Usage\n\n### Sign an AWS S3 or REST API request with SigV4\n\n```blood\nlet creds = aws.Credentials {\n    access_key_id: \"AKIAIOSFODNN7EXAMPLE\"\n    secret_access_key: \"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\"\n}\nlet signed = aws.sign_v4(\n    aws.SigV4Request {\n        method: \"GET\"\n        service: \"s3\"\n        aws_region: \"us-east-1\"\n        host: \"examplebucket.s3.amazonaws.com\"\n        path: \"/test.txt\"\n        payload_sha256: aws.EMPTY_PAYLOAD_SHA256\n        amz_date: aws.format_amz_date(1369353600)\n        extra_headers: [(\"Range\", \"bytes=0-9\")]\n    },\n    creds,\n)\n// Attach `signed.authorization`, `signed.x_amz_date`, `signed.x_amz_content_sha256` to your HTTP request.\n```\n\n### Generate a SigV4 Presigned URL (`presign_v4`)\n\n```blood\nlet presigned = aws.presign_v4(\n    aws.PresignV4Request {\n        method: \"GET\"\n        service: \"s3\"\n        aws_region: \"us-east-1\"\n        host: \"examplebucket.s3.amazonaws.com\"\n        path: \"/test.txt\"\n        amz_date: aws.format_amz_date(1369353600)\n        expires_secs: 86400\n    },\n    creds,\n)?\n// presigned.url -> \"https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&...&X-Amz-Signature=...\"\n```\n\n### Typed S3 Requests, `PayloadHash`, `DeleteObjects` XML & Error Retryability\n\n```blood\nlet cfg = aws.S3UrlConfig { aws_region: \"us-west-2\", path_style: false }\n\n// Signed PutObject using UNSIGNED-PAYLOAD (or .Hashed(bytes) / .Prehashed(hex))\nlet put = aws.s3_put_object_request(\n    \"my-lake\",\n    \"events/part-0.parquet\",\n    .Unsigned,\n    cfg,\n    \"20261223T000000Z\",\n    creds,\n    aws.S3PutObjectOptions { content_type: \"application/vnd.apache.parquet\" },\n)\n\n// Signed ListObjectsV2 request\nlet list_req = aws.s3_list_objects_v2_request(\n    \"my-lake\",\n    cfg,\n    \"20261223T000000Z\",\n    creds,\n    aws.ListObjectsV2Options { prefix: \"events/\", delimiter: \"/\", max_keys: 500 },\n)\n\n// Batch DeleteObjects XML & S3 XML error retryability classification\nlet del_xml = aws.build_delete_objects_xml([\"events/old-1.parquet\", \"events/old-2.parquet\"], false)\nlet del_res = aws.parse_delete_objects_xml(delete_resp_body)\nlet xml_err = aws.parse_s3_error_xml(error_resp_body)?\nif aws.is_retryable_aws_response(503, .Some(xml_err)) {\n    // backoff & retry (handles 408/429/500/502/503/504, SlowDown, RequestTimeout, InternalError, ServiceUnavailable)\n}\n```\n\n### Parse S3 URIs and `ListObjectsV2` / Multipart XML\n\n```blood\nlet uri = aws.S3Uri.parse(\"s3://my-lake/events/part-0.parquet\")?\nlet url = uri.to_http_url(aws.S3UrlConfig { aws_region: \"us-west-2\", path_style: false })\n\nlet listed = aws.parse_list_objects_v2_xml(response_body)\nfor obj in listed.objects {\n    // obj.key, obj.size, obj.etag\n}\n\nlet upload_id = aws.parse_initiate_multipart_upload_id(init_xml_body)?\nlet complete_xml = aws.build_complete_multipart_xml([(1, \"\\\"etag1\\\"\"), (2, \"\\\"etag2\\\"\")])\n```\n\n### Query Amazon S3 Tables Control Plane & Iceberg REST\n\n```blood\nlet arn = aws.S3TableBucketArn.parse(\"arn:aws:s3tables:us-west-2:123456789012:bucket/analytics-lake\")?\nlet (url, signed) = aws.build_s3tables_get_table_request(\n    arn,\n    \"sales\",\n    \"orders\",\n    \"20261223T000000Z\",\n    creds,\n)\n// After issuing GET `url` with `signed` headers:\nlet info = aws.parse_s3table_info_json(response_body)?\n// info.metadata_location -> \"s3://.../metadata/00009-abc.metadata.json\"\n```\n\n### Resolve Multi-Cloud URIs (`hf://`, `gs://`, `az://`, `abfs://`, `abfss://`, `r2://`)\n\n```blood\nlet cfg = aws.AuthConfig {\n    hf_token: \"hf_...\",\n    r2_account_id: \"acct9876543210\",\n    ..aws.AuthConfig.default()\n}\nif aws.resolve_cloud_uri(\"hf://datasets/org/repo@v2.1/train/0000.parquet\", cfg) is .Some(hf) {\n    // hf.url         -> \"https://huggingface.co/datasets/org/repo/resolve/v2.1/train/0000.parquet\"\n    // hf.auth_header -> .Some(\"Bearer hf_...\")\n}\nif aws.resolve_cloud_uri(\"r2://warehouse/iceberg/v1.metadata.json\", cfg) is .Some(r2) {\n    let signed = aws.sign_cloud_sigv4(r2, \"GET\", \"20261223T000000Z\", r2_creds)\n}\n```\n\n## Public API (`namespace aws`)\n\n| Area | Symbols |\n|---|---|\n| **Errors & Retry** | `Error` (`InvalidArn`, `InvalidUri`, `InvalidResponse`, `MissingCredentials`, `InvalidRequest`), `Error.message`, `S3XmlError`, `AwsErrorKind`, `parse_s3_error_xml`, `is_retryable_http_status`, `is_retryable_aws_error_code`, `classify_aws_error`, `is_retryable_aws_response` |\n| **SigV4 & Presign** | `Credentials`, `S3Secret`, `PayloadHash`, `SigV4Request`, `SignedHeaders`, `PresignV4Request`, `PresignedUrl`, `EMPTY_PAYLOAD_SHA256`, `UNSIGNED_PAYLOAD`, `MAX_PRESIGN_EXPIRES_SECS`, `sign_v4`, `presign_v4`, `format_amz_date`, `aws_uri_encode`, `sha256_hex`, `hex_lower_32` |\n| **S3 Builders & XML** | `S3Uri`, `S3Uri.parse`, `S3Uri.to_http_url`, `S3UrlConfig`, `SignedS3Request`, `S3GetObjectOptions`, `S3PutObjectOptions`, `ListObjectsV2Options`, `s3_get_object_request`, `s3_head_object_request`, `s3_put_object_request`, `s3_delete_object_request`, `s3_list_objects_v2_request`, `s3_presign_object_url`, `S3ListedObject`, `ListObjectsV2Result`, `parse_list_objects_v2_xml`, `S3DeletedObject`, `S3DeleteError`, `DeleteObjectsResult`, `build_delete_objects_xml`, `parse_delete_objects_xml`, `parse_initiate_multipart_upload_id`, `build_complete_multipart_xml` |\n| **S3 Tables** | `S3TableBucketArn`, `S3TableBucketArn.parse`, `S3TableBucketArn.control_host`, `S3TablesEndpoint`, `S3TableInfo`, `S3TableSummary`, `build_s3tables_get_table_request`, `build_s3tables_get_table_request_with_endpoint`, `build_s3tables_iceberg_load_table_request`, `build_s3tables_list_namespaces_request`, `build_s3tables_list_tables_request`, `parse_s3table_info_json`, `parse_s3tables_namespaces_json`, `parse_s3tables_list_tables_json` |\n| **Multi-Cloud** | `AuthConfig`, `AuthConfig.default`, `ResolvedCloudUrl`, `bearer_auth_header`, `parse_cloud_scheme`, `resolve_cloud_uri`, `sign_cloud_sigv4` |\n\n## Development\n\n```sh\nblood pkg fetch\nblood check --all-errors\nblood lint aws\nblood test\n```\n\n## License\n\nApache-2.0 — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "adonm/duckblood/adapters/bench",
+    "adonm/duckblood/app",
+    "adonm/duckblood/engine/sql"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "key": "mkusaka/pulse",
+  "owner": "mkusaka",
+  "repo": "pulse",
+  "path": "",
+  "repo_id": 1512930274,
+  "first_party": false,
+  "name": "pulse",
+  "version": "0.1.3",
+  "toolchain": null,
+  "caps": null,
+  "entry": "pulse.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "8a99efc98efb5915fa65b2aa0bbca9e983f3bca2031407eb00a3d4294d40fb75",
+  "latest_commit": 1798342651,
+  "versions": [
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Pulse\n\nLocal fuzzy history search for zsh, written in Blood. Pulse runs on macOS\n15+ (Apple Silicon) and Linux (x86-64 and ARM64, glibc).\n\n## Install\n\nDisable other history hooks, including Atuin, before enabling Pulse.\n\n```sh\nbrew tap mkusaka/pulse https://github.com/mkusaka/pulse.git\nbrew install mkusaka/pulse/pulse\npulse setup\n```\n\nRestart zsh. The Homebrew formula installs a prebuilt executable. You do\nnot need a compiler or a checkout. Upgrade with `brew upgrade pulse`.\n\nSetup creates a private history file and appends the following line once\nto `$ZDOTDIR/.zshrc` (default `~/.zshrc`). If you manage dotfiles yourself,\nadd it manually after configuring your key bindings instead of running setup.\n\n```zsh\neval \"$(pulse init zsh)\"\n```\n\nSetup refuses symlinks, hard links, files owned by other users, and\ngroup- or world-writable startup files. For a symlinked .zshrc, use the\nmanual option in the file you manage.\n\n## Keys\n\n| Key | Action |\n| --- | --- |\n| Ctrl+R | Start with all directories |\n| Up | Start with the exact current directory |\n| Ctrl+R while searching | Switch scope and keep the query |\n| Up / Down | Select a result |\n| Enter | Run the selection |\n| Tab | Insert for editing |\n| Esc / Ctrl+C | Restore the original buffer |\n\nBoth entry points start with your current input. Type to filter or use\nBackspace to shorten the query. Matching uses Unicode lowercasing and\nordered subsequences. Results show the newest occurrence of each matching\ncommand in scope. Directory matching uses the shell's logical PWD.\nUse anchors for contiguous, case-insensitive matches across the whole query.\n\n| Query | Matches |\n| --- | --- |\n| `^git` | Commands starting with `git` |\n| `status$` | Commands ending with `status` |\n| `^git status$` | Only `git status`, ignoring case |\n| `\\^git` or `cost\\$` | A literal leading caret or trailing dollar sign in a fuzzy query |\n\nA lone `^` or `$` is literal. Interior characters such as the `$` in\n`echo $HOME` are literal too. Spaces are significant. No regular expressions\nor shell expansions are evaluated during search.\n\nA count such as `7+` is a lower bound. Moving down loads older matches\nwithout changing the result order.\n\n## Privacy and storage\n\n**History is plaintext.** Pulse does not recognize secrets. Prefix a\ncommand with a space to omit it from Pulse. Zsh's own history, terminal\nand backups may still retain it. Only run commands you trust.\n\nPulse starts empty. It records the directory and unexpanded command\nbefore execution in `${XDG_DATA_HOME:-$HOME/.local/share}/pulse/history`.\nEach UTF-8 record is a tab-separated pair ending with a newline. Leading\nwhitespace, multiline commands and control characters are excluded.\nThe history directory and file are created with modes 0700 and 0600.\nCommands and queries travel through pipes. There is no network client,\nbackground service, synchronization or automatic import.\n\nTo uninstall, remove the initialization line, restart zsh and run\n`brew uninstall pulse`. Uninstalling leaves the history file intact.\nTo clear it, close active sessions and remove the file separately.\n\n## Development\n\nInstall Git, curl, shasum, zsh, Python 3 and Clang 16 or newer. On Linux\ninstall LLD too. On macOS use Xcode Command Line Tools.\n\n```sh\ngit clone https://github.com/mkusaka/pulse.git\ncd pulse\nsh scripts/setup.sh\nsh scripts/test.sh\n```\n\nThe development setup verifies the Blood archive against a pinned\nSHA-256 digest and installs the compiler in `.tools/`. The test script\nbuilds `./pulse` and runs native and interactive tests with synthetic history.\nTo try a checkout, run `zsh -f` and then `source ./shell/pulse.zsh`.\n\nBlood owns persistence, terminal state, key handling, filtering and\nrendering. A single search process reads a snapshot of the history and\nuses the controlling terminal for the UI. The embedded zsh bridge installs\nhooks and applies the selection to ZLE.\n\nFor Codex Cloud, run `sh scripts/cloud-setup.sh` in the network-enabled\nsetup phase on a Debian-based image. Installing missing build tools\nrequires root. Atuin is cloned into a sibling directory for reference.\n\n## Performance\n\nSearch starts with a 32 KiB window at the end of the file and stops\nwhen the current page and one more candidate are available. ASCII windows\nmissing the\nfirst or last query character in both cases can be skipped.\nFor longer scans, Pulse samples 4 KiB to select uncommon query bytes,\nthen reads 128 KiB windows. SIMD masks check 64 bytes at a time for\nline boundaries and required characters. Rows containing non-ASCII\nbytes retain the Unicode matching path. Extending the query filters\nthe hits already found before reading older rows. Backspace and scope\nchanges start at the newest row again. A rare or absent match can still\nrequire a scan of the whole file. No persistent search index is created.\n\nTo measure input-to-output latency on your machine, run:\n\n```sh\npython3 scripts/bench.py ./pulse --rounds 30 --sizes 10000 100000 1000000\n```\n\nThe benchmark drives zsh in a pseudo-terminal with synthetic history\nunder a temporary home. It reports median and p95 milliseconds after\none warm-up round. Times include the shell and exclude terminal emulator\npainting. `record + prompt` includes running the zsh no-op and redrawing\nthe prompt. The no-match cases cover a missing final byte, a missing first byte\nand a query whose characters occur but never in the requested order.\n\n## Release\n\nKeep VERSION, the package version, CLI version and version test in sync.\nA change to VERSION on main, a matching vX.Y.Z tag or a manual dispatch\nstarts the release workflow. All three native builds must pass before\npublication. The release includes tarballs, SHA256SUMS and pulse.rb.\nCopy the verified release formula to Formula/pulse.rb in this repository.\nThe Homebrew workflow verifies the published formula on each platform\nand synchronizes release instructions from scripts/release-notes.md.\nA scoped HOMEBREW_TAP_TOKEN optionally dispatches a second copy to\nmkusaka/homebrew-tap. The installation above needs no cross-repository token.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

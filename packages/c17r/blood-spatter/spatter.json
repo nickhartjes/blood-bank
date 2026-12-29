@@ -1,0 +1,136 @@
+{
+  "key": "c17r/blood-spatter/spatter",
+  "owner": "c17r",
+  "repo": "blood-spatter",
+  "path": "spatter",
+  "repo_id": 1510861375,
+  "first_party": false,
+  "name": "spatter",
+  "version": "0.1.2",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "config",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "log",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "jwt",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ratelimit",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Web Application Framework for blood-lang",
+  "topics": [],
+  "default_branch": "dev",
+  "latest_sha": "89a6cb796ef5a7869f39ac745404a5f1b4b23319",
+  "latest_commit": 1798488588,
+  "versions": [
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "spatter/README.md",
+  "readme": "# spatter\n\nA web framework for [Blood](https://blood-lang.org), inspired by ASP.NET.\n\n> [!WARNING]\n> Spatter is an early pre-alpha, like Blood itself, and will change without backward compatibility. It targets Blood 0.0.26 on macOS and Linux.\n\n```blood\n@derive(spatter.Api)\npub service Todos {\n    @http.get(path: \"/todos/{id}\")\n    fn get(id: u64) -> Todo fails { std.NotFound }\n}\n\npub fn main() fails { std.sys.IoError, http.RouteConflict } {\n    provide { spatter.Host, Todos.Memory, Todos.Http.App, spatter.Defaults } {\n        spatter.run()?\n    }\n}\n```\n\nThe whole app, with tests, is in [`examples/todo`](../examples/todo/main.blood). New to spatter? Read [Getting started](../docs/getting-started.md) first. This page is the reference.\n\n- **`spatter.Api`** generates `Todos.Http.App`, which answers requests, and `Todos.Http.Client`, a typed client. Routes use Blood's own `@http.*` attributes. `@http.Api(prefix: \"/api\")` on the service goes in front of all of them.\n- **`spatter.Host`** is the machine the app runs on: files, network, clock and a log on stderr. Tests leave it out.\n- **`spatter.run()`** reads the settings and serves until Ctrl-C or a termination signal, then lets open requests finish.\n\n## Defaults\n\n`spatter.Defaults` goes last in `provide`, because the last layer listed sees the request first.\n\n| Layer | What it does |\n|---|---|\n| `spatter.RequestLog` | Logs each request and answers with `X-Request-Id`. Anything a handler logs through `std.Log` carries the same ID |\n| `spatter.SecurityHeaders` | Adds `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy` unless the app set them |\n| `spatter.ProblemErrors` | Gives errors without a body, such as an unknown path, a JSON body (RFC 9457). Browsers get a [page](../docs/pages.md#errors) |\n| `spatter.RequestCookies` | Lets handlers set cookies and [send files](../docs/forms.md#files). [Sessions, messages and tokens in forms](../docs/forms.md) need it |\n| `spatter.Health` | Answers `GET /health`, unless the app has exactly that route. One such as `/{id}` doesn't count |\n| `spatter.LiveScript` | Serves the script for [live updates](../docs/live.md), and tells you in development when a page forgot it |\n| `spatter.Docs` | Answers `/docs` and `/openapi.json` in development. See [API docs](#api-docs) |\n\nTo leave one out, list the ones you want instead of `spatter.Defaults`, followed by `spatter.Base`:\n\n```blood\nprovide { spatter.Host, Todos.Memory, Todos.Http.App, spatter.Health, spatter.RequestLog, spatter.Base } { .. }\n```\n\n`spatter.Base` is what spatter's own layers stand on, and holds the plain error page and the silent log that `spatter.Host` builds on. To send the log somewhere else, provide `std.sys.Host`, `spatter.ConsoleControl.None` and your own `std.Log` layer instead of `spatter.Host`.\n\nRequests that aren't valid HTTP, or whose body is too large, are refused before any layer sees them. They aren't logged and get a plain-text error.\n\n## Validation\n\nPut the rules in the types of the request body. A handler then never sees a value that breaks one.\n\n```blood\npub type Title = str where self.len() > 0 && self.len() <= 80\npub type Priority = u8 where 1 <= self && self <= 5\n\n@derive(std.Json)\npub struct NewTodo {\n    @spatter.validation(message: \"Give the todo a title of up to 80 characters\") pub title: Title,\n    pub priority: Priority,\n}\n```\n\nA body that breaks a rule is answered with `422` and every invalid field at once:\n\n```json\n{\n  \"title\": \"Unprocessable Content\",\n  \"status\": 422,\n  \"errors\": {\n    \"title\": [\"Give the todo a title of up to 80 characters\"],\n    \"priority\": [\"must be between 1 and 5\"]\n  }\n}\n```\n\n- `@spatter.validation` is optional. Without it the message comes from the rule: ranges, lengths, enum names, types and missing fields all have one. A rule spatter can't put into words, such as `self.starts_with(\"@\")`, gives `is not valid`, so write a message for those.\n- Fields go by their JSON names, and nested ones by their path: `address.city`, `stops[2].name`.\n- A field is required unless it is an `Option` or has a default (`pub pinned: bool = false`).\n- Answers never repeat the value that was sent. At most 100 fields are listed.\n- `self.len()` counts bytes, so `é` counts as 2. The message says so when that is why a text is too long.\n\nLimits:\n\n- Blood 0.0.26 can't read a type with a rule inside `Option<..>` or `Vec<..>`. Use a plain type there and check it in the handler.\n- [Forms on a page](../docs/forms.md) say the same next to each field. For path and query parameters, and for `@http.form` in an API, Blood stops at the first invalid one.\n- In a type that contains itself, the inner ones are reported as a whole.\n\n## Sign-in and permissions\n\n> [!WARNING]\n> Sign-in uses Blood's own cryptography, which is unaudited. Blood says not to use it in production.\n\nEndpoints are open unless you mark them:\n\n```blood\n@http.get(path: \"/me\")\n@spatter.auth                       // anyone who signed in\nfn me() -> str\n\n@http.delete(path: \"/todos/{id}\")\n@spatter.auth(role: \"admin\")        // only with this role\nfn remove(id: u64) -> () fails { std.NotFound }\n\n@http.put(path: \"/todos/{id}\")\n@spatter.auth(policy: can_edit)     // only if your function says so\nfn edit(id: u64) -> ()\n```\n\n```blood\npub fn can_edit() -> bool needs { spatter.User } { spatter.User.has_role(\"editor\") || spatter.User.has_role(\"admin\") }\n```\n\n- `@spatter.auth` on the service covers all its endpoints, except those with `public: true` in their route. An endpoint's own `@spatter.auth` then comes on top.\n- Strangers get `401`, and people who may not get `403`, before anything else of the request is read.\n- A policy can use `spatter.User` and the service it protects.\n- In a handler, `spatter.User` says who is calling: `signed_in()`, `name()` and `has_role(..)`.\n\nChecking passwords is up to your app. Once you have, sign the caller in:\n\n```blood\nspatter.Auth.sign_in(\"ada\", [\"admin\"])            // a cookie, for browsers\nlet token = spatter.Auth.token(\"ada\", [\"admin\"])  // for API clients, which send `Authorization: Bearer <token>`\n```\n\n`spatter.Auth.sign_out()` removes the cookie. The layer that calls these needs `spatter.Auth.Cookies` or `spatter.Auth.Tokens`.\n\nThen say in `main` what the app accepts: `spatter.Auth.Cookie`, `spatter.Auth.Jwt` or `spatter.Auth.JwtAndCookie`. Without one, an app with `@spatter.auth` doesn't compile.\n\n```blood\nprovide { spatter.Host, Todos.Memory, Todos.Http.App, spatter.Auth.Cookie, spatter.Defaults } { .. }\n```\n\nSet `app.secret` to at least 32 random characters, for example from `openssl rand -hex 32`. Keep it out of your repository. The app doesn't start without it.\n\nIn tests, `spatter.Auth.Test` needs no secret:\n\n```blood\nprovide { Todos.Memory, Todos.Http.App, spatter.Auth.Test, spatter.Defaults } {\n    spatter.Auth.sign_in(\"ada\", [\"member\"])\n    assert http.call(.Delete, \"/todos/1\").status == 403\n}\n```\n\nGood to know:\n\n- A sign-in is valid until it expires. Taking away a role, or signing out, doesn't end cookies and tokens that were copied elsewhere. Changing `app.secret` ends all of them. With `spatter.sql.SignIns` you can [end cookies early](../docs/forms.md#end-sign-ins-early).\n- Pages can send strangers to a [sign-in page](../docs/forms.md#sign-in-pages).\n- Cookies are only sent over HTTPS, except when `SPATTER_ENV` is `development`. Other sites can't send them along with a form or a script, but they can with a link, so a `GET` should never change anything.\n- Always use `spatter.Api` or `spatter.Pages` with `@spatter.auth`. On a service that derives Blood's plain `http.Api`, it **compiles and protects nothing**.\n\n## Rate limits\n\n```blood\n@http.post(path: \"/login\")\n@http.body(login)\n@spatter.limit(per_minute: 5)\nfn login(login: Login) -> str\n```\n\nAdd `spatter.RateLimit` before the sign-in layer in `provide`. A caller who asks more often gets `429` with `Retry-After`. `limit.per_minute` sets a limit for the app as a whole, which applies as well.\n\nA limit counts per signed-in caller, and otherwise per address. Blood doesn't tell an app where a request came from, so the address has to come from your proxy: name the header it uses in `limit.address_header`. **Without that, all strangers share one limit**, and one of them can use up your login. Only set it when every request comes through that proxy, because anyone else can make the header up.\n\nA caller may use the whole minute's worth at once. Counts are kept in memory, so they start again with the app.\n\n## Calls from other sites (CORS)\n\nBrowsers don't let a page on another site read your API's answers. To allow it, add `spatter.Cors` after the sign-in layer and list the sites:\n\n```toml\n[cors]\norigins = [\"https://app.example.com\"]\n```\n\nAs an environment variable, put commas between them: `CORS__ORIGINS=https://a.example,https://b.example`. `cors.credentials = true` lets those pages use the sign-in cookie, which browsers only send between addresses of the same site, such as `app.example.com` and `api.example.com`. From elsewhere, use tokens.\n\nWith everything in place, the order is:\n\n```blood\nprovide {\n    spatter.Host, Todos.Memory, Todos.Http.App,\n    spatter.RateLimit, spatter.Auth.Cookie, spatter.Cors, spatter.Defaults\n} { .. }\n```\n\n## API docs\n\nRun the app with `SPATTER_ENV=development` and open `/docs`. The page lists every endpoint with its inputs, rules, answers and permissions, and can send requests to try them. `/openapi.json` has the same as an OpenAPI 3.1 document, for tools that generate clients or import an API.\n\nBoth come from your code. The comment above an endpoint describes it, and its first line is the summary:\n\n```blood\n/// Add a todo.\n///\n/// It goes to the end of the list.\n@http.post(path: \"/todos\", status: 201)\n@http.body(todo)\nfn add(todo: NewTodo) -> Todo\n```\n\nComments on types and their fields are shown as well, wherever an endpoint uses them:\n\n```blood\n/// Something to do.\n@derive(std.Json)\npub struct Todo {\n    pub id: u64,\n    /// What to do, in a few words.\n    pub title: str,\n}\n```\n\nA field without a comment shows its `@spatter.validation(message: \"..\")`, or else the comment on its rule, such as the one above `type Title = ..`. Only `///` comments count, so use `//` for notes to yourself.\n\nTo leave an endpoint out, write `@spatter.docs(hidden: true)`. It still answers requests, so this is no protection.\n\nOutside development both addresses answer `404`. `docs.enabled = true` turns them on there too, and then **anyone who can reach the app can read them**. `docs.enabled = false` turns them off everywhere.\n\nLimits:\n\n- Pages are left out, because the docs are for programs.\n- Only services that derive `spatter.Api` are described in full. One that derives `http.Api` is missing, or shows up without its types when another service mounts it.\n- Comments on the variants of an enum aren't shown, only the one on the enum itself.\n- A rule that isn't a range or a length shows as \"Has a rule of its own\". Enums whose variants hold something, and fields with a hand-written JSON name (`rename:`), aren't described.\n- The page loads nothing from other sites, and keeps a token you enter only until you close it. \"Try it\" can't set cookies, but sends those the browser already has.\n\n## Your own middleware\n\nMiddleware is a layer that wraps `http.App`. The trailing `..` passes everything else through.\n\n```blood\npub layer PoweredBy: http.App needs { http.App } {\n    fn handle(mut req: http.Request) -> http.Response {\n        http.App.handle(mut req).with_header(\"X-Powered-By\", \"spatter\")\n    }\n    ..\n}\n```\n\n## Settings\n\nSources, where later ones win and every file is optional:\n\n1. `app.toml`\n2. `app.<environment>.toml`, such as `app.development.toml`\n3. `.env`\n4. environment variables\n\n`SPATTER_ENV` names the environment. It is `production` unless you set it. Files are read from the directory the app starts in.\n\n| Setting | Default | |\n|---|---|---|\n| `server.port` | `8080` | `PORT` works too |\n| `server.address` | `127.0.0.1` | Use `0.0.0.0` in a container |\n| `server.max_body` | `1048576` | Largest request body, in bytes. More is refused with `413`. A form with [files](../docs/forms.md#files) may be larger |\n| `server.max_head` | `8192` | Bytes for the address and all headers of a request, cookies included. More is refused with `431`, or `414` when the address alone is too long |\n| `server.max_headers` | `32` | Headers in one request. More is refused with `431` |\n| `server.workers` | 4 for each processor, at least 8 | How many requests are handled at a time |\n| `server.shutdown_ms` | `5000` | How long open requests, and then background jobs, may take to finish |\n| `jobs.workers` | `2` | How many background jobs run at a time. `0` leaves them to other copies of the app |\n| `app.secret` | | Signs cookies and tokens. Needed for sign-in and for `csrf.tokens` |\n| `auth.cookie_days` | `14` | How long a sign-in with a cookie lasts |\n| `auth.token_minutes` | `60` | How long a token is accepted |\n| `auth.sign_in_page` | | Where strangers go from a page they have to sign in for |\n| `csrf.tokens` | `false` | Whether forms need a token as well |\n| `session.idle_minutes` | `120` | How long a session lasts without being used |\n| `limit.per_minute` | `0` | Requests per caller to the whole app. `0` is no limit |\n| `limit.address_header` | | Header your proxy puts the caller's address in |\n| `cors.origins` | | Sites whose pages may call the app |\n| `cors.credentials` | `false` | Whether those pages may use the sign-in cookie |\n| `docs.enabled` | in development | Whether `/docs` and `/openapi.json` answer |\n| `docs.title` | `API` | Name of the API in its docs |\n| `docs.version` | `1.0.0` | Version of the API in its docs |\n| `public.folder` | `public` | Folder that `spatter.PublicFiles` serves |\n| `uploads.max_mb` | `10` | Largest file in a form, in MB, unless its field has a limit of its own |\n| `uploads.temp` | the system's | Folder in which files are kept while their request is handled |\n| `cache.max_mb` | `100` | Memory for [kept answers](../docs/caching.md), in MB. `0` keeps none |\n| `cache.max_answer_mb` | `10` | Largest answer that is kept, in MB. One over `cache.max_mb` never is |\n| `log.level` | `info` | `trace`, `debug`, `info`, `warn` or `error` |\n| `log.format` | `auto` | `auto`, `text` or `json` |\n\nIn `.env` and environment variables, write two underscores between the parts: `LOG__FORMAT=json`.\n\nYour own settings come from the same places. Add the `config` package and:\n\n```blood\n@derive(config.Config)\nstruct Shop {\n    @config.Config(key: \"shop.name\")\n    name: str = \"unnamed\",\n    @config.Config(key: \"shop.db\", env: \"DATABASE_URL\")\n    db: str = \"shop.db\",\n}\n\nlet shop = spatter.load<Shop>()?\n```\n\n`spatter.load` explains every problem with the settings on stderr before it fails.\n\n## The `spatter` command\n\n| Command | What it does |\n|---|---|\n| `spatter new my-shop` | Creates a todo API with SQLite, tests and a `Dockerfile` in the folder `my-shop` |\n| `spatter new my-shop --auth` | The same, with accounts |\n| `spatter new my-site --site` | Creates a website with accounts: pages and forms instead of an API. See [Build a site](../docs/site.md) |\n| `spatter new my-shop --rev dev` | Any of these, with another version of spatter than the release: a commit, a tag or a branch |\n| `spatter templates` | Turns the files in `templates` into `views.blood`. `spatter dev` does this by itself. With `--check` it only says whether that is up to date. See [Pages](../docs/pages.md#keep-the-html-in-files) |\n| `spatter dev` | Runs the app in this folder in development mode. Builds and restarts it when you save a `.blood` file, a template or `package.lock`. For a `.toml` file or `.env` it only restarts, which is quicker. Pages in the browser refresh themselves |\n\n`spatter dev` watches the folder it runs in, except tests and folders whose name starts with a dot. It doesn't notice changes in packages elsewhere on your machine.\n\n## Running in production\n\nSee the [guide](../docs/production.md). In short: put a proxy in front for HTTPS, run the app under something that restarts it, and set `server.workers` if the default number of requests at a time doesn't suit it.\n\n### Pages\n\n`@derive(spatter.Pages)` turns the functions of a service into HTML pages, `spatter.PublicFiles` serves images, styles and scripts, and `spatter.asset(..)` gives their addresses. The HTML can be in template files. See the [guide](../docs/pages.md).\n\n`spatter.Form<..>` takes forms and shows them again with their errors, `spatter.Session` remembers things about a visitor, and `spatter.Message` leaves a message for the next page. Other sites can't send forms to your pages. See the [guide](../docs/forms.md).\n\n### Live updates and caching\n\n`spatter.Live` tells browsers that something changed, and a small script refreshes that part of the page. See the [guide](../docs/live.md).\n\n`@spatter.cache(seconds: 60)` keeps an answer for everyone who asks for the same, and `spatter.Cache.clear(..)` forgets it. See the [guide](../docs/caching.md).\n\n### Background jobs\n\n`@derive(spatter.Jobs)` turns the functions of a service into jobs that run after the response, again when they fail, or on a schedule. See the [guide](../docs/jobs.md).\n\n### Several requests at a time\n\nEach request is handled by a task of its own, and two of them can run the same layer at once.\n\n- **Values that change** go in a `std.sync.Shared`, as in the todo example. Blood refuses to build an app with a layer that isn't safe to share.\n- **Two queries that belong together** go in a transaction, because another request can change things in between.\n- **`spatter.User` belongs to the request.** A task that a handler starts with `fork` has no caller, and what it logs has no request ID. Ask for the name first, and give it to the task.\n- **Routes made with `http.Api` or by hand** run on the thread that looks after connections. Give them `body_plan: .Worker`, or a slow one holds up everyone.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "c17r/blood-spatter/examples/todo",
+    "c17r/blood-spatter/spatter-sql",
+    "c17r/blood-spatter/starters/auth",
+    "c17r/blood-spatter/starters/plain",
+    "c17r/blood-spatter/starters/site"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

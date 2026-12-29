@@ -1,0 +1,66 @@
+{
+  "key": "maktouch/kubera-updater",
+  "owner": "maktouch",
+  "repo": "kubera-updater",
+  "path": "",
+  "repo_id": 1187668233,
+  "first_party": false,
+  "name": "kubera-updater",
+  "version": "0.1.0",
+  "toolchain": "0.0.25",
+  "caps": null,
+  "entry": "updater.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "709dab9302078abf3b4a8d3feb2f4b13cc3fb4dc",
+  "latest_commit": 1798400215,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Kubera Updater Worker\n\nDaily [Blood](https://blood-lang.org/) worker that:\n1. Logs into platforms with no API (starting with MICA)\n2. Reads balances from the UI\n3. Updates values in Kubera\n\nIt drives an installed Chrome directly over the Chrome DevTools Protocol. There is no Node.js, npm or Playwright involved.\n\n> Blood is pre-alpha, and its TLS and cryptography are unaudited. The Kubera API key and request signatures travel over that TLS stack. See [Risks](#risks).\n\n## Setup\n\nInstall Blood 0.0.25 (macOS on Apple Silicon needs the Xcode Command Line Tools; Linux needs Clang 16 or later):\n\n```bash\ncurl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh\nsh install.sh --version 0.0.25\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n```\n\nInstall Chrome, Chromium, Edge or Brave if none is present, then:\n\n```bash\ncp .env.example .env\n```\n\nFill `.env` with real endpoints and credentials. Variables already set in the environment win over `.env`.\n\n## Run\n\n```bash\nblood run --release\n```\n\nCurrent behavior:\n- Logs into MICA with `MICA_USERNAME` and `MICA_PASSWORD`\n- Automatically extracts `CELI` and `REER` from the MICA account summary table\n- Derives a cost basis for each MICA account from the full transaction history (see below)\n- Logs into Gopeer with `GOPEER_USERNAME` and `GOPEER_PASSWORD`\n- Extracts Gopeer `Total Account Value` and derives net deposits as `Total Account Value - Net Income`\n- Updates Kubera assets named `MICA - TFSA`, `MICA - RRSP`, and `Gopeer` through Data API v3, sending `cost` alongside `value` so Kubera shows gain/loss and IRR\n- Uses `KUBERA_PORTFOLIO_ID` if provided, otherwise defaults to the first portfolio returned by Kubera\n\nThe worker exits with status 0 when Kubera was updated, and 1 with a `Worker failed:` line on stderr otherwise.\n\n## MICA cost basis\n\nMICA does not display a book cost, so the worker derives net deposits per account from the Transactions page:\n\n```\ndeposits = buys - sells - cash distributions + current cash balance\n```\n\nFees and reinvested distributions are settled in units and never touch cash, so they are ignored.\n\nAs a safety check the worker reconciles units for every fund (bought - sold + reinvested + fee redemptions must equal the units currently held). If that check fails, for example because MICA starts truncating history, the worker logs a warning and leaves the Kubera cost untouched for that account.\n\n## Gopeer cost basis\n\nGopeer shows `Net Income` on the dashboard and defines its Simple Return relative to net deposits (deposits minus withdrawals), so the worker uses `Total Account Value - Net Income` as the cost basis. If Net Income cannot be read, the Kubera cost is left untouched.\n\n## Browser\n\n| Variable | Default | Meaning |\n| --- | --- | --- |\n| `BROWSER_PATH` | searched | The browser executable, as a path or a name on `PATH`. Unset, the worker looks for Chrome, Chromium, Edge and Brave in `/Applications`, then for `google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `chrome`, `microsoft-edge` and `brave-browser` on `PATH`. |\n| `BROWSER_HEADLESS` | `true` | Set to `false` to watch the browser work. |\n| `BROWSER_NO_SANDBOX` | `false` | Set to `true` on hosts where Chrome's sandbox cannot start, such as containers. The Docker image sets it. |\n| `BROWSER_TIMEOUT_MS` | `45000` | How long each browser step may take. `PLAYWRIGHT_TIMEOUT_MS` is still read when this is unset. |\n\nEach run starts Chrome with an empty profile in the system temp directory and removes it afterwards. If the worker is killed, or stops on a runtime trap, that Chrome and its profile directory (`kubera-updater-chrome-*`) can be left behind.\n\n## Development\n\n```bash\nblood check                       # types and ownership\nblood test                        # every test\nblood test --skip-tag browser     # only the tests that need no Chrome\nblood build --release -o dist/kubera-updater\n```\n\nThe `browser` tests start a real headless Chrome and drive the stand-in pages under `tests/fixtures`, so run them from the repository root. They read `BROWSER_PATH` and `BROWSER_NO_SANDBOX` from the environment (not from `.env`), so in a container run `BROWSER_NO_SANDBOX=true blood test`.\n\n| File | Holds |\n| --- | --- |\n| `src/worker.blood` | The entry point: the order of the job and what it prints |\n| `src/config.blood` | Environment and `.env` settings |\n| `src/browser.blood` | The Chrome driver: launch, navigate, locate, fill, click, read |\n| `src/platforms/` | The MICA and Gopeer scrapers, and the MICA cost basis |\n| `src/kubera.blood` | The signed Kubera API calls |\n| `src/currency.blood`, `src/text.blood`, `src/pattern.blood` | Amount parsing, text clean-up and regular-expression helpers |\n\n## Deployment (homelab)\n\nThe worker runs as a Docker container on the homelab docker host, started every day at 6 PM Montreal time by a systemd timer.\n\n```bash\n./deploy/deploy.sh              # build the image on the host, install/refresh the timer\n./deploy/deploy.sh --run        # same, then run the updater once and print its log\n./deploy/deploy.sh --push-env   # same, and overwrite the host's .env from the local one\n```\n\nThe script sends the source over ssh and builds `kubera-updater:latest` on the host itself, so there is no registry. Re-run it after every change to the worker; the host keeps running the last image it built. The image it replaces stays as `kubera-updater:previous`; to go back, run `docker tag kubera-updater:previous kubera-updater:latest` on the host. The ssh target is read from `DEPLOY_HOST`, set in the environment or in the local `.env` (for example `DEPLOY_HOST=root@docker-host`).\n\nThe image (see `Dockerfile`) compiles the worker with the Blood toolchain in a build stage and ships only the binary and Debian's Chromium. It runs as an unprivileged user with `BROWSER_NO_SANDBOX=true`.\n\nCredentials live in `/opt/kubera-updater/.env` on the host (root-only), seeded from the local `.env` on the first deploy. It is passed with `docker --env-file`, so values must not be quoted.\n\nOn the host:\n\n```bash\nsystemctl list-timers kubera-updater.timer    # next and last run\nsystemctl start kubera-updater.service        # run now\njournalctl -u kubera-updater.service -n 50    # logs\nsystemctl is-failed kubera-updater.service    # \"failed\" if the last run failed\n```\n\nNothing alerts when a run fails; stale values in Kubera are the only symptom.\n\n## Debugging\n\nYou can run headed mode for troubleshooting:\n\n```dotenv\nBROWSER_HEADLESS=false\n```\n\n## Risks\n\n- **Unaudited TLS.** Blood's own TLS 1.3 and HMAC code carry the Kubera requests. Blood's maintainers say not to use them in production. The MICA and Gopeer logins go through Chrome's TLS, not Blood's.\n- **Pre-alpha toolchain.** Blood promises no compatibility before 1.0. `package.blood` pins the compiler to 0.0.25 and `package.lock` pins the packages; moving either may need code changes.\n- **Accent handling.** Names are compared without accents for Latin letters only. An asset or label written with other accented scripts must match exactly.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

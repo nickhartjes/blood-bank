@@ -1,0 +1,51 @@
+{
+  "key": "rbobillot/pulse",
+  "owner": "rbobillot",
+  "repo": "pulse",
+  "path": "",
+  "repo_id": 1513834535,
+  "first_party": false,
+  "name": "pulse",
+  "version": "0.6.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Fast, lightweight actors for Blood. Private state, a mailbox, one message at a time: one actor or a million, on a handful of threads.",
+  "topics": [
+    "actor-model",
+    "actors",
+    "blood",
+    "blood-lang",
+    "concurrency"
+  ],
+  "default_branch": "main",
+  "latest_sha": "38cfe56e596004351f4e5617a311ed11f909d09c",
+  "latest_commit": 1798424232,
+  "versions": [
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"docs/assets/banner.svg\" alt=\"pulse: fast, lightweight actors for Blood\" width=\"100%\">\n</p>\n\n<p align=\"center\">\n  <b>One actor or a million, on a handful of threads.</b><br>\n  An actor library for <a href=\"https://github.com/anomalyco/blood\">Blood</a>, with no locks to take and no reply to forget.\n</p>\n\n<p align=\"center\">\n  <a href=\"https://github.com/rbobillot/pulse/actions/workflows/ci.yml\"><img src=\"https://github.com/rbobillot/pulse/actions/workflows/ci.yml/badge.svg\" alt=\"CI status\"></a>\n  <a href=\"https://github.com/anomalyco/blood\"><img src=\"https://img.shields.io/badge/Blood-0.0.25-c4162f\" alt=\"Checked with Blood 0.0.25\"></a>\n  <a href=\"LICENSE\"><img src=\"https://img.shields.io/badge/license-MIT-c4162f\" alt=\"MIT license\"></a>\n</p>\n\nGive each room, connection or worker its own state. pulse hands it one message at a time, so your code never has to lock that state.\n\n<p align=\"center\">\n  <img src=\"docs/assets/how-it-works.svg\" alt=\"Your code sends messages to a mailbox. The actor takes them one at a time and owns its state. Each question carries a Reply, for one answer.\" width=\"760\">\n</p>\n\n> [!NOTE]\n> pulse is young, and so is Blood: expect changes between versions. [Limits](#limits) says what it can't do.\n\n## A first actor\n\nAn actor is a starting state and a function that handles one message at a time. This one counts. `Msg` lists its messages, a `Ref` is its address, and a `reply` carries one answer back:\n\n```blood\n/// The actor: its state, and one message at a time.\nfn count(mut total: u64, move msg: Msg) needs { std.sys.Stdio } {\n    match move msg {\n        .Add(n) => {\n            total += n\n            std.sys.Stdio.eprintln(\"got $n\")\n        },\n        .Total(reply) => reply.send(total),\n    }\n}\n\n/// What we say to it. Each `?` stops here if the actor is gone.\nfn talk(counter: pulse.Ref<Msg>) -> u64 fails { pulse.Error } {\n    counter.send(Msg.Add(40))?\n    counter.send(Msg.Add(2))?\n    counter.ask({ move reply => Msg.Total(reply) })?\n}\n```\n\nStart it with `0` as its state and room for `8` messages. When the block ends, so does the actor:\n\n```blood\n    provide { std.tasks.PoolTasks } {\n        let total = pulse.spawn(0, 8, count) { counter => try talk(counter) }\n        std.sys.Stdio.eprintln(\"total: ${total?}\")\n    }\n```\n\nThat prints `total: 42`. The whole program is [`examples/counter.blood`](examples/counter.blood).\n\n**Forget the reply, and it doesn't compile.** So a handler can't lose a question by accident. An answer can still be slow, and `ask_timeout` stops waiting for it:\n\n```console\n$ blood check\nrejected linear_not_consumed: a `linear` value must be consumed exactly once\n22 |         .Total(reply) => (),\n```\n\n## Add it to your project\n\n<!-- x-release-please-start-version -->\n\n```sh\nblood new myapp && cd myapp   # or go to a project you have\nblood pkg add https://github.com/rbobillot/pulse --name=pulse --tag=v0.6.0 --caps=Scheduler\n```\n\n<!-- x-release-please-end -->\n\n`--caps=Scheduler` lets pulse start tasks, which is what actors run on. Then [write an actor](docs/guide.md).\n\n**Or ask your agent.** Paste this into Claude Code, Codex, Cursor or another one, in your repository:\n\n```text\nAdd actors to this Blood project with pulse. Read these first:\nhttps://raw.githubusercontent.com/rbobillot/pulse/main/docs/guide.md\nhttps://raw.githubusercontent.com/rbobillot/pulse/main/docs/patterns.md\n```\n\n## Ten thousand actors, four threads\n\nOne actor per room, user or connection? Start them in a pool. They share a few workers, and while one of those is free, a slow actor only delays itself:\n\n```blood\n        let posts = pulse.pool(4, 64, room) { pool =>\n            let rooms: Vec<pulse.Ref<Msg>> = []\n            for _ in 0..10_000 { rooms.push(pool.start([])) }\n            let posts = try chat(rooms)\n            for r in move rooms { r.release() }\n            posts\n        }\n```\n\n<p align=\"center\">\n  <img src=\"docs/assets/pool.svg\" alt=\"Most of the 10,000 actors are idle. Those with messages wait in a line. Any free worker takes the next one, handles its messages, and puts its state back.\" width=\"760\">\n</p>\n\n`room` is an ordinary handler, and you talk to it through the same `Ref`. The whole program is [`examples/rooms.blood`](examples/rooms.blood).\n\n**Actors can start actors**, and keep their addresses, with `pulse.pool_with`. In [`examples/split.blood`](examples/split.blood), one shares out a sum among others it starts. [Patterns](docs/patterns.md#actors-that-start-actors) shows how, how to mix several types of actors, and [how one learns that another ended](docs/patterns.md#know-when-an-actor-ends).\n\n## Fast\n\n<p align=\"center\">\n  <img src=\"docs/assets/scaling.svg\" alt=\"Messages per second with 2 microseconds of work each: 0.49 million with 1 worker, 0.99 with 2, 1.97 with 4 and 3.39 with 8.\" width=\"760\">\n</p>\n\n| | Mac mini M4 | Ryzen 5 6600H, Linux |\n|---|---|---|\n| Send a message | 13-34 ns | 47-61 ns |\n| Ask, and get the answer | 0.2 µs | 0.3 µs |\n| Start an actor in a pool | 24-48 ns | 0.2 µs |\n| Memory of an actor in a pool, before its first message | 189 bytes | 168 bytes |\n| 99% of answers arrive within, next to an actor stuck for 1 ms | 0.5-1.2 µs | 1.1-4.5 µs |\n\nThe last row is for 10,000 actors on 4 workers, the others are separate measurements. Try it on your machine: `blood build bench.crowd.main -o crowd && ./crowd`. How we measured, and what didn't work, is in decisions [6](wiki/decisions/0006-answers-without-sleeping.md) and [8](wiki/decisions/0008-the-pool.md).\n\n## What you get\n\n| | |\n|---|---|\n| **No runaway queues** | Mailboxes have a fixed size, and a full one makes senders wait |\n| **No strays** | An actor never outlives the block that started it. It finishes its queue first, unless its task is cancelled |\n| **Real work in handlers** | They can print, read files and use other services |\n| **Failures with a reason** | `Stopped`, `Declined`, `Cancelled` or `TimedOut`, and [what each one means](docs/failures.md) |\n| **Tests you can repeat** | Actors also run on Blood's deterministic tasks, where a seed fixes the order |\n\n## Docs\n\n| | |\n|---|---|\n| [Write an actor](docs/guide.md) | Messages, state, questions and stopping, step by step |\n| [Patterns](docs/patterns.md) | Pipelines, several tasks on one actor, thousands of actors, actors that start actors |\n| [When things fail](docs/failures.md) | Busy and stopped actors, cancellation, crashes and deadlocks |\n| [Reference](docs/reference.md) | Every type and function |\n\nEach Blood example in them comes from [`examples/`](examples), which CI runs.\n\n<details>\n<summary>Coming from Erlang, Akka or Go?</summary>\n\n| You know | Here |\n|---|---|\n| `spawn`, `actorOf` | `pulse.spawn` for one actor, `pool.start` for many, `me.start` from a handler |\n| `self()`, `context.self` | `me.address()` |\n| `terminate`, `postStop` | The `release` function of `pulse.pool_with` |\n| `Pid`, `ActorRef` | `pulse.Ref` |\n| `!`, `cast`, `tell` | `r.send(msg)`. It waits when the mailbox is full |\n| `call`, `ask` | `r.ask(...)`, or `r.ask_timeout(...)` |\n| Selective receive, `become` | Not there: `match` on the message and your state |\n| `monitor`, `watch` | `me.watch(other, msg)` |\n| `send_after`, timers | `me.after(delay, msg)` |\n| A registry, `whereis` | [An actor that keeps the names](docs/patterns.md#find-an-actor-by-name), and `r.ask_ref(...)` |\n| Restart after a failure | [A few lines in the handler](docs/failures.md#a-fresh-start) |\n| Supervisors, links | [Not there](#limits) |\n| Actors on other machines | Not there |\n| A goroutine that loops on a channel | What `pulse.spawn` gives you, with an end you can't forget |\n\n</details>\n\n## Limits\n\n- **A crash ends the whole program.** A trap, such as a division by zero, isn't contained to one actor, so there is no supervision.\n- **A handler that waits for another actor of its pool holds a worker.** If all of them wait, [nothing moves](docs/failures.md#deadlocks).\n- **An actor from `pulse.spawn` holds a thread while it waits.** For more than a few dozen, use a pool.\n- **A pool has 32 workers at most**, even if you ask for more.\n- **Three types of actors can hold each other's addresses**, or four in a row. With more, [the program doesn't build](docs/failures.md#unsupported-budget-when-you-build).\n\n## Contributing\n\nEveryone is welcome. [CONTRIBUTING.md](CONTRIBUTING.md) gets you from a clone to a checked change, and [the wiki](wiki/index.md) says why things are the way they are. Coding agents start at [AGENTS.md](AGENTS.md).\n\n[MIT license](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "rbobillot/pulse/bench",
+    "rbobillot/pulse/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

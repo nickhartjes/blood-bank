@@ -1,0 +1,94 @@
+{
+  "key": "vasilvestre/sanguine-core",
+  "owner": "vasilvestre",
+  "repo": "sanguine-core",
+  "path": "",
+  "repo_id": 1511899323,
+  "first_party": false,
+  "name": "core",
+  "version": null,
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": "core.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "pty",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "vt",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "The Sanguine server, written in Blood",
+  "topics": [
+    "blood-so"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4f78585a211aaf22b73eb44979c61f10cc501635",
+  "latest_commit": 1798563214,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# sanguine-core\n\nThe server of [Sanguine](https://github.com/vasilvestre/sanguine), a browser desktop shared between you and your coding agents, written in [Blood](https://github.com/anomalyco/blood). It replaces the Node server without changing anything in the interface: same addresses, same messages, same files on disk.\n\n[Watch the film](film/sanguine-core.mp4) (40 seconds, no sound).\n\n## Use it\n\nYou need Linux and Blood 0.0.26.\n\n```sh\nblood build core.main -o sanguine-core\n```\n\nPut the program in your `PATH`, or in the `bin/` folder of Sanguine. `npm start` then uses it, and Node gives it its place: no Node process stays in memory. `SANGUINE_SERVER=node npm start` goes back to the other one.\n\nTo start it without npm: `SANGUINE_HOME=/path/to/sanguine ./sanguine-core ~/my-project`.\n\n### For agents\n\n`sanguine-core --mcp` gives an agent its seat at the desktop, in place of `node server/mcp.mjs`. `SANGUINE_AGENT` is its name, and `SANGUINE_WORKSPACE` the folder, the current one by default:\n\n```sh\nclaude mcp add sanguine -e SANGUINE_AGENT=claude -- sanguine-core --mcp\n```\n\n## Compared with Node\n\n| | Node | Blood | |\n| --- | ---: | ---: | --- |\n| Start to first answer | 107 ms | **5.7 ms** | 19× less |\n| Memory at rest | 54 MB | **4.7 MB** | 11× less |\n| Memory after 31,000 requests | 155 MB | **6.3 MB** | 25× less |\n| A page file, 16 clients | 18,166 requests/s | **57,201 requests/s** | 3.1× more |\n| List of 200 files | 815 requests/s | **3,363 requests/s** | 4× more |\n| State of the desktop | 623 requests/s | **5,008 requests/s** | 8× more |\n| Small answer, one client | 28,240 requests/s | **54,787 requests/s** | 1.9× more |\n| Terminal output | 40 MB/s | **109 MB/s** | 2.7× more |\n| Processor time for that output | 1,660 ms | **460 ms** | 3.6× less |\n\nMedian of 3 alternating runs on an i7-11800H laptop, Linux, Node 26.13.1.\n\nHTTP goes through a client that keeps its connections open, as browsers do. The terminal figure is a program writing 60 MB with one browser reading. Memory is the server's own share (PSS). Run it yourself with `node bench/bench.mjs /path/to/sanguine ./sanguine-core`; every run is in `bench/results.json`.\n\nWhat these figures do not say:\n\n- **This compares two programs, not two languages.** The first run showed 14 times more file listings per second. Much of that was a slow sort in the Node server: once fixed, 4 times remained. Other parts of it may also be improvable.\n- For one person on their own machine, both answer faster than anyone can see. The start, the memory and long terminal output are what you may notice.\n- Node wins on the rest: it runs on macOS, its SQLite is complete, its libraries have years of use behind them, and its server takes about 570 dense lines where this one takes about 2,100.\n\n## What still runs on Node\n\nThe rule is Blood wherever it can do the job. This is not all Blood yet:\n\n- **The Store**, on purpose: it downloads and installs programs, and Blood's TLS has had no audit yet. It runs as a separate process, started the first time you open it.\n- **Some SQL.** Queries go to Blood's SQLite first. When it refuses one (`WITH RECURSIVE`, for example), Node's answers instead.\n\nWithout Node, the desktop, files, terminals, journal, notes and ordinary queries work; the Store says what is missing.\n\n## How it works\n\nOne process, one thread, one loop that waits for the system to say what is ready. No web framework: Blood's official packages read HTTP and WebSocket messages (`http`), open terminals (`pty`), keep their screens (`vt`) and read databases (`bsqlite`).\n\n| File | Role |\n| --- | --- |\n| `main.blood` | Start, loop, connections, stop |\n| `server.blood` | Requests, access checks, live link with the browser |\n| `desk.blood` | Windows, terminals, journal, commands typed by agents |\n| `engines.blood` | Notes, Store and SQLite processes |\n| `mcp.blood` | The bridge to the agents (`--mcp`) |\n| `files.blood`, `apps.blood`, `terms.blood`, `sql.blood` | One subject each |\n\nWhen a browser falls behind, the program writing to the terminal waits for it. After five seconds the browser is disconnected and reconnects by itself.\n\n## Tests\n\n```sh\nblood test\ncd /path/to/sanguine\nSANGUINE_CORE=/path/to/sanguine-core/sanguine-core node --test test/run.mjs test/windows.mjs test/store.mjs test/blood.mjs\n```\n\n`run.mjs`, `windows.mjs` and `store.mjs` are Sanguine's own tests, the same for both servers.\n\n## Limits\n\n- Linux only for now: it reads `/proc` to know whether a command has ended. It has not been built on macOS.\n- Requests without a `Content-Length` are refused. Browsers always send one here.\n- Blood is young. This is pinned to 0.0.26.\n\nMIT license.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

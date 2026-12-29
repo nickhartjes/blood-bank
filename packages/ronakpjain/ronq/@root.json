@@ -1,0 +1,91 @@
+{
+  "key": "ronakpjain/ronq",
+  "owner": "ronakpjain",
+  "repo": "ronq",
+  "path": "",
+  "repo_id": 1001128166,
+  "first_party": false,
+  "name": "ronq",
+  "version": "1.1.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": "ronq.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "pty",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "vt",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "terminal",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "concurrent task runner",
+  "topics": [],
+  "default_branch": "master",
+  "latest_sha": "93dc4241f040c7d9229f3c5ddda39b41be0c9900",
+  "latest_commit": 1797987876,
+  "versions": [
+    "v1.1.1",
+    "v1.1.0",
+    "v1.0.0",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# ronq\n\nRun several commands in parallel with prefixed output, or run a foreground\ncommand alongside background commands defined in `ronq.toml`.\n\n## Usage\n\nRaw commands (always treated as shell commands):\n\n```sh\n./ronq \"echo hello\" \"sleep 1; echo done\"\n```\n\nEach command's stdout and stderr are prefixed with `[command]` and run\nconcurrently. By default raw mode waits for every command but exits 0 even if\na command exits nonzero or fails to spawn (legacy behavior); pass `--strict`\nto exit 1 if any raw command fails. Pass `--jobs N` (`--jobs=N`) to run at most\n`N` raw commands at a time; queued commands launch in their original order as\nslots free up and keep the prefix color assigned by their argument position.\n\nSet a non-empty `NO_COLOR` environment variable to disable ronq's ANSI color\nand reset sequences on all output prefixes and error lines. An unset or empty\n`NO_COLOR` keeps the default colored prefixes, and child command output bytes\nare passed through unchanged either way.\n\nConfig mode uses `./ronq.toml` in the current directory:\n\n```toml\n[configs.dev]\nbg = [\"python3 -m http.server\"]\nfg = \"npm run dev\"\n```\n\n```sh\n./ronq dev\n```\n\n`fg` is required and runs in the foreground. `bg` is optional and accepts a\nsingle string or an array of strings. Background output is prefixed with\n`[bg:<name>]`, and background process groups are terminated when the foreground\ncommand exits. ronq exits with the foreground command's exit status in config\nmode. A single argument matching a config name runs that config; otherwise it\nis treated as a raw command.\n\n### Options\n\nOptions are recognized only before the first command operand; everything from\nthe first normal argument onward is preserved as a command. `--` stops option\nparsing and treats all remaining arguments as literal raw commands, even if one\nmatches a config name or looks like an option.\n\n```sh\n./ronq --help          # print usage to stdout and exit 0\n./ronq --list          # print sorted config names from ./ronq.toml, one per line\n./ronq --dry-run demo  # preview resolved commands without spawning anything\n./ronq --strict <cmd>  # raw commands: wait for all, exit 1 if any fails\n./ronq --jobs 2 <cmd> ...  # raw commands: run at most 2 concurrently\n./ronq -- <cmd> ...    # literal raw commands (skip config-name matching)\n```\n\n`--list` reads `./ronq.toml` and exits 1 with an error if the file is missing\nor invalid; it does not take command arguments and cannot be combined with\n`--dry-run` or `--strict`. `--help` takes precedence over other flags and\noperands.\n\n`--dry-run` resolves raw commands or a config and prints one line per command,\nlabeling each with `raw:`, `fg:`, or `bg:` (foreground first, then background\ncommands in config order) without spawning any process:\n\n```text\n$ ./ronq --dry-run \"echo hi\"\nraw: echo hi\n$ ./ronq --dry-run dev\nfg: npm run dev\nbg: python3 -m http.server\n```\n\n`--dry-run` rejects missing operands (including `--dry-run --`) and still\nreports parse errors for a single operand. It combines with `--`\nto preview literal raw operands (`--dry-run -- demo` prints `raw: demo` even\nwhen a config named `demo` exists). `--` with no operands is rejected as\nmissing arguments.\n\n`--strict` applies only to raw commands (one or many), including raw commands\nselected with `--`: it waits for every spawned command to finish, then exits 1\nif any command exited nonzero, was terminated by a signal, or failed to spawn\n(or wait). It never short-circuits or kills remaining commands; all output is\nstill prefixed as usual. `--strict` rejects config mode (`--strict dev` exits 1 with an error and\nruns nothing). `--dry-run --strict` only prints\nthe preview and exits 0, since no commands are spawned. `--strict` with missing\noperands is rejected.\n\n`--jobs N` applies only to raw commands (one or many), including literal raw\ncommands selected with `--`. `N` must be a positive decimal integer; `0`,\nnegative numbers, non-numeric values, and a missing value exit 1. The default is\nunlimited parallelism. `--jobs` combines with `--strict` (wait for all limited\ncommands and exit 1 if any fails) and with `--dry-run` (preview only, spawn\nnothing, exit 0). Config mode rejects `--jobs` unless `--dry-run` is previewing,\nand `--list` rejects `--jobs`. Repeating `--jobs` before the first operand is an\nerror.\n\n### Flag combinations\n\n| Combination | Behavior |\n| --- | --- |\n| `--help` with anything | Print usage to stdout, exit 0 |\n| `--list` with operands | Error, exit 1 |\n| `--list` with `--dry-run`, `--strict`, or `--jobs` | Error, exit 1 |\n| `--dry-run` with raw or config | Print `raw:`/`fg:`/`bg:` preview, spawn nothing, exit 0 |\n| `--dry-run` with `--strict` or `--jobs` | Preview only, spawn nothing, exit 0 |\n| `--strict` with raw or `--` literal raw | Run all, exit 1 on any failure, else 0 |\n| `--strict` with config name | Error, exit 1, run nothing |\n| `--jobs N` with raw or `--` literal raw | Run at most `N` concurrently, exit per `--strict` |\n| `--jobs N` with config name | Error, exit 1, run nothing |\n| Repeated boolean flags before first operand | Accepted; flag remains set |\n| Repeated `--jobs` before first operand | Error, exit 1 |\n| Options after first operand | Preserved as literal command arguments |\n| `--` with no operands | Error (missing arguments), exit 1 |\n\n### Background labels\n\n`bg_names` is optional and customizes the `<name>` in each background prefix:\n\n```toml\n[configs.dev]\nbg = [\"python3 -m http.server\", \"npm run watch:css\"]\nbg_names = [\"api\", \"web\"]\nfg = \"npm run dev\"\n```\n\nIt must be an array with the same length as `bg`. Each label must be nonempty,\nunique within the config, and contain only ASCII letters, digits, `_`, or `-`.\nWithout `bg_names`, a single background command uses `[bg:<config>]` and\nmultiple commands use `[bg:<config>#1]`, `[bg:<config>#2]`, and so on. With\n`bg_names`, output uses `[bg:<label>]` instead, such as `[bg:api]` and\n`[bg:web]` above.\n\n### Config files\n\nValidate `./ronq.toml` without running any configured commands:\n\n```sh\n./ronq --check\n```\n\nThe command exits non-zero when `ronq.toml` is missing or invalid, and reports\nthe number of valid configs on success.\n\nCreate a minimal starter `./ronq.toml`:\n\n```sh\n./ronq --init\n```\n\nThe file is created atomically with exclusive creation. Existing files and\nsymlinks are never overwritten; `--init` reports an error instead.\n\n## Split mode\n\n`--split` runs exactly two shell commands side by side in real, independent\nPTYs (`/bin/sh -c <command>`), emulating each screen with `pkg/vt` and drawing\nboth through `pkg/terminal`. It requires a TTY on stdin and stdout; otherwise it\nexits 1 with an error.\n\n```sh\n./ronq --split \"npm run dev\" \"tail -f server.log\"\n```\n\nThe layout has a header row of tabs (when the terminal is at least 3 rows tall)\nand one divider column (when it is at least 3 columns wide). The focused pane's\ntab is marked with a trailing `*` inside its index, e.g. `[1*] ...` versus\n`[2] ...`, and is drawn with an accent background.\n\nControls:\n\n- `Ctrl-]` switches focus between the two panes. It is reserved for split mode\n  and is not sent to the focused command.\n- Left-clicking inside a pane switches focus to that pane. Clicks are not sent\n  to a command unless that focused pane's program enabled mouse tracking;\n  mouse, wheel, drag, paste, and focus events are then translated into the\n  mode that pane requested.\n- Keyboard input, `Ctrl-C`, and bracketed paste go only to the focused pane.\n  Each pane keeps its own terminal modes, including alternate screen, bracketed\n  paste, mouse tracking, and Kitty keyboard flags.\n- Terminal resizes reflow both pane emulators and resize both child PTYs.\n\nWhen a pane's command exits, its tab appends `[exit N]` (or `[signal N]`) and\nthe pane remains visible while the other pane keeps running. If the focused\npane exits first, focus moves to the surviving pane. Closing the surviving pane\n(or pressing `Ctrl-D` at its prompt) ends split mode. The exit status is `0`\nonly when both commands exit 0; otherwise it is the first non-zero exit code\n(128 + signal for a signaled command, 1 if unknown). `SIGINT`/`SIGTERM` sent to\nronq itself terminate the panes, clean up children, restore the terminal, and\nexit 128 + signal.\n\nLimitations: split mode always has exactly two panes, uses `/bin/sh`, and does\nnot provide scrollback browsing inside panes (scrollback is retained by each\nVT emulator, but the split view stays on the live viewport). Pixel-resolution\nmouse coordinates from outer terminals with SGR-pixel reporting are not mapped\ninto child pixel coordinates. On terminals narrower than 3 columns the divider\nis omitted; at width 1 only the left pane is visible. Outer terminals must\nsupport raw mode and basic ANSI/VT sequences.\n\n## Install from a release\n\nTagged releases (`v*`) publish prebuilt archives and a `SHA256SUMS` file:\n\n| Archive | Platform |\n| --- | --- |\n| `ronq-v1.1.1-linux-x86_64.tar.gz` | Linux x86_64, built on Ubuntu 24.04 |\n| `ronq-v1.1.1-macos-arm64.tar.gz` | macOS arm64 (Apple Silicon), built on macOS 26 |\n\nDownload your platform's archive and `SHA256SUMS`. Extract only after the\nchecksum command prints `OK` for that archive:\n\n```sh\n# Linux\ngrep '  ronq-v1.1.1-linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -\ntar -xzf ronq-v1.1.1-linux-x86_64.tar.gz\n\n# macOS\ngrep '  ronq-v1.1.1-macos-arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c -\ntar -xzf ronq-v1.1.1-macos-arm64.tar.gz\n```\n\nEach archive contains the `ronq` binary and this README in a directory named\nafter the archive. The Linux binary targets Ubuntu 24.04's glibc/libstdc++; on\nolder or different distributions, build from source.\n\n### macOS unsigned binary\n\nmacOS release binaries are not notarized or signed with a Developer ID.\nIf Gatekeeper blocks the binary, you can build from source instead.\n\n## Build from source\n\nRequires GNU Make, a POSIX shell, a Blood compiler (`blood`), and Clang 16+ for\nBlood's native backend. On macOS, `make` uses `/usr/bin/clang` by default; set\n`BLOOD_CC` to override it.\n\n```sh\nmake\nmake test\n```\n\n`make test` builds the debug binary and runs the Blood test suite.\nRelease archives are built and tested with\n`make test BLOOD_FLAGS=\"--release\"`.\n\n## Per-config working directory\n\nAdd optional `cwd` to a config to run both its foreground and background\ncommands in that directory. Paths are relative to the directory where `ronq`\nis started, or may be absolute. The path is passed to the child process\nnatively rather than interpolated into the shell, so spaces and shell\nmetacharacters are preserved literally.\n\n```toml\n[configs.dev]\ncwd = \"web app\"\nbg = [\"python3 -m http.server\"]\nfg = \"npm run dev\"\n```\n\nIf the directory is invalid, `ronq` reports a startup error and exits with\nstatus 1 without running the config's commands. Foreground exit statuses and\nsignal forwarding are unchanged.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

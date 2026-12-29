@@ -1,0 +1,58 @@
+{
+  "key": "blood-stack/burst",
+  "owner": "blood-stack",
+  "repo": "burst",
+  "path": "",
+  "repo_id": 1513165790,
+  "first_party": false,
+  "name": "burst",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "burst.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Print-key X11 screenshots and WebM clips in Blood: drag a box, get a bordered PNG on the clipboard or a clip.",
+  "topics": [
+    "blood",
+    "clipboard",
+    "gif",
+    "linux",
+    "screen-capture",
+    "screen-recorder",
+    "screenshot",
+    "webm",
+    "x11",
+    "xlib"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d1916fb28e04011f8bfa74afba2021bbfd799774",
+  "latest_commit": 1798331419,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# burst\n\nFast X11 region capture for Linux, written in Blood: press Print, drag a box,\nand get a PNG with a dashed border baked in plus a clipboard copy. Press\nShift+Print instead to record that same box as a WebM clip.\n\n![burst overlay on a sample app: the selected region is sharp, the rest is dimmed, a white dashed border with a black edge surrounds the selection, and a crosshair follows the pointer](assets/hero.png)\n\nScreenshots with a region tool should not make you wait. Burst grabs the pointer\nabout a millisecond after the display connection opens, freezes the screen once,\nand then paints the selection from that snapshot only in dirty tiles. It is a\nPrint-key replacement for `scrot`/`maim`/`slop` on X11 with a Windows Snipping\nTool-style drag box and a Peek-style rectangular recorder for bugs and demos.\n\n## Tech Stack And Why Chosen\n\n| Layer | Choice | Why |\n|---|---|---|\n| Language | [Blood](https://github.com/anomalyco/blood) (`0.0.23`) | Native binary with direct C FFI, no runtime, no GC; 40 unit tests run with `blood test`. |\n| Windowing | Xlib: `X11`, `Xext` (MIT-SHM), `Xinerama`, `Xfixes` | One SHM snapshot and one 24-bit override-redirect overlay need no toolkit; XShape/XFixes are only used to hide the pointer and query input. |\n| Compositor | None in-process | Dimming, border, crosshair and tile pushes are hand-written in `frame.blood`, so the drag never waits on a GUI framework. |\n| Image output | Blood `image` package (`image.png_encode`) | Straight RGBA to PNG without shelling out. |\n| Clips | `ffmpeg` (`x11grab`, `libvpx-vp9`, `gif`) | Battle-tested region capture and VP9; GIF is an optional second pass. |\n| Clipboard | `xclip` | Keeps clipboard selection ownership out of the long-lived burst process. |\n\n## Quick Start\n\nNeeds Blood `0.0.23`, Clang 16+, and the X11 development libraries\n`libX11`, `libXext`, `libXinerama`, `libXfixes`. Runtime needs `xclip` for the\nclipboard and `ffmpeg` for clips.\n\n```sh\ngit clone https://github.com/Kevin-Mok/burst.git\ncd burst\nblood pkg lock\nbash scripts/install.sh\n```\n\n`scripts/install.sh` builds `burst.main` and installs `~/.local/bin/burst`\n(mode `0755`). It works from any directory, is safe to re-run, and checks that\nthe installed binary's `--help` exits `0`.\n\nBind it in your i3 config:\n\n```i3config\nbindsym Print --release exec --no-startup-id ~/.local/bin/burst shot\nbindsym Shift+Print --release exec --no-startup-id ~/.local/bin/burst clip\n```\n\n`--release` runs burst when the key comes up, so the drag does not start while\nthe modifier is still held.\n\n## shot\n\n```sh\nburst shot [--out DIR] [--no-copy] [--plain]\n```\n\nPress the key, drag a rectangle, release: the selection is saved as\n`screenshot-YYYY-MM-DD_HH:MM:SS.png` and copied to the clipboard as\n`image/png`. The default folder is\n`$HOME/Pictures/screenshots/desktop/unsorted`; `--out DIR` overrides it and\n`--no-copy` skips `xclip`. A rectangle smaller than 4x4 is rejected.\n\n![The saved 940x680 PNG from the hero drag, with the black edge and white dashed border baked into its edges](assets/saved-png.png)\n\nWhat you drag is what lands in the PNG: the dashed white line and 1px black\nedge that surround the selection are baked into the saved image (the crosshair\nis preview-only). The saved file matches the preview pixel-for-pixel apart from\nthe crosshair.\n\nKeys while selecting:\n\n| Input | Action |\n|---|---|\n| Left drag | Select the rectangle |\n| Release | Save when the rectangle is valid |\n| Return | Save the current valid rectangle |\n| Escape or right click | Cancel, exit 2 |\n\n`burst shot` prints exactly one line on stdout:\n\n```text\n✅ saved: /home/you/Pictures/screenshots/desktop/unsorted/screenshot-2026-12-26_17:26:48.png (100x100)\n```\n\n`--plain` (or `CLI_PLAIN=1`) writes `saved <path> <w>x<h>` and prefixes stderr\nwith `ERROR:`/`WARN:` instead of emoji.\n\nHow it works:\n\n1. Open the display, pick the Xinerama screen under the pointer, map a 1x1\n   InputOnly window, grab pointer and keyboard, and flush. That is the latency\n   endpoint.\n2. Snapshot the monitor region once into a shared-memory image with\n   `XShmGetImage`.\n3. Map a 24-bit override-redirect overlay, hide the system pointer with\n   `XFixesHideCursor`, and draw everything into one SHM frame buffer.\n4. On motion, repaint only changed 64px tiles plus the old and new 2px border\n   bands, then push them with `XShmPutImage`. No full-screen recomposition per\n   motion event.\n5. On release, compose the selection again from the snapshot without the\n   crosshair and encode its crop with `image.png_encode`.\n\nThe segment is marked `IPC_RMID` right after `shmat`, so a killed run cannot\nleak shared memory.\n\n## clip\n\n```sh\nburst clip [--out DIR] [--fps N] [--seconds N] [--gif] [--plain]\n```\n\nDrag the same frozen-screen rectangle and release. Burst then records that\nscreen region with `ffmpeg -f x11grab` for `--seconds` (default `5`, range\n`1..300`) at `--fps` (default `15`, range `1..60`) into\n`clip-YYYY-MM-DD_HH:MM:SS.webm` (VP9, CRF 32, no audio). The default folder is\n`$HOME/Pictures/screenshots/clips`, or `--out DIR`. `--gif` also writes a\nsame-stem `.gif` with a generated palette at `min(fps, 10)` frames per second.\n\nSelection keys are the same as `shot`. The overlay is unmapped before ffmpeg\nstarts, so the recording contains neither the border nor the crosshair. While\nrecording, stderr gets one progress line per second:\n\n```text\n● recording 3/5s\n```\n\n`--plain` writes `saved <path> <w>x<h> <seconds>s` on stdout and uses\n`ERROR:`/`WARN:` on stderr.\n\n## Exit codes\n\n| Code | Meaning |\n|---|---|\n| `0` | Saved (and copied unless `--no-copy`) |\n| `1` | PNG/file/clipboard-write failure or ffmpeg failure |\n| `2` | Bad usage or cancelled selection |\n| `3` | No display, SHM, Xinerama or input grab |\n\n`burst --help` and `burst -h` print usage on stderr and exit `0`.\n\n## Limits And Notes\n\n- X11 only. Needs MIT-SHM, XINERAMA, XFIXES and SHAPE; tested with and without a\n  compositor (Xvfb and picom on a multi-monitor desktop).\n- Clips stop after `--seconds`; there is no global stop hotkey yet.\n- A clip records the live screen, so it never includes burst's dashed border.\n- The overlay is a plain 24-bit window; transparency comes from compositing the\n  dim inside the frame buffer yourself, not from an ARGB visual.\n- E2E scripts and the latency probe are tied to this machine's monitor layout:\n  `bash scripts/e2e-shot.sh`, `bash scripts/e2e-clip.sh`,\n  `python3 scripts/latency.py --runs 5 -- ./burst shot`.\n  On the test desktop, exec-to-`XGrabPointer` measured 7.25–22.56 ms with strace\n  for burst against 21.6–45.2 ms for an equivalent `maim -s` launch.\n\n## Tests And Design Notes\n\n```sh\nblood check\nblood test\nblood build burst.main -o ./burst\n```\n\nPure geometry (`geom.blood`) and frame compositing (`frame.blood`) are covered\nby 40 `blood test` cases. `x11.blood` holds the hand-verified C bindings (struct\nlayouts checked against `/usr/include/X11`). Implementation notes and task cards\nlive in [`plans/burst-capture.md`](plans/burst-capture.md) and\n[`prompts/burst-cards.md`](prompts/burst-cards.md).\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

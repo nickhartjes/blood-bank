@@ -1,0 +1,57 @@
+{
+  "key": "aarushvan/aorta/mods/jobs",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/jobs",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.jobs",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Process",
+    "Clock",
+    "Env",
+    "Fs",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/jobs/README.md",
+  "readme": "# aorta.jobs\n\nTrusted workspace tasks for Aorta: task definitions, an explicit workspace trust book, a\nnon-blocking process launcher with argument arrays and an explicit working folder, bounded\nstdout/stderr capture, cancellation, and results stamped with workspace/document/revision/request\nidentity.\n\nNothing project-controlled runs until the workspace key is added to the `TrustBook` by a direct\nuser action (the \"Trust this workspace\" command). Every command is built as program + argument\narray and launched with `std.sys.spawn_io`; no shell is ever involved. The child's working folder\nmust be a relative existing folder inside the workspace (`..`, absolute paths and non-folders are\nrefused). Output is capped per stream while still draining the pipes, so a noisy task never blocks\non a full pipe and never grows memory past the cap.\n\n## State and `ui.app.Runner.next`\n\n- **Inside `S` (`std.Storable`)**: plain owned values only. `TaskDef`, `Catalog`, `TrustBook`,\n  `Limits`, `Identity`, `Refusal`, `State`, `Record`, `Update`, `Running` all type-check as\n  `std.Storable` (asserted in the tests). The app may keep the trust book, the catalog, the active\n  `Identity`, and the latest `Record`/`Running` snapshot in `S`.\n- **Outside `S`**: `Jobs` owns linear `std.sys.IoChild` process handles (and its live-job vector),\n  so it is linear and must live in the app runtime state beside the window. It is consumed by\n  `Jobs.close` on exit.\n\n## Exact calls\n\n### Startup / trust (user actions only)\n\n- `let trust = TrustBook.new()`\n- `let key = trust.trust(folder)` — call only from an explicit \"Trust workspace\" user action;\n  returns the normalized workspace key (empty for an empty path).\n- `trust.revoke(folder) -> bool`, `trust.is_trusted(folder) -> bool`, `trust.roots() -> Vec<str>`\n- `workspace_key(folder) -> str` — normalized key (`/` separators, no trailing slash, ASCII\n  case-folded on Windows).\n- `let catalog = Catalog.new()`; `catalog.add(def: TaskDef) -> bool`;\n  `catalog.find(name) -> Option<TaskDef>`; `catalog.remove(name) -> bool`;\n  `catalog.names() -> Vec<str>`; `catalog.len() -> u64`\n- `let jobs = Jobs.new()`; `let limits = Limits.standard()` (64 KiB per stream, 5 min timeout) or\n  construct `Limits { max_stdout: .., max_stderr: .., timeout_ns: .. }` (`timeout_ns = 0` means no\n  deadline).\n\n`TaskDef` fields: `name`, `program`, `args: Vec<str>`, `cwd` (relative to workspace, `\"\"` = root),\n`env: Vec<str>` (`KEY=VALUE` overrides merged over the inherited environment), `timeout_ns`\n(`0` = use `Limits.timeout_ns`).\n\n### On input (start / cancel)\n\n- `jobs.start(trust, def, workspace, document, revision, request, limits)` ->\n  `Result<u64, Refusal> needs { std.sys.Process, std.sys.Fs, std.sys.Env }`.\n  Checks trust, working folder and environment before spawning; returns the new job id. Refusals:\n  `Untrusted { workspace }`, `EmptyWorkspace`, `EmptyProgram`, `BadCwd { cwd, reason }`,\n  `MissingCwd { path }`, `NotDir { path }`, `BadEnv { entry }`, `SpawnFailed { program, message }`.\n  `Refusal.text(r)` gives a ready-to-show sentence.\n- `jobs.cancel(job) -> Option<Record> needs { std.sys.Process }` — kills the process group, reaps it,\n  records `State.Cancelled`, queues a `Finished` update for the next poll, and returns that record\n  (`.None` if the job is not running).\n- Keep the current `Identity { workspace, document, revision, request }` in `S`. Bump `request` on\n  every new run request and `revision` whenever the document changes.\n\n### Each frame (poll, never blocks)\n\n- `let updates = jobs.poll() needs { std.sys.Process }` — call once per UI frame.\n- For each `Update`:\n  - `.Started { job, identity, pid }` — the run is live.\n  - `.Output { job, identity, stdout, stderr, stdout_truncated, stderr_truncated }` — append\n    `stdout`/`stderr` to the job's visible output in arrival order. Deltas only contain retained\n    bytes (up to the cap) and never split a UTF-8 character; once truncated, no more text arrives\n    for that stream.\n  - `.Finished { job, record }` — the authoritative result (replaces the accumulated deltas).\n    Apply it only if `record.is_current(current_identity)`; `record.is_for(workspace, document,\n    revision)` ignores the request id. Discard stale records.\n- Read-only queries: `jobs.running() -> Vec<Running> { job, identity, task, pid, stdout_total,\n  stderr_total }`, `jobs.is_running(job) -> bool`, `jobs.active_count() -> u64`,\n  `jobs.record(job) -> Option<Record>`, `jobs.records() -> Vec<Record>`, `jobs.last() ->\n  Option<Record>`.\n- `Record` fields: `job`, `identity`, `task`, `state` (`Running` / `Exited` / `Cancelled` /\n  `TimedOut` / `Failed`), `exit_code: Option<u8>`, `exit_signal: Option<u8>`, `stdout`, `stderr`,\n  `stdout_total`, `stderr_total` (bytes produced before the cap), `stdout_truncated`,\n  `stderr_truncated`, `elapsed_ns`, `message`.\n- `jobs.poll_at(now_ns)` is the same poll with an explicit clock reading on the\n  `std.perf.now_ns()` scale, for deterministic tests.\n\n### On exit\n\n- `jobs.close() needs { std.sys.Process }` — consumes `Jobs`, aborts and reaps every still-running\n  job (and its process group), clears live, queued and finished state. Call once when the window\n  closes.\n\n## Test command and output\n\n```\nAorta\\tools\\hb.ps1 -Lane jobs check mods/jobs\nok: check\n\nAorta\\tools\\hb.ps1 -Lane jobs test mods/jobs --engine native\nok listed=0 picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0\n```\n\nThe tests use real short-lived processes in throwaway temp directories (`echo`, `cd`, nonzero exit,\nnoisy output, PowerShell argument echo, environment override, a cancelled sleeper whose later\nmarker file must never appear, and a timed-out sleeper) and clean up their temp directories.\n\n## Known gaps\n\n- No UI panel of its own; the app renders the records/updates. No `tasks.json` parser here; the\n  app builds `TaskDef`s and a `Catalog`.\n- Trust is per exact workspace key only (no inherited trust for subfolders) and is not persisted to\n  disk by this module; the app must save/restore its own trust list and call `trust` only from a\n  user action.\n- Process-group termination on Windows kills the direct child; grandchildren started by `cmd` may\n  outlive a cancel unless they inherit the job object (same platform caveat as `std.sys.IoChild`).\n- Output beyond the cap is drained and counted in `*_total`, not retained or replayed.\n- `poll` expects the caller to keep calling it; there is no background thread inside the module\n  (the package claims `.Scheduler` for compatibility, but the API is polled).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

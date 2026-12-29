@@ -1,0 +1,63 @@
+{
+  "key": "aarushvan/aorta/mods/scale",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/scale",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.scale",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "ui",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/scale/README.md",
+  "readme": "# aorta.scale\n\nUI zoom level state and keyboard shortcut handling. Pure state and pure functions: no files,\nno processes, no windows, no allocation other than the one `Vec` in `bindings()` and the label\nstring.\n\n## What works\n\n- One zoom level held as a whole percentage (`Scale.percent`), default 100.\n- Bounds and step: `MIN_PERCENT = 50`, `MAX_PERCENT = 300`, `STEP_PERCENT = 10`,\n  `RESET_PERCENT = 100`. All four are also per-instance fields (`min`, `max`, `step`) so a\n  caller can choose another range; bounds are clamped in either order, a step at or past the\n  remaining range lands on the bound in one press, and a zero step makes zoom a clamp-only no-op.\n- `zoom_in`, `zoom_out`, `reset`, `set` clamp and return whether the level changed.\n- `label()` returns `\"100%\"`-style text for the status bar; `level()` is the `f32` multiplier\n  (`100 -> 1.0`); `metric(base)` scales a base size (font size, row height, gutter width) by it.\n- `at_min()` / `at_max()` report whether the level sits on a bound.\n- Shortcuts, read from `ui.KeyIn` + `ui.Mods`:\n  - zoom in: `=` or `+` (Cmd or Ctrl; Shift allowed)\n  - zoom out: `-` or `_` (Cmd or Ctrl; Shift allowed)\n  - reset: `0` (Cmd or Ctrl; Shift allowed)\n  - Alt/Option held, no primary modifier, or any other key is ignored.\n  - `Scale.key` returns `true` when the press is a zoom shortcut and consumes it even when the\n    level is already on its bound (the level just does not change). It returns `false` for\n    every other key so the app can pass it on.\n- `action(key, mods)` decodes a press without touching state; `Scale.apply(action)` applies one.\n- `bindings()` returns the five canonical `Binding { key, mods, action }` rows (Cmd plus `=`,\n  Cmd+Shift `+`, Cmd `-`, Cmd+Shift `_`, Cmd `0`) for registering with `v.key` each frame.\n- `format_zoom_label(percent)` formats a whole percentage as `\"100%\"`/`\"125%\"`; `Scale.label()`\n  uses it after clamping to the instance bounds.\n\n## HiDPI helpers\n\nAll sizes are logical layout units and `dpr` is the device pixel ratio (`1`, `1.25`, `1.5`, `2`,\n`3`). A zero, negative or non-finite DPR is treated as `1.0`.\n\n- `snap_px(v, dpr)` snaps a coordinate or length to the nearest device pixel boundary, rounding\n  half units away from zero; the result times `dpr` is a whole number. Non-finite `v` gives `0`.\n- `snap_rect(r, dpr)` snaps each edge of a `ui.Rect` independently and recomputes width/height\n  from the snapped edges (clamped at zero), so adjacent borders and hairlines never straddle pixels.\n- `hairline_px(dpr)` is one physical device pixel in logical units (`1.0 / dpr`: `0.5` at 2x).\n- `border_px(width, dpr)` snaps a border width to the device pixel grid and never returns less\n  than `hairline_px(dpr)`; zero/non-positive widths stay zero.\n- `radius_px(radius, dpr)` snaps a corner radius to the device pixel grid; non-positive radii stay\n  zero.\n\n## State and `std.Storable`\n\n`Scale` holds four `u64` fields and nothing else, so it meets `std.Storable` and fits directly\nin the `S` type of `ui.app.Runner.next` / `ui.app.run`. No handle, task, window or other linear\nvalue lives outside `S`. The test `scale starts at 100 percent and is storable` checks this at\ncompile time through a `T: std.Storable` function. There is no exit or flush step; to persist the\nlevel, store `s.scale.percent` through the settings module.\n\n## App integration (not yet wired; app/ is untouched)\n\n1. State (`app/state.blood`): add to `App`\n   ```blood\n   pub scale: aorta.scale.Scale = aorta.scale.Scale.new()\n   ```\n   and to `Msg`: `Scale { a: aorta.scale.Action }`.\n2. Each frame in `draw` (`app/view.blood`, next to the existing `v.key` rows):\n   ```blood\n   for b in aorta.scale.bindings() { v.key(b.key, b.mods, .Scale { a: b.action }) }\n   ```\n   The bindings use `ui.Mods { cmd: true }`, the same modifier the existing Ctrl+N/Ctrl+S rows\n   use. `action()` also accepts raw `ctrl`.\n3. On input in `App.update` (`app/main.blood`):\n   ```blood\n   .Scale { a } => { let _ = s.scale.apply(a); s.settle(false) }\n   ```\n   Alternative raw-input path: in `App.code`'s `.Key { key, mods }` branch call\n   `if aorta.scale.key(mut s.scale, key, mods) { ... }` before `Buffer.key`, but the code view\n   must then forward Cmd/Ctrl keys to `.Code` (today it returns `.Pass` for them).\n4. Each frame where sizes are chosen, replace the fixed values with the scaled ones: text font\n   size `s.scale.metric(CODE_PT)`, row height `s.scale.metric(ROW_H)`, tab/tree heights and the\n   caret cell width likewise. Draw the label with `s.scale.label()` in `draw_status`.\n5. `aorta.palette.app_commands()` (optional, other module): add commands with shortcut text\n   `\"Ctrl+=\"`, `\"Ctrl+-\"` and `\"Ctrl+0\"` so the shortcut list shows them.\n\n## Known gaps\n\n- The app does not call this module yet. Until steps 2 and 4 are wired, zoom keys and the\n  percentage label do nothing visible.\n- The module computes the multiplier and label only; it does not lay out the view or measure\n  text, and the fixed constants in `app/theme.blood` are not changed.\n- Numpad `+`/`-` and Ctrl+wheel / pinch gestures are not shortcuts. `ui.KeyIn` carries them as\n  plain characters or wheel events, which this handler does not see.\n- Fractional zoom is not supported; the level is a whole percent. Steps are additive from the\n  current value, so a level set off-grid (for example 137) stays off-grid after stepping.\n\n## Test command\n\nFrom `Aorta`:\n\n```\npowershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane scale test mods/scale --engine native\n```\n\nReal output:\n\n```\nok listed=0 picked=22 executed=22 passed=22 failed=0 skipped=0 refused=0\n```\n\n`powershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane scale check mods/scale`\nprints `ok: check`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

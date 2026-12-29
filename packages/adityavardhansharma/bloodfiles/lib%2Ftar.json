@@ -1,0 +1,39 @@
+{
+  "key": "adityavardhansharma/bloodfiles/lib/tar",
+  "owner": "adityavardhansharma",
+  "repo": "bloodfiles",
+  "path": "lib/tar",
+  "repo_id": 1507925176,
+  "first_party": false,
+  "name": "tar",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "caa9e16f02684334cc634b67e5132764310d5d24",
+  "latest_commit": 1798548673,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "lib/tar/README.md",
+  "readme": "# tar\n\n`tar.Reader` accepts arbitrary chunks of USTAR, GNU or PAX. `tar.Writer` emits those\nformats into a caller-owned batch. Neither needs filesystem or process access\n(`caps: []`).\n\n## Write an archive\n\n```blood\nlet out: Vec<u8> = []\nlet w = tar.Writer.new()\nw.write_entry(tar.Header.dir(\"notes\"), b\"\", mut out)?\nw.write_entry(tar.Header.file(\"notes/today\", 5), b\"hello\", mut out)?\nw.write_entry(tar.Header.symlink(\"notes/latest\", \"today\"), b\"\", mut out)?\nw.finish(mut out)?\n```\n\nFor a large file, call `begin_entry`, then `write_data` for each chunk and `end_entry`\nfor alignment. Send and clear `out` as you go. `pass_data` checks and counts a borrowed\nslice without appending it: flush the preceding batch and send the returned bytes directly.\n`EntryOverrun` and `EntryUnderrun` report the declared and actual counts. `finish`\nconsumes the writer and appends two zero blocks. Only regular files can carry payloads.\n\n`Writer.for_format(format, opts)` selects a representation:\n\n| Format | Names and links | Numbers and time |\n|---|---|---|\n| `.Pax` (default) | USTAR plus UTF-8 `path` and `linkpath` records when needed | Decimal overrides, nanosecond precision |\n| `.Ustar` | 100-byte name with optional 155-byte prefix; 100-byte link | Octal, nonnegative whole seconds, maximum file size 8 GiB minus 1 |\n| `.Gnu` | `K` and `L` LongLink records, no prefix | Octal or base-256, signed whole seconds |\n\nA directory's trailing slash counts toward the limits. The whole-second writers refuse\na nonzero `mtime_nsec`; choose the rounding policy before calling them. `Header.mtime`\nis a signed **floor** second. For example, `-0.25` is `mtime: -1, mtime_nsec: 750_000_000`.\nA value outside the chosen format fails before the writer appends any part of the entry.\n\n`Writer.with_globals(move globals, opts)` emits one PAX `g` header before the first entry.\nMember values that differ get local `x` records. When `opts.validate_paths` is `true` (the\ndefault), a non-empty `Globals.path` is normalized before emitting the `g` header and\ncompared against members in normalized form; with `validate_paths: false`, it is emitted and\ncompared verbatim (still subject to `max_path_bytes` and no interior NULs). The reader\nresolves `path`, `linkpath`, `size`, `mtime`, `uid`, `gid`, `uname` and `gname` before\nchecking the effective entry. Local `x` values override global `g` records, which override\nfixed header fields; an empty `x` value cancels inheritance of `g` for that key and falls\nback to the fixed field. GNU `L`/`K` records override fixed fields when PAX leaves that key\nunset (or cleared in `g`), and must agree with any active `x` or `g` value for the same\nfield: a conflicting PAX (including an empty `x`) and GNU pair is refused as `PaxMalformed`,\nbecause GNU tar and libarchive/bsdtar/Python disagree on which wins. Global path, link and\nsize defaults are GNU extensions; prefer local records for portable archives.\n\n## Drain every input chunk\n\n```blood\nlet r = tar.Reader.new()\nfor chunk in archive_chunks {\n    r.push(chunk)\n    loop {\n        match r.next()? {\n            .Entry(h) => begin(h)?,\n            .Data { at, len } => consume(r.buffer()[at..at + len])?,\n            .EntryEnd => end_member()?,\n            .NeedMore | .End => break,\n        }\n    }\n}\nr.expect_end()?\n```\n\nHere `begin`, `consume` and `end_member` are the caller's callbacks. Every member,\nincluding an empty file, ends with `EntryEnd`. Data offsets are valid until the next\nreader mutation. `Reader.fill` lets a source append directly to the carry buffer.\nFor a seekable plain stream, after `NeedMore`, `skip_data()` returns the unread\npayload length and advances the reader by that amount. Seek the source forward by\nexactly that many bytes before feeding it again. The reader still consumes alignment.\n\n`End` means the reader has seen two complete 512-byte zero blocks. Keep reading the\nsource through physical EOF. Finalize any outer decoder, drain its remaining output,\nthen call `expect_end`. Extra zero padding is fine. Nonzero trailing bytes, including\na concatenated archive, fail with `WrongState`. A cut inside an entry or metadata record,\na missing marker, and a single zero block fail with `Truncated`. A failed `next`\npoisons the reader. Errors identify the block offset or member size mismatch.\n\n## Choose the namespace checks\n\nThe default rejects absolute paths, drive prefixes, NUL, backslashes and every `..`\ncomponent in entry and hardlink names. It normalizes repeated separators and `.` and\nskips a root directory entry. A symlink can begin with `..` components only up to the\ndepth of its parent. A `..` after descent is refused. Paths and link text must be UTF-8.\n\nTracked names fold ASCII case by default (`fold_ascii_case`), as APFS and NTFS do, on\nevery host. `x/A` and `x/a` are one name, so a symlink `x/A` guards `x/a/...` and\n`Foo` after `foo` is a duplicate under `Options.extract()`. Entries keep their stored\nspelling. Non-ASCII case and NFC/NFD forms are not unified. Set `fold_ascii_case: false`\nonly when the destination filesystem is known to be case-sensitive.\n\n- `Options.standard()` tracks names and ancestors across entries. It admits regular\n  file updates and forward hardlinks while refusing writes through symlink ancestors.\n  It normalizes hardlink targets and refuses hardlinks whose target is a directory.\n- `Options.extract()` additionally rejects duplicates, file/directory conflicts and\n  hardlinks that do not name a previously admitted file. A child may precede its\n  explicit directory. Use descriptor-relative, no-follow filesystem operations too.\n- `Members.DirectoryIndex` charges the same path budget but retains only directories\n  and symlinks. An extracting caller **must** enforce exclusive leaf creation and\n  verify each hardlink source is an existing regular file under a pinned root.\n- `Options.raw()` preserves stored paths and root entries for inspection. It skips path\n  and link validation. Never use those names directly as extraction paths.\n\nDefaults cap an entry at `2^63 - 1` payload bytes, each extension at 64 KiB, global PAX\nbodies at 1 MiB total, each PAX body at 128 records and each path, link or owner field\nat 4 KiB. The index admits at most 1,048,576 keys and 64 MiB of key bytes. The caller\ncontrols the size of each input chunk and any aggregate payload budget. The reader\nnever allocates a payload from a declared size.\n\nThe reader also accepts V7 headers and historical signed checksums unless disabled.\nIt refuses devices, FIFOs, sparse representations and other unsupported types.\nUnknown PAX attributes such as extended filesystem attributes are skipped.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "adityavardhansharma/bloodfiles/files/packs"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

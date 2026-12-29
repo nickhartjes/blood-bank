@@ -1,0 +1,43 @@
+{
+  "key": "zul-qarnain/blood-cookie",
+  "owner": "Zul-Qarnain",
+  "repo": "blood-cookie",
+  "path": "",
+  "repo_id": 1516961170,
+  "first_party": false,
+  "name": "cookie",
+  "version": "0.1.1",
+  "toolchain": "0.0.26",
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "HTTP cookie parsing, building and cookie-jar management for Blood: Set-Cookie/Cookie header parsing, attributes (Secure, HttpOnly, SameSite, Partitioned, Path, Domain, Max-Age, Expires), percent-encoding, delta-tracking jar, signed and private (AES-256-GCM) jars, and __Host-/__Secure- prefix jars. Pure Blood, no capabilities.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cookie",
+    "rust-to-blood"
+  ],
+  "default_branch": "main",
+  "latest_sha": "fd50943eecba8f1100c1125aec6b6662c0de3c67",
+  "latest_commit": 1798565749,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-cookie\n\n[![CI](https://github.com/Zul-Qarnain/blood-cookie/actions/workflows/ci.yml/badge.svg)](https://github.com/Zul-Qarnain/blood-cookie/actions/workflows/ci.yml)\n[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)\n[![Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-red.svg)](https://github.com/anomalyco/blood)\n[![Tests](https://img.shields.io/badge/tests-26%20offline-brightgreen.svg)](#develop)\n\n**HTTP cookie parsing, building and cookie-jar management for\n[Blood](https://github.com/anomalyco/blood)** — ported from the\nRust [`cookie`](https://crates.io/crates/cookie) crate (0.18.4)\nwith the same parsing rules, attribute order, error kinds and\ntest vectors, including signed and private (encrypted) jars\nthat are wire-compatible with Rust.\n\nPure Blood, `caps: []` — no filesystem, network, clock or\nrandomness. Blood's `http` package can read a cookie header\nvalue, but has no cookie type, parser or jar; that is what\nthis package adds.\n\n> **Pre-alpha warning:** Blood itself is early pre-alpha with no\n> backward compatibility before 1.0. This package is pinned to\n> Blood **0.0.26**.\n\n## Install\n\n```sh\nblood pkg add github:Zul-Qarnain/blood-cookie@v0.1.1 --name cookie\nblood pkg lock\n```\n\nOr from the [blood.supply registry](https://blood.supply/registry/#/zul-qarnain/cookie):\n\n```sh\nblood pkg add zul-qarnain/cookie\nblood pkg lock\n```\n\nNo caps or grants lines are needed: this package asks for nothing.\n\n## Quick start\n\n```blood\nlet session = cookie.Cookie.build(\"session\", \"fake-token\")\n    .http_only(true).secure(true).same_site(.Lax)\n    .path(\"/\").max_age(3600).build()\nsession.to_string()\n// \"session=fake-token; HttpOnly; SameSite=Lax; Secure; Path=/; Max-Age=3600\"\n\nlet parsed = cookie.Cookie.parse(\"theme=dark; Path=/; SameSite=Lax\")?\nparsed.name_value()          // (\"theme\", \"dark\")\n\nlet jar = cookie.CookieJar.new()\njar.add_original(cookie.Cookie.new(\"session\", \"fake-token\"))\njar.add(cookie.Cookie.new(\"theme\", \"dark\"))\njar.delta()                  // cookies to send as Set-Cookie\njar.header_value()           // \"session=fake-token; theme=dark\"\n\nlet received = cookie.parse_header(\"a=1; b=2; lang=bn\")\n```\n\nRun the full example (all data fake):\n\n```sh\nblood run cookie.examples.session_cookie.main\n```\n\n## API\n\n| Area | Surface |\n|------|---------|\n| Build | `Cookie.new`, `Cookie.named`, `Cookie.build(name, value)` builder (`.path/.domain/.secure/.http_only/.same_site/.partitioned/.max_age/.expires/.session/.permanent(now)/.removal(now)/.build`), `Cookie.build_from` |\n| Parse | `Cookie.parse`, `Cookie.parse_encoded`, `split_parse`, `split_parse_encoded`, `parse_header`, `parse_header_encoded` |\n| Access | `name`, `value`, `value_trimmed`, `name_value`, `http_only`, `secure`, `same_site`, `partitioned`, `max_age`, `path`, `domain`, `expires`, `expires_datetime`, setters/unsetters, `make_permanent(now)`, `make_removal(now)`, `eq` |\n| Serialize | `to_string` (Set-Cookie), `stripped`, `encoded`, `stripped_encoded`, `percent_encode`, `percent_decode` |\n| Dates | `format_expires(unix)`, `parse_expires(str)` (IMF-fixdate, RFC 850, asctime, dashed) |\n| Jar | `CookieJar.new/get/contains/add/add_original/remove/remove_named/force_remove/reset_delta/delta/iter/len/is_empty/header_value` |\n| Prefix | `add_prefixed/add_original_prefixed/get_prefixed/remove_prefixed` with `.Host` / `.Secure` |\n| Signed | `Key.from_bytes`, `Key.derive_from`, `sign_cookie`, `verify_cookie`, `add_signed`, `add_original_signed`, `get_signed`, `remove_signed` |\n| Private | `encrypt_cookie(key, cookie, nonce)`, `decrypt_cookie`, `add_private_with_nonce`, `add_original_private_with_nonce`, `get_private`, `remove_private` |\n\nSemantics match Rust, including the sharp edges:\n\n- Attribute order is HttpOnly, SameSite, Partitioned, Secure,\n  Path, Domain, Max-Age, Expires. `Secure` is implied by\n  `Partitioned`, and by `SameSite=None` unless explicitly set\n  false.\n- Unknown attributes are ignored; invalid `SameSite`/`Max-Age`\n  values are ignored; negative `Max-Age` becomes 0; a leading\n  `.` on Domain is stripped on read.\n- `Path`/`Domain` set through the builder or setters are\n  truncated at the first `;` or control character, so they\n  cannot inject extra attributes.\n- Cookie-prefix protection: a name that gains a `__Host-`\n  style prefix only after percent-decoding is rejected\n  (`EncodedPrefix`), and leading whitespace before a prefix\n  is handled exactly as upstream.\n- Equality mirrors Rust `PartialEq`: Path/Domain compare\n  case-insensitively and SameSite is not compared.\n- Signed values are `base64(HMAC-SHA256(value)) ++ value`;\n  private values are `base64(nonce ++ AES-256-GCM(value) ++\n  tag)` with the cookie name as associated data. Both\n  interoperate with the Rust crate given the same `Key`\n  (64 bytes, or `Key.derive_from` a 32+ byte master key).\n\n## Honest limits\n\n- **No clock, no randomness (`caps: []`).** `make_permanent`,\n  `make_removal`, builder `permanent`/`removal` and jar\n  `remove` take `now_unix` (Unix seconds) instead of reading\n  the time. Private-jar encryption takes a caller-supplied\n  12-byte nonce — supply a fresh random nonce per cookie and\n  never reuse one with the same key. `Key.generate()` is not\n  ported; bring key material from your secret store.\n- **Expiration is Unix seconds**, not a calendar type.\n  `parse_expires` accepts the four formats Rust accepts;\n  weekday names are not checked against the date, and a\n  full weekday is accepted where Rust's IMF-fixdate wants\n  the short form.\n- **Jar order is insertion order.** Rust iterates a hash set,\n  so its `delta()`/`iter()` order is unspecified; ours is\n  deterministic: originals in received order (delta\n  replacements in place), then newly added cookies.\n- **No borrowed sub-jar views.** Rust's `jar.signed(&key)`\n  view becomes `jar.add_signed(key, cookie)` /\n  `jar.get_signed(key, name)` operations on the jar, same for\n  private and prefixed jars.\n- Trimming uses the Unicode White_Space set like Rust, which\n  is wider than Blood std trim.\n\n## Attribution\n\nBehaviour and test vectors are ported from the Rust\n[cookie](https://github.com/SergioBenitez/cookie-rs) crate,\nversion 0.18.4, licensed MIT OR Apache-2.0 (Copyright (c)\n2014-2016 Alex Crichton, Sergio Benitez and contributors).\nThis is an independent Blood implementation written from the\ncrate's documented semantics; see [LICENSE](LICENSE) and\n[NOTICE](NOTICE).\n\nPart of the **Rust to Blood** series: porting well-known Rust\ncrates to Blood, one by one, only where nobody else has made\nthem yet.\n\n## Develop\n\n```sh\nblood check\nblood lint\nblood test\nblood run cookie.examples.session_cookie.main\n```\n\n26 offline tests: Rust vectors plus Bangla, jar delta,\nprefix, signed/private and edge cases. `blood-lint.json`\nallows `unwired_export` because this is a library API surface.\n\n## Contributing\n\nIssues and pull requests are welcome — see\n[CONTRIBUTING.md](CONTRIBUTING.md). A star is appreciated if\nthis package helped you, but it is never required.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

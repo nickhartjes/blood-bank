@@ -1,0 +1,59 @@
+{
+  "key": "aarushvan/aorta/mods/vscode",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/vscode",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.vscode",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/vscode/README.md",
+  "readme": "# aorta.vscode\n\nData-only VS Code import: a JSONC parser for profile files and a color theme importer for\n`.json`/`.jsonc` themes, including chains, installed-extension discovery, `colors`, `tokenColors`,\nscope matching and simple scope resolution. Nothing from an extension is executed.\n\nThe real-theme tests use copies of VS Code 1.151.0's MIT-licensed default and built-in theme JSON\nin `fixtures/vscode/` (`2026-dark.json`, `2026-light.json`, `dark_modern.json`, `dark_plus.json`,\n`dark_vs.json`, `light_modern.json`, `light_plus.json`, `light_vs.json`, `hc_black.json`,\n`hc_light.json`, `monokai-color-theme.json`, `solarized-dark-color-theme.json`); see\n`THIRD-PARTY-NOTICES.md` at the repository root. `Dark 2026`/`Light 2026` include the Modern,\nPlus and Visual Studio files, so loading them exercises real include chains.\n\n## What works\n\n- **JSONC**: BOM, `//` and `/* */` comments, trailing commas in objects and lists, escaped strings\n  with UTF-16 surrogate pairs, duplicate keys with the last one winning, and line/byte-column\n  errors. Deep nesting is refused at depth 64.\n- **Color themes**: parses `name`, `type`/`uiTheme`, `include`, `colors` and `tokenColors` rules.\n  Colors accept `#RGB`, `#RGBA`, `#RRGGBB` and `#RRGGBBAA`. Token rules accept `name`,\n  `scope` as one comma-separated string or an array of strings, and `settings` with\n  `foreground`, `background` and `fontStyle`.\n- **Include inheritance**: `load_theme` follows `include` relative to the file naming it, supports\n  chains, detects cycles, refuses chains deeper than 32 files, and reports the failing path.\n  The included theme supplies the base colors and token rules; each including file overrides\n  matching color keys, appends its token rules (later rules win), and overrides a non-empty name\n  or type. Invalid colors, invalid token entries and unsupported `.tmTheme` references become\n  entries in `Theme.warnings` prefixed with the file path.\n- **Installed discovery**: `discover_themes(root)` scans immediate subfolders of a VS Code\n  extensions folder (for example `<home>/.vscode/extensions`), reads each `package.json` with the\n  JSONC parser, and returns every `contributes.themes` entry whose theme file exists. Hidden\n  folders, `node_modules`, malformed manifests and other packages are skipped.\n- **Scope matching**: selectors may list comma-separated scopes, use dotted prefixes (`comment`\n  matches `comment.line.double-slash`), descendant words (`source.blood string.quoted`), `*`, and\n  `-name` exclusions. `resolve_token` applies matching rules in order; a rule replaces only the\n  fields it sets, and `fontStyle: \"\"` clears bold/italic/underline/strikethrough.\n- **State**: there is no UI, no per-frame work, no input handling and no linear resource. A loaded\n  `Theme`, the `Vec<InstalledTheme>` list and an optional error are plain owned data, so the app\n  may keep them in the `S` type of `ui.app.Runner.next` (`std.Storable`) without handles outside it.\n  Paths are passed to `needs { std.sys.Fs }` calls only when the user imports or discovers themes.\n\n## API\n\nAll public items are in `namespace aorta.vscode` (`mods/vscode/jsonc.blood` and\n`mods/vscode/theme.blood`).\n\n### JSONC\n\n- `parse_jsonc(text: str) -> Json fails { JsonError }`\n- `Json.member(j: Json, key: str) -> Option<Json>` — last duplicate wins.\n- `Json.kind(j: Json) -> str`\n- `line_column(text: str, offset: u64) -> (u64, u64)`\n- Types: `Json`, `JsonMember`, `JsonError { reason, line, column }`\n\n### Theme types\n\n- `Color { r, g, b, a: u8 }` (`@derive(Copy, Eq)`)\n- `ColorEntry { key: str, color: Color }`\n- `FontStyle { bold, italic, underline, strikethrough: bool }`\n- `TokenRule { name: str, scopes: Vec<str>, foreground: Option<Color>, background: Option<Color>, font_style: Option<str> }`\n- `TokenStyle { foreground: Option<Color>, background: Option<Color>, font_style: Option<str>, font: FontStyle }`\n- `Theme { name, theme_type, colors, token_colors, include, warnings, source }`\n- `ThemeError { path, reason, line, column }` (`line`/`column` are 0 for file and include errors)\n- `InstalledTheme { label, ui_theme, path, extension }`\n\n### Parsing and resolving (no file access)\n\n- `parse_color(text: str) -> Option<Color>`\n- `Color.hex(c: Color) -> str` — `#RRGGBB`, or `#RRGGBBAA` when alpha is not 255.\n- `parse_font_style(text: str) -> FontStyle`\n- `scope_matches(selector: str, scope: str) -> bool`\n- `TokenRule.matches(r: TokenRule, scope: str) -> bool` — a rule with no scopes matches everything.\n- `Theme.color(t: Theme, key: str) -> Option<Color>`\n- `resolve_token(t: Theme, scope: str) -> TokenStyle`\n- `parse_theme(text: str) -> Theme fails { ThemeError }` — pure; records `include` but does not follow it.\n- `ThemeError.text(e: ThemeError) -> str` — one-line message for the UI.\n- `resolve_include(from_file: str, include: str) -> str`\n- `slash_path(path: str) -> str`\n\n### Files and discovery (needs `std.sys.Fs`)\n\n- `load_theme(path: str) -> Theme fails { ThemeError }`\n- `discover_themes(root: str) -> Vec<InstalledTheme>` — never fails; a missing root yields an empty list.\n- `read_extension_themes(extension_dir: str, extension: str) -> Vec<InstalledTheme>`\n\n### Call pattern in the app\n\n- Startup: optionally call `discover_themes(extensions_root)` once, on a worker or after a user\n  action, and list the returned labels in the theme picker.\n- On theme choice: call `load_theme(entry.path)` (or a path from the user); on failure show\n  `ThemeError.text(err)`; on success apply `Theme.color(\"editor.background\")`, etc., and use\n  `resolve_token(theme, scope)` per token class. Show `Theme.warnings` as ignored items.\n- Each frame: no calls needed; hold the selected `Theme` in `S`.\n- On input: none.\n- On exit: nothing to close.\n\n## Test command and output\n\n```\nAorta\\tools\\hb.ps1 -Lane vscode check mods/vscode\nok: check\n\nAorta\\tools\\hb.ps1 -Lane vscode test mods/vscode --engine native\nok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0\n```\n\nTests cover JSONC parsing and errors, color formats, scope selectors and exclusions, theme\ncolors and token rules, warnings, resolution order and font reset, a three-file include chain,\nmissing include / cycle / malformed file errors, installed theme discovery against throwaway\nextension folders, and importing the real VS Code 1.151 theme files in `fixtures/vscode/` with\ntheir include chains (Dark Modern -> Dark+ -> Visual Studio Dark; Dark 2026 / Light 2026 ->\nModern -> Plus -> Visual Studio; high contrast; Monokai; Solarized Dark), including inherited\ncolours and `fontStyle` bold/italic/underline/strikethrough. Temporary folders are created under\nthe lane workspace and removed on exit.\n\nTo turn a loaded real theme into a full Aorta theme (all workbench colours, typed UI parts and\ntoken styles), use `aorta.themes.from_vscode_full(theme, fallback)`; the raw `Theme` from\n`load_theme`/`parse_theme` is unchanged and remains the data-only import API.\n\n## Known gaps\n\n- `tokenColors` may be a path to a TextMate `.tmTheme` XML/plist file in real themes; it is\n  refused with a warning, not parsed.\n- `semanticTokenColors` is not imported.\n- Scope matching is prefix/word-based; `L:`/`B:` selector prefixes, capture groups and the full\n  TextMate selector grammar are not interpreted. `resolve_token` is a rule-layer resolver, not a\n  complete grammar theme matcher.\n- Discovery covers extension `contributes.themes` entries, not VS Code's built-in themes.\n- There is no UI panel; drawing the picker and applying colors stays in `app/`.\n- `std.sys.IoError` details on a failed `load_theme` read are reported with the path only.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app",
+    "aarushvan/aorta/mods/keyui",
+    "aarushvan/aorta/mods/settingsui",
+    "aarushvan/aorta/mods/snippet",
+    "aarushvan/aorta/mods/tasks",
+    "aarushvan/aorta/mods/textmate",
+    "aarushvan/aorta/mods/themes"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

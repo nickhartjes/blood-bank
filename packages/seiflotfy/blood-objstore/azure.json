@@ -1,0 +1,82 @@
+{
+  "key": "seiflotfy/blood-objstore/azure",
+  "owner": "seiflotfy",
+  "repo": "blood-objstore",
+  "path": "azure",
+  "repo_id": 1509395630,
+  "first_party": false,
+  "name": "azure",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "objstore",
+      "source": "git",
+      "url": "https://github.com/seiflotfy/blood-objstore.git",
+      "tag": "v0.1.0",
+      "branch": null,
+      "rev": null,
+      "path": "objstore",
+      "caps": [
+        "Clock",
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "xml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Object storage with compare-and-swap for Blood: S3, Google Cloud Storage, Azure, R2, files and memory. Ported from axiomhq/objstore",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "cb3d6ef73eee729209a95c475989d1f75db74359",
+  "latest_commit": 1798071050,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "azure/README.md",
+  "readme": "# azure\n\nAzure Blob Storage for [blood-objstore](../README.md), ported from the Go library [axiomhq/objstore](https://github.com/axiomhq/objstore) by Axiom.\n\n**Blood's TLS and crypto code has not been audited.** Don't send secrets through it in production yet.\n\n## Try it\n\nYou need a storage account, one of its access keys and a container.\n\n1. Make a project: `blood new app && cd app`\n2. Replace `package.blood` with this:\n\n   ```blood\n   Package {\n       name: \"app\"\n       deps: [\n           Dep { name: \"azure\", source: .Git { url: \"https://github.com/seiflotfy/blood-objstore.git\", tag: \"v0.1.0\", path: \"azure\" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] },\n           Dep { name: \"objstore\", source: .Git { url: \"https://github.com/seiflotfy/blood-objstore.git\", tag: \"v0.1.0\", path: \"objstore\" }, caps: [.Clock, .Fs, .Random] },\n           Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },\n       ]\n       grants: [\n           Grant { via: [\"http\", \"schedule\"], caps: [.Clock] },\n           Grant { via: [\"http\", \"tls\"], caps: [.Fs] },\n           Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] },\n       ]\n   }\n   ```\n\n3. Replace `main.blood` with this, with your account and container:\n\n   ```blood\n   namespace app\n\n   pub fn main() fails { std.sys.IoError, objstore.Error } {\n       provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {\n           let key = std.sys.Env.var(\"AZURE_STORAGE_KEY\") ?? \"\"\n           provide { http.Client.Reactor(http.ClientReactorConfig.default().with_read_chunk_bytes(262_144)) } {\n               provide { azure.Container(azure.Config { url: \"https://ACCOUNT.blob.core.windows.net/CONTAINER\", account: \"ACCOUNT\", key: key.clone() }) } {\n                   objstore.put(\"greeting\", std.bytes.of_str(\"hello\"))?\n                   let now = objstore.get_with_etag(\"greeting\")?\n                   let won = objstore.put_if_match(\"greeting\", std.bytes.of_str(\"hello again\"), now.etag)?\n                   let late = objstore.put_if_match(\"greeting\", std.bytes.of_str(\"too late\"), now.etag)?\n                   std.sys.Stdio.write_out(\"first: $won, second: $late\\n\")?\n               }\n           }\n       }\n   }\n   ```\n\n4. Set `AZURE_STORAGE_KEY` to the access key.\n5. Run it: `blood pkg lock && blood run app.main`\n\nYou should see:\n\n```text\nfirst: true, second: false\n```\n\nThe second write lost because the object had changed since `now` was read. For the other calls, see the [common calls](../README.md#common-calls).\n\n## Sign in without the account key\n\nSet `sas` to a shared access signature, the part of its URL after the `?`. Leave out `account` and `key`.\n\nMicrosoft Entra ID tokens don't work yet.\n\n## What to know\n\n- To list everything, call `objstore.list`. Azure can't start a listing at a key, so each `list_page` reads every page before it again.\n- For an emulator such as Azurite, allow plain HTTP and private addresses on the client: `.with_allow_http(true).with_allow_private_ips(true)`.\n- It has been tested on Azurite, never against Azure.\n\n## Coming from Go\n\nError messages match Go's, except that a range outside the blob gets a shorter one, and URLs in messages escape `+`, `&` and `=`.\n\nA conditional write is sent again only after a 429. Go also resends after a 408 or a 5xx. By then the write may have landed, so it finds its own blob and reports a race you won as lost.\n\n## Run the tests\n\nIn this folder, `blood test` needs no network. To also run the conformance checks on Azurite with the account `objstore`, start it and set its address:\n\n```sh\nOBJSTORE_TEST_AZURE=http://127.0.0.1:10000 blood test --timeout 60\n```\n\n## Credit and license\n\nThe design, the error messages and most of the tests come from axiomhq/objstore, at commit `375518b`. Axiom has no part in this port, so report problems with it here.\n\nIt is MIT licensed. The license is in [LICENSE-go-objstore](LICENSE-go-objstore).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

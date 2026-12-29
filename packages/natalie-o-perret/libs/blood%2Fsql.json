@@ -1,0 +1,67 @@
+{
+  "key": "natalie-o-perret/libs/blood/sql",
+  "owner": "natalie-o-perret",
+  "repo": "libs",
+  "path": "blood/sql",
+  "repo_id": 1515338398,
+  "first_party": false,
+  "name": "typed_sql",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Libraries and protocol implementations in Blood, Gleam, Go and Roc.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b2dbac9973daf02940c707e674fe1d35c69ccf2",
+  "latest_commit": 1798515954,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/sql/README.md",
+  "readme": "# typed_sql\n\nExplicit, zero-reflection SQL row mapping, ported from Go's `sql/scan` and\n`sql/query`. The folder is `sql/`, but the package and namespace are `typed_sql`\nto avoid colliding with Blood's first-party `sql` package.\n\nBlood already provides SQL values, typed conversions, database adapters and\ntransaction lifecycles. This package adds only the missing explicit mapper and\nquery behaviour. It does not wrap the database or emulate SQL with collections.\n\n[Ecosystem comparison](../../docs/ecosystem/blood.md#sql)\n\n## Explicit bindings\n\nBlood closures cannot be stored in a mapper. Implement `typed_sql.scan.Mapper`\nwith a named-column match instead of Go's `Column` getter closures:\n\n```blood\nnamespace example\n\npub struct User { id: i64, name: str, note: Option<str> }\n\nimpl typed_sql.scan.Mapper for User {\n    fn empty() -> User { User { id: 0, name: \"\", note: .None } }\n\n    fn bind(mut dest: User, name: str, value: sql.Val) fails { sql.Error } {\n        match name {\n            \"id\" => dest.id = sql.FromVal.from_val(value)?,\n            \"name\" => dest.name = sql.FromVal.from_val(value)?,\n            \"note\" => dest.note = sql.FromVal.from_val(value)?,\n            _ => (),\n        }\n    }\n}\n```\n\nEach assignment fixes the decoded field type at compile time. Use the `_ => ()`\narm to discard unknown columns. Names are case-sensitive. Missing columns keep\nthe values from `empty()`, or the existing values when scanning into a destination.\nRepeated result-column names bind in result order, so the last value wins.\n\n`scan.scan(columns, record, mut dest)` updates an existing value.\n`scan.decode<T>(columns, record)` creates a fresh value.\nBoth reject mismatched column/value counts with `sql.Error.Decode` before binding.\nA later conversion failure can leave an existing destination partly updated.\nUse `decode` when the caller must not observe a partially scanned value.\n\nConversions are Blood's `sql.FromVal` rules, not Go's `database/sql` coercions.\nFor example, text `\"1\"` is not an integer, and `NULL` needs an `Option<T>` field.\nCustom field types can implement `sql.FromVal`.\n\n## Queries and transactions\n\n```blood\ntest \"query users\" {\n    provide { sql.sqlite.Memory } {\n        sql.exec_script(\"CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, note TEXT);\")?\n        let changed = sql.exec(\"INSERT INTO users VALUES (?, ?, ?)\", [sql.int(1), sql.text(\"Ada\"), sql.null()])?\n        assert changed == 1\n\n        let users = typed_sql.query.query_all<example.User>(\"SELECT * FROM users\", [])?\n        assert users.len() == 1\n        let found = typed_sql.query.query_one<example.User>(\"SELECT * FROM users WHERE id = ?\", [sql.int(1)])?\n        assert found is .Some(u) && u.name == \"Ada\"\n\n        sql.tx(|mut tx: sql.Tx| -> () {\n            provide { sql.InTx(tx.id()) } {\n                let _ = sql.exec(\"UPDATE users SET name = ? WHERE id = ?\", [sql.text(\"Grace\"), sql.int(1)])?\n                let updated = typed_sql.query.query_one<example.User>(\"SELECT * FROM users\", [])?\n                assert updated is .Some(u) && u.name == \"Grace\"\n            }\n        })?\n    }\n}\n```\n\n| Go API | Blood API |\n| --- | --- |\n| `NewMapper`, `Column` | Implement `typed_sql.scan.Mapper` with explicit bindings |\n| `Mapper.Scan` | `typed_sql.scan.scan` or `typed_sql.scan.decode<T>` |\n| `QueryAll` | `typed_sql.query.query_all<T>(sql, params)` returns `Vec<T>` |\n| `QueryOne` | `typed_sql.query.query_one<T>(sql, params)` returns `Option<T>` |\n| `Query` | `typed_sql.query.query<T>(sql, params, callback)` visits owned values |\n| `Exec` | Reuse `sql.exec(sql, params)`, returning the affected row count |\n| `WithTx` | Reuse `sql.tx`, `sql.tx_write` or `sql.tx_with` |\n| `DB`, `Tx`, `Querier` | Reuse the `sql.Db` service and `sql.InTx(tx.id())` scope |\n\n`query_one` returns `None` for zero rows and decodes only the first returned row,\nignoring any remaining rows. Unlike Blood's native `sql.query_opt`, it does not\nreject multiple rows. `query_all` propagates every scan failure.\n\n`query` calls an owned-value callback until it returns `false`:\n\n```blood\ntyped_sql.query.query<example.User>(\"SELECT * FROM users ORDER BY id\", [], { move user =>\n    user.id < 100\n})?\n```\n\nDatabase, scan and callback failures propagate with Blood's `fails` and `?`.\nUse `try` when an explicit `Result` is useful. No functional helper dependency is\nneeded. SQL text and `sql.Val` parameters pass unchanged to the active adapter.\nThere is no SQL rewriting or string interpolation.\n\nTransactions commit on normal return. A body failure or failed commit triggers\nbest-effort rollback. A rollback failure never replaces the primary body or commit\nfailure. After a rollback failure, do not assume changes were undone.\nUse `sql.InTx` to route these same query helpers and `sql.exec` through the active\ntransaction. This behaviour comes from the first-party transaction helpers, which\nthe tests exercise directly rather than copying their lifecycle code.\n\n## Limits\n\n- Blood's `sql.Db.run` returns fully materialised `sql.Rows`. The callback API\n  decodes on demand, but it is not a lazy database cursor or a `Seq`.\n  Early stopping avoids later decoding, not database work or raw-row allocation.\n  It deliberately propagates errors instead of copying Go's silent cursor errors.\n- Database connections, pooling, cancellation, prepared statements and supported\n  SQL syntax belong to the chosen Blood adapter. This package adds none of these.\n- There is no generic `LastInsertId` result wrapper. Use your adapter's native\n  support, such as `sql.sqlite.Sqlite.last_insert_rowid()` for SQLite.\n- SQLite is tested here. Other `sql.Db` adapters are not tested by this port.\n\n## Dependencies and development\n\nTested with Blood `0.0.19`. Production depends on first-party `sql` (`.Blood`,\n`.Clock`). Tests add `sql.sqlite` (`.Clock`, `.Fs`, `.Stdio`), which uses `bsqlite`.\nNo C SQLite installation or external database server is needed.\n\nIn a workspace, add `\"sql\"` to `members` and this grant to the root `grants`:\n\n```blood\nGrant { via: [\"sql.sqlite\", \"bsqlite\"], caps: [.Clock, .Fs, .Stdio] }\n```\n\nGrants must live at the workspace root, not in this member manifest.\nFrom the workspace root:\n\n```sh\nblood pkg lock\nblood check sql/\nblood test typed_sql\nblood lint typed_sql\n```\n\nTests cover explicit bindings, malformed records, strict conversions, real SQLite\nqueries, parameter binding, callback stopping/failures, file persistence across\nreopen, transaction commit/rollback and rollback-failure precedence. Transaction\nfault injection uses a test-only `sql.Db` layer, not a pretend database.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

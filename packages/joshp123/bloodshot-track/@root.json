@@ -1,0 +1,89 @@
+{
+  "key": "joshp123/bloodshot-track",
+  "owner": "joshp123",
+  "repo": "bloodshot-track",
+  "path": "",
+  "repo_id": 1514741529,
+  "first_party": false,
+  "name": "bloodshot_track",
+  "version": "0.2.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": "bloodshot_track.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "jsonrpc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "proto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "lz4",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure-Blood 6-DoF planar AR overlay tracker, camera telemetry decoder, and every-frame QC verifier",
+  "topics": [
+    "6dof",
+    "blood-lang",
+    "davinci-resolve",
+    "dji",
+    "mcp-server",
+    "planar-tracking",
+    "video-tracking",
+    "ar-tracking"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d0ec37a67401ce375f1ce186464578ebab079caa",
+  "latest_commit": 1798559977,
+  "versions": [],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bloodshot-track\n\n**Pure-Blood 6-DoF planar AR overlay tracker, camera telemetry decoder, and every-frame QC verifier.**\n\nNo Python. No OpenCV. Compiles to a single ~1.4 MB native binary (CLI + MCP server) that emits the canonical `track-scene/1` JSON contract alongside DaVinci Resolve Fusion `.setting` and OpenUSD `.usda` exports.\n\n## Why\n\nSparse per-frame feature tracking with post-hoc corner smoothing wobbles, buzzes, and lags real 2 Hz walking bob. `bloodshot-track` fixes every layer of that failure mode:\n\n- **Native MP4 camera telemetry (`djmd` + `dbgi`)**: mmap-reads per-frame camera orientation and exposure/ISO/focus straight from DJI Osmo MP4 boxes via Blood's `proto` package.\n- **Anti-aliased native-4K VideoToolbox decode**: streams exact source frame indices via a leak-free hardware decoder with zero temporary JPEG spools.\n- **Multi-scale ESM on SL(3) + Tukey biweight IRLS**: aligns 3-channel illumination/flicker-invariant dense features (local ZNCC + Sobel gradients) against one fixed canonical anchor using exact pixel-center coordinates. Passers-by, poles, and specular glare receive zero weight.\n- **Global non-causal 6-DoF IMU + rolling-shutter plane BA**: solves one shared 3D plane normal, one clip-global IMU mounting offset, rolling-shutter readout, and per-frame camera translation via O(N) banded Cholesky with a zero-lag physical gait prior that bridges full occlusions and partial off-screen exits.\n- **Every-frame QC gate**: measures corner jerk, rectified temporal consistency, and renders stabilized x-t slit-scan JPEGs (straight vertical lines prove zero wobble).\n\n## Quick start\n\nRequires [Blood](https://github.com/anomalyco/blood) (`0.0.25`) and `ffmpeg`/`ffprobe` on `PATH`:\n\n```sh\nblood test --release\nblood build bloodshot_track.main --release --opt 3 -o build/bloodshot-track\n./build/bloodshot-track self-test\n```\n\n### Track a planar sign at native 4K (single or multi-seed)\n\n```sh\n./build/bloodshot-track track-plane clip.mp4 \\\n  --id sign_01 \\\n  --from-frame 304 --to-frame 424 --ref-frame 360 \\\n  --box \"1420,980,1865,1142\" \\\n  -o out/sign_01.scene.json \\\n  --fusion-out out/sign_01.setting \\\n  --usd-out out/sign_01.usda \\\n  --slit-out out/sign_01_slit.jpg \\\n  --verify-out out/sign_01_verify.jpg\n```\n\nUse `--quad \"x0,y0,x1,y1,x2,y2,x3,y3\"` for tight perspective corners or `--box \"x0,y0,x1,y1\"` for axis-aligned VLM boxes (outer corner wedges are automatically downweighted). Pass `--seeds \"frame:x0,y0,...;frame2:...\"` to re-acquire across full occlusions. Output parent directories are created automatically.\n\n### Single-decode batch tracking from `observe.jsonl`\n\nDecode a clip span once and track every planar sighting grouped by `surface_id` into one unified `track-scene/1`:\n\n```sh\n./build/bloodshot-track track-batch clip.mp4 \\\n  --observe observe.jsonl \\\n  --from-frame 304 --to-frame 424 \\\n  -o out/shot.scene.json \\\n  --fusion-dir out/fusion --usd-dir out/usd \\\n  --slit-dir out/slits --verify-dir out/verify\n```\n\n### Visual verification (`inspect`) and agent friction reporting\n\nRender a labelled 3x2 visual verification contact sheet (`ENTRY`, `Q1`, `REF`, `WORST`, `Q3`, `EXIT` with green/amber/red quad overlays) for any saved `track-scene/1`:\n\n```sh\n./build/bloodshot-track inspect clip.mp4 --scene out/shot.scene.json -o out/verify.jpg\n```\n\nEvery CLI and MCP command accepts `--complaints \"...\"` (`\"complaints\": \"...\"` in MCP) to log tool friction to `$BLOODSHOT_TRACK_COMPLAINTS` or return a privacy-scrubbed prefilled GitHub issue URL.\n\n### Run as an MCP server\n\n```sh\n./build/bloodshot-track mcp\n```\n\nTools (`telemetry`, `track_plane`, `track_batch`, `inspect`, `self_test`) share one compile-time Blood struct definition so CLI flags and MCP JSON schemas never drift.\n\n## `track-scene/1` Contract\n\n- **2D image pixels**: top-left origin, Y down, pixel centers at `(x + 0.5, y + 0.5)`.\n- **3D world & camera**: OpenUSD right-handed (`+X` right, `+Y` up, `-Z` view), row-major column-vector 4x4 camera-to-world matrices.\n- **2D quads are derived caches**: Fusion `.setting` (`CornerPositioner`, `MappingType = 1`, `Linear = true`, exact `ShutterAngle`) and `.usda` are generated from the same 6-DoF plane anchor.\n\n## Licence\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

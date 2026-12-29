@@ -1,0 +1,41 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/daa-consensus-check",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/daa-consensus-check",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_tn10_daa_consensus_check",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/daa-consensus-check/README.md",
+  "readme": "# Composed TN10 DAA declaration check (Blood 0.0.22)\n\nPure, offline composition of the separate sampled-window candidate and numeric\ndifficulty packages for pinned Rusty Kaspa v2.3.0's **current Testnet-10** rules.\nGiven explicit trusted predecessor/mergeset/cache metadata, compare one\nheader's declared DAA score and compact bits against the locally derived\nvalues. This is the DAA comparison part of pre-PoW header validation, not\ncomplete header or network acceptance.\n\n## Interface\n\n`kaspa.daa_consensus.check_tn10(ghostdag_blue_score, declared_daa_score, declared_bits, parent, mergeset, cached, cache_complete) -> Option<CheckResult>`\n\nEach record includes 32 raw hash bytes, 24 unsigned big-endian cumulative blue\nwork bytes, blue score, DAA score, timestamp in milliseconds and compact bits.\nCaller supplies authenticated current GHOSTDAG blue score, selected parent's\ncomplete record, all other actual mergeset members and actual correctly\nbuilt selected parent's sampled cache. The `cache_complete` boolean expresses\ncaller-supplied completeness; it is not a proof of authentication.\n\n- Reuse the independently previously verified candidate module with exact\n  TN10 genesis identity, 10-BPS window/sample parameters and DAA accounting.\n- Map the retained candidates back to their supplied header timestamps and\n  bits, then invoke the same independently tested integer target routine:\n  mainnet and TN10 share these 10-BPS parameters (661 maximum /150 minimum,\n  100ms per block, 40 sampled increments, target cap 2^255−1). Its ordinary\n  selected-parent fallback is used so **TN10 never gets the mainnet genesis\n  bits**. The existing component sources are copied byte-for-byte into the\n  standalone package; their original files remain unchanged.\n- Compare expected DAA score and bits separately. `Some(CheckResult)` is a\n  numerical comparison, containing both booleans, their conjunction\n  `passed`, expected values, fallback and genesis flags, current sample and\n  non-DAA IDs, retained window IDs and excluded-minimum target ID. Either\n  mismatch sets passed=false. The upstream pipeline checks score first\n  and exits on mismatch; this offline diagnostic obtains both expected\n  numbers when context is valid, without claiming Rust error ordering.\n- `None` indicates malformed or unsupported input, including duplicate\n  record IDs, invalid input target data, missing complete cache, unsupported\n  activation context and degenerate zero adjusted target. Neither None\n  nor mismatch can be interpreted as acceptance. Existing component size,\n  sentinel and overflow guards remain in force.\n\n## Activation and genesis scope\n\nTN10's Crescendo activation DAA is **88,657,000**. Current sampled arithmetic\nhas no pre-Crescendo branch in the pinned manager. This composition deliberately\nrequires selected parent and all supplied non-genesis merge/cache records to\nbe at or above activation for ordinary validation. It will not extrapolate\na current cache backward, cross the activation boundary, or claim historical\nmixed-window correctness. These are stricter scope guards, not a claim that\npinned upstream rejects every historical record. A wrong declared score below\nactivation still returns a comparison mismatch if the trusted expected\ncontext is current.\n\nDistinct pinned genesis-parent branch: the original manager returns an\nempty sample window before consulting cache and marks genesis non-DAA. The\ncomposition accepts only exact known TN10 genesis ID, timestamp, bits,\nzero work/blue score/DAA, current blue score 1, and no others or cache rows;\nordinary completeness flag is irrelevant for this direct-genesis branch.\nExpected child DAA score is 0 and expected bits **0x1e7fffff**. This isolated\npinned special-case arithmetic is not historical proof of a valid child.\n\nNo all-network inference. Full trusted ancestor-cache derivation, genesis\nblock itself, historical pre-Crescendo rules, mixed activation windows,\nGHOSTDAG coloring, ordering and membership, DAA record authentication,\nheader identity/hash, PoW, timestamps, pruning and block/transaction\nvalidation remain outside the interface. Valid-looking synthetic summaries\ndo not prove a real DAG state; no caller may mark this result as full\nconsensus verification.\n\n## Pinned primary references\n\nRusty Kaspa v2.3.0 commit `2607c4629fe3eddad4e957247c6955358fc96e04`, read in\nsupplied checkout:\n- [HeaderProcessor::check_difficulty_and_daa_score](https://github.com/kaspanet/rusty-kaspa/blob/2607c4629fe3eddad4e957247c6955358fc96e04/consensus/src/pipeline/header_processor/pre_pow_validation.rs)\n- [SampledWindowManager](https://github.com/kaspanet/rusty-kaspa/blob/2607c4629fe3eddad4e957247c6955358fc96e04/consensus/src/processes/window.rs)\n- [SampledDifficultyManager](https://github.com/kaspanet/rusty-kaspa/blob/2607c4629fe3eddad4e957247c6955358fc96e04/consensus/src/processes/difficulty.rs)\n- [TN10 params and ForkActivation](https://github.com/kaspanet/rusty-kaspa/blob/2607c4629fe3eddad4e957247c6955358fc96e04/consensus/core/src/config/params.rs)\n- [Constants](https://github.com/kaspanet/rusty-kaspa/blob/2607c4629fe3eddad4e957247c6955358fc96e04/consensus/core/src/config/constants.rs)\n- [TN10 genesis fields](https://github.com/kaspanet/rusty-kaspa/blob/2607c4629fe3eddad4e957247c6955358fc96e04/consensus/core/src/config/genesis.rs)\n\n## Verified and reproducible\n\nIndependent synthetic fixture oracle uses Python heapq on unsigned cumulative\nwork plus raw digest order, score/filter/sampling logic, and separate integer\nformulas (minimum exclusion, averaging before scaling, max cap and compact\nrounding). Tests compare complete window IDs, current samples, non-DAA IDs,\nexcluded minimum, exact expected score/bits, fallback and claim status.\n\nExecuted with Blood 0.0.22 (#22a8a91f, store vintage #97d9c993), native clang\n19.1.7 x86-64 Linux. Work was offline; no live headers, transaction generation,\nsigning, networking or mining. Tests are 4 focused post-activation/sampling\ncases, 14 deterministic synthetic contexts, 2 actual-sized 150 and 661\nboundary composition cases, 3 independent claim mismatch cases, and 5\ngenesis/guard suites. The 661 case also exercises the full wide target cap.\nNo compiled Rust oracle or actual historical full window was used.\n\n```sh\nexport BLOOD_OFFLINE=1 BLOOD_TOOLCHAIN_AUTO=0 BLOOD_NO_VERDICT_CACHE=1\npython3 generate.py --check\nblood check\nblood lint\nblood test --engine vm\nblood test --engine native\n```\n\nObserved:\n```\nfixtures match\nok: check\nok: 0 lint findings\nok listed=0 picked=28 executed=28 passed=28 failed=0 skipped=0 refused=0\nok listed=0 picked=28 executed=28 passed=28 failed=0 skipped=0 refused=0\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/block-admission-queue",
+    "mrzeku2000xttt/blood-kaspa/blood-port/header-consensus-pipeline",
+    "mrzeku2000xttt/blood-kaspa/blood-port/peer-block-delivery-driver/driver",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-node-pipeline"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

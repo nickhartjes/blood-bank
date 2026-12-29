@@ -1,0 +1,64 @@
+{
+  "key": "ryanmiville/platelet/libs/blood-vim",
+  "owner": "ryanmiville",
+  "repo": "platelet",
+  "path": "libs/blood-vim",
+  "repo_id": 1166807629,
+  "first_party": false,
+  "name": "blood-vim",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "toml",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "floating markdown notes for you and your agent",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "63c9f300f3b6ec4461a3a28a770ea32930cf9daa",
+  "latest_commit": 1798316479,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "libs/blood-vim/README.md",
+  "readme": "# blood-vim\n\nVim's editing model over one text, in [Blood](https://github.com/anomalyco/blood): it owns the text,\nthe cursor, the mode, the registers and the undo history, and takes keys one at a time. It draws\nnothing and reads nothing by itself, so it goes into any app that can hand it keys. It is meant to\nbecome a library of its own: it depends on nothing of Platelet, only on Blood's `toml`. The package is\n`blood-vim`; code calls it `vim`.\n\n## Use\n\n```blood\nprovide { vim.Clipboard.None } {\n    let v = vim.Vim.new(\"hello world\")\n    v.feed_all(vim.parse_keys(\"wciwthere<Esc>\"))\n    assert v.engine.text == \"hello there\"\n}\n```\n\n| | |\n| --- | --- |\n| `Vim.new(text)`, `v.feed(key)` | An editor over a text, and one key press. `feed` returns whether the key meant anything, so a view can pass on the ones that don't (shortcuts) |\n| `v.engine.text`, `.cursor`, `.mode`, `.pending` | What to draw: a byte offset, `Normal`/`Insert`/`Replace`/`Visual`/`VisualLine` (or `Plain`), and the keys of a half-typed command for a status line |\n| `v.engine.selection()`, `v.engine.yanked` | The bytes under the block cursor or selected, and those the last yank took, to flash |\n| `v.set_cursor(byte)`, `v.extend(byte)` | A click, and while typing, a drag or a click with Shift, which selects |\n| `v.set_plain(on)` | No Vim: every key types, as in any text field, until it is turned on again |\n| `v.set_text(text)`, `v.open(text)` | Another version of the text (undoable), or another text altogether (its own history; registers, the last search and `.` stay) |\n| `v.apply_outside(edits)` | Someone else's edits, as one undo step of their own. The cursor, the selection, marks and typing in progress keep their place in the text around them |\n| `v.engine.options` | `tabstop`, `shiftwidth`, `expandtab`, `autoindent`, `startofline`, `ignorecase`, `smartcase`, as in Vim; `yank_to_clipboard`; and `by_row`, with which `j` and `k` go by rows on screen as `gj` and `gk` do (by lines still after an operator and in Visual Line mode) |\n\n**The clipboard** is an effect: `service Clipboard` with `read` and `write`, behind the registers\n`\"+` and `\"*`. With the option `yank_to_clipboard`, a yank to no register goes there too. Every\nfunction whose keys may reach it says `needs { Clipboard }`; an app provides a layer over the\nsystem's, and `Clipboard.None` (the default) leaves those registers to themselves.\n\n**The view.** The engine knows lines, not where they are drawn. With\n`v.engine.set_has_view(true)`, a command that depends on that (`<C-d>`, `zz`, `H`, `gj`) stops, and\n`v.engine.view_request()` says what it needs. The view scrolls, finds the row and calls\n`v.answer(row)`. Keys typed meanwhile wait their turn. Without a view, scrolling goes by lines and\n`gj` is `j`.\n\n## Your own keys\n\nMappings go in one file, `~/.config/blood-vim/config.toml`, which every app with this engine\nshares. `read_shared()` reads it (it needs `std.sys.Env` and `std.sys.Fs`), and\n`v.set_keymap(keymap)` puts it in front of the built-in keys.\n\n```toml\n# Motions: in Normal and Visual mode, and after an operator (dgl)\n[keys]\ngl = \"$\"\ngh = \"^\"\n\n# Leave Insert mode\n[keys.insert]\njk = \"<Esc>\"\n\n# Only in Visual mode, where it wins over [keys]\n[keys.visual]\ngl = \"g_\"\n```\n\n| Table | Where its keys work |\n|---|---|\n| `[keys]` | Normal, Visual and after an operator: everywhere but Insert |\n| `[keys.normal]` | Normal mode |\n| `[keys.visual]` | Visual and Visual Line |\n| `[keys.operator]` | after an operator, where its motion goes (`d` then `gl`) |\n| `[keys.insert]` | Insert and Replace |\n\nA mode's own table wins over `[keys]`, in whatever order they're written.\n\n- Keys are written as in Vim (`<Esc>`, `<CR>`, `<Space>`, `<C-d>`). TOML wants quotes around a key\n  that has more than letters, digits, `-` and `_`. Single quotes take everything as it is, which suits\n  `'\"_dd'`.\n- The right side always means the built-in keys, never another mapping (Vim's `noremap`), so keys\n  can swap. `\"<Nop>\"` turns a key off.\n- A line that can't be used is skipped, and `Keymap.parse` returns it with the reason for the app to\n  show.\n- Keys that begin a mapping act at once and are taken back if the mapping completes, so `j` has no\n  lag with `jk = \"<Esc>\"`. How long the rest may take (Vim's `timeoutlen`) is the app's to say: it\n  calls `Vim.settle` when a key comes too late.\n- `$XDG_CONFIG_HOME` is respected, and `BLOOD_VIM_CONFIG` names another file (`/dev/null` for none).\n- For a coding agent, [`skills/blood-vim-config`](../../skills/blood-vim-config/SKILL.md) says how to edit the\n  file.\n\n## What is supported\n\n| Area | Keys |\n|---|---|\n| Modes | Normal, Insert, Replace (`R`), Visual (`v`), Visual Line (`V`) |\n| Motions | `h j k l` `w b e ge W B E gE` `0 ^ $ g_ _ + - <CR>` `gg G` `f F t T ; ,` `%` `{ }` `( )` `gj gk g0 g$` (rows of a wrapped line) `<Left> <Right> <Up> <Down> <Home> <End>` |\n| Search | `/ ?` `n N` `* #` `g* g#`, wrapping, as motions too (`d/foo<CR>`): plain text, no patterns. `*` in Visual searches for the selection. `ignorecase` and `smartcase` in `Options` |\n| Scrolling | `<C-d> <C-u>` `<C-f> <C-b> <PageDown> <PageUp>` `<C-e> <C-y>`, `zt zz zb` and `z<CR> z. z-`, `H M L`, with counts |\n| Marks | `ma`-`mz`, `'a` and `` `a ``, `''` (before the last jump), `'.` `'^` `'<` `'>`; they move with the text |\n| Operators | `d c y` `> <` `g~ gu gU ~`, doubled for whole lines (`dd`, `cc`, `>>` ...) |\n| Text objects | `iw aw iW aW` `ip ap` `is as`, quotes `i\" a\" i' a' i\\` a\\``, pairs `i( a( i[ a[ i{ a{ i< a<` and their aliases `b B` |\n| Edits | `x X s S D C Y r J gJ p P gp gP` `~` `<C-a> <C-x>` |\n| Insert | `i a I A gI gi o O`, `<BS> <Del> <C-w> <C-u> <Tab> <CR>` with autoindent |\n| macOS text-field chords | In Insert: `⌥←/→` by word, `⌥↑/↓` by paragraph, `⌘←/→` line start/end, `⌘↑/↓` text start/end, `⌥⌫ ⌥⌦` delete a word, `⌘⌫` to line start (Ctrl+←/→ by word off macOS). In Normal and Visual the arrows are motions (`b e 0 $ gg G { }`). Notation `<M-Left>`, `<D-Left>`, `<M-BS>`, `<D-BS>` ... |\n| Selecting while typing | In Insert: Shift with the arrows and the chords above (`<S-Left>`, `<S-M-Left>`), `<D-a>` for everything. Typing replaces it |\n| Command chords | In every mode: `<D-a>` select all, `<D-z> <D-Z>` undo and redo, `<D-f> <D-g> <D-G>` search, next, previous |\n| Visual | all operators, `o`, `gv`, `p P`, `r`, `J gJ`, `<C-a> <C-x>`, `iw ap i(` ... to grow the selection |\n| Counts | before commands and motions, `2d3w` style |\n| Repeat | `.` for Normal and Visual changes, with a new count |\n| Undo | `u <C-r>`, one step per change, cursor placed as Neovim places it |\n| Registers | unnamed, `\"a`-`\"z` (and `\"A` to append), `\"0` yank, `\"1`-`\"9` delete history, `\"-` small delete, `\"_` black hole, `\"+`/`\"*` through an optional `Clipboard` |\n\nLeft out on purpose: windows and panes, macros (`q` and `@` take their key and do nothing), `:`\ncommands, search patterns, the jump list (`<C-o>`), Visual Block mode (`<C-v>`).\n\n## How it is put together\n\n`engine.blood` holds the state and what every command shares; every edit a key makes goes through\n`Engine.replace`. `parse.blood` turns keys into a `Command`, `motion`, `word`, `sentence`, `object`\nand `search` say where things are, `normal`, `visual`, `insert` and `ops` do them, `typing` selects while typing and edits with no Vim, and `vim.blood`\nputs the mappings in front. Positions are byte offsets on character boundaries, which contracts in\n`text.blood` hold everyone to.\n\n## Checks\n\n`blood test libs/blood-vim` runs them all in seconds:\n\n- `neovim_tests.blood`: about 700 cases with what Neovim answered (`cases/golden.txt`): the text, mode,\n  cursor, Visual anchor and unnamed register. The answers were recorded from a\n  headless Neovim. `mapping_tests.blood` does the same for mappings.\n- `any_tests.blood`: `verify` properties over any keys on any text, with clicks, views and other\n  programs' edits in between. Nothing traps, every position stays on a character, undo walks back to\n  the first text and redo through the same texts again, and one command is one undo.\n- `engine_tests.blood`: the view, the clipboard and outside edits, which Neovim can't be asked about.\n\nTwo rare corners, as Neovim has them: `<C-u>` and `<C-w>` stop where typing began, and typing\nbefore that point (after `<Home>`, say) begins it anew. A Visual `*` over a line break leaves\nthe cursor on a character.\n\n## Credit\n\nThe behaviour was checked against Zed's vim mode and Neovim. Zed's code is GPL, so none of it is\ncopied here; it served only as a reference for which behaviours matter.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ryanmiville/platelet/app",
+    "ryanmiville/platelet/features/editor",
+    "ryanmiville/platelet/libs/control"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

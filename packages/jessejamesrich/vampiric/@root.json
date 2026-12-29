@@ -1,0 +1,47 @@
+{
+  "key": "jessejamesrich/vampiric",
+  "owner": "jessejamesrich",
+  "repo": "vampiric",
+  "path": "",
+  "repo_id": 1507866281,
+  "first_party": false,
+  "name": "vampiric",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "A durable workflow engine ported to Blood as a joke. Unused and unmaintained.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "2066bc21fe5f0bced3def1a1212ac5b1bc8087e4",
+  "latest_commit": 1797982054,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# vampiric\n\nThe workflow engine from [agentic](https://github.com/jessejamesrich/agentic),\nported line by line to [Blood](https://github.com/anomalyco/blood), the\npre-alpha systems language from Anomaly (toolchain 0.0.19). It is a joke.\n\n**I don't use this.** Nothing depends on it, it is not maintained, and issues\nand pull requests will sit. The TypeScript engine is the real one; this exists\nbecause porting a durable workflow engine to a language at version 0.0.19\nseemed funny, and the tests passing anyway was funnier.\n\nThe engine runs a graph of steps durably: a step's output is saved in the same\nwrite that moves the run on, so a crash, a retry or a duplicate delivery never\nloses a finished step's work or runs it again. It supports fans (in order or\nall at once, nested), loops (with waits, and ones that keep only their latest\npass), choices, holds for a person, retries with backoff, error steps, and\nsteps done by a child run.\n\n## How the outside world maps\n\nIn TypeScript the runner takes its world as functions in `RunnerOptionsType`.\nHere each one is a Blood service that a function names in `needs`, and a\ncaller supplies it with `provide`:\n\n| TypeScript option | Blood service |\n| --- | --- |\n| `loadRun`, `saveRun`, `createRun` | `Ledger` (`Ledger.Memory` is the in-memory one) |\n| `enqueue` | `Queue` |\n| `runStep` | `Handler` |\n| `now` | `Clock` (`Clock.Live` reads the wall clock) |\n| `onEvent` | `Events`, `Events.Null` by default |\n\nThe runner itself (`Runner.new`, `start`, `execute`, `release`, `resume`,\n`cancel`, `requeue`) is plain data plus those services, so a test swaps any of\nthem by providing another layer.\n\n## Layout\n\n- `src/`: the engine, one file per TypeScript module (`graph`, `workflow`,\n  `context`, `transitions`, `runner`, `pending`, `passes`, `progress`,\n  `ledger_check`, ...), plus `json.blood` and `readable.blood` (see Gaps).\n- `tests/harness_tests.blood`: the port of `__unit__/harness.ts`, an in-memory\n  queue, clock and event log (`Harness.Memory`) and a handler that notes every\n  step it runs (`Handler.Recorded`).\n- `tests/*_tests.blood`: one file per TypeScript test file, with the same\n  name in snake case and every case in the same order and wording.\n- `tests/two_writers_race_on_a_revision_tests.blood`: a pkg/verify model check\n  of writers racing on a run's revision. It is new and has no TypeScript\n  counterpart.\n- `examples/hello/`: a program of its own, a workspace member that depends on\n  the library. It runs three steps on the in-memory ledger: one fails once and\n  is delivered again, and a duplicate delivery of a finished step is replayed\n  from its saved output rather than run again.\n\n## Running it\n\n```sh\nblood check\nblood test\nblood lint\n\ncd examples/hello && blood run hello.main\n```\n\nThe example prints what the engine did:\n\n```\n  event EventType.RunStarted write (attempt 0)\nstart: run hello-1\n  event EventType.StepStarted write (attempt 0)\n  ran write, attempt 0\n  event EventType.StepFinished write (attempt 0)\n  event EventType.StepStarted shout (attempt 0)\n  ran shout, attempt 0\n  event EventType.StepFailed shout (attempt 0)\n  queue: shout failed (Error.Thrown { name: Error, message: the model timed out, code: Option.None }), delivering it again\n  event EventType.StepStarted shout (attempt 1)\n  ran shout, attempt 1\n  event EventType.StepFinished shout (attempt 1)\n  event EventType.StepStarted sign (attempt 0)\n  ran sign, attempt 0\n  event EventType.StepFinished sign (attempt 0)\n  event EventType.RunFinished sign (attempt 0)\nthe queue delivers the first write job a second time:\n  event EventType.StepReplayed write (attempt 0)\nfinished: RunStatus.Succeeded\nsign said: hello, blood! (from hello, blood)\n```\n\n`blood test` runs 229 tests:\n\n- 226 ported cases from the 32 TypeScript test files, which hold 228 cases;\n- 2 TypeScript cases kept as comments, because Blood cannot express them (see Gaps);\n- the harness smoke test;\n- the two model-check tests.\n\n## Gaps\n\n- **No proxies.** TypeScript hands a step `outputs`, `latest` and `decisions`\n  as `Proxy` objects that notice a read of a step the step did not declare.\n  Here they are a `Readable` read through `get`, which takes the map `mut` and\n  notes the first such read. TypeScript keeps the last one. A branch's own\n  outputs are read through `context.branch_output(key)`.\n- **Numbers are integers.** `Json.Num` is an `i64`. The engine only counts with\n  numbers, and no test needs a fraction.\n- **No `Promise.all`.** The TypeScript tests race two deliveries with\n  `Promise.all`. Here each race is a wrapping `Ledger` layer that runs the\n  competing delivery inside the first writer's save (`Ledger.FjRace`,\n  `Ledger.QrReleasesMeet`, `Ledger.BwFailuresMeet`, `Ledger.DrCreatesMeet`, ...).\n  Each test then covers one chosen interleaving. The pkg/verify model covers\n  every interleaving of three commits to one fan.\n- **Closures are second-class.** The TypeScript commit loop takes a function\n  that rebuilds a write from a fresher run. Blood closures cannot be stored, so\n  each such function became a variant of the `Transition` enum, applied by\n  `Transition.build`.\n- **A keep the engine does not know cannot be written.** `Keep` is an enum, so\n  the case \"refuses a keep it does not know\" (which casts `\"every\"` past the\n  type checker) is kept as a comment.\n- **A ledger cannot hand out an alias.** Blood values are owned, so a loaded\n  run can never be the stored one. `check_ledger` keeps that check, but it\n  cannot fail, and the case \"hands out its own copy\" is kept as a comment.\n- **`type` is a keyword.** `RunEvent.type` is `RunEvent.kind`.\n- **`undefined` and `null` are one `Option`.** Tests that tell the two apart\n  check `.None`.\n- **Errors are one enum.** The TypeScript error classes are variants of\n  `Error`. `instanceof` checks are pattern matches, and a thrown handler error\n  is `Error.Thrown { name, message, code }`.\n- **The harness clock is fixed.** It starts at `2026-12-22T12:00:00.000Z` and\n  moves only when a test calls `Harness.set_now`, which replaces the harness's\n  `now` option.\n- **`Infinity` saturates.** A retry delay that doubles past what an `i64` holds\n  stays at `std.i64.MAX`.\n- **Handler state goes through the harness.** A TypeScript test's handler\n  closure captures local variables. Here a handler is a layer, so it counts,\n  keeps and remembers through `Harness.bump`, `keep` and `remember`.\n\n## License\n\nMIT, like agentic. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

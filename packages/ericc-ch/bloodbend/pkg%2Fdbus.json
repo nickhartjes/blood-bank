@@ -1,0 +1,68 @@
+{
+  "key": "ericc-ch/bloodbend/pkg/dbus",
+  "owner": "ericc-ch",
+  "repo": "bloodbend",
+  "path": "pkg/dbus",
+  "repo_id": 1511284333,
+  "first_party": false,
+  "name": "dbus",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Net"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "dbus.protocol",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "CLI wayland desktop computer use for agents. Written in BLOOD.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "eeac6e1b73c820a84ab3840ed2cc40f2b2dde9b1",
+  "latest_commit": 1798514020,
+  "versions": [
+    "v0.0.17",
+    "v0.0.16",
+    "v0.0.15",
+    "v0.0.14",
+    "v0.0.13",
+    "v0.0.12",
+    "v0.0.11",
+    "v0.0.10",
+    "v0.0.9",
+    "v0.0.8",
+    "v0.0.7"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/dbus/README.md",
+  "readme": "# dbus\n\nA D-Bus client for Blood. Every name, type, expected reply and timeout is written out by the caller.\n\nIt is two packages:\n\n- `dbus.protocol` (`protocol/`): names, values, the wire format and the state of a connection. Bytes go\n  in, bytes and events come out. No I/O, no clock, no environment (`caps: []`).\n- `dbus`: the socket, the waiting and the deadlines (`caps: [.Clock, .Env, .Net]`). `std` only.\n\nTo use it from another project, add it as a `path:` git dependency on a commit of this repository\n(`dbus.protocol` comes with it):\n\n```sh\nblood pkg add github:ericc-ch/bloodbend@COMMIT --path pkg/dbus --caps .Clock,.Env,.Net\n```\n\n## Rules\n\n- `BusName`, `ObjectPath`, `InterfaceName`, `MemberName` and `ErrorName` are types of their own. `parse`\n  checks the text once and fails with `Invalid`.\n- `Type` has one case per wire type, so a signature is never written as text: `[.Str]`,\n  `[.Dict { key: .Str, value: .Variant }]`, `[.Array(.Struct([.Str, .Path]))]`. `Signature` is only the\n  value of the wire type `g`.\n- A `Value` has one variant per wire type, and `Value.Bytes` for `.Array(.Byte)`. `as_...` returns that\n  type or fails with `WrongType`; it never converts, widens or looks inside a variant. `as_variant`\n  unwraps one.\n- `Call.get` and `Call.set` build the calls of `org.freedesktop.DBus.Properties`.\n- A `Call` states its destination, path, interface, member, arguments, the types of the reply and\n  the timeout. A reply of other types is `Error.WrongType`.\n- A call that cannot be encoded is `Error.Refused` and nothing of it is sent.\n- The timeout of each call in `call_all` counts from the start of `call_all`. At most 128 calls are\n  unanswered at once, which is the limit of a system bus.\n- Signals and calls to this connection come out of `next_event`, whether or not anyone asked for them\n  (the bus sends `NameAcquired` to every connection). When 16384 of them wait, further ones are counted\n  and reported as `Overflow`. A connection that has ended says why with `Closed`.\n- The one thing answered without the caller is `org.freedesktop.DBus.Peer.Ping`, because the\n  specification demands a reply. It is answered while the connection is waiting in `call`, `call_all` or\n  `next_event`. Every other call is an `Event.Call` to answer with `reply` or `reply_error`.\n\nNot supported: serving objects (properties, introspection), tracking the owner of a name, passing file\ndescriptors, abstract sockets and transports other than `unix:path=`.\n\n## A call\n\n```blood\nnamespace example_call\n\npub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Unix } fails { dbus.Error, dbus.protocol.Invalid, dbus.protocol.WrongType, std.sys.IoError } {\n    let bus = dbus.Connection.open(dbus.Address.session()?, std.time.seconds(5))?\n    defer bus.close()\n    let reply = bus.call(dbus.Call {\n        destination: dbus.protocol.BusName.parse(\"org.freedesktop.DBus\")?\n        path: dbus.protocol.ObjectPath.parse(\"/org/freedesktop/DBus\")?\n        interface: dbus.protocol.InterfaceName.parse(\"org.freedesktop.DBus\")?\n        member: dbus.protocol.MemberName.parse(\"GetId\")?\n        args: []\n        returns: [.Str]\n        timeout: std.time.seconds(2)\n    })?\n    std.sys.Stdio.write_out(\"this bus is ${reply[0].as_str()?}\\n\")?\n}\n```\n\n## Many calls at once\n\nThe calls are sent without waiting for each other. Each has its own result.\n\n```blood\nnamespace example_call_all\n\npriv fn owner(name: str) -> dbus.Call fails { dbus.protocol.Invalid } {\n    dbus.Call {\n        destination: dbus.protocol.BusName.parse(\"org.freedesktop.DBus\")?\n        path: dbus.protocol.ObjectPath.parse(\"/org/freedesktop/DBus\")?\n        interface: dbus.protocol.InterfaceName.parse(\"org.freedesktop.DBus\")?\n        member: dbus.protocol.MemberName.parse(\"GetNameOwner\")?\n        args: [.Str(name.clone())]\n        returns: [.Str]\n        timeout: std.time.seconds(2)\n    }\n}\n\npub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Unix } fails { dbus.Error, dbus.protocol.Invalid, dbus.protocol.WrongType, std.sys.IoError } {\n    let bus = dbus.Connection.open(dbus.Address.session()?, std.time.seconds(5))?\n    defer bus.close()\n    let results = bus.call_all([owner(\"org.freedesktop.DBus\")?, owner(\"org.example.Nobody\")?])\n    for result in results {\n        match result {\n            .Ok(body) => std.sys.Stdio.write_out(\"owned by ${body[0].as_str()?}\\n\")?,\n            .Err(e) => std.sys.Stdio.write_out(\"${e.message()}\\n\")?,\n        }\n    }\n}\n```\n\n## A signal\n\nThe bus sends a signal only to those who asked for it with `add_match`.\n\n```blood\nnamespace example_signal\n\npub fn main() needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Stdio, std.sys.Unix } fails { dbus.Error, dbus.protocol.Invalid, dbus.protocol.WrongType, std.sys.IoError } {\n    let address = dbus.Address.session()?\n    let bus = dbus.Connection.open(address, std.time.seconds(5))?\n    defer bus.close()\n    let changed = dbus.protocol.MemberName.parse(\"NameOwnerChanged\")?\n    bus.add_match(dbus.Match {\n        sender: .Some(dbus.protocol.BusName.parse(\"org.freedesktop.DBus\")?)\n        path: .None\n        interface: .Some(dbus.protocol.InterfaceName.parse(\"org.freedesktop.DBus\")?)\n        member: .Some(changed.clone())\n        arg0: .None\n    }, std.time.seconds(2))?\n\n    let other = dbus.Connection.open(address, std.time.seconds(5))?\n    defer other.close()\n\n    loop {\n        match bus.next_event(std.time.seconds(2)) {\n            .Some(.Signal(signal)) => {\n                if signal.member != changed { continue }\n                std.sys.Stdio.write_out(\"${signal.args[0].as_str()?} appeared or went\\n\")?\n                break\n            }\n            .Some(.Closed { why }) => fail dbus.Error.Closed(why.clone()),\n            .Some(_) => continue,\n            .None => break,\n        }\n    }\n}\n```\n\n## Credit\n\nThe values, the wire format, the message and address code and the structure of the two packages come\nfrom [dbus.blood](https://github.com/rvben/dbus.blood) by Ruben J. Jongejan, under the MIT license in\n[LICENSE-dbus-blood](LICENSE-dbus-blood).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ericc-ch/bloodbend/app",
+    "ericc-ch/bloodbend/pkg/atspi",
+    "ericc-ch/bloodbend/pkg/dbus-test",
+    "ericc-ch/bloodbend/pkg/session"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,102 @@
+{
+  "key": "bigx333/glitched-blood/app/store",
+  "owner": "bigx333",
+  "repo": "glitched-blood",
+  "path": "app/store",
+  "repo_id": 1512455474,
+  "first_party": false,
+  "name": "nova.store",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "nova.protocol",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "nova.visual",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "nova.store.sqlite",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "sql",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Glitched Nova, a Mac app and daemon for running coding agents side by side, ported from Go to Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "6fb968d6bee7e7ef9379a7f621cd56b1d6d1ef62",
+  "latest_commit": 1798377112,
+  "versions": [],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "app/store/README.md",
+  "readme": "# nova.store\n\nThe daemon's persistence, ported from `internal/daemon/store`: the SQLite database, the event sink and effect outbox, run journals and artifact files.\n\n```blood\nprovide { nova.store.sqlite.LibSqlite, std.sys.Host } {\n    provide {\n        nova.store.sqlite.Open(nova.store.db_path(data_dir), .{}),\n        nova.store.Store.Live(data_dir),\n        nova.store.RunJournal.Live(std.path.join(data_dir, \"journals\"), .{}),\n    } {\n        // Fork RunJournal.flush_loop() once beside the server.\n    }\n}\n```\n\n`Open` creates the directory and sets the original's pragmas. `Store.Live` applies pending migrations. Leaving the scope flushes the journal and closes the database, so there is no `Close` and no `ErrClosed`.\n\nA package that depends on this one needs `allow_ffi: true` on its `Dep`, and `ffi: Ffi {}` if it provides the layers outside `main` or a test.\n\n## Files\n\n| File | Has |\n|---|---|\n| `sqlite/` | `Sqlite` and `sql.Db` over the system `libsqlite3`: one writer, four readers |\n| `db.blood` | `read`, `write`, `write_all`, `with_write`, the artifact lock, health check, incremental vacuum |\n| `values.blood` | Reading cells as Go scans them, NULLs, times, JSON, ids, `escape_like` |\n| `error.blood` | `Error`: the original's sentinels and texts |\n| `schema.blood`, `migrations.blood` | The 15 migrations, and running them |\n| `eventsink.blood` | `commit_events`, replay, pruning, the outbox |\n| `journal.blood` | `RunJournal`, tool output paging, shutdown markers, recovery |\n| `artifact_files.blood`, `artifact_duration.blood` | Drop directories, safe reads, validation, recording lengths |\n| `settings.blood` | Raw settings by key |\n| `launches.blood` | Launches. The example to copy for a model file |\n| `threads.blood`, `captains.blood`, `folders.blood` | Threads and forks, captains and crew, folders and tags |\n| `runs.blood`, `messages.blood`, `turn_items.blood`, `requests.blood`, `queue.blood`, `checkpoints.blood`, `reply_actions.blood` | What a thread's turns leave behind |\n| `subagents.blood`, `subagent_peers.blood` | Subagent drafts, trees and reports, and those that run on another host |\n| `hosts.blood` | Hosts, remote tokens, pairing codes, sandboxes |\n| `drive.blood`, `attachments.blood`, `memory.blood` | Versioned volumes, attachment metadata, memory topics |\n| `accountpool.blood` | Pool accounts, quotas, affinity and configuration. Never credentials: `app/accountpool` has those |\n| `pr_autopilot.blood`, `visuals.blood` | A thread's pull request, and its published visuals |\n| `artifacts.blood` | Thread artifacts: saving, scanning, serving, deleting |\n| `probe/threads/` | `compare.sh`: random scripts of the calls on threads and subagents here and in the original, comparing results and rows |\n| `probe/services/` | `compare.sh`: the same calls on those six areas here and in the original, comparing results, rows and files |\n| `probe/` | `store-probe` and `compare.sh`, which checks the store against `reference/nova-go` |\n\n## Why not bsqlite\n\n`pkg/bsqlite` can't open the original's database for writing. That database has `auto_vacuum = INCREMENTAL`, and bsqlite refuses every write to a file with auto-vacuum (`unsupported SQLite feature`), and can't create one either.\n\nIt also refuses these statements of the original:\n\n| Statement | Where |\n|---|---|\n| `WITH RECURSIVE` | migration 15, subagent trees, archiving and deleting a thread |\n| `INSERT ... VALUES (..., COALESCE((SELECT MAX(seq) FROM events), 0), ...)` | every commit with a command id |\n| `WHERE EXISTS (correlated subquery)` | subagent trees |\n| `PRAGMA auto_vacuum`, `incremental_vacuum`, `query_only`, `temp_store`, `checkpoint_fullfsync`, `journal_size_limit` | opening and maintenance |\n\nUpserts, window functions, partial indexes, `json_valid`, `json_extract` and correlated subqueries in `UPDATE` gave the same results as `sqlite3`.\n\nSo `sqlite/` links the system library (3.54.0 on macOS 27; the original bundles 3.53.4). It needs SQLite 3.37 or newer.\n\n## Porting a model file\n\nRead `launches.blood` and `settings.blood` first. By rule:\n\n| Go | Blood |\n|---|---|\n| `s.CreateThread(ctx, p)` | `create_thread(p)`, a free function with `needs { Db } fails { Error }` |\n| `s.readQuery(ctx, \"... ?\", x)` | `read(sql\"... $x\")`, `read_first`, `read_int` |\n| `s.WriteTx(ctx, stmts)` | `write(q)` for one, `write_all([q, ..])` for several; `.rows` is `Changes` |\n| `s.WithWriteLock(ctx, func(writer) ...)` | `with_write(\\|w: Writer\\| -> T { .. })?` with `w.read`, `w.write` |\n| a helper on `*sqlite.DB` (`scanXConn`, `hydrateXConn`) | a function taking `w: Writer` |\n| the same helper called with a reader | read in one place and pass the rows, or write a second small function over `read` |\n| `asString(r[3])`, `asTimePtr(r[4])`, `unmarshalJSONString` | `text_at(r, 3)`, `opt_time_at(r, 4)`, `json_at(r, 5)` |\n| `nullString(s)`, `nullTime(t)`, `marshalOptionalJSON(v)` | `null_text(s)`, `null_time(t)`, `null_json(v)` |\n| `boolToInt(b)`, `nullInt(p)` | `$b`, `$p` |\n| `\"thr_\" + uuid.NewString()` | `new_id(\"thr_\")?` |\n| `fmt.Errorf(\"%w: x is required\", ErrInvalidInput)` | `fail .InvalidInput(\"x is required\")` |\n| `s.artifactMu` | `with_artifact_lock(\\|\\| -> T { .. })?` |\n\n- **Keep the SQL text as it is.** The replay below only proves something about the original's statements.\n- **`with_write` is one transaction.** In Go, `WithWriteLock` only holds a mutex, and each `Execute` or `Transaction` inside commits by itself. Where Go writes and then returns an error, the write stays; here it's rolled back. Check this in `transitionReplyAction`, `updatePoolAccount`, `UpdatePoolConfig`, `UpsertVisualArtifact`, `UpdateVisualUIState`, `persistArtifact` and `MarkNotificationsRead`. To keep a write, return the error as a value and `fail` after the block.\n- **Never call a writing function inside `with_write`.** It fails with \"the calling task already holds the writer\". Pass the `Writer` on.\n- **`read` doesn't see an open transaction.** Use `w.read` inside one.\n- **Private names are shared by the whole namespace.** Start helpers with their subject: `issue_from_row`, not `scan`.\n- **Don't use `@derive(sql.Row)`.** It fails on NULL where Go reads a zero value.\n\n## Splitting the model files\n\nThree agents, one part each. Each creates only its own files, plus `<file>_tests.blood` next to them. The files above are shared: ask their owner for changes.\n\n| Part | Go files | Lines | Needs from another part |\n|---|---|---|---|\n| **A. Threads** | `threads.go`, `subagents.go`, `subagent_peers.go`, `reply_actions.go` | 3,714 | `get_project` (B) |\n| **B. Work** | `projects.go`, `issues.go`, `automations.go`, `settings_misc.go` | 2,884 | `list_threads`, `list_runs` (A), only for `SearchGlobal` |\n| **C. Services** | `hosts.go`, `drive_memory.go`, `accountpool.go`, `artifacts.go`, `visuals.go`, `pr_autopilot.go` | 2,787 | nothing |\n\n- A stays together because `threads.go`, `subagents.go` and `reply_actions.go` call each other's row and projection helpers. Split `threads.go` into `threads`, `captains`, `folders`, `messages`, `turn_items`, `requests`, `queue` and `checkpoints`.\n- B starts with `projects.go`, so A can use `get_project` early. `SearchGlobal` goes in its own `search.blood` and comes last, when A has committed `list_threads` and `list_runs`. Split `settings_misc.go` into `preferences`, `mcp_servers`, `skills`, `usage`, `notifications`.\n- C uses `get_setting_raw` and `put_setting` from `settings.blood`, `DriveCondition.check_entry(w, ..)`, and the artifact helpers. `validate_artifact` takes the result of `app/visual`'s image validation as an argument, so `artifacts.go` waits for that package.\n- The tests in `store_test.go` go with the code they test. Its cases for opening, the event sink and the journal are already here.\n\n## Checking\n\n```sh\nblood test app/store\nblood build nova.store.probe.main -o /tmp/store-probe\napp/store/probe/compare.sh /tmp/store-probe\n```\n\n`store-probe replay DIR TRACE...` runs SQL that a traced build of the original wrote down and compares rows, column names, change counts and errors. The trace format is in `probe/replay.blood`.\n\n## Limits\n\n- Cancelling a task stops it before its next statement. It doesn't interrupt one that's running, or that waits up to 5 seconds for another process's lock.\n- Tool output is cut before a character that spans 16 KiB. The original cuts through it and stores `U+FFFD`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "bigx333/glitched-blood/app/accountpool",
+    "bigx333/glitched-blood/app/accountpool/probe",
+    "bigx333/glitched-blood/app/hosts",
+    "bigx333/glitched-blood/app/hosts/parity",
+    "bigx333/glitched-blood/app/orchestrator",
+    "bigx333/glitched-blood/app/server",
+    "bigx333/glitched-blood/app/server/engine",
+    "bigx333/glitched-blood/app/store/probe",
+    "bigx333/glitched-blood/app/store/probe/services",
+    "bigx333/glitched-blood/app/store/probe/threads",
+    "bigx333/glitched-blood/app/store/probe/work",
+    "bigx333/glitched-blood/app/workspace"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

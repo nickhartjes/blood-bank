@@ -1,0 +1,44 @@
+{
+  "key": "euskadi31/blood-resp",
+  "owner": "euskadi31",
+  "repo": "blood-resp",
+  "path": "",
+  "repo_id": 1513168242,
+  "first_party": false,
+  "name": "resp",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Redis protocol (RESP2 and RESP3) library for the Blood language: streaming decoder, encoder and zero-copy lexer, for clients and servers.",
+  "topics": [
+    "blood",
+    "redis",
+    "redis-protocol"
+  ],
+  "default_branch": "main",
+  "latest_sha": "6a5932bcf21839dbdcfc4de08f8a8e8b5b98a5ae",
+  "latest_commit": 1798334821,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-resp\n\nRESP, the [Redis serialization protocol](https://redis.io/docs/latest/develop/reference/protocol-spec/), for [Blood](https://github.com/anomalyco/blood): every type of RESP2 and RESP3, for clients and servers. It does no I/O, so it works with any socket or event loop.\n\n```sh\nblood pkg add github:euskadi31/blood-resp@v0.1.0 --name resp\n```\n\n## Use\n\nBuild a command, send it, and decode what comes back. `Decoder` takes the stream in pieces of any size and picks up where it stopped:\n\n```blood\nlet out = std.bytes.Bytes.new()\nresp.Command.new(\"SET\").arg(\"greeting\").arg(\"hello\").arg(\"EX\").arg_i64(60).encode_into(mut out)\nresp.push_command(mut out, [\"GET\", \"greeting\"])\n// ... send `out`, and receive `chunk` ...\n\nlet decoder = resp.Decoder.new()\ndecoder.feed(chunk)\nwhile decoder.next()? is .Some(reply) {\n    if reply.as_error() is .Some(message) { report(message) }\n    if reply.to_text() is .Some(text) { show(text) }\n}\n```\n\n`Hello` builds the command that switches a connection to RESP3, and `ServerInfo.from_value` reads the reply. In RESP3, pushes such as Pub/Sub messages come out among the replies: check `is_push()` first.\n\nA server reads requests, inline commands included, and answers in the version each client speaks:\n\n```blood\nlet requests = resp.RequestDecoder.new()\nlet replies = resp.Encoder.new(.Resp2)\nrequests.feed(chunk)\nwhile requests.next()? is .Some(args) {\n    if std.bytes.eq(args[0], b\"PING\") { replies.simple(\"PONG\") } else { replies.error(\"ERR unknown command\") }\n}\n// ... send `replies.view_of()`, then `replies.clear()` ...\n```\n\n| To | Use |\n|---|---|\n| convert one whole value | `decode`, `encode` |\n| decode a stream | `Decoder` |\n| read tokens without allocating | `Lexer` |\n| write replies, whole or piece by piece | `Encoder` |\n| build requests | `Command`, `push_command`, `Hello` |\n| read requests | `RequestDecoder`, `split_inline` |\n\n`blood map 'resp.*' --docs` lists everything.\n\n## Behavior worth knowing\n\n- **Strict.** Anything outside the grammar is an `Error` with its kind and its offset in the stream. The one exception is NaN, which Redis before 7.2 spells in several ways. After an error the stream can't be trusted, so every later call fails too.\n- **Limits.** `Limits` caps payloads (512 MB), lines (64 KiB), elements (2³² − 1) and nesting (128). A header that claims a huge length reserves almost nothing until the data arrives.\n- **No injection.** Text with a CR or LF in a simple string or an error can't forge a reply. It goes out as a bulk string or a bulk error, or with spaces in RESP2 errors.\n- **RESP2 clients get what Redis sends them.** For `Encoder.new(.Resp2)`, maps become flat arrays, booleans become 0 or 1, and doubles become strings. `as_bool`, `as_f64` and `get_view` read both forms.\n- **Kept as sent.** Maps and sets keep their order and duplicates, and attributes stay on the value they describe. `bare()` and the other accessors look past attributes.\n- **Bytes, not `str`.** The protocol promises no encoding. `to_text()` checks for UTF-8.\n\n## Performance\n\nTime to decode one reply, or encode one command, in nanoseconds on an Apple M2 Ultra. Lower is better:\n\n| | hiredis (C) | redis-rs (Rust) | redis-protocol (Rust) | blood-resp |\n|---|---:|---:|---:|---:|\n| `+OK` | 55.1 | 28.7 | 47.3 | **22.1** |\n| 16-byte string | 60.4 | 68.1 | 58.5 | **24.7** |\n| 4 KiB string | 285 | 288 | **136** | 151 |\n| array of 100 strings | 5,494 | 6,583 | 5,721 | **2,011** |\n| RESP3 map | 1,170 | 1,559 | 2,530 | **526** |\n| encode `SET` | 195 | 253 | 143 | **49.4** |\n\n**Much of the decoding lead is Blood's allocator, not this package.** With mimalloc in place of the system's `malloc`, hiredis is up to 15% faster than blood-resp on short strings and maps. [bench/](bench/) has the full results, the method and its caveats.\n\n## Develop\n\n```sh\nblood check && blood test && blood lint\n./live/run.sh      # against a real Redis, in both versions; needs redis-server\n./bench/run.py     # needs clang, cargo, git and python3\n```\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "euskadi31/blood-resp/bench/blood",
+    "euskadi31/blood-resp/live"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

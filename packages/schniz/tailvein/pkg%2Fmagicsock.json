@@ -1,0 +1,146 @@
+{
+  "key": "schniz/tailvein/pkg/magicsock",
+  "owner": "Schniz",
+  "repo": "tailvein",
+  "path": "pkg/magicsock",
+  "repo_id": 1511875881,
+  "first_party": false,
+  "name": "magicsock",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "tskey",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "disco",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "stun",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "derp",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "netcheck",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "udprelay",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "5cee7a2abae87a8795a51b29cb6fe22ec3cbe1e3",
+  "latest_commit": 1798561334,
+  "versions": [],
+  "license": "BSD-3-Clause",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/magicsock/README.md",
+  "readme": "# magicsock\n\nSans-I/O path discovery (`Magicsock`) and the non-blocking DERP transport adapter\n(`DerpManager`). Ported from Tailscale `wgengine/magicsock`, `derp/derphttp` and `netcheck`\nusage.\n\n## Part A: sans-I/O `Magicsock`\n\nNo sockets and no clock. Inputs are bytes, events and `now_ms: u64`; outputs go to one reusable\n`Output` arena.\n\n```blood\nlet core = Magicsock.new(Config {\n    node_private, disco_private, derp_map, local_endpoints, os_has_ipv6\n})?\ncore.set_peers(now_ms, [\n    PeerInput { node_key, disco_key, home_derp: 1, endpoints: [] },\n])\ncore.upsert_peer(now_ms, peer_input)\ncore.remove_peer(node_key)\ncore.on_derp_state(region, true)\ncore.re_stun(now_ms, mut out)               // or set_local_endpoints(...)\ncore.send(now_ms, peer_key, wg_datagram, mut out)\ncore.on_udp(now_ms, src_addr, bytes, mut out)\ncore.on_derp(now_ms, region, from_node_key, bytes, mut out)\ncore.on_timer(now_ms, mut out)               // call when next_deadline is reached\nlet dl = Magicsock.next_deadline(core, now_ms)\n```\n\n`Output` carries `udp` (`UdpPacket{to,off,len}`), `derp` (`DerpPacket{derp_region,to,off,len}`),\n`recv` (`RecvPacket{from,src,derp_region,via_derp,off,len}`) and `events`\n(`EndpointsChanged`, `HomeDerpChanged`, `PathChanged`, `PingResult`, `RawDerpPacket`). All\npacket bytes are in `Output.bytes`; use `udp_bytes` / `derp_bytes` / `recv_bytes` /\n`raw_derp_bytes`. Call `Output.clear()` between turns.\n\n`classify_packet(bytes)` returns `Stun | Disco | WireGuard | Garbage`. Incoming `disco` packets\nare only opened for known peers' disco keys; a `Ping` with a non-zero `NodeKey` must match the\ndisco key of that peer; `CallMeMaybe` is only accepted over DERP from the matching node key.\n\nOther helpers:\n\n- `Magicsock.peer_status(peer, now_ms) -> Option<PathStatus>` for status and ping.\n- `Magicsock.ping_peer(now_ms, peer, mut out) -> bool`: emits one `PingResult` event on the\n  first pong or when all pings time out.\n- `Magicsock.send_raw_derp(derp_region, to, payload, mut out)`: tailcat extension point.\n  Non-disco DERP packets starting with `meow` arrive as `Event.RawDerpPacket`.\n- `Magicsock.apply_report(now_ms, report, mut out)`: test seam to inject a netcheck report.\n- `Magicsock.endpoints(core)` and `Magicsock.home_derp(core)`.\n\nEndpoint discovery runs a `netcheck.Client`: STUN probes are emitted as UDP packets, replies\nare fed back by `on_udp`, and the finished report produces `EndpointsChanged` (STUN global\naddresses plus `Config.local_endpoints`) and `HomeDerpChanged`. Periodic re-STUN uses 20..26 s\njitter while a peer session is active (`SESSION_ACTIVE_TIMEOUT_MS`).\n\nPath logic follows Go `endpoint.go`: DERP until a direct pong is confirmed, discovery pings to\nall candidates (rate-limited to 5 s), `CallMeMaybe` over DERP when our endpoints are fresh,\ncandidate endpoints learned from pings and CallMeMaybe, pong matching by TxID, `betterAddr`\npreference rules, 6.5 s best-address trust, 3 s heartbeats, 1 minute full-ping interval and\nsend on both paths while the best address is untrusted. Unrelated peer updates keep path state;\na changed disco key clears trust and in-flight discovery but keeps the best address and\nendpoint pong history until a new path is confirmed or the endpoint leaves the netmap.\n\nPer-packet work does not depend on the total peer count: an address index (`addr_owner`, a\n`std.SecureMap` with a node-key-derived SipHash key), a disco-key index (`disco_owner`), a set\nof peers with timers (`timed_peers`), and `pending_cmm`/`lost_pings` sets. An idle peer costs\nnothing for `next_deadline`/`on_timer`. Peers come from control and are not capped. X25519 shared\nkeys are computed lazily on first use for a known disco key and cached until the disco key\nchanges; an envelope from an unknown disco key never triggers X25519 work. `set_peers` uses a\nset for removals and skips unchanged peers, so a repeated identical call keeps path state and\navoids rebuilding endpoint state.\n\nOut of scope (not implemented): path-MTU probing, UDP path lifetime probes, peer relay\n(Geneve/VNI) paths and `CallMeMaybeVia`, UDP relay allocation messages.\n\n## Part B: `DerpManager`\n\nOne non-blocking connection per DERP region: TCP (`connect_start`) -> TLS 1.3 via `tls.io` ->\nHTTP Upgrade via `derp` -> `derp.Client`. It does not own a poll loop; the engine owns one\n`std.sys.Poller`.\n\n```blood\nlet manager = DerpManager.new(DerpManagerConfig {\n    node_private, derp_map,\n    extra_roots_pem: .Some(ca_pem),      // tests: replaces system roots; normal verify still runs\n    plain_http: false,                   // explicit test-only plain HTTP mode\n    token_base: 0xD000_0000_0000_0000u64,\n    ...                                   // app_name, idle_ms, connect timeout, backoff, queue depth\n})?                                           // fails { Error }\n```\n\nThe manager is structurally linear (it owns sockets/TLS state); finish with\n`manager.close(now_ms, mut poll, mut derp_out)`.\n\n`DerpManagerConfig` validation refuses `sha256-raw:` certificate pins and `InsecureForTests`\nnodes with typed errors (`Error.UnsupportedCertPin`, `Error.UnsupportedInsecureForTests`)\nunless `extra_roots_pem` is set, in which case normal certificate verification runs (so the\nextra PEM must anchor the server certificate). A non-empty `CertName` must be a plain DNS name\n(`Error.BadCertName` otherwise; `sha256-raw:` pins are allowed only with extra PEM roots and then verify normally). DERP node\nfields: `host_name`, `cert_name`, `ipv4`, `ipv6` (IP literal, `\"none\"` to disable, or empty to\nresolve `host_name`), `derp_port`, `stun_port`, `stun_test_ip`, `stun_only`,\n`insecure_for_tests`.\n\nAPI:\n\n```blood\nmanager.set_home(now_ms, region, mut poll, mut out)          // home always connected, NotePreferred\nmanager.ensure_region(now_ms, region, mut poll, mut out)     // on demand\nmanager.send_packet(now_ms, region, dst_node, payload, mut poll, mut out) -> bool\nmanager.on_socket_ready(now_ms, region, PollReady{readable, writable}, mut poll, mut out)\nmanager.on_timer(now_ms, mut poll, mut out)\nlet dl = DerpManager.next_deadline(manager, now_ms)\nmanager.on_resolved(now_ms, host, addrs, mut poll, mut out)  // addrs: Vec<std.sys.IpAddr>\nmanager.close_region / close_all / close(move manager, ...)\nmanager.is_connected(region), manager.conn_phase(region)\nmanager.token_for_region(region), manager.region_for_token(token)\n```\n\n`DerpOutput.events`: `ResolveNeeded{host}`, `Connected{derp_region}`,\n`Disconnected{derp_region}`, `RecvPacket{derp_region, source, off, len}` (bytes in\n`DerpOutput.bytes`), `Error{derp_region, error}` and `WriteDropped{derp_region}`. The manager\nnever performs blocking DNS; `ResolveNeeded` asks the owner to resolve asynchronously and call\n`on_resolved`.\n\nBehaviour: reconnect backoff starts at 5 s and doubles to 60 s (reset on Connected); non-home\nconnections close after 60 s idle; the write queue depth is 32 with Go's drop-oldest-then-retry\npolicy; `NotePreferred` is sent when connected as home and on home changes; receive watchdog\nuses `derp.Client.next_deadline`.\n\n### Engine loop integration sequence\n\n1. Open one Poller. Give each manager a distinct `token_base` if several share the Poller.\n2. Register UDP sockets under your own tokens (readable interest). Manager registers its own\n   DERP descriptor with `manager.token_for_region(region)` whenever a connection is dialed.\n3. On each wake (`Poll.wait`), dispatch events: own tokens -> read UDP -> `core.on_udp`; tokens\n   matching `manager.region_for_token(token)` -> `manager.on_socket_ready(now, region,\n   PollReady{event.readable, event.writable}, mut poll, mut derp_out)`.\n4. Drain outputs to quiescence: `core.Output.udp` -> sendto; `core.Output.derp` ->\n   `manager.send_packet`; `DerpOutput.RecvPacket` -> `core.on_derp(region, source, bytes)`;\n   `Connected`/`Disconnected` -> `core.on_derp_state(region, up/down)`; `ResolveNeeded` ->\n   resolve off the engine task and call `on_resolved`; `EndpointsChanged` -> upsert peers in\n   control/other side; `PathChanged`/`PingResult` -> status.\n5. Compute wake = min of `core.next_deadline(now)`, `manager.next_deadline(now)`, app timers.\n   `Poll.wait` with timeout `(wake-now) ms`. On wake call `core.on_timer(now)` and\n   `manager.on_timer(now)` when their deadline is due.\n6. Shutdown: `manager.close(now, mut poll, mut derp_out)`, deregister and close UDP sockets.\n\n## Tests\n\n- `magicsock_tests.blood`: betterAddr table (ported Go test), NodeKey verification, CallMeMaybe\n  routing rules, disco-key change vs unrelated update (best/pong history kept, old endpoint\n  removal clears best), trusted/untrusted/fallback sends, truncation and seeded fuzz of\n  `on_udp`/`on_derp`, endpoint map bounds, periodic STUN jitter, raw `meow` DERP extension\n  point, lazy shared-key caching, 10,000-peer set_peers/path-state tests and a 10 vs 10,000\n  peer send/receive cost check asserting a loose (<5x) ratio.\n- `sim_tests.blood`: deterministic two-core virtual network with stateful NAT pinholes, real\n  STUN request/response handling, DERP routing: hole punching to direct, blocked UDP to DERP,\n  path loss back to DERP, address change re-discovery.\n- `derpconn_tests.blood`: token round-trip, typed TLS refusal errors, plain DNS CertName,\n  plain-HTTP test mode, empty region error.\n- Live interop program (not committed): worktree `.tmp.dontcommit/live/` uses\n  `interop/cmd/testnet`: two Blood nodes over the real Go DERP server with TLS and testnet CA\n  find a trusted direct path through STUN + CallMeMaybe, then with UDP blocked stay on DERP.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "schniz/tailvein/tsnet"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

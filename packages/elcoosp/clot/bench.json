@@ -1,0 +1,134 @@
+{
+  "key": "elcoosp/clot/bench",
+  "owner": "elcoosp",
+  "repo": "clot",
+  "path": "bench",
+  "repo_id": 1510191837,
+  "first_party": false,
+  "name": "bench",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Stdio",
+    "Env"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "clot",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "spatter",
+      "source": "git",
+      "url": "https://github.com/rvcas/spatter",
+      "tag": null,
+      "branch": null,
+      "rev": "b8f8e0887ccedbe675e6743bdd0e703091c1d7c8",
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler",
+        "Stdio",
+        "Tty"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "A struct-first ORM for Blood with typed SQLite entities, batched relations, and never-drop migrations",
+  "topics": [
+    "blood",
+    "codegen",
+    "database",
+    "migrations",
+    "orm",
+    "postgresql",
+    "query-builder",
+    "sqlite",
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "bba3000d1ddfcab4efd0589c2d24046a26cbdbfa",
+  "latest_commit": 1798555005,
+  "versions": [
+    "v0.15.1",
+    "v0.15.0",
+    "v0.14.0",
+    "v0.13.0",
+    "v0.12.3",
+    "v0.12.2",
+    "v0.12.1",
+    "v0.12.0",
+    "v0.11.0",
+    "v0.10.0",
+    "v0.9.0",
+    "v0.8.0",
+    "v0.7.0",
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bench/README.md",
+  "readme": "# Bench\n\nPublishable, reproducible Blood benchmark: CRUD/relations/migrations/observability, a realistic\nblog + stock-transaction **workload** (in-memory and file-backed WAL) with an equivalent hand-written\nspatter/raw-SQL baseline, warmup + N iterations, per-op min / p50 / p95 / max, total wall time +\nops/sec, and `bench/results.json`.\nThe human-readable report with the latest run's numbers is [`docs/benchmarks.md`](../docs/benchmarks.md).\n\n## Running\n\n```sh\n./bench/run.sh              # release, 200 iterations (default)\n./bench/run.sh --quick      # release, 20 iterations (~1 s), for CI / fast iterations\n./bench/run.sh --dev        # unoptimized variants, indicative only\n./bench/quiet.sh            # load < 8 guard, 5 samples per scenario (for the 03:00 quiet window)\nCLOT_BENCH_ITERS=500 ./bench/run.sh   # custom N\n```\n\n`run.sh` exports `CLOT_BENCH_MODE`, `CLOT_BENCH_OS`, `CLOT_BENCH_ARCH`, and `CLOT_BENCH_CPU`\n(`uname`, `sysctl machdep.cpu.brand_string`) then runs `blood test bench --release --show-output`.\nWithout `run.sh`, `blood test bench --release --show-output` also works, but the environment\nfields are `unknown`.\n\nThe single test `bench/src/bench_tests.blood` (package `bench`, release) writes\n`bench/results.json` and prints the table. The full release run (200 iterations) takes ~5 s of\ntest time (compilation included ~15 s on a Mac mini M4); the benchmark is not run by the main CI\n(`blood test ... bench` stays in the job; `--quick` mode is recommended for a dedicated bench job).\n\n## Scenarios and baselines\n\nEach scenario has its own fresh `sql.sqlite.Memory` database, a 5-iteration warmup (not\nrecorded), unique ids/emails (no reset), and times one operation per sample\nwith `std.sys.Clock.now()` (monotonic ns). p95 = nearest rank (`ceil(0.95 * n)`).\n\n| Scenario | clot measurement | Blood baseline |\n| --- | --- | --- |\n| `crud.create` | `T.create(.{ ... })` | `spatter.insert(T.table()).values(.{ ... }).returning_one()` |\n| `crud.find` | `T.find(id)` | `spatter.select(T.table()).filter(pk.eq(id)).opt()`; `baseline_1` = `sql.query_opt` (raw SELECT) |\n| `crud.patch` | `T.patch(id, .{ name: .Set(...) })` | `spatter.update(T.table()).set(...).filter(pk.eq(id)).returning_one()` |\n| `crud.page25` | `T.page(.None, 25)` (1000 seeded rows) | `spatter.select(...).order(pk.asc()).limit(26).all()` |\n| `crud.create_many500` | `T.create_many(500 rows)` | `spatter.insert(...).values_many(...).returning_rows()` |\n| `relations.load1000` | `R.load(1000 parents)` (`has_many`, 2 posts/parent) | N+1: 1 SELECT per parent (1000 queries) |\n| `migrate.catalog_direct_3` / `_100` | `model_catalog_direct` + `canonical` + `hash` | SQLite replay of `model_catalog` + `canonical` + `hash` |\n| `migrate.diff_100` | `diff(tables, cat, cat, [])` (empty plan) | — (no equivalent baseline) |\n| `migrate.canonical_hash_100` | `canonical(cat)` + `hash(cat)` | `canonical(cat)` alone |\n| `migrate.plan_blog` | `clot.migrate.plan(6 tables, Sqlite)` on an empty DB (6 CREATE steps) | — |\n| `observe.find_logqueries` | `find` within `clot.LogQueries` + silent sink | `find` without the layer |\n\n### Realistic workloads\n\n`workload.blog_memory` (SQLite Memory) and `workload.blog_file_wal` (temporary file via\n`sql.sqlite.Open`: WAL, `synchronous=NORMAL`) each time **one app-shaped loop per iteration** on\ntheir own database (the ORM and the baseline each get a fresh DB). One iteration performs 9 named\noperations against a small blog + inventory schema (`wl_users`, `wl_posts`, `wl_tags`,\n`wl_post_tags`, `wl_products`, `wl_stock_moves`):\n\n1. `create_user` — `WlUser.create` (timestamps + version `0`)\n2. `create_posts` — 5 × `WlPost.create`\n3. `tag_posts` — 3 × `WlTag.upsert` + 10 × `WlPostTag.create`\n4. `load_relations` — `WlUserRels.load` (has_many) + `WlPostRels.load` (belongs_to + many_to_many)\n5. `paginate` — `WlPost.page(None, 10)` (keyset)\n6. `patch_post` — `WlPost.patch` (one title column + `updated_at`)\n7. `upsert_user` — `WlUser.upsert` on unique `email`\n8. `soft_delete_restore` — `WlPost.soft_delete` + `WlPost.restore`\n9. `stock_tx` — `sql.tx` with `WlProduct.find_or_fail_in`, `patch_in` (−1 stock), `WlStockMove.create_in`\n\nThe baseline performs the same 9 operations with the same schema, statement count and semantics\nusing public `spatter` builders and raw `sql.exec` where the ORM emits specific SQL\n(`soft_delete`/`restore`, upsert `ON CONFLICT`). Its relation load is hand-batched (the same 4\nqueries as the loader), so it is an optimistic \"expert hand-written\" baseline; the naive N+1\ncost is measured separately by `relations.load1000`.\n\nPer operation the report gives min / p50 / p95 / max ns; per workload it gives total ops, total\nwall time (sum of the measured iterations), ops/sec, per-iteration min / p50 / p95 / max, and the\np50 ratio ORM / baseline. `ops_per_sec` counts the 9 named operations (not individual statements).\nIterations: `CLOT_BENCH_ITERS` for `workload.blog_memory`; heavy count (1/4, min 10 and ≤ N) for\n`workload.blog_file_wal`. The file-backed workload is dominated by WAL/disk stalls on a loaded\nhost: use `min` for a stable lower bound and treat its p50/ratio with caution (see\n`docs/benchmarks.md`).\n\nIterations: `CLOT_BENCH_ITERS` (default 200) for lightweight scenarios; 1/4 (min 10 and ≤ N) for\n`crud.create_many500`, `relations.load1000` and `workload.blog_file_wal`; 10 iterations for the\n100-table replay baseline (it opens a Memory database per iteration). Non-regression caps apply to\nthe p50s (`migrate.catalog_direct_100`, `migrate.diff_100`, `migrate.plan_blog`, `crud.create`).\n\n## `bench/results.json` format\n\n```json\n{\n  \"env\": {\n    \"blood_version\": \"0.0.23\", \"date\": \"2026-12-24\", \"mode\": \"release\",\n    \"os\": \"Darwin 25.6.0\", \"arch\": \"arm64\", \"cpu\": \"Apple M4\",\n    \"iterations_default\": 200, \"warmup\": 5,\n    \"heavy_iterations\": 50, \"warmup_heavy\": 5,\n    \"backing_store\": \"sqlite.Memory\", \"threads\": 1\n  },\n  \"scenarios\": {\n    \"crud.create\": {\n      \"iterations\": 200, \"min_ns\": 9084, \"p50_ns\": 9334, \"p95_ns\": 9792, \"max_ns\": 29708,\n      \"baseline_0_name\": \"spatter.insert.returning_one\",\n      \"baseline_0_iterations\": 200,\n      \"baseline_0_min_ns\": 8900, \"baseline_0_p50_ns\": 9167,\n      \"baseline_0_p95_ns\": 9500, \"baseline_0_max_ns\": 12000,\n      \"baseline_0_ratio_p50_x100\": 102\n    }\n  },\n  \"workloads\": {\n    \"workload.blog_memory\": {\n      \"iterations\": 100, \"warmup\": 5, \"ops_per_iteration\": 9, \"total_ops\": 900,\n      \"total_ns\": 233238960, \"ops_per_sec\": 3858,\n      \"iter_min_ns\": 430333, \"iter_p50_ns\": 488500, \"iter_p95_ns\": 17473083,\n      \"iter_max_ns\": 50118041, \"backing_store\": \"sqlite.Memory\",\n      \"baseline_name\": \"hand_written_spatter_sql\",\n      \"baseline_total_ops\": 900, \"baseline_total_ns\": 282630125,\n      \"baseline_ops_per_sec\": 3184, \"baseline_iter_min_ns\": 0,\n      \"baseline_iter_p50_ns\": 508125, \"baseline_iter_p95_ns\": 0,\n      \"baseline_iter_max_ns\": 0, \"ratio_p50_x100\": 96,\n      \"ops\": {\n        \"create_user\": {\n          \"iterations\": 100, \"min_ns\": 14667, \"p50_ns\": 15292, \"p95_ns\": 47375,\n          \"max_ns\": 56916, \"baseline_p50_ns\": 16042, \"baseline_p95_ns\": 51750,\n          \"ratio_p50_x100\": 95\n        }\n      }\n    }\n  }\n}\n```\n\n`baseline_<j>_ratio_p50_x100` is the scenario p50 / baseline p50 ratio in hundredths (102 = 1.02).\nScenario names and keys are stable; a scenario without a baseline has no `baseline_*`\nkeys. `workloads.<name>` carries the per-workload totals (`total_ns` = sum of the measured\niterations, `ops_per_sec` = `total_ops * 1e9 / total_ns`, per-iteration percentiles) and an `ops`\nobject with one entry per loop step (same stat keys plus `baseline_p50_ns`, `baseline_p95_ns`,\n`ratio_p50_x100`). `env.file_backing_store` names the file-backed engine used by\n`workload.blog_file_wal`. `env.os/arch/cpu` come from the variables injected by `run.sh` (Blood 0.0.23\ndoes not expose `uname`); without `run.sh` they are `unknown`.\n\n## Performance audit notes (WP-20.5)\n\nSee [`docs/performance-audit.md`](../docs/performance-audit.md) for the full audit.\n\n- **Use `min` on loaded hosts.** On a shared machine the p50/p95 carry scheduler stalls; an\n  immediate re-run can show 2–4× p50 inflation with unchanged `min`.\n- **`observe.find_logqueries` is order-biased**: the layer series runs first in its own fresh\n  database and the baseline second in another. A ~7 µs cold-start penalty on the first series\n  can look like a 2.4× layer cost; interleaved measurements show all layers within ~0.2 µs of\n  a bare `find`. Prefer interleaving A/B on the same database for future scenarios.\n- **Relation loads need an FK index.** `create_table_sql()` emits no index, so the window\n  query (`ROW_NUMBER() OVER (PARTITION BY fk ORDER BY order, pk)`) scans the target table.\n  For `has_many`/`has_one`, create a composite index `(fk, order, pk)` (default order:\n  `(fk, pk)`); for a `many_to_many` via table, index `from_col` and `to_col`. On a 100k-row\n  SQLite table the index cuts the generated query from ~4.6 ms to ~2.1 ms min (plan: `SCAN`\n  + temp B-tree → `SEARCH USING INDEX`).\n- `retry_write_backoff` now updates its backoff delay incrementally (same delay sequence,\n  no arithmetic loop); sleep behavior is unchanged.\n\n## Limitations\n\nThe benchmark only measures single-threaded SQLite in the Blood release binary: in-memory for the\nmicro-scenarios, plus one file-backed WAL workload (`synchronous=NORMAL`, local disk). It measures\nneither PostgreSQL network/pool, nor concurrency, nor any other language/ORM. File-backed p50s are\nunstable on a loaded shared host (WAL checkpoints/IO stalls); `min` is the reliable lower bound.\nSee [`docs/benchmarks.md`](../docs/benchmarks.md) for the latest run's numbers, the honest analysis\nof the gaps, and detailed limitations.\n\n## Known gap\n\n`bench` is a separate Blood package, a member of `workspace.blood`; its dependencies (`clot`,\n`spatter`, `sql`, `sql.sqlite`) are locked by `package.lock`. If `blood test` exceeds its\n30 s timeout in dev mode (the unoptimized run is much slower), use `--quick` or\nthe release mode of `run.sh`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

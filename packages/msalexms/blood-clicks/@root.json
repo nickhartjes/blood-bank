@@ -1,0 +1,50 @@
+{
+  "key": "msalexms/blood-clicks",
+  "owner": "msalexms",
+  "repo": "blood-clicks",
+  "path": "",
+  "repo_id": 1510652698,
+  "first_party": false,
+  "name": "clicks",
+  "version": "0.2.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Right, middle and side mouse clicks for Blood programs, on Windows and Linux with X11",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "context-menu",
+    "mouse",
+    "windows",
+    "x11",
+    "gui",
+    "linux"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b2f67a1de51f7bb539c4a880badc70ace92e0a3b",
+  "latest_commit": 1798294775,
+  "versions": [
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\".github/header.svg\" alt=\"blood-clicks: Right, middle and side mouse clicks\" width=\"100%\"></p>\n\n# blood-clicks\n\n[![CI](https://github.com/msalexms/blood-clicks/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-clicks/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-clicks?color=d3202f)](https://github.com/msalexms/blood-clicks/releases) ![Blood 0.0.23](https://img.shields.io/badge/Blood-0.0.23-d3202f) ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20X11-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)\n\n**Clicks of the right, middle and side buttons of the mouse, for [Blood](https://github.com/anomalyco/blood) programs.**\n\nFor a window made by a toolkit that only tells about the left button, such as Blood's own `ui`. With it a program can have context menus, paste with the right button or close tabs with the middle one, while the toolkit's window and connection stay as they were.\n\n## Features\n\n- Right, middle, back and forward buttons, with the place of the click and whether Shift or Ctrl were down.\n- Windows, and Linux with X11.\n- Works under window managers that ask for the same buttons on the windows, such as Openbox.\n- Several windows at once.\n- The window in front of the program, for when the toolkit doesn't tell its handle.\n\n## Install\n\nRequires Blood 0.0.23. With Blood 0.0.19, use [`v0.2.0`](https://github.com/msalexms/blood-clicks/tree/v0.2.0). Blood is pre-alpha, so expect this library to change with it.\n\nIn your `package.blood`:\n\n```blood\ndeps: [\n    Dep {\n        name: \"clicks\",\n        source: .Git { url: \"https://github.com/msalexms/blood-clicks\", tag: \"v0.2.1\" },\n        allow_ffi: true,\n        allow_callbacks: [\"blood_clicks_proc\"],\n    },\n]\n```\n\nThen `blood pkg lock`. Provide `clicks.ClickSys` in `main`. On Linux it links with `libxcb` (`libxcb1-dev` in Debian and Ubuntu), which Blood's `ui` needs too.\n\n## Quick start\n\n```blood\nnamespace viewer\n\n/// Call it on each turn of the window's loop, with what `clicks.open()` gave.\nfn look(mut mouse: clicks.Clicks) needs { clicks.ClickSys, std.sys.Stdio } {\n    // The window in front, if it is ours. Watching it again changes nothing.\n    let _ = mouse.watch(mouse.front())\n    while mouse.take() is .Some(click) {\n        let line = \"${click.button} at ${click.x}, ${click.y}\\n\"\n        try { std.sys.Stdio.write_out(std.bytes.of_str(line))? } catch { _ => {} }\n    }\n}\n```\n\n## Guide\n\nA click is a button that goes down and up inside the window, and is told when it goes up. `x` and `y` are pixels from the top left corner of its inside: divide them by the scale of the window if your toolkit measures in points.\n\n### Waking up\n\nOn Windows a click is a message to the window, so a loop that waits for messages wakes up with it. On Linux it comes by another connection to the X server, so a loop that waits has to look now and then: 50 ms is not noticed.\n\n### How it works\n\n- **Windows:** `watch` adds a procedure of its own to the window with `SetWindowSubclass`, which leaves the toolkit's in place. It keeps up to eight clicks as properties of the window, so there is nothing global, and the messages go on to the toolkit.\n- **Linux:** `open` connects to the X server on its own, and `watch` asks it with `GrabButton` for those buttons on the window. The toolkit's connection isn't touched. When the window manager has them already, as Openbox does, it asks on an invisible window inside it instead. `front` finds the window with `_NET_WM_PID`, which the toolkit has to set.\n\n## API\n\n| API | What it does |\n| --- | --- |\n| `open()` | Starts. `None` where these clicks can't be known |\n| `Clicks.front()` | The window of this program that has the keyboard, or 0 |\n| `Clicks.watch(window)`, `Clicks.watches(window)` | Watches an `HWND` on Windows, or a window of the X server on Linux |\n| `Clicks.take()` | The next `Click`: `window`, `button`, `x`, `y`, `shift` and `ctrl` |\n| `Clicks.forget(window)`, `Clicks.keep(windows)` | Stops watching one, or all but those |\n| `Clicks.close()` | Stops everything |\n| `Button` | `Middle`, `Right`, `Back`, `Forward` |\n\n## Platforms\n\n| System | Support |\n| --- | --- |\n| Windows | Yes |\n| Linux with X11 | Yes |\n| Linux with Wayland only | No: `open` returns `None` |\n| macOS | No: `open` returns `None` |\n\n## Limits\n\n- Not on Wayland: there a program only gets the mouse through the connection that made the window, which the toolkit keeps. With an X server too, `open` works but finds nothing.\n- On Windows the window must be one of the calling thread.\n- At most eight clicks wait on a Windows window; more than these are lost.\n- On Linux, under a window manager such as Openbox, a window made of smaller ones loses its left clicks on those: watch the small one. Blood's `ui` makes only one.\n- On Linux a click with Alt or the Windows key goes to the window manager, not here.\n- On Linux a program that runs in the window and asked X for these buttons doesn't get them any more.\n\n## Development\n\n```sh\nblood test\n```\n\nThe tests that click on hidden windows need Windows; the ones that read X11 events run anywhere. In GitHub Actions, on Linux, [`examples/follow`](examples/follow) also gets real clicks, with and without a window manager.\n\n## Related\n\n- [blood-filedrop](https://github.com/msalexms/blood-filedrop): files dropped on a window from the Windows Explorer.\n- [blood-frameless](https://github.com/msalexms/blood-frameless): windows without the title bar of the system.\n- [blood-frost](https://github.com/msalexms/blood-frost): acrylic or mica behind a translucent window.\n\n## Licence\n\nMIT, see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "msalexms/blood-clicks/examples/follow"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

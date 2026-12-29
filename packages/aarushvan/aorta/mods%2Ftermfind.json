@@ -1,0 +1,95 @@
+{
+  "key": "aarushvan/aorta/mods/termfind",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/termfind",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.termfind",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta.regexfind",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui.terminal",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "vt",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/termfind/README.md",
+  "readme": "# aorta.termfind\n\nFind-in-terminal for Aorta: literal search over a pane's scrollback and viewport, soft-wrapped\nmatches reported as one span per physical row, case toggle, and wrap-around next/previous\nnavigation that scrolls the pane and refreshes its published snapshot.\n\n## What works\n\n- **Search scope**: searches the active screen of a `ui.terminal.PaneState`. On the primary screen\n  that is the scrollback plus viewport; on the alternate screen it is the alternate viewport (which\n  has no scrollback). Switching screens and clearing scrollback are picked up by `Find.refresh`.\n- **Wrapped lines**: soft-wrapped rows are one logical line. A query can cross a soft wrap; hard\n  newlines stop it, so `\"foobar\"` does not match `foo\\r\\nbar`. A match that crosses a wrap reports\n  its first row/column and last row/column, `is_wrapped()`, `row_count()`, one half-open\n  `Span { row, start_col, end_col }` per touched row, and `span_on(cols, row)` for drawing.\n  Wide characters use terminal display columns; non-ASCII matching is exact.\n- **Case**: `open` and `set_query` default to case-insensitive matching; `toggle_case` switches to\n  exact (case-sensitive) matching and back. Case-insensitive folding is ASCII (`A`-`Z`), the same\n  folding `vt`'s search uses; other scalars compare exactly. The case preference is kept across\n  `close` and `open`.\n- **Navigation**: `open` selects the first match and reveals it. `next` and `prev` move with\n  wrap-around and reveal the new active match. `set_query` and `toggle_case` keep the match nearest\n  at or after the previously active match (wrapping to the first when none is later). A match\n  already visible does not scroll; otherwise the viewport places the start or end of the match with\n  one third of a viewport as context, keeping both end rows of a wrapped match visible when it\n  fits. On the alternate screen reveal is a no-op.\n- **Lazy refresh**: `refresh` re-runs the query only when the active screen's generation changed\n  (new output, resize/reflow, clear scrollback, screen switch, or a viewport scroll made outside\n  this model). It keeps the active match position stable and never moves the viewport.\n- **Highlighting helpers**: `spans_on(cols, abs_row)` returns every match span on one absolute row\n  in column order; `viewport_top(term)` and `visible_row(term, abs_row)` map absolute rows to\n  viewport rows. `counter()` gives `\"3/12\"` or `\"0/0\"` and `case_tag()` gives `\"[Aa]\"` or `\"[aa]\"`.\n- **Snapshot**: when `show_match` / `reveal` / navigation actually scrolls the pane, it sets\n  `pane.snap_dirty` and calls `pane.flush_snapshot()`, so `pane.snap` shows the new viewport\n  immediately. During a DEC 2026 synchronized-output hold the pane keeps `snap_dirty` set and its\n  normal tick publishes the snapshot when the hold ends.\n\n## State and lifetime\n\n`Find` contains only `str`, numbers, booleans and `Vec<Match>`; it has no channels, windows, views\nor OS handles and satisfies `std.Storable`, so it lives directly inside the app state `S` of\n`ui.app.Runner.next`. `Match` and `Span` are also `std.Storable`. Nothing must live outside `S`.\nOne `Find` belongs to one terminal pane; keep one per tab beside the tab's pane.\n\n## API\n\nTypes:\n\n- `Span { row: u64, start_col: u64, end_col: u64 }` - half-open `[start_col, end_col)` on physical\n  row `row`.\n- `Match { start_row: u64, start_col: u64, end_row: u64, end_col: u64 }` - start inclusive; end is\n  the exclusive position on the last touched row (`end_col` in `1..=cols`, `end_row >= start_row`).\n  `Match.is_wrapped(m)`, `Match.row_count(m)`, `Match.span_on(m, cols, row) -> Option<Span>`,\n  `Match.spans(m, cols) -> Vec<Span>`.\n- `Find` - opaque state; create with `Find.new() -> Find`.\n\nQueries and state:\n\n- `Find.open(mut f, mut pane, query) -> ()` - open the bar with `query`, search from the first\n  match, reveal it. Keeps the current case preference. Empty query opens with no matches.\n- `Find.set_query(mut f, mut pane, query) -> ()` - replace the query (opens if closed), keep the\n  nearest match at or after the old active match, reveal it.\n- `Find.append(mut f, mut pane, text) -> ()` - append typed text to the query and search again.\n- `Find.backspace(mut f, mut pane) -> ()` - drop the last extended grapheme cluster from the query\n  and search again.\n- `Find.toggle_case(mut f, mut pane) -> ()` - flip case sensitivity; when open, re-search, keep the\n  nearest match at or after the old active match and reveal it. When closed, only flips the\n  preference.\n- `Find.next(mut f, mut pane) -> Option<Match>` / `Find.prev(mut f, mut pane) -> Option<Match>` -\n  advance or rewind with wrap-around, reveal the new active match and return it; `.None` when\n  closed or no matches.\n- `Find.refresh(mut f, mut pane) -> bool` - re-search if the active screen changed; true when a\n  rescan happened.\n- `Find.reveal(mut f, mut pane) -> bool` - scroll to the active match; true when the viewport moved.\n- `Find.close(mut f) -> ()` - hide the bar, clear the query, matches and active position; keeps the\n  case preference.\n- `show_match(mut pane, m) -> bool` - stateless scroll-to-match used when jumping to an explicit\n  `Match` (for example from a click on a match list).\n\nRead-only accessors:\n\n- `Find.is_open(f) -> bool`, `Find.query(f) -> str`, `Find.case_sensitive(f) -> bool`\n- `Find.match_count(f) -> u64`, `Find.current_index(f) -> Option<u64>` (zero-based),\n  `Find.current(f) -> Option<Match>`, `Find.match_at(f, index) -> Option<Match>`\n- `Find.counter(f) -> str`, `Find.case_tag(f) -> str`\n- `Find.status_text(f) -> str` - VS Code 1.151.0 find-widget wording: `\"No results\"` for a\n  non-empty query with no match, `\"2 of 5\"` (one-based active match) otherwise, `\"\"` when empty.\n- `Find.spans_on(f, cols, abs_row) -> Vec<Span>`\n- `viewport_top(term) -> u64`, `visible_row(term, abs_row) -> Option<u64>`\n\n## Integration calls\n\n`Find` goes in `S`. Call these with the active tab's `pane` (`s.terms.tabs[at].pane`; it is a\n`ui.terminal.PaneState`). None of these calls creates a process or touches the clipboard.\n\nOn open (a user command, menu item, or find shortcut):\n\n```blood\n// app's find bar becomes visible\ns.find.open(mut pane, \"\")          // or the selected text, if the app has one\ncmds.focus(find_query_id())        // the app's own text field\n```\n\nOn input while the bar is open (or when the app's field changes):\n\n- Text changed: `s.find.set_query(mut pane, text)`; or per keystroke `s.find.append(mut pane, text)`\n  and `s.find.backspace(mut pane)`.\n- Enter / F3 / down: `let m = s.find.next(mut pane)` (scrolls the pane; use `m` if desired).\n- Shift+Enter / Shift+F3 / up: `let m = s.find.prev(mut pane)`.\n- Case button or Alt+C: `s.find.toggle_case(mut pane)`.\n- Escape / close: `s.find.close()`.\n\nEach frame, before drawing the bar and terminal:\n\n```blood\nif s.find.refresh(mut pane) { r.invalidate_all() }   // or redraw the bar on true\n```\n\n(`refresh` does not scroll the pane. Navigation and reveal already mark the pane dirty through\n`flush_snapshot`.)\n\nDrawing the bar: `s.find.counter()` (e.g. `\"3/12\"`, `\"0/0\"`), `s.find.case_tag()` (`\"[Aa]\"` or\n`\"[aa]\"`), `s.find.query()` for the field text, and `s.find.current()` / `current_index()` for\nbutton state. Draw terminal highlights over each visible viewport row `r`:\n\n```blood\nlet top = termfind.viewport_top(pane.term)\nlet cols = pane.term.cols()\nfor s in s.find.spans_on(cols, top + r) { /* paint display columns s.start_col..s.end_col on row r */ }\n```\n\nThe active match is `s.find.current()`; compare its `start_row`/`start_col` with the span to paint\nit differently. Convert columns to points with the pane's `metrics` (`pad_x + col * cell_w`,\n`pad_y + row * cell_h`) and the terminal rect the app already tracks.\n\nInteraction with `ui.terminal`'s own overlay: `Terms.input` currently turns the terminal-find\nchord into `PaneInput.OpenFind`, which opens `Overlay.Find` inside `ui.terminal` and captures keys\nthere. termfind does not read or write `pane.overlay`. To let termfind own the find bar, route the\nshortcut/command to the calls above before feeding that event to `Terms.input` (this is an\n`app/` / `mods/term` change for the integrator; do not send `PaneInput.OpenFind` for that chord\nwhile termfind is open).\n\nOn exit: nothing to close, join or release; `Find` is plain owned data and drops with `S`.\n\n## Test command and output\n\nRun from `Aorta/`:\n\n```\ntools\\hb.ps1 -Lane termfind check mods/termfind\nok: check\n\ntools\\hb.ps1 -Lane termfind test mods/termfind --engine native\nok listed=0 picked=11 executed=11 passed=11 failed=0 skipped=0 refused=0\n```\n\nCovered: scrollback, viewport and wrapped matches with reveal margins and snapshot sync; soft-wrap\nmatches and spans on both rows, matches ending on the last column of a wrapped row, hard newlines\nblocking matches; ASCII case-insensitive and exact toggling with position preservation; grapheme\nbackspace and incremental typing; wide CJK characters across a wrap; lazy refresh after new output\nand resize reflow; scrollback across many pages; wrapped matches taller than the viewport and at\nthe viewport edge; alternate-screen isolation; per-row multi-match spans; and `std.Storable`\ncopying of `Find`, `Match` and `Span`.\n\n## Addon options and app wiring\n\n- `whole` and `pattern` enable whole-word (addon separator set) and regular-expression searches,\n  compiled through `aorta.regexfind`. Regex, case, invalid patterns and empty matches are covered\n  in `pattern.blood`; matches are capped at 1000 and the count shows `\"1000+\"` at the cap.\n- `Find.incremental(pane, text)` runs a bottom-up incremental search for the find box: the active\n  match starts at the last match, as xterm's search addon does when typing. `Find.next` moves to the\n  following match and `Find.prev` to the previous one.\n- `decorations` holds the row-level match spans, updated on every rescan and cleared on close, so\n  the terminal renderer can paint non-active and active matches with the terminal theme colours.\n- The app mounts the find box over the terminal (`app/terminal_find.blood`) with Ctrl+F, F3,\n  Shift+F3, Enter (previous), Shift+Enter (next), Escape, and Alt+C / Alt+W / Alt+R. Search changes\n  refresh on the app's 50 ms tick when terminal output advances the screen generation.\n\n## Floating overlay polish\n\n`overlay.blood` adds pure layout and colour tokens for the terminal find overlay without changing\nexisting APIs:\n\n- `overlay_geometry(pane_w, count_text) -> OverlayGeometry` and `Find.overlay_geometry(f, pane_w)` -\n  top-right floating bar (`OVERLAY_RIGHT = 18`, `OVERLAY_TOP = 4`), crisp 1 pt border, `BAR_RADIUS =\n  6`, input/toggle/capsule positions, and responsive clamping. Narrow panes shrink the input first,\n  then drop the count capsule, navigation buttons, and toggle pills, always staying inside the pane.\n- `toggle_glyph(key)` - inline pill labels `Aa`, `ab`, `.*`.\n- `capsule_width(text)` and `capsule_tone(panel, ink, error, nope)` plus `Find.capsule_tone(...)` -\n  match-count capsule sizing and neutral/error tones; `Find.no_results()` reports the error state\n  for a non-empty query with zero matches.\n\n## Known gaps\n\n- Case-insensitive matching folds ASCII `A`-`Z` only; non-ASCII scalars compare exactly. This\n  matches `vt`'s search engine.\n- Searching runs synchronously on the UI thread when the query or option changes and on refresh\n  after a content change. A scan of a full scrollback is bounded by a 1000-match cap but is not\n  incremental or background. While a shell is streaming output, calling `Find.refresh` every frame\n  rescans every frame; the app calls it at most every ~50 ms to bound that cost.\n- There is no query history, no scrollbar match markers, no match-text selection and no cross-tab\n  search. Each `Find` serves one pane on the active screen.\n- `refresh` rescans once after a viewport scroll not made by this model (for example a user wheel\n  scroll), because scrolling advances the screen generation. It does not move the viewport.\n- The active position is an absolute row; if output evicts old scrollback rows while the bar is\n  open, `refresh` picks the nearest remaining match at or after that row rather than tracking row\n  identity across eviction.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

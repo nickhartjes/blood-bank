@@ -1,0 +1,42 @@
+{
+  "key": "vk-hr/bolts/pkg/dbus",
+  "owner": "vk-hr",
+  "repo": "bolts",
+  "path": "pkg/dbus",
+  "repo_id": 1508225778,
+  "first_party": false,
+  "name": "dbus",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "502cbe6e52093357b1fd41aee28e3f1f3e751dc4",
+  "latest_commit": 1798403478,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/dbus/README.md",
+  "readme": "# dbus\n\nA [D-Bus](https://dbus.freedesktop.org/doc/dbus-specification.html) client in pure Blood with no dependencies: calls, signals, properties, names, and objects that others can call.\n\nIt does no I/O and has no clock. You connect the socket, pass in what arrives and send what it gives you, so it fits any event loop. [`examples/dbus-watch`](../../examples/dbus-watch/main.blood) is a complete program.\n\nThis is a prototype: tested, but young, and its API can still change.\n\n## Add it\n\n```sh\nblood pkg add https://github.com/vk-hr/bolts.git --path=pkg/dbus --rev=<commit>\n```\n\n## Use\n\nThis follows a battery and prints its charge, also after the service restarts.\n\n```blood\npub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Stdio, std.sys.Unix } fails { std.sys.IoError, dbus.Invalid, dbus.Ended } {\n    let paths = dbus.socket_paths(std.sys.Env.var(\"DBUS_SYSTEM_BUS_ADDRESS\") ?? dbus.SYSTEM_BUS)?\n    let socket = std.sys.Unix.connect(paths[0])?\n    defer std.sys.Net.close_quiet(move socket)\n    follow_battery(socket)?\n    0\n}\n\nfn follow_battery(socket: std.os.Fd) needs { std.sys.Net, std.sys.Stdio } fails { std.sys.IoError, dbus.Invalid, dbus.Ended } {\n    let bus = dbus.Connection.new()\n    let battery = dbus.Remote.new(mut bus, \"org.freedesktop.UPower\", \"/org/freedesktop/UPower/devices/DisplayDevice\", \"org.freedesktop.UPower.Device\")?\n    loop {\n        while !bus.output().is_empty() { bus.sent(std.sys.Net.send_from(socket, bus.output(), 0)?) }\n        let bytes = std.bytes.Bytes.new()\n        if std.sys.Net.recv_upto(socket, mut bytes, 65536)? == 0 { return }\n        bus.feed(bytes.view_of())\n        while bus.next()? is .Some(event) {\n            if battery.handle(mut bus, event) {\n                if battery.get(\"Percentage\") is .Some(v) && v.f64() is .Some(charge) { std.sys.Stdio.write_out(\"$charge%\\n\")? }\n                else { std.sys.Stdio.write_out(\"no battery\\n\")? }\n            }\n        }\n    }\n}\n```\n\nThis needs `caps: [.Env, .Net, .Stdio]` in your package. Get the socket's path from `dbus.socket_paths($DBUS_SESSION_BUS_ADDRESS)`, or for the system bus from `$DBUS_SYSTEM_BUS_ADDRESS` or else `dbus.SYSTEM_BUS`. Connect to the first one that works, with `std.sys.Unix.connect`.\n\n**After everything that you do with the connection, send its `output()`.** Calls, replies and `Remote`s only add to it.\n\n### Values\n\n`dbus.Value` has a variant for each type. The methods that read look through D-Bus variants and return `.None` if the value is something else:\n\n```blood\nv.str()  v.bool()  v.i32()  v.u32()  v.i64()  v.u64()  v.f64()    // integers convert if they fit\nv.get(\"urgency\")                                                 // a key of an a{sv}\nv.items()  v.at(0)  v.strs()  v.entries()                        // arrays, structs and dicts\nv.bytes()                                                        // an ay, in one piece\n```\n\nTo build them: `.Str(\"text\")`, `.Uint32(5)`, `dbus.strs([\"a\", \"b\"])`, `dbus.dict([(\"urgency\", .Byte(1))])` for an `a{sv}`, and `dbus.variant(value)`. An array says what its items are, because it can be empty: `.Array { of: \"(iiay)\", items }`.\n\n### Calls and signals\n\n```blood\nlet serial = bus.call(dbus.Call { to, path, interface, member, body: [.Str(\"text\")] })?\n// later: Event.Reply { serial, result }, where the result is .Ok(values) or .Err(failure)\nbus.add_match(dbus.Match { sender, path, interface, member })?\n// later: Event.Signal { message }, with message.named(interface, member) and message.arg(0)\n```\n\n- **Timeouts are yours.** A program that hangs never answers. When you have waited long enough, call `bus.forget(serial)`.\n- **Check signals.** An `Event.Signal` can come from any of your rules, or from a program that sent it only to you. Compare `message.sender`, which the bus fills in, or use `Remote.sent`.\n\n### Another program's object\n\n`Remote` follows one interface. Pass every event to `handle`, which returns whether something changed. `is_ready()` is false while the program isn't there, and its properties are gone then.\n\n- **Its own signals** arrive as `Event.Signal` without a rule. `remote.sent(message)` says whether it is from this object.\n- **Changes that it doesn't announce as properties:** call `remote.refresh(mut bus)`. Tray items need this after `NewIcon` and similar signals.\n- **It doesn't start the program.** To let the bus start it, call `StartServiceByName` of `org.freedesktop.DBus` with the name and `.Uint32(0)`.\n- **When you don't need it any more,** call `remote.close(mut bus)`, or the bus keeps sending its signals.\n\n`Names.new(mut bus, \"org.mpris.MediaPlayer2\")` follows all names with a prefix. Its `handle` returns which came and went, for example to make a `Remote` for each.\n\n### Your own objects\n\n```blood\nbus.export(\"/org/example/Thing\", dbus.Interface {\n    name: \"org.example.Thing\"\n    methods: [dbus.Method { name: \"Add\", takes: [(\"a\", \"i\"), (\"b\", \"i\")], returns: [(\"sum\", \"i\")] }]\n    properties: [dbus.Property { name: \"Total\", value: .Int32(0) }]\n})?\nbus.request_name(\"org.example.Thing\", dbus.NameOptions {})?\n// later: Event.Call { message }. Answer with bus.reply(message, values) or bus.reply_error(...).\nbus.set_property(\"/org/example/Thing\", \"org.example.Thing\", \"Total\", .Int32(3))?     // tells everyone\n```\n\n`Event.Call` only brings methods that you declared, with the types that you declared. The library answers `Introspect`, `Properties`, `Peer.Ping` and every wrong call, also if you export nothing.\n\n`NameAcquired`, `NameLost`, `NameTaken` and `NameRefused` say what became of a name. By default you wait in the queue, and never take it from another program.\n\n## Limits\n\n- **When `next()` fails,** the connection is over. Make a new one, and new `Remote`s, `Names` and exports. It can't see that the socket closed, so handle that the same way.\n- **Everything from other programs is untrusted.** The library checks the format, never the meaning. Text can be long or contain line breaks.\n- **Memory:** a message can be 128 MiB, and many small values take up to 40 times their size. Set `bus.max_message` to less if you can. Longer messages are skipped, and an answer that is too long never comes.\n- **Not covered:** passing file descriptors, sockets that aren't files (TCP and abstract ones, since `std` can't connect to them), other authentication than `EXTERNAL`, properties that others may set, `ObjectManager`, and `GetMachineId`.\n\n## Tests\n\nFrom the repository root:\n\n```sh\nnix develop -c blood test pkg/dbus               # starts private buses, and needs $BOLTS_TEST_BUS from the shell\nnix develop -c blood bench pkg/dbus              # decoding a 1 MB picture\nnix develop -c examples/dbus-watch/try.sh        # the example, restarts and dbus-send\n```\n\n`testdata/dbus-1.16.bin` was recorded on a private bus by `testdata/record.sh`. Nothing here connects to your own buses.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "vk-hr/bolts/examples/dbus-watch",
+    "vk-hr/bolts/pkg/bolts/host",
+    "vk-hr/bolts/pkg/bolts/lock",
+    "vk-hr/bolts/pkg/bolts/services/testdata/network-serve",
+    "vk-hr/bolts/pkg/sni"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

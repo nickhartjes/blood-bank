@@ -1,0 +1,43 @@
+{
+  "key": "dolbyzerr/feratu",
+  "owner": "dolbyzerr",
+  "repo": "feratu",
+  "path": "",
+  "repo_id": 1516339970,
+  "first_party": false,
+  "name": "feratu",
+  "version": "0.0.1a",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a1306e0c28c19845623bcc942bebfd53bfdf241f",
+  "latest_commit": 1798537546,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Feratu\n\nFeratu is a small actor library for Blood. Each actor owns its state and\nhandles one message at a time. Use [an annotated service](#an-annotated-service)\nto define commands and queries, or start with a [mailbox](examples/counter/README.md#the-basic-counter).\n\n## Try it\n\nRun these examples from the workspace root with Blood 0.0.25:\n\n| Command | Example |\n| --- | --- |\n| `blood run counter.main` | [Send messages and save a snapshot](examples/counter/README.md#the-basic-counter) |\n| `blood run counter.api.main` | [Generate an actor from annotations](#an-annotated-service) |\n| `blood run counter.goal.main` | [Write a command handler, listener and query](examples/counter/README.md#commands-events-and-queries) |\n| `blood run chat.main` | [Connect a user and a chat](examples/chat/README.md#two-actors-a-user-and-a-chat) |\n| `blood run chat.desktop.main` | [Open the desktop demo](examples/chat/README.md#desktop-chat) |\n| `blood run web.main` | [Run the browser demo](examples/chat/README.md#web-chat) at `http://127.0.0.1:4173/` |\n| `blood run assistant.main -- ollama qwen3:8b \"Hello\"` | [Call a local Ollama model or OpenAI](feratu_llm/README.md) |\n| `blood run assistant.main -- --stream ollama qwen3:8b \"Hello\"` | [Stream an assistant reply](feratu_llm/README.md#stream-a-reply) |\n| `blood run assistant.cafe.main -- ollama qwen3:8b \"How much is a latte?\"` | [Define an agent with a prompt and a price lookup tool](feratu_agent/README.md) |\n\n## Agents and tools\n\nAn [agent](feratu_agent/) pairs a system prompt with the tools it may call.\nThe [café example](examples/assistant/cafe.blood) defines a `Price` argument\nstruct and implements `feratu_agent.Tool` on it:\n\n```blood\nlet agent = feratu_agent.Agent {\n    prompt: \"Use get_price before quoting a price.\",\n    tools: [feratu_agent.tool<Price>(\"get_price\", \"Look up the price of one menu item.\")],\n}\nlet reply = agent.run(\"How much is a latte?\")?\n```\n\nThe agent uses the supplied `feratu_llm.Llm` provider. See the\n[agent guide](feratu_agent/README.md) for streaming and tools that use application state.\n\n## Commands and subscriptions\n\nThe [transport](src/transport.blood) lets a caller send the same typed\ncommand in process, over a [Unix socket](examples/chat/README.md#chat-in-two-programs)\nor over [HTTP](examples/chat/README.md#actor-transport). The [HTTP adapter](feratu_http/)\nuses `POST /command` for JSON replies and `GET /subscribe?topic=Alice` for\nan SSE stream of committed events. See [the chat walkthrough](examples/chat/README.md#commands-and-subscriptions)\nto try both from a terminal.\n\n## An annotated service\n\nThe [annotated counter](examples/counter/api.blood) exposes ordinary methods:\n\n```blood\nlet counter = Counting.create(\"counter-1\")\nlet _ = counter.add(5)?\nlet events = counter.add(10)?\nassert events == [Event.Added(10)]\nassert counter.total() == 15\nassert counter.revision() == 2\n\nlet restored = Counting.from_json(counter.to_json())?\nassert restored.total() == 15\n```\n\nHere is a minimal version of its definition. Blood runs the\n[Feratu generator](src/derive_api.blood) at compile time. Put the annotations\non operations inside a `service` and give each operation a body.\n\n```blood\n@derive(Copy, std.Json)\npub struct Counter { total: i64 = 0 }\n\n@derive(Copy, Eq, std.Json)\npub enum Event { Added { amount: i64 } }\n\n@derive(feratu.Api)\npub service Counting {\n    @feratu.state\n    fn initial() -> Counter { Counter {} }\n\n    @feratu.command\n    fn add(c: Counter, amount: i64) -> Vec<Event> { [.Added(amount)] }\n\n    @feratu.event\n    fn added(mut c: Counter, amount: i64) { c.total = c.total + amount }\n\n    @feratu.query\n    fn total(c: Counter) -> i64 { c.total }\n}\n```\n\n`Counting.create` returns a `Counting.Handle`. Calling `counter.add(5)?`\nbuilds a `Counting.Command.Add(5)` and runs `counter.command(...)` for you.\nThe command reads state and returns events. Only `added` can change `total`.\nFeratu stages the entire batch, advances the revision and returns the events.\nThe same runtime handles [handwritten actors](src/instance.blood).\n\n| Annotation | Signature and rules |\n| --- | --- |\n| `@feratu.state` | Exactly one initializer. Its inputs follow the ID in `create(id, ...)` and `open(path, id, ...)`. |\n| `@feratu.command` | One or more. `(state: S, ...) -> Vec<E>`; may declare `fails { feratu.CommandError }`. An empty batch leaves the revision unchanged. |\n| `@feratu.event` | One per event variant. `fn points_added(mut state: S, amount: i64)` handles `PointsAdded { amount: i64 }`. Match field names and borrow the payload. |\n| `@feratu.query` | `(state: S, ...) -> R`. Additional inputs become method arguments. The caller chooses the query by name. |\n| `@feratu.listen` | Optional, at most one. `(state: S, event: E) -> Vec<E>` queues follow-ups after each live event. |\n| `@feratu.done` | Optional, at most one. `(state: S) -> bool` controls `is_done()` and whether the actor accepts new commands. |\n\nKeep the state and event enum explicit and derive `std.Json` on both. They\nform the on-disk format. Commands own their arguments so they can cross task\nboundaries. Use `move` for owned strings and vectors. See the\n[notebook tests](examples/counter/notes_tests.blood) for a command with two arguments,\na query with an index, a listener and a completion predicate.\n\n### Keep the generated actor on disk\n\nRun `blood run counter.api.main -- annotated.json` twice with a fresh file.\nThe first run prints `Total: 1` and the second prints `Total: 2`.\n\n```blood\nlet counter = Counting.open(\"annotated.json\", \"counter-1\")?\ndefer Counting.Durable.close(move counter)?\nlet _ = counter.add(1)?\n```\n\n`open` loads the saved ID, state and revision and recovers pending events.\n`add` syncs a nonempty batch to the WAL before returning. Closing checkpoints\nthe snapshot and releases the lock. Use `Counting.from_json(json)?` and\n`handle.replay(events)?` for manual recovery in memory.\n\n### Queue generated commands\n\nBoth handles support scoped senders. For example, inside a test:\n\n```blood\nprovide { std.tasks.PoolTasks } {\n    let counter = Counting.create(\"counter-1\")\n    counter.with_mailbox({ current, result =>\n        if result is .Ok(events) {\n            let _ = dbg((current.revision(), events.len()))\n        }\n    }) { address =>\n        address.send(.Add(5))\n        address.send(.Add(10))\n    }\n    assert counter.total() == 15\n}\n```\n\nThe observer borrows the underlying `feratu.Instance` and the command result.\nUse `current.query({ c => c.total })` for a read during observation. On a\ndurable handle append `?` to `with_mailbox` to propagate I/O failures.\n`send` queues work; the observer sees successfully committed events or a\ncommand rejection. Recovery skips live observers.\n\n## Development\n\nThe core library and its tests live in [src/](src/). The [HTTP adapter](feratu_http/),\n[LLM client](feratu_llm/) and [agents](feratu_agent/) are separate packages.\nThe [counter](examples/counter/),\n[chat](examples/chat/) and [assistant](examples/assistant/) examples live under\n`examples/`. The chat includes [desktop](examples/chat/desktop/)\nand [web](examples/chat/web/) clients.\n\n```sh\nblood check\nblood test\nblood lint\n```\n\nFor the browser tests, install `wasm-ld` or Zig and Node 22.7+, then run:\n\n```sh\nblood run web.build.main\nnode --test examples/chat/web/test.mjs\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "dolbyzerr/feratu/examples/chat",
+    "dolbyzerr/feratu/examples/chat/desktop",
+    "dolbyzerr/feratu/examples/chat/web",
+    "dolbyzerr/feratu/examples/counter",
+    "dolbyzerr/feratu/feratu_agent",
+    "dolbyzerr/feratu/feratu_http"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

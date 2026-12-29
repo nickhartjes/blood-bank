@@ -1,0 +1,53 @@
+{
+  "key": "natalie-o-perret/libs/blood/tui",
+  "owner": "natalie-o-perret",
+  "repo": "libs",
+  "path": "blood/tui",
+  "repo_id": 1515338398,
+  "first_party": false,
+  "name": "tui",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Env"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "terminal",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Libraries and protocol implementations in Blood, Gleam, Go and Roc.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b2dbac9973daf02940c707e674fe1d35c69ccf2",
+  "latest_commit": 1798515954,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/tui/README.md",
+  "readme": "# tui\n\nPure terminal UI building blocks ported from Roc's `tui` package. There is no\ndirect Go counterpart. The library leaves terminal I/O, raw mode, dimensions,\ntimeouts and cleanup to the application. `app/` provides a runnable demo.\n\n```blood\nlet decoded = tui.keys.feed(tui.keys.empty(), std.bytes.of_str(\"aé🙂\\u{1b}[D\"))\nlet input = tui.editor.empty()\nfor key in decoded.keys { input = tui.editor.update(input, key) }\nlet visible = tui.editor.view(input, 40)\nlet frame = tui.screen.frame(\n    tui.screen.Size { width: 40, height: 10 },\n    [visible.text.clone()],\n    .At { x: visible.cursor, y: 0 },\n)?\nlet output = tui.screen.render(.First, frame)\n```\n\nWrite `output` to the terminal. Frame construction can fail with\n`tui.screen.Error.InvalidSize` or `.InvalidCursor`.\n\n[Ecosystem comparison](../../docs/ecosystem/blood.md#tui)\n\n## Dependencies\n\n`package.blood` uses Blood's `terminal` package, not its `tui` package, avoiding\nthe namespace collision. It reuses `terminal.Color` and\n`terminal.border_glyphs(.Single)`. There is no desktop UI dependency.\n\n```blood\nDep { name: \"terminal\", source: .Blood, caps: [.Env], allow_ffi: true }\n```\n\nBlood 0.0.19 resolves `terminal`, `ansi` and `ui.tokens` at commit\n`2d107f137191b2c89b36998034017627a48fbf34`. `terminal` declares `.Env` and FFI,\nso this package allows `.Env` too. None of this package's functions needs a\nhost service or invokes terminal-host FFI. There are no test dependencies.\n\nThe compatibility decoder is deliberately separate from `terminal.Decoder`.\nThe native decoder accepts more protocols and modifier sequences, treats\nEscape followed by text as Alt, and groups malformed UTF-8 differently.\nThe renderer preserves Roc's exact row-diff output and one-cell scalar policy,\nrather than duplicating Blood's native cell grid, host or event loop.\n\n## API\n\n- `tui.keys`: `Key`, `State`, `Feed`, `empty()`, `feed(state, bytes)`, `finish(state)`\n- `tui.mouse`: `Event`, `Button`, `Action`, `Report`, `read(bytes)`,\n  `read_report(bytes)`, `ENABLE`, `DISABLE`, `InvalidMouse`\n- `tui.editor`: `State`, `View`, `empty()`, `update(state, key)`,\n  `view(state, width)`, `click(state, width, column)`\n- `tui.style`: `Config`, `Span`, `span(text, config)`,\n  `gradient(text, (r1, g1, b1), (r2, g2, b2))`, `line(spans, width)`\n- `tui.screen`: `Size`, `Cursor`, `Frame`, `Previous`, `Error`,\n  `frame(size, lines, cursor)`, `styled_frame(size, lines, cursor)`,\n  `render(previous, next)`, `ENTER`, `LEAVE`\n- `tui.table`: `Column`, `Align`, `Error`, `view(columns, rows)`, `solid(columns, rows)`\n- `tui.clicks`: `State`, `Click`, `Result`, `empty()`, `update(state, event, now_ms, interval_ms)`\n- `tui.text`: `chars(text)`, `cells(text)`, `offset(text, scalar_index)`\n- `tui.demo`: `State`, `Menu`, `Choice`, `Window`, `window(state)`,\n  `update(mut state, key, now_ms)`, `frame(state)`\n\nExcept for the explicitly mutable demo model, inputs are borrowed and results\nare new values. Keep `Feed.state` between arbitrary byte chunks. Call `finish`\nonly on EOF or an application-owned timeout, then reset to `keys.empty()`.\nIt resolves a lone Escape without guessing how long the user paused.\nOversized CSI input emits one `Unknown` and drains through its final byte.\nCtrl-C interrupts every parser state. SGR mouse coordinates are zero-based.\nReports accept a button code up to 255 and coordinates from 1 to 65535 on the wire.\n\nThe editor stores UTF-8, counts Unicode scalars and limits insertion to 4096\nscalars. It filters C0, C1 and DEL. Combining sequences are not grapheme clusters.\nDisplay replaces everything except printable ASCII and eleven narrow table\nborder glyphs with `?`, without changing the stored editor text.\n\nStyles use `terminal.Color`: `.Default`, `.Ansi(index)`, `.Palette(index)` or\n`.Rgb { r, g, b }`. ANSI indices use their low four bits. Named Roc colours\nmap to ANSI indices 0 through 7. Config also has `bold` and `underline`.\nEach styled span resets SGR. Gradients interpolate per scalar, including both\nendpoints, with integer rounding down. Untrusted text cannot inject escapes.\n\nBuild frames through the constructors. Their fields are private to preserve\nvalidated dimensions, rows and cursor positions. `frame.size()`, `.rows()` and\n`.cursor()` return copies. Dimensions must be 1-512 by 1-256. Missing lines are\nempty, extra lines are ignored, and visible cells are clipped before styling.\nUse `.First` initially or after external screen damage, then\n`.After(previous_frame)` for row diffs. Resizing forces a full repaint.\n\nTables have ASCII or connected solid borders. Column widths exclude padding and\nborders. Total width is `1 + sum(width + 3)` and cannot exceed 512. Columns must\nbe non-empty, each width must be positive, and each data row must match the column\ncount. At most 252 data rows fit the 256-row frame limit. Errors are\n`.InvalidColumns`, `.InvalidRow` and `.TableTooTall`. Heading cells are bold.\nData cells keep their own style, including aligned padding.\n\nClick classification takes monotonic milliseconds and an application-owned\ndouble-click interval. A first press emits `Single` immediately. An identical\nsecond press within the inclusive interval emits `Double` and clears the pair.\nMovement to another cell and wheel presses cancel the pair. Zero interval\ndisables doubles, and a clock moving backwards cannot produce one.\n\n`tui.demo` ports the source demo's pure navigation model and frame. It retains\n100 rows, shows four, clamps Up/Down selection, supports\nTab/arrow/Enter/Edit/Cancel menus, row clicks, double-click editing, context\nmenus, wheel scrolling and editor click/drag. Mouse hit areas match the source's\n60-column by 12-row layout. The application supplies monotonic milliseconds.\n\n## Interactive demo\n\nFrom `blood/`, build the demo in its nested workspace.\n\n```sh\n(cd tui && blood build tui_demo.main -o tui-demo)\n./tui/tui-demo\n```\n\nThe demo needs at least 60 columns by 12 rows. Type text and press Enter to add\nrows. Ctrl-C quits. Up/Down select rows, Tab opens Edit/Cancel actions, and arrows\nplus Enter choose an action. Mouse reports support selection, double-click editing,\nright-click actions, wheel scrolling and input click/drag.\n\n`app/` is a separate `tui-demo` package. It depends on this library by path and\ndirectly on Blood's `terminal` package with `.Env` and `allow_ffi: true`. Its own\nempty FFI declaration permits the host's Libc service without adding application\nextern symbols. The pure library's manifest and capabilities are unchanged.\n`workspace.blood` and `package.lock` here make the demo independently buildable.\n\nBlood 0.0.19 exposes `terminal.Host`, not `terminal.App`. The demo uses\n`Host.open_options`, `read`, `write`, size queries, input deadlines and `close`.\nThe host owns reversible mouse/screen modes, raw-mode entry, descriptor flags and\nsignal cleanup. Keyboard negotiation and capability probes are disabled to keep\nthe Roc-compatible input grammar. Incomplete input resolves after an\napplication-owned 250 ms timeout. Resize reports are kept out of the key decoder.\nResizing repaints, or exits cleanly if the terminal becomes too small.\nHandled errors close the host before printing diagnostics and returning failure.\n\n## Checks and PTY test\n\nRun these checks from `blood/`.\n\n```sh\nblood check tui\nblood test tui\nblood lint tui\npython3 tui/tests/terminal.py\n```\n\nTests cover source expectations, all byte-split positions in mixed input,\nmalformed UTF-8, parser bounds, coordinate validation, scalar editing limits,\nexact VT output, native colours, gradients, maximum tables and navigation.\n\nThe Python command builds the real demo and uses only private local PTYs. It\nneeds Python 3's standard library, Blood and its normal native build tools, with\nno terminal emulator or network service. It is suitable for Linux CI and does not\ntouch the caller's terminal. It exercises the Roc terminal fixture's interactions,\nsplit Escape/UTF-8 input and Escape-menu timeout. It compares terminal attributes\nand descriptor flags before/after Ctrl-C, undersized-terminal failure, read-only\noutput entry failure, resize failure and SIGTERM. Screen/mouse/cursor cleanup is\nchecked in the captured VT output. Build files are temporary and removed.\n\nThe host cannot restore state after SIGKILL or machine failure. Terminal support\nfor mouse modes, truecolour and one-column box glyphs remains a host assumption.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "natalie-o-perret/libs/blood/tui/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

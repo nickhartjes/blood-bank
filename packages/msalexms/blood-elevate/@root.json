@@ -1,0 +1,44 @@
+{
+  "key": "msalexms/blood-elevate",
+  "owner": "msalexms",
+  "repo": "blood-elevate",
+  "path": "",
+  "repo_id": 1511820679,
+  "first_party": false,
+  "name": "elevate",
+  "version": "0.1.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Administrator rights on Windows for Blood programs, over a private channel",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "ipc",
+    "uac",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c101c732d65bb519351ccead0f23d1f16c660aae",
+  "latest_commit": 1798294779,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\".github/header.svg\" alt=\"blood-elevate: Administrator rights on Windows, over a private channel\" width=\"100%\"></p>\n\n# blood-elevate\n\n[![CI](https://github.com/msalexms/blood-elevate/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-elevate/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-elevate?color=d3202f)](https://github.com/msalexms/blood-elevate/releases) ![Blood 0.0.23](https://img.shields.io/badge/Blood-0.0.23-d3202f) ![Platform: Windows](https://img.shields.io/badge/platform-Windows-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)\n\n**A second process with administrator rights, and a private channel to tell it what to do.**\n\nWindows can't raise the rights of a program that already runs. So a program that needs them for one thing starts another process, Windows asks the person (UAC), and both talk through a pipe. This library is that start and that pipe. Your program stays without rights, and only the small part that needs them has them.\n\n## Features\n\n- `start` runs a program as administrator and gives back the channel to it. If the person says no, the error says so.\n- Frames in both directions: a kind, that you choose, and up to 1 MiB of bytes. Longer data goes in several.\n- Nothing in a `Link` waits, so it fits in the loop of a GUI or a terminal, without threads.\n- Each side sees when the other one closes or ends, after reading what came before.\n- Only the process that was started can join the channel.\n\n## Install\n\nRequires Blood 0.0.23. With Blood 0.0.19, use [`v0.1.0`](https://github.com/msalexms/blood-elevate/tree/v0.1.0). Blood is pre-alpha, so expect this library to change with it.\n\nIn your `package.blood`:\n\n```blood\ndeps: [\n    Dep { name: \"elevate\", source: .Git { url: \"https://github.com/msalexms/blood-elevate\", tag: \"v0.1.1\" }, allow_ffi: true }\n]\n```\n\nThen run `blood pkg lock`. The dependency needs `allow_ffi: true` for the system functions listed in its `package.blood`.\n\n## Quick start\n\nA program that starts itself again as administrator, and asks that second process whether it has the rights:\n\n```blood\nnamespace app\n\nconst ASK: u8 = 1\nconst ANSWER: u8 = 2\n\nfn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { elevate.ElevateError, std.sys.IoError } {\n    provide { elevate.ElevateSys } {\n        if std.sys.Env.arg(0) is .Some(word) && word == \"--helper\" {\n            helper(std.sys.Env.arg(1) ?? \"\")?\n            return 0\n        }\n        let link = elevate.start(std.sys.Process.self_path()?, [\"--helper\"])?\n        link.send(ASK, [])\n        while !link.is_gone() { // the loop of your program\n            if !link.turn() { std.sys.Clock.sleep(std.time.millis(5)) }\n            if link.next() is .Some(frame) {\n                std.sys.Stdio.write_out(frame.data.view_of())?\n                break\n            }\n        }\n        link.close()\n    }\n    0\n}\n\n/// Runs as administrator.\nfn helper(name: str) needs { elevate.ElevateSys, std.sys.Clock } fails { elevate.ElevateError } {\n    let link = elevate.join(name)?\n    while !link.is_gone() {\n        if !link.turn() { std.sys.Clock.sleep(std.time.millis(5)) }\n        if link.next() is .Some(frame) && frame.kind == ASK {\n            link.send(ANSWER, std.bytes.of_str(\"administrator: ${elevate.is_elevated()}\\n\"))\n        }\n    }\n    link.close()\n}\n```\n\n## Guide\n\n### The loop\n\n`send` only queues a frame. `turn` sends what fits, takes what has come and says whether something moved: when nothing did, rest a few milliseconds. Then take the frames with `next` until it gives `.None`. If you send much, look at `waiting` first: over `ENOUGH` the other side isn't keeping up.\n\n### The helper\n\nThe name of the channel is the last argument of the program that `start` runs. Give it to `join`. When `is_gone` says yes the other side has closed or ended, so end too: nothing should go on as administrator without its owner.\n\n### Security\n\n- The helper does what comes through the channel with full rights. Make its frames as narrow as you can: \"write this setting\" and not \"run this\".\n- The pipe has a random name of 128 bits, exists once, takes one client and no other computers. `start` compares the number of the process that joins with that of the one it started, and refuses any other.\n- The helper joins with `SECURITY_IDENTIFICATION`: the other side can ask who it is, but not act as it.\n- `join` refuses any name that isn't of one of these channels. It can't know who made it: any program of the person can start your helper, and Windows then asks the person first.\n\n### Testing without the prompt\n\n`start` is `offer`, the prompt and `accept`. For a test, call `offer`, start your helper in the usual way with the `name`, and `accept` it by the number of its process.\n\n## API\n\n| API | What it does |\n| --- | --- |\n| `start(program, args)` | Runs `program`, by its full path, as administrator, with the name of the channel after `args`. Waits for the person, and then up to 20 seconds for the program to join |\n| `join(name)` | The other end, in the program that was started |\n| `is_elevated()` | Whether this process has the rights already |\n| `Link.send(kind, data)` | Queues a frame |\n| `Link.waiting()`, `ENOUGH` | How many bytes are queued, and when that is a lot |\n| `Link.turn()` | Sends and takes what it can. Whether something moved |\n| `Link.next()` | The next whole `Frame { kind, data }` |\n| `Link.is_gone()` | The other side closed or ended |\n| `Link.finish(ms)` | Sends what is queued, for that long at most, and closes |\n| `Link.close()` | Closes now |\n| `offer()`, `Offer.accept(id, process)`, `Offer.close()` | The parts of `start`, for a process started in another way |\n| `ElevateError { message, refused }` | What went wrong, in words, and whether the person said no |\n| `ElevateSys` | The system calls: `provide` it once, and name it in `needs` |\n\n## Platforms\n\nWindows 10 or later. It compiles on Linux, so that a program for both can use it, but there `is_elevated` says no and the rest fails with an error. The channel is tested on Windows 11; the prompt itself can't be tested without a person. CI checks that it compiles on Linux.\n\n## Limits\n\n- The program that `start` runs begins with its window hidden.\n- Both ends are for one thread each.\n\n## Development\n\n```sh\nblood test\n```\n\n## Related\n\n- [blood-childproc](https://github.com/msalexms/blood-childproc): child processes with the same rights, with pipes that never make the caller wait.\n\n## Licence\n\nMIT, see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

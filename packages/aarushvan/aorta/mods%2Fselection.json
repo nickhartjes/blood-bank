@@ -1,0 +1,63 @@
+{
+  "key": "aarushvan/aorta/mods/selection",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/selection",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.selection",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta.graphemes",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/selection/README.md",
+  "readme": "# aorta.selection\n\nSyntax-aware expand/shrink selection over document text plus an anchor/head pair. Pure Blood\nfunctions and plain owned state in `mods/selection/selection.blood`; tests in\n`mods/selection/selection_tests.blood`.\n\n## What works\n\n- **Offsets**: all offsets are UTF-8 byte offsets. Inputs are clamped to the text length and\n  snapped left to extended grapheme cluster boundaries, so results never split a character.\n  Empty text always gives `(0, 0)`.\n- **Words/identifiers**: letters, digits, `_`, `$` and non-ASCII bytes form identifiers. A caret\n  at the start, inside, or at the end of a word selects that word; a partial selection snaps\n  outward to the whole word.\n- **Brackets**: `( )`, `[ ]`, `{ }` pair by nesting; mismatched and unmatched brackets are\n  ignored. Each pair offers its inside range (between the brackets) and its full range\n  (including brackets), so `(a + (b * c))` expands `b` → `b * c` → `(b * c)` →\n  `a + (b * c)` → `(a + (b * c))`.\n- **Call/index ranges**: when an identifier sits directly before an opening bracket, the range\n  `word(...)` (or `word[...]`, `word{...}`) is offered outside the brackets, e.g. `foo(bar, [baz])`\n  expands `baz` → `[baz]` → `bar, [baz]` → `(bar, [baz])` → `foo(bar, [baz])`. A bracket after\n  whitespace (`f (x)`) is not attached to the word.\n- **Strings**: `\"...\"` and `'...'` ending on the same line, and `` `...` `` which may span lines,\n  with backslash escapes. Words inside a string expand to the word, then the string content\n  without quotes, then the whole literal including quotes, then any enclosing bracket.\n- **Brackets in strings**: brackets inside a string literal are never paired, so `f(\"a ) b\")`\n  still expands `a` → `a ) b` → `\"a ) b\"` → `(\"a ) b\")` → `f(\"a ) b\")`. An escaped quote does not\n  end the string.\n- **Comments**: `//` to end of line and `/* ... */` are inert: quotes, words and brackets inside\n  them are not candidates. An unterminated quote (apostrophe in prose, or `'`/`\"` with no closer\n  before the newline) is treated as an ordinary byte, so later brackets still pair. A backtick\n  with no closer runs to end of file and is ignored as an unterminated string.\n- **Root**: a selection equal to the whole document never expands. When no candidate encloses\n  the selection, `expand` returns the normalised range unchanged.\n- **Shrink**: `History` remembers the range before each successful expansion, so `shrink` walks\n  back exactly to the original caret or selection range. A remembered entry is used only\n  if it is valid for the current text and expanding it once reproduces the current selection;\n  otherwise it is dropped. With an empty or fully stale history, `shrink` falls back to the\n  largest strict candidate range inside the current selection (e.g. `(b * c)` → `b * c` →\n  `b`).\n- **Lines** (optional helper): `line_span` gives the line containing a caret without its `\\n`\n  or `\\r\\n`; `line_selection` gives the full lines touched by a selection. CRLF, a final newline\n  (leaving an empty last row) and out-of-range offsets are handled.\n\n## Test command and output\n\nRun in `Aorta\\`:\n\n```\ntools\\hb.ps1 -Lane selection check mods/selection\nok: check\n\ntools\\hb.ps1 -Lane selection test mods/selection --engine native\nok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0\n```\n\nCovered (18 tests): `std.Storable` + copy; words from caret/partial/end/boundary/whitespace and\nidentifier bytes; nested brackets with full history round-trip and root no-op; mixed bracket\ntypes with spaces and curly braces; call/index ranges, whitespace separation; strings\ndouble/single with words → content → literal → bracket and history round-trip; brackets inside\nstrings not pairing and not hiding the real closer; escaped quotes; multiline backticks and a\nlone backtick; line/block comments, prose apostrophe and unterminated single-line quote; pure\n`shrink` chain; history fallback, stale-entry discard, `clear`, and post-edit staleness;\nclamping, empty text, grapheme snapping, reversed selections; `contains`; line helpers on LF,\nCRLF and trailing newline.\n\n## Known gaps\n\n- The scanner is lexical, not a full parser. It knows identifiers, strings, comments, the three\n  ASCII bracket pairs and `word(`-style ranges; it has no AST nodes for statements, calls with\n  whitespace, argument lists without brackets, operators, `<>` generics, regex literals, raw\n  strings, heredocs, character literals/lifetimes (`'a` looks like an unterminated quote and is\n  skipped as an ordinary byte) or language-specific syntax. Selection of a keyword like `if`\n  stops at the word.\n- Block comments do not nest (`/* /* */` ends at the first `*/`). Comment content is inert, so\n  expanding a caret on a word inside a comment does nothing.\n- Each call rescans the whole text once in a single pass and keeps only the best matching range,\n  with no candidate-list allocation. Fine for ordinary buffers; on very large documents it is\n  done once per key press. Large-document exactness and native perf regression tests cover this.\n- `expand` returns forward-facing ranges (`anchor = lo`, `head = hi`); it does not preserve a\n  reversed direction on a no-op except through `normalized`, which keeps direction.\n- Shrink fallback chooses the largest candidate strictly inside the selection; when two words\n  tie (e.g. from a multi-word range) it picks the first in document order.\n- Line selection is only a helper; it is not part of the `expand` candidate ladder.\n- Not integrated into `app/`; see below for the calls the app would make.\n\n## State and `std.Storable`\n\n`Selection`, `History` and the internal `Span`/`Opening` hold only `u64`, `u8`, `Vec` and fixed\nrecords; there are no linear handles, channels, views or closures. `History` (the expansion\nstack) can live directly inside the `S` type of `ui.app.Runner.next` (`std.Storable`); tests\nassert `needs_storable<History>()` and `needs_storable<Selection>()`. Nothing needs to live\noutside `S`. `History` is affine, so when stored in `S` call its methods with `mut h` and do not\nexpect implicit copying; `h.clone()` works if a snapshot is needed.\n\n## API\n\nNamespace `aorta.selection`, package `aorta.selection`:\n\n### Types\n\n- `Selection { anchor: u64, head: u64 }` (`Copy`, `Eq`)\n  - `Selection.new(anchor, head) -> Selection`\n  - `Selection.lo(s) -> u64`, `Selection.hi(s) -> u64`, `Selection.len(s) -> u64`,\n    `Selection.is_empty(s) -> bool`\n- `History` (`Eq`): plain stack of earlier selections.\n\n### Plain functions (stateless)\n\n- `normalized(text, sel) -> Selection` — clamp both ends to the text, snap left to grapheme\n  boundaries, keep direction.\n- `expand(text, sel) -> Selection` — smallest enclosing candidate range, or the normalised\n  forward range unchanged at the root / when nothing encloses it.\n- `shrink(text, sel) -> Selection` — largest strict candidate inside `sel`, or the normalised\n  forward range unchanged.\n- `line_span(text, at) -> Selection` — the line around `at`, without its line ending.\n- `line_selection(text, sel) -> Selection` — full lines touched by `sel`, without trailing\n  line ending.\n- `contains(outer, inner) -> bool` — inclusive containment of ranges.\n\n### History methods (state in `S`)\n\n- `History.new() -> History`\n- `History.depth(h) -> u64` — number of remembered steps.\n- `History.clear(mut h)` — forget history (call when the selection is changed by another command\n  or the text is edited).\n- `History.expand(mut h, text, sel) -> Selection` — expand and push the previous range when it\n  changed.\n- `History.shrink(mut h, text, sel) -> Selection` — pop back to the previous range; falls back\n  to `shrink(text, sel)` when the stack is empty or stale.\n\n### Calls the app makes\n\n- **On startup/open buffer**: nothing. Put `sel: aorta.selection.History` (or just\n  `aorta.selection.Selection` if no shrink history is wanted) in `S`; `History.new()` is\n  already the default (`stack: []`).\n- **Each frame**: nothing; no state to poll and no resources to release. For drawing, read the\n  buffer's `anchor`/`caret` as usual; if storing `Selection`, normalise with\n  `normalized(text, sel)` and read `.lo()`, `.hi()`.\n- **On input**:\n  - Expand selection (e.g. Shift+Alt+Right / Expand Selection):\n    `let next = aorta.selection.History.expand(mut s.sel, text, Selection.new(b.anchor, b.caret)); b.anchor = next.anchor; b.caret = next.head`.\n    For stateless use: `let next = aorta.selection.expand(text, Selection.new(b.anchor, b.caret))`.\n  - Shrink selection (e.g. Shift+Alt+Left / Shrink Selection):\n    `let next = aorta.selection.History.shrink(mut s.sel, text, Selection.new(b.anchor, b.caret)); b.anchor = next.anchor; b.caret = next.head`.\n    Stateless fallback: `aorta.selection.shrink(text, Selection.new(b.anchor, b.caret))`.\n  - Optional select line: `let ln = aorta.selection.line_span(text, b.caret)` or\n    `aorta.selection.line_selection(text, Selection.new(b.anchor, b.caret))`, then assign\n    `b.anchor = ln.anchor; b.caret = ln.head`.\n  - Any other selection-changing command or a text edit should call\n    `aorta.selection.History.clear(mut s.sel)` so the next shrink starts fresh. Until that is\n    wired, stale entries are dropped automatically when they no longer reproduce the current\n    range.\n- **On exit**: nothing. `History` owns no OS resources or linear values; it is dropped with `S`.\n\n### App-side changes needed (not done here)\n\n- Add `aorta.selection` to the app package dependencies (pure package, no capabilities).\n- Add `sel: aorta.selection.History = aorta.selection.History.new()` to the app `S` and\n  call `clear` when other commands change the selection or after edits.\n- Add key bindings/menu commands for expand/shrink (and optionally line selection) that apply\n  the returned `anchor`/`head` pair to the active buffer. No changes are needed in `core/`,\n  `pkg/`, `std/`, `workspace.blood` or other mods.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

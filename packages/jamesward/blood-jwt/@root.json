@@ -1,0 +1,119 @@
+{
+  "key": "jamesward/blood-jwt",
+  "owner": "jamesward",
+  "repo": "blood-jwt",
+  "path": "",
+  "repo_id": 1508111688,
+  "first_party": false,
+  "name": "jose",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "jwt",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http.tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "testcontainers",
+      "source": "git",
+      "url": "https://github.com/jamesward/blood-testcontainers",
+      "tag": null,
+      "branch": "main",
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Blood JWT Extras Beyond pkg/jwt",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "350f0298e5b400d828b37be52a7368ac3bf76004",
+  "latest_commit": 1798550356,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-jwt\n\nWhat Blood's own [`pkg/jwt`](https://github.com/anomalyco/blood/tree/main/pkg/jwt) leaves out of\nJSON Web Tokens: RSA and ECDSA signatures, JWKs and JWK Sets, and remote key sets with rotation.\nPackage and namespace `jose`.\n\n> Blood is pre-alpha, and so is this library. Its cryptography comes from Blood's `pkg/tls` and\n> `std.crypto`, which are unaudited. Don't rely on it in production yet.\n\n`pkg/jwt` signs and verifies with HMAC and Ed25519 keys, and has a hook for other algorithms. Identity\nproviders sign access tokens with RSA or ECDSA and publish their keys as a JWK Set. This library\nadds those through the hook, so `pkg/jwt` still reads every token and checks its header and\nclaims, and a verified token is a `jwt.RawToken`. If you hold an HMAC or Ed25519 key yourself and\nneed no JWKs, use `pkg/jwt` alone.\n\n| Algorithm | Verify | Sign |\n|---|---|---|\n| HS256, HS384, HS512 | Yes | Yes |\n| RS256, RS384, RS512 | Yes | No (see below) |\n| PS256, PS384, PS512 | Yes | Yes |\n| ES256, ES384 | Yes | Yes (RFC 6979 deterministic nonces) |\n| EdDSA (Ed25519) | Yes | Yes |\n\nRS* signing isn't offered: `pkg/tls` exports no constant-time RSA private operation for\nPKCS#1 v1.5 padding, and a variable-time one would leak the key. Sign with PS256 instead; every\nlibrary that verifies RS256 verifies PS256 too. P-521 (ES512), JWE and the JWS JSON\nserialization aren't supported.\n\n## Verifying a token\n\n```blood\nlet keys = jose.parse_jwks(jwks_json)?\nlet policy = jose.Policy {\n    algs: [.RS256, .ES256],\n    issuer: .Value(\"https://issuer.example\"),\n    audience: .Value(\"https://mcp.example/mcp\"),\n    typ: \"at+jwt\",\n}\nlet verified = jose.verify(token, keys, policy, now_s)?\nlet subject = verified.claims.sub\n```\n\n`algs`, `issuer` and `audience` are required. Writing `.Any` for `issuer` or `audience` skips\nthat check, and it should be a deliberate choice: without an audience check, a token the same\nissuer minted for another service verifies here (RFC 8725 §3.9). Set `typ` too where the issuer\ntypes its tokens (`at+jwt` for OAuth access tokens, RFC 9068), so a token of another kind\ncan't pass for an access token. `verified.claims` holds the registered claims; read the others from\n`verified.payload_json`.\n\n`jose.verify` checks, in order:\n\n- The token is at most `policy.max_len` bytes (16 KiB), and its header is one `pkg/jwt` accepts:\n  strict base64url and JSON, no duplicate members, nothing unsupported (`crit`, `b64`, `zip`,\n  `enc`). Its `alg` is one `policy.algs` lists exactly.\n- A key verifies the signature. With a `kid` (which must not be empty), only keys with that\n  `kid` are tried. A key must fit the algorithm: HMAC only with `oct` keys at least as long as\n  the hash, RSA only with RSA keys, each curve only with its own algorithm, and the JWK's\n  `alg`, `use` and `key_ops` (`verify`) must allow it. Keys named in the header (`jwk`, `jku`,\n  `x5u`, `x5c`) are never used. At most 8 keys are tried per token, so put a `kid` on your\n  keys when a set holds more.\n- When `policy.typ` is set, `typ` must match.\n- Only then does `pkg/jwt` decode and check the claims: `exp` (required unless\n  `require_exp: false`), `nbf` and `iat` against `now` with `leeway_s` (at most a day), `iss` and\n  `aud`. A token whose `iat` is in the future is refused, which is stricter than RFC 7519.\n\nA refused token fails `jose.Error.Token { error }`, with `pkg/jwt`'s reason in `error`; `.NoKey`\nmeans no key fits it. Error messages quote a token's strings escaped and cut to 64 bytes, so they're\nsafe to log.\n\n`jose.verify_jws` checks the signature and header alone, for payloads that aren't JWTs.\n\n## Signing\n\n```blood\nlet key = jose.parse_jwk(private_jwk_json)?\nlet token = jose.sign(\"{\\\"sub\\\":\\\"ada\\\",\\\"exp\\\":2000000000}\", key, .ES256, \"JWT\")?\n```\n\nThe header holds `alg`, `typ` (unless `\"\"`) and the key's `kid`. The key's `key_ops`, when\nset, must include `sign`. PS* signing needs `std.sys.Random` for its salt and fails when the\nrandom source does; ES* and EdDSA nonces are deterministic (RFC 6979, RFC 8032).\n\n## Keys\n\n`jose.parse_jwk` checks a key as it reads it: an RSA modulus of 2048 to 4096 bits with a\nvalid exponent, an EC point on its curve, an Ed25519 key of the right size, and private parts\nthat match the public key.\n\n- `jose.parse_jwks` reads a published set, such as an issuer's: it leaves out keys it can't\n  use (RFC 7517 §5) and also shared secrets and keys with private parts, which never belong in\n  a published set. It reads at most 100 keys.\n- `jose.parse_private_jwks` reads a set of your own keys, secrets included.\n- `jose.public_jwks(keys)` publishes the public halves; `jose.thumbprint(key)` is the RFC 7638\n  thumbprint (shared secrets have none).\n- `jose.wipe(key)` zeroes a key's private parts. Copies made earlier, by cloning it or in the\n  JSON it was read from, aren't reached; Blood has no way yet to wipe memory as it's freed.\n\nA key built by hand, without `parse_jwk`, isn't checked until it's used. Signing re-checks its\nprivate parts.\n\n## Remote key sets\n\n```blood\nlet source = jose.JwksSource { url: \"https://issuer.example/.well-known/jwks.json\" }\nprovide { jose.KeySet.Remote(source) } {\n    let verified = jose.verify_remote(token, policy, now_s)?\n}\n```\n\n`jose.KeySet.Remote` fetches the set over HTTPS (redirects aren't followed, private addresses\nare refused) and caches it for `max_age_s` (an hour). A token naming a `kid` the set doesn't\nhold makes it fetch again, because the issuer may have rotated its keys, but at most once per\n`min_refresh_s` (a minute, never under a second). One worker fetches at a time; the others use\nthe keys held meanwhile, or wait for the first ones. When a refresh fails, or brings an empty\nset, the keys held stay in use for up to `max_stale_s` (a day) after the last successful fetch,\nand are refused after that. A first load that fails is retried after 5 seconds at the soonest.\n`jose.verify_remote` checks the token's header before asking for keys, so a token it would\nrefuse can't make the set refresh. The cache lives as long as the `provide` that holds the\nlayer, so provide it once, around the server.\n`jose.KeySet.Static(keys)` serves a fixed list.\n\n## Security notes\n\n- Adversarial reviews of verification, key parsing and signing\n  ([`SECURITY-REVIEW.md`](SECURITY-REVIEW.md)) and of remote key sets\n  ([`SECURITY-REVIEW-JWKS.md`](SECURITY-REVIEW-JWKS.md)) are in the repository, with how each\n  finding was resolved.\n- ECDSA signatures are malleable: `(r, n - s)` verifies as well as `(r, s)`. Don't key a\n  replay cache on the signature or the token text; use `jti`.\n- In a JWK, strings with unpaired UTF-16 surrogates read as U+FFFD, so two such `kid`s compare\n  equal. In a token they're refused.\n- An Ed25519 public key of small order is accepted when read, but never verifies anything.\n\n## Testing\n\n```sh\nblood test     # unit tests, plus the Docker interop tests when a daemon answers\nblood check && blood lint\n```\n\n| File | Covers |\n|---|---|\n| `jose_tests.blood` | RFC 7515, 7520, 8037 and 7638 vectors; signing round trips; refused tokens, keys and claims |\n| `jwks_tests.blood` | Fetching, caching, rotation, the refresh limit, URL checks |\n| `interop_tests.blood` | panva/jose 6.3.1 in Docker: its tokens verify here, ours verify there |\n| `readme_tests.blood` | The examples in this README |\n\nThe vectors in `vectors.blood` are generated from the RFC text, not retyped.\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "jamesward/blood-mcp",
+    "bangedorrunt/blood-mcp"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

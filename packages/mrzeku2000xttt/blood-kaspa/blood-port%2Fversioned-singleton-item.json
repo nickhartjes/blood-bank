@@ -1,0 +1,38 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/versioned-singleton-item",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/versioned-singleton-item",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_versioned_singleton_item",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/versioned-singleton-item/README.md",
+  "readme": "# Versioned singleton item fallback and migration policy\n\nThis distinct cap-free Blood package ports the original singleton\nCachedDbItem key/fallback/action ordering of Rusty Kaspa v2.3.0\n(commit 2607c4629fe3eddad4e957247c6955358fc96e04). It supplements the\nearlier versioned-store-keys module: a singleton eagerly migrates on a\nlegacy read, whereas CachedDbAccess versioned rows merely return the\nconverted value without rewriting the physical row.\n\nPinned original sources are database/src/item.rs (CachedDbItem\ndeclaration, clone, new, new_with_version_suffix, read, write, remove,\nupdate), database/src/key.rs, database/src/registry.rs,\ndatabase/src/writer.rs and consensus/src/model/stores/virtual_state.rs.\nConcrete VirtualState physical keys are legacy [28] and post-Toccata\ncurrent [28,1]; current version suffix is 1. The pinned VirtualState\nstore constructs this exact versioned singleton, initializes its\nlast-known-good cache through read, and publishes that LKG value\nbefore its subsequent state-store write. This module ports only the\nsingleton policy, not VirtualState bincode or actual LKG/consensus\noperation.\n\n## Exact control and byte-key semantics\n\n| Operation | Original observed lookup/action order |\n|---|---|\n| read warm cache | return cached value, no key probe / write |\n| read cold live | probe exact live; decode current; cache |\n| read corrupt present live | fail current decode, **never legacy fallback** |\n| read cold legacy | probe missing live then exact legacy; decode/convert; put current; delete legacy; cache |\n| read missing | probe live then configured legacy if present; miss |\n| write | set cached value, put current only |\n| remove | clear cache, delete current, then legacy if configured |\n| update | cache/live/legacy source then operation, cache updated value, put current only |\n\nEspecially important: update through a legacy fallback does **not**\nexecute read's eager migration delete; legacy remains on disk. A\nlive-present/legacy-present state is therefore possible and original\nread selects live. Even if live decoding fails, an existing valid\nlegacy row is not a fallback. The constructors also support plain\nsingleton, previous-version suffix, and exact same-suffix alias control\n(the latter is not a recommended migration). Deletes remain distinct\nordered intents even if the two keys alias.\n\nOpaque ItemLayout constructors plain(prefix), versioned(prefix,current,\nprevious), and virtual_state_layout() produce exact current and optional\nlegacy keys. Prefix may be at most 64 bytes; constructed key at most 65.\nSnapshot contains at most 64 physical key/value claims and 64 independently\nprovided decode claims; each modeled value at most 262,144 bytes.\nDuplicate physical or decoder keys, invalid widths/oversize, and a\ndecode claim not bound to the exact physical key and bytes refuse.\nMissing decoder result for a present probed row is CodecBinding. A\npresent claim with canonical=None represents decoder failure, not absence.\nThe caller owns the actual decoder, legacy conversion, serialization\nand update operation; the package only binds their reported canonical\nbyte representations to the physical source. It never proves those\nbytes are valid VirtualState/UTXO/consensus data.\n\nread_plan, write_plan, remove_plan and update_plan return an opaque\nread-only Plan. report exposes ordered physical read keys and\ndiagnostic action intents (kind0 put, kind1 delete, kind2 cache\nset/clear), decoder origin and result. update_plan binds the caller's\nold canonical input to the actually selected source before accepting\nthe caller-supplied encoded result. This is not an updater/DB writer.\nNo physical actions or cache mutations are performed by this package.\n\n## Failure order, not recommended physical publication\n\nOriginal read migration publishes two separate operations: successful\nput followed by legacy delete. Simulated put failure leaves the old\nrow/cache unchanged; failure of the later delete leaves both rows and\nno newly cached value. Original write/update updates its cache before\nattempting put; therefore a simulated failing put can leave the\nattempted value cached while physical bytes remain old. Original\nremove clears cache before deleting physical keys; partial failure can\nleave legacy or current rows. These are observed exact original\naction orders, not a claim that a real RocksDB transaction is atomic.\nA future Blood production store must model whole durable atomic\npublication and avoid advancing visible cache/LKG before that succeeds.\nDo not execute these diagnostic order steps as independent irreversible\noperations in a real node.\n\n## Independent original method differential\n\ngenerate.py extracts exact original CachedDbItem declaration and impl\n(including clone and all six operations above), DbKey constructors,\nregistry numeric enum, original DbWriter trait, concrete VirtualState\nsuffix. It compiles unchanged original Rust method bodies in Rust\n1.85.1 with a std-only in-memory adapter: exact key point lookups, ordered\nBTreeMap physical model, mutex, RwLock adapter, explicit synthetic codec\ntags and synthetic fail-at-N put/delete. A separate deterministic Python\nmodel creates every case and expected trace; original compiled output\nmatches all 180 including key construction, result/decoder outcome, read\norder, attempted put/delete bytes, final cache and final synthetic rows.\nOf these, 56 actually exercise instrumented in-memory I/O failure.\nCold/warm, legacy/current/coexisting/corrupt/missing, prior suffix,\nordinary item, alias, update and no-op deletes are covered.\n\nBlood native and VM reproduce the same 180 traces (12 grouped tests)\nplus a bounds and forged codec/operation-claim test. Test-only simulate\nis private, mutates only local synthetic vectors, and does not touch\nfilesystem. No actual Rust bincode/serde, RocksDB, DB read failure,\nserializer failure, cache concurrency, process crash, power-loss,\nphysical write, live node or real consensus migration is tested in this\npackage. Synthetic old/current decoder tags are deliberately not valid\nKaspa state bytes. Original source extractor/codec adapter use no\nexternal crates or package download.\n\n## Reproduce\n\nUse verified Blood 0.0.22 with supported native compiler, and local\nRust compiler. Run BLOOD=/path/blood RUSTC=/path/rustc ./test.sh\nNEW_SCRATCH. The script checks all original source hashes, recompiles the\noriginal extracted methods, compares Python and original trace bytes,\nregenerates the source-only synthetic fixtures, and runs check/lint,\n13 VM and 13 native tests, plus four failed external compiler attempts\nto forge/call private layout/plan/test helpers. See VERIFICATION.json.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/versioned-singleton-history"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

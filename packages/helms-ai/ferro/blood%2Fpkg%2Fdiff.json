@@ -1,0 +1,56 @@
+{
+  "key": "helms-ai/ferro/blood/pkg/diff",
+  "owner": "Helms-AI",
+  "repo": "ferro",
+  "path": "blood/pkg/diff",
+  "repo_id": 1514602675,
+  "first_party": false,
+  "name": "diff",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Ferro — Helms AI systems programming language (downstream of Helms-AI/blood).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0d3cb2ea1b163eb1d0f1ce29e275783731a2e974",
+  "latest_commit": 1798571681,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/pkg/diff/README.md",
+  "readme": "# diff\n\n`pkg/diff` compares bytes, writes unified patches, applies one file's patch, and matches edits in\npure Blood with `caps: []`. `apps/bdiff` handles files, directories, and terminal output.\n\n```blood\nlet old = \"port = 8000\\n\"\nlet new = \"port = 8080\\n\"\nlet patch = diff.format_unified(old, new, \"before\", \"after\", 3)\nlet rebuilt = diff.apply_unified(old, patch)?\nassert rebuilt.view_of().eq(new)\n```\n\n## Public API\n\n| Call | Result |\n| --- | --- |\n| `diff_lines(a, b)` | Maximal `Equal`, `Delete`, and `Insert` runs. |\n| `stats(edits)`, `group_hunks(edits, context)` | Counts; owned hunks with ranges. |\n| `format_unified` / `format_unified_raw` | Unified patch from UTF-8 or byte labels; zero bytes when identical. |\n| `apply_unified(base, patch)` | Exact-context single-file applier; fails with `PatchError`. |\n| `patch_rows(patch)` | Zero-copy cursor over unified patches. |\n| `compare(a, b, options, context)` | `Comparison` with script; stream `Section`s via `next`, plus `changed`, `visible_stats`. |\n| `same_lines(a, b, options)` | Case/space-folding comparison without a script. |\n| `Differ.new(move base)` | Reusable base and scratch: `update`, `edits`, `original`. |\n| `jsdiff_runs`, `jsdiff_patch` | `diff@8.0.4`-compatible runs and patch formatting. |\n| `edit_matches`, `edit_apply` | Exact LF, Unicode, and trailing-whitespace matching; preserves region line endings. |\n\n`Options` selects `space` (`.Exact`, `.Trailing`, `.Change`, `.All`), `ignore_case` (ASCII-only),\n`ignore_blank`, and `algorithm` (`.Standard`, `.Minimal`). Zero-based offsets; `Edit` has\n`op`, `a_start`, `a_len`, `b_start`, `b_len`, covering both inputs in order.\n\n## Limits\n\n`apply_unified` checks context and deleted lines byte for byte and never writes partial output.\n`PatchError` is `NotAPatch` (no line field), or `BadHunk`, `Mismatch`, or `MultiFile` (a second\n`--- ` or `diff --git ` header) with 0-based patch line `at`. Formatting then applying round trips\nexactly for differing inputs, including CRLF and missing newlines; identical inputs emit zero bytes,\nwhich `apply_unified` rejects with `NotAPatch` (skip applying empty patches). Ignore flags describe only visible changes; use\nexact comparison for round trips and `Comparison.changed(a, b)` to settle `ignore_blank`.\n\nStandard bounds search work and may tie differently from `diff_lines`; `.Minimal` searches\nshortest and can take quadratic time. Large ranges fall back to replacement. `patch_rows` `raw`\nspans include trailing newlines and partition the patch; `label`, `section`, and `text` omit\nmarkers and newlines.\n\n## C ABI\n\n```sh\nblood build pkg/diff --cdylib --target wasm32-unknown-unknown -o libblood_diff.wasm\nblood build pkg/diff --cdylib -o libblood_diff.so --emit-header blood_diff.h\n```\n\nTen exports: `blood_diff_abi_version`, `blood_diff_unified`, `blood_diff_patch`,\n`blood_diff_lines`, `blood_edit_find`, `blood_edit_replace`, `blood_differ_new`,\n`blood_differ_lines`, `blood_differ_unified`, `blood_differ_free`.\n`blood_diff_abi_version()` returns `1`. `blood_diff_unified` writes jsdiff-compatible unified patches\n(one-shot header flags are separate from `blood_differ_unified`); `blood_diff_patch` prepends a\nlittle-endian 16-byte counts header; `blood_diff_lines` prepends a little-endian 16-byte header\nbefore 40-byte runs;\n`blood_edit_find` returns spans and matched tier; `blood_edit_replace` returns the replaced file.\n\nWriters return the total byte length needed and write `min(total, cap)`; pass `cap == 0` to size.\nLengths exceeding `INT64_MAX` (`std.i64.MAX`), packed-total overflow, or overflowing 32-bit header fields return\n`-1` (`BDIFF_ERR_OVERFLOW`). Malformed UTF-8 is compared as opaque bytes.\n\n- **Slices:** `(NULL, 0)` is the only legal null (sizing probe). `(NULL, n)` for `n > 0` or an\n  impossible length is rejected before entering Blood: the native trap firewall returns `0`\n  (which collides with a valid 0-byte writer length), while freestanding `wasm32` traps. Nonempty\n  slices must be live and output must be disjoint from inputs.\n- **JS/Bun callers:** Use `BigInt` for handles and writer results in Wasm and `bun:ffi`. JavaScript\n  strings are UTF-16; `Buffer.from(text, \"utf8\")` replaces unpaired surrogates (`0xD800..0xDFFF`)\n  with 3-byte `U+FFFD`, shifting returned byte offsets and spans. Reject or pass through unpaired\n  surrogates before encoding and convert returned byte offsets back to UTF-16 indices (for example, `bytes.subarray(0, offset).toString(\"utf8\").length` for valid UTF-8 on a character boundary).\n\n`blood_differ_new(base, len)` copies the base once and returns an opaque `uint64_t` handle (0 on\nfailure); the base can be released immediately. Updates, labels, and output are borrowed for the\ncall; reuse retains indexes, scratch, and buffers. Serialize calls. `blood_differ_lines` and\n`blood_differ_unified` take `flags = 0` or `BDIFF_MINIMAL` (1); bad flags or an invalid, stale,\nor busy handle return `-2` (`BDIFF_ERR_INVALID`) without writing. `blood_differ_free` ignores\nzero, invalid, busy, and freed handles; busy handles still need freeing.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "helms-ai/ferro/blood/apps/bbat",
+    "helms-ai/ferro/blood/apps/bdiff",
+    "helms-ai/ferro/blood/compiler",
+    "helms-ai/ferro/blood/pkg/git"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

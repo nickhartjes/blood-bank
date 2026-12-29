@@ -1,0 +1,44 @@
+{
+  "key": "mmh3-org/mmh3/blood/h3rdma",
+  "owner": "mmh3-org",
+  "repo": "mmh3",
+  "path": "blood/h3rdma",
+  "repo_id": 1368117703,
+  "first_party": false,
+  "name": "h3rdma",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "A fast inference engine optimized to MiniMax H3 video and image.",
+  "topics": [
+    "cuda",
+    "rust",
+    "metal"
+  ],
+  "default_branch": "master",
+  "latest_sha": "8c2ffb3a78ebab34ea4f64bdbbbc0575ce1aa068",
+  "latest_commit": 1798567455,
+  "versions": [],
+  "license": "MIT",
+  "stars": 64,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/h3rdma/README.md",
+  "readme": "# h3rdma\n\nBlood 0.0.25 host bindings for the existing mmh3 RoCE transport. The package\nuses C and Blood only. Run the commands below from the repository root.\n\n## Worker transport\n\nOn 64-bit little-endian Linux with libibverbs headers and library, run\n\n```sh\nmake -C blood RDMA=verbs app test\n```\n\nThe worker links the bridge into the executable. The system loader must\nbe able to find libibverbs on the deployment host. With the default build\nor on macOS, the worker uses TCP and needs no verbs installation.\n\nOnly use registered memory with trusted workers and a trusted coordinator\non a private network. The coordinator relays queue pair addresses and\nremote keys for the duration of the session. The socket token does not\nencrypt this exchange. The buffers live in host memory. Transfers include\ncopies between the host and GPU.\n\nIn auto mode, ranks in different processes offer links before registering\ntheir buffers. Unavailable devices and one-sided offers leave the pair on\nTCP. A rank can use both transports in the same exchange. After pairing,\na connection, registration or write failure ends the session. Falling back\non one side would send unexpected data to the other rank. A connected\npair exchanges two TCP barriers per phase, one before consuming the\nreceived bytes and another before reusing that memory.\n\n`worker --transport socket` disables the offers. The leader can run on a\nmachine without RDMA. If a leader offers addresses in its greeting, an\nautomatic worker can establish a separate link for this connection.\nThe reply advertises only a completed connection with matching path counts.\n\nThe leader writes a bandwidth probe into the worker's registered memory\nand reads decoded video chunks from it. Both operations use the byte count\nin the descriptor. The worker keeps this memory until the leader sends an\nempty Release message. Sending the descriptor and receiving the complete\nrelease header share a 60-second deadline, twice the transfer timeout.\nAn empty chunk always travels inline. The worker reuses the registration for smaller requests and\nreplaces it before larger ones. A registration failure sends the chunk\ninline or reports the failed probe. Other replies, including whole video\nframes and audio, still use TCP.\n\nThe Blood command `worker --probe HOST:PORT` offers ports in auto mode. It\nreports either a one-way RDMA write after one warm-up or a TCP round trip.\nA probe includes the socket request and response. The two rates measure\ndifferent work. The library also supports chunk reads through\n[`BulkWorker`](../h3net/README.md). The generation command requests whole\nframes and does not negotiate a chunk link.\n\n## Hardware-free tests\n\n```sh\nexport BLOOD=\"$PWD/target/tenx/blood/blood\" BLOOD_TOOLCHAIN=local BLOOD_JOBS=1\nbash blood/h3rdma/test-host.sh\nmake -C blood test\n```\n\nThe script builds isolated copies in `target/tenx/rdma-work`. One exercises\nthe unavailable backend. The other substitutes fixture verbs symbols with\ntwo paths and copies between registered buffers in the same process. Tests\ncover path ordering, partial registration cleanup, wire bytes, keys, offsets,\npage splitting, ownership, range checks and transfer failure. They do not\nexercise libibverbs, network communication, DMA or real completion timing.\n\nThe make target also builds an isolated copy with simulated registered\nbuffers. Two or three concurrent ranks exchange uneven token and head\nranges over real loopback sockets and the memory fixture. This covers\nsymmetric, asymmetric and mixed offers, bad regions, connection failures,\npartial registration and failed writes. A separate leader exercises probes,\nresizing, inline fallback, early disconnects and the release handshake.\nTwo machines with RDMA hardware\nare still needed to verify actual DMA and measure throughput.\n\n## Building the shared library separately\n\nmacOS builds the unavailable backend directly. On 64-bit little-endian Linux\nwith libibverbs headers and library, a standalone consumer of `h3rdma` can\nalso build a shared library.\n\n```sh\nbash blood/h3rdma/build-linux.sh --verbs\nlib=\"$PWD/target/tenx/rdma-work/lib\"\nexport LIBRARY_PATH=\"$lib:${LIBRARY_PATH:-}\"\nexport LD_LIBRARY_PATH=\"$lib:${LD_LIBRARY_PATH:-}\"\n```\n\nUse `--unavailable` in place of `--verbs` for a Linux build without libibverbs.\nBoth variants write the same library path. Rebuild after changing the bridge\nor `crates/mmh3-rdma/src/rdma.c`. The verbs build includes that file directly.\nThe fixture is only enabled by the test script.\n\n## Using the host\n\nProvide `h3rdma.Native` and use the typed functions in `src/rdma.blood`.\nThe raw service assumes trusted pointers, lengths and indices. Each worker rank owns its links and registered regions. Keep access to a\nrank exclusive even when the service is shared by several tasks. Use a\nseparate link for each peer and reuse regions on the same device.\n\n1. `devices()` returns sorted device names as byte vectors. Use\n   `open([], DEFAULT_GLOBAL_ID)` for up to four active paths or pass a single\n   name without a trailing NUL. The default GID index is 3. With no usable\n   ports, `open` fails with `Error.Unavailable`. Keep the socket transport\n   available for this case.\n2. Create a link with `link(d)`. Exchange `addresses(l)` over the control\n   socket and call `connect(mut l, peers)` on both ends. Each h3wire address\n   is exactly 26 bytes, with little-endian queue pair, sequence and local ID\n   followed by the 16 global ID bytes. Peer path counts must match.\n3. `register(d, size)` owns a zeroed, stable native allocation. Use `put` and\n   `get` to copy byte slices. Share `address(r)`, `bytes(r)` and\n   `remote_keys(r)` with trusted peers only. The address and keys match\n   h3wire's u64 and Vec<u32> fields.\n4. Use `write_out` or `read_into` with a local offset and the exact remote\n   start address. `read_from` uses local offset zero. The last path carries\n   the remainder after splitting on 4 KiB boundaries. The caller checks\n   remote capacity and coordinates access over the socket. Non-positive\n   timeouts disable the native deadline. Values above 2,147,483 ms would\n   overflow the native microsecond conversion and are rejected.\n5. Schedule `defer close(move d)`, `defer unlink(move l)` and\n   `defer unregister(move r)` immediately after each acquisition. Stop peer\n   access before unregistering. Links and regions retain their device.\n   After a native connect or transfer failure the bridge destroys the queue\n   pairs. Release the failed link and negotiate a new one before reuse.\n\nThe `h3` worker manages negotiation, synchronisation and socket fallback.\nThe `h3rdma` package owns the device, link and registration interfaces.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mmh3-org/mmh3/blood/h3",
+    "mmh3-org/mmh3/blood/h3lead",
+    "mmh3-org/mmh3/blood/h3net"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

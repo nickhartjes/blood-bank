@@ -1,0 +1,56 @@
+{
+  "key": "aarushvan/aorta/mods/graphemes",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/graphemes",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.graphemes",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/graphemes/README.md",
+  "readme": "# aorta.graphemes\n\nGrapheme-aware cursor movement and deletion boundaries for Aorta. Pure Blood functions over a\nUTF-8 `str` and byte offsets; no UI, files, processes or views. Extended grapheme clusters follow\nUAX #29, so combining marks, emoji ZWJ families, skin-tone and variation-selector sequences,\nkeycaps, regional-indicator flags and CRLF pairs move and erase as one unit and are never split.\n\n## State\n\nNone. `Span { start, end }` (half-open byte range) and `Edit { text, caret, span }` are plain\nowned values (`std.Storable`); `Span` is `Copy`. There are no handles, caches, tasks or globals,\nso nothing has to live outside the `S` type of `ui.app.Runner.next` (and nothing must live\noutside it).\n\n## API\n\nNamespace `aorta.graphemes`, package `aorta.graphemes`. Every function clamps offsets to\n`[0, text.len()]`.\n\nTypes:\n\n- `Span { start: u64, end: u64 }` (`Copy, Eq, Show`) with `Span.len(s) -> u64` and\n  `Span.is_empty(s) -> bool`.\n- `Edit { text: str, caret: u64, span: Span }` (`Eq, Show`) returned by the apply helpers.\n\nBoundaries (`@budget(max_heap_allocs: 0)`):\n\n- `snap_left(text, at) -> u64` (alias `snap`, `boundary_before`): largest cluster boundary at or\n  before `at`; an interior offset floors to the start of its cluster.\n- `snap_right(text, at) -> u64` (alias `boundary_after`): smallest cluster boundary at or after\n  `at`; an interior offset rounds up to the end of its cluster.\n- `is_boundary(text, at) -> bool` (alias `is_grapheme_boundary`): true only for a grapheme\n  boundary in `[0, len]`.\n- `count(text) -> u64`: number of extended grapheme clusters.\n- `cluster_span(text, at) -> Span`: the whole cluster holding an interior offset or starting at a\n  boundary; empty at the end for `at >= len`.\n\nCursor movement (`@budget(max_heap_allocs: 0)`):\n\n- `cursor_left(text, at) -> u64` (aliases `left`, `prev_boundary`, `prev_grapheme_boundary`):\n  greatest boundary strictly before `at`, or `0`. From a cluster end it moves to that cluster's\n  start.\n- `cursor_right(text, at) -> u64` (aliases `right`, `next_boundary`, `next_grapheme_boundary`):\n  smallest boundary strictly after `at`, or `len` at/past the end. From an interior offset it\n  moves to the end of the containing cluster.\n\nDeletion (`backspace_span` and `delete_span` are `@budget(max_heap_allocs: 0)`):\n\n- `backspace_span(text, at) -> Span` (aliases `backspace`, `backspace_range`): the range Backspace removes at raw\n  caret offset `at`. The caret is snapped left first; at `0` the span is empty `[0, 0)`,\n  otherwise it is `[previous boundary, snapped caret)` - exactly one whole preceding cluster.\n  An offset inside a cluster deletes the cluster before the caret and leaves the cluster holding\n  the raw offset intact.\n- `delete_span(text, at) -> Span` (aliases `delete`, `delete_range`): the range Delete removes. At/past the end it\n  is empty at `len`; otherwise it is the whole cluster starting at the snapped caret (for an\n  interior offset, the cluster containing it).\n- `apply_backspace(text, at) -> Edit` and `apply_delete(text, at) -> Edit`: return the new text,\n  the collapsed caret (`span.start`) and the removed span. No-ops return an owned copy of `text`\n  and an empty span.\n\n## Calls the app makes\n\n- **On open**: nothing. Optionally call `count(text)` or `cluster_span(text, at)` for display.\n- **Each frame**: nothing. The module owns no state, draws nothing and needs no polling.\n- **On input**:\n  - Left / Right with a collapsed caret:\n    `caret = aorta.graphemes.cursor_left(text, caret)` or\n    `caret = aorta.graphemes.cursor_right(text, caret)`.\n    The app handles a non-empty selection itself (collapse to its edge) before calling these.\n  - Backspace with a collapsed caret:\n    ```blood\n    let s = aorta.graphemes.backspace_span(text, caret)\n    if !s.is_empty() { let _ = b.replace(s.start, s.end, \"\") }\n    ```\n    Or `let e = aorta.graphemes.apply_backspace(text, caret)` and commit `e.text` with\n    `e.caret` as one undo step. A non-empty selection is deleted by the app as usual.\n  - Delete with a collapsed caret: the same with `delete_span` / `apply_delete`.\n  - Mouse hits, diagnostics, LSP offsets or stale positions: floor with\n    `aorta.graphemes.snap_left(text, offset)`; to include a character under the cursor use\n    `snap_right`.\n- **On exit**: nothing to release.\n\n## Behaviour notes\n\n- `prev_boundary`/`cursor_left` and `next_boundary`/`cursor_right` are strict: they always move\n  at least one byte for `at > 0` / `at < len`, and never land inside a cluster.\n- `snap_left` and `snap_right` are inclusive: an existing boundary is returned unchanged.\n- All returned cursor offsets and `Span` ends are grapheme boundaries, so slicing text with them\n  never splits a scalar or a cluster.\n- Empty text returns `0` from all cursor/snap calls and empty spans from all deletion calls.\n- CRLF is one cluster: Backspace after `\\r\\n` removes both bytes; Right from before it skips\n  both. A raw offset between CR and LF snaps left to the CR start.\n- ASCII runs use a fast path; the slow path consults `std.text.next_grapheme` /\n  `prev_grapheme`, which implement UAX #29 extended clusters including ZWJ, Extended\n  Pictographic, regional-indicator pairing, Prepend, SpacingMark, Hangul and CRLF.\n\n## Tests\n\nCommands run in `Aorta/`:\n\n```\ntools\\hb.ps1 -Lane graphemes check mods/graphemes\nok: check\n\ntools\\hb.ps1 -Lane graphemes test mods/graphemes --engine native\nok listed=0 picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0\n```\n\nCovered (12 tests): `Span`/`Edit` storable values and helpers; empty text and out-of-range\nclamping; combining sequences (`e` + two marks), interior offsets and whole-cluster backspace and\ndelete; emoji ZWJ family, skin-tone technologist and rainbow-flag sequences; paired\nregional-indicator flags; keycap, heart + VS16 variation selector; CRLF as one cluster and lone\nCR/LF; forward and backward walks over a mixed fixture; an exhaustive sweep of every raw byte\noffset (including past the end) checking snapping, boundaries, cursor monotonicity, backspace and\ndelete spans and applied text; repeated backspace and delete emptying the fixture one cluster at\na time; and exact cluster byte slices for the mixed fixture.\n\n## Known gaps\n\n- Not wired into `app/`; the app must add the dependency and call the functions above as the\n  integrator decides. `app/buffer.blood` currently uses `ui.doc.boundary` for cursor and\n  selection edits.\n- Selection deletion, multi-cursor editing, word movement, Home/End, vertical movement, undo\n  history and visual-line layout are the app's or other modules' responsibility; this module only\n  supplies grapheme boundaries and single-caret backspace/delete ranges.\n- The module does not measure or render clusters, reorder bidi text or shape glyphs.\n- Input is a valid UTF-8 `str`; malformed byte sequences are handled by `std.text`'s byte-level\n  helpers, not by this module's cursor API.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app",
+    "aarushvan/aorta/mods/casechange",
+    "aarushvan/aorta/mods/linejoin",
+    "aarushvan/aorta/mods/selection",
+    "aarushvan/aorta/mods/surround",
+    "aarushvan/aorta/mods/wordpart"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

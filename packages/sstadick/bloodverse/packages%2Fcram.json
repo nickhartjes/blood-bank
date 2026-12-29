@@ -1,0 +1,146 @@
+{
+  "key": "sstadick/bloodverse/packages/cram",
+  "owner": "sstadick",
+  "repo": "bloodverse",
+  "path": "packages/cram",
+  "repo_id": 1509185610,
+  "first_party": false,
+  "name": "cram",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Stdio",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "seqair",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../seqair",
+      "caps": [
+        "Fs",
+        "Stdio",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "faidx",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../faidx",
+      "caps": [
+        "Fs",
+        "Stdio",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "io",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../io",
+      "caps": [
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "bstr",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../bstr",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "cramcodecs",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../cramcodecs",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "deflate",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../deflate",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "bgzf",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../bgzf",
+      "caps": [
+        "Fs",
+        "Stdio",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Standalone Blood packages for byte strings, streams, compression, intervals and genomic data. Includes runnable examples, binaries and benchmarks.",
+  "topics": [
+    "bam",
+    "bioinformatics",
+    "blood",
+    "bstr",
+    "cram",
+    "perbase",
+    "byte-strings",
+    "compression"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4481d9735b3005119abbff6d6dc71c6eca99105a",
+  "latest_commit": 1798058909,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/cram/README.md",
+  "readme": "# cram\n\nRead and write [CRAM 3.0 and 3.1](https://samtools.github.io/hts-specs/CRAMv3.pdf)\nand build or query a CRAI index. Each record is a borrowed\n[`seqair.Record`](../seqair/README.md#record-access), with the same\nzero-based positions, packed CIGAR and base access as BAM.\n\n[API reference](https://sstadick.github.io/bloodverse/api.html#cram) · [Manifest](package.blood) · [Download workspace](https://sstadick.github.io/bloodverse/downloads/cram.zip)\n\n```blood\nnamespace example\n\npub fn main() -> u8 {\n    let idx = cram.parse_index(b\"0\\t1\\t42\\t512\\t128\\t2048\\n\") ?? return 1\n    assert idx.len() == 1 && idx.has_bins(0) && !idx.has_bins(1)\n    0\n}\n```\n\n## Stream records\n\nUse an indexed local FASTA for files with external references. Pass an\nempty reference path for reference-free files or slices with embedded\nreferences. The reader never follows a URL or a path from the header.\n\nFor a pure Blood reader, provide `std.sys.Host` and `cramcodecs.Builtin`\nat the entry point. To enable bzip2 or XZ blocks, provide `std.sys.Host`,\n`cramextras.Native` and `cramextras.System` instead. See the\n[system provider](https://sstadick.github.io/bloodverse/packages/cramextras/index.html) for the manifest entries.\n\n`Reader.open(path, reference)?` returns a linear reader. Defer\n`reader.close_quiet()` and call `reader.next()?` until `.None`.\nFor simultaneous use of a record and its header, call `into_parts()`\nonce and then `records.next(header)?`. Close the separated record\nstream. Finish with each record before advancing. Mate fields are\nresolved within a slice. Lossy names use the file basename and a counter.\n\n## Write reference-free CRAM\n\nThe writer stores bases, qualities, names, ordered tags and detached\nmate fields without a reference FASTA. It produces one multi-reference\nslice per container. Use a sorted input if you plan to create an index.\n\nPass an `io.Writer` to `cram.Writer.new` for a file, stdout or an atomic\ndestination. The writer needs `std.sys.Fs` and `std.sys.Stdio`. Encoding\nuses [deflate](../deflate/README.md) and needs no external provider.\n\n```blood\nlet (h, rows) = seqair.Reader.open(path)?.into_parts()\ndefer rows.close_quiet()\nlet dest = io.Writer.atomic(output, 420)?\nlet writer = cram.Writer.new(move dest, h, cram.WriterOptions { level: 2 })?\ntry {\n    while rows.next()? is .Some(record) { writer.write(record)? }\n} catch { e => { writer.abort(); fail e } }\nwriter.close()?\n```\n\n`write` copies the record into reusable streams. For caller-owned\nfields use `write_alignment` with a [seqair.Alignment](../seqair/README.md#output).\n`flush` completes a pending container and drains the I/O buffer.\n`close` appends the EOF marker and commits staged files. Check both\noperations for errors. A failed write or flush prevents further output.\nUse `abort` to release the writer after an error. Direct file creation\ntruncates the destination. Only an atomic writer can undo earlier flushes.\n\n| WriterOptions field | Default | Meaning |\n| --- | ---: | --- |\n| `minor` | 1 | Version 3.0 or 3.1 |\n| `level` | 6 | Zero stores raw blocks. Levels 1–9 use gzip when smaller. |\n| `records_per_slice` | 10,000 | Close the slice before adding another record |\n| `max_record_bytes` | 16 MiB | Maximum BAM payload and query length, including missing sequence |\n| `max_slice_bytes` | 64 MiB | Conservative admission budget for record data, at most 256 MiB |\n\nA missing sequence uses its CIGAR length for admission. Per-record\nbudgets include space for features, qualities, tags and names. The\nrecord and slice limits bound payloads. Reusable buffers, compression\nstate and framing use additional memory.\n\nCRAM decoding normalizes `=` and `X` to `M`, drops zero-length\noperations and merges adjacent identical operations. A mapped record\nneeds a position, a reference and a nonempty CIGAR. An unmapped record\nmust have zero mapping quality and no CIGAR. Empty names, inconsistent\nmate flags, out-of-range coordinates, reserved `cF` tags and nonstandard\ndouble tags are rejected. Input and output must share the same reference\ndictionary. This writer does not sort, build an index, fetch a reference\nor use entropy codecs.\n\n## Indexed access\n\n`cram.build_index(path, mut out)?` writes plain CRAI text to a `Vec<u8>`.\nIt checks coordinate order and compressed block CRCs in one pass. It\nreads positions and reference spans without loading FASTA or materializing\nSAM records. Multi-reference slices have one entry per reference. Save the result\nbeside the CRAM file, for example as `reads.cram.crai`.\n\n`Index.open_for(path)?` looks for `reads.cram.crai` and then `reads.crai`.\nPlain, gzip and BGZF indexes are accepted. `parse_index` consumes plain\nCRAI bytes. Unplaced rows do not participate in range queries.\n\nUse a shared immutable index and one `Cursor.new()` per reader.\nCall `reader.fetch(index, mut cursor, tid, begin, end)?` and then\n`reader.next_in(mut cursor)?`. Coordinates are zero-based and end-exclusive.\nA new query replaces the previous one. The reader deduplicates slice\naddresses, checks the CRAI offsets and sizes against the container, then\nfilters records by actual span. It reuses the most recently decoded slice.\nSupply the matching index and a coordinate-sorted file. Use separate\nhandles for sequential and indexed access.\n\n## Selecting fields\n\nThe optional final argument to `Reader.open` and `Reader.new` is a\n`cram.Fields` value. Omitted fields are absent on the returned BAM record.\nThe library keeps flags, coordinates, mates, CIGAR and mapping quality in\nevery mode.\n\n| Mode | Name | Bases | Qualities | Auxiliary tags |\n| --- | --- | --- | --- | --- |\n| `.All`, the default | Yes | Yes | Yes | Yes |\n| `.Bases` | Yes | Yes | Yes | No |\n| `.Sequence` | Yes | Yes | Filled with 255 | No |\n| `.NamedSpans` | Yes | No | No | No |\n| `.Spans` | `*` | No | No | No |\n\nUse `.Sequence` when the consumer needs the bases but will ignore their\nquality. Use `.Bases` or `.All` for any comparison of base qualities.\n\nIndependent unused streams can skip decompression. Their block CRCs are\nstill checked. A stream shared with required data must be decoded. Use\n`.All` to exercise the entire decoding path. The external reference\nrequirement also applies to span queries.\n\n## Limits and validation\n\nA reader buffers the current container and reconstructs a slice at a time.\nThere is a 256 MiB limit on a container and on aggregate decoded block\nbytes per slice, and a 16 MiB limit on individual record fields. Multiple\nbuffers and codec tables contribute to peak memory. A full sequential read\nrequires the EOF container. A range query visits only the selected slices.\n\nSupported block methods include raw, gzip and the\n[entropy codecs](../cramcodecs/README.md). An unsupported encoding returns\n`cram.Error.Unsupported`. The reader checks header and block CRCs and compares\nnonzero single-reference slice digests with the local FASTA window. Multi-reference\nslices use an initial pass to size the reference windows. The FASTA may be\n[plain or BGZF](../faidx/README.md). The index builder works on existing CRAM\nfiles. Use [seqair](../seqair/README.md) to write alignments as SAM or BAM.\n\n[Field selection tests](fields_tests.blood) · [Index tests](index_tests.blood) · [Writer tests](writer_tests.blood)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "sstadick/bloodverse/bins/perbase",
+    "sstadick/bloodverse/examples/cram",
+    "sstadick/bloodverse/packages/alignments"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

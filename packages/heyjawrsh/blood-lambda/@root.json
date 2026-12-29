@@ -1,0 +1,43 @@
+{
+  "key": "heyjawrsh/blood-lambda",
+  "owner": "heyjawrsh",
+  "repo": "blood-lambda",
+  "path": "",
+  "repo_id": 1516171791,
+  "first_party": false,
+  "name": "lambda",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Net",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "AWS Lambda custom runtime for the Blood language",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "391fbd0477c74beb91ed990f05bd75e8d01ebf69",
+  "latest_commit": 1798530541,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-lambda\n\nAn AWS Lambda custom runtime for functions written in [Blood](https://github.com/anomalyco/blood). You write a handler, build one Linux executable named `bootstrap`, and run it on `provided.al2023`.\n\n## Status\n\nPre-alpha, like Blood itself. It is built against Blood 0.0.26 and will break when Blood changes.\n\n- **Proven:** the probe in `examples/probe` runs as a Linux arm64 `bootstrap` in `public.ecr.aws/lambda/provided:al2023`, under the emulator in that image. Success, handler errors, bad payloads, 5 MB responses and startup failure all behave as AWS documents.\n- **Not proven:** it has never run on real AWS. It has not been built for x86-64, load tested, or used with SnapStart, extensions or Managed Instances.\n- Blood's docs call its TLS and cryptography unaudited. This package uses neither. The runtime API is plain HTTP on a local address.\n\n## Quick start\n\n```blood\nnamespace hello\n\n@derive(std.Json)\npub struct Event { pub name: str }\n@derive(std.Json)\npub struct Answer { pub greeting: str }\n\npriv fn greet(event: Event) -> Answer fails { lambda.Error } {\n    if event.name.is_empty() { fail lambda.Error { kind: \"NameMissing\", message: \"name is empty\" } }\n    Answer { greeting: \"Hello, ${event.name}.\" }\n}\n\npub fn main() -> u8 {\n    provide { lambda.Host } { lambda.run_json<Event, Answer> { event, _ => try greet(event) } }\n}\n```\n\nThere is no tagged release yet, so add the package by commit:\n\n```sh\nblood pkg add https://github.com/heyjawrsh/blood-lambda --name lambda --rev COMMIT \\\n    --caps Clock,Env,Net,Stdio --allow-ffi\n```\n\n## API\n\n| | |\n|---|---|\n| `lambda.run { payload, context => .. }` | Serves invocations. `payload` is the bytes Lambda sent. Answer with `Result<std.bytes.Bytes, lambda.Error>`. |\n| `lambda.run_json<In, Out> { event, context => .. }` | The same with JSON decoded and encoded. A payload that does not decode is reported as `InvalidEvent`. |\n| `lambda.fail_init(error)` | Reports that startup failed. Return its value from `main` instead of calling `run`. |\n| `lambda.Context` | `request_id`, `function_arn`, `deadline_ms`, `trace_id` and `remaining_ms()`. |\n| `lambda.Function.from_env()` | `name`, `memory_mb`, `version`, `log_group` and `log_stream`. |\n| `lambda.Error { kind, message }` | What the caller sees as `errorType` and `errorMessage`. |\n| `lambda.Host` | The services `run` needs. Add your own beside it: `provide { lambda.Host, std.sys.SystemFs } { .. }`. |\n\n`try f()` turns a function that fails with `lambda.Error` into the `Result` a handler returns. Handlers can use local variables from `main`, so open clients and read settings there once.\n\n`run` returns only when the runtime API itself fails. It logs why to stderr and returns 1, and Lambda starts a new process.\n\n### Permissions\n\nThe package asks for four capabilities and one C function:\n\n- `.Net`: talk to the runtime API.\n- `.Env`: read its address and the function's settings.\n- `.Clock`: work out the time left.\n- `.Stdio`: log runtime faults to stderr.\n- `setenv`: put each trace id in `_X_AMZN_TRACE_ID`, where the X-Ray SDKs look. Blood's standard library can't set an environment variable, so this goes through the C library and your manifest needs `allow_ffi: true`.\n\n## When a handler traps\n\nAn index out of range, an overflow or a failed `assert` is a trap, and a trap can't be caught. The process prints the reason and a backtrace to stderr and exits with status 101. The caller gets this from the emulator:\n\n```json\n{\"errorType\":\"Runtime.ExitError\",\"errorMessage\":\"RequestId: ... Error: Runtime exited with error: exit status 101\"}\n```\n\nThe next invocation gets a new process and works, but anything the old one held in memory is gone. Use `lambda.Error` for failures you expect.\n\n## Build a Linux `bootstrap`\n\nThe linker on macOS can't make a Linux executable, so the build runs in a container. `scripts/linux.Dockerfile` has Blood and Clang on Amazon Linux 2023, which has the same glibc as `provided.al2023`.\n\n```sh\ndocker build --platform linux/arm64 -t blood-lambda-builder-al2023:0.0.26 - < scripts/linux.Dockerfile\nmkdir -p dist\ndocker run --rm --platform linux/arm64 -v \"$PWD:/src:ro\" -v \"$PWD/dist:/out\" \\\n    blood-lambda-builder-al2023:0.0.26 blood build hello.main -o /out/bootstrap\n```\n\nRun that from this repository to build `examples/hello`, or from your own project with your own `main`. Try it locally:\n\n```sh\ndocker run --rm -p 9000:8080 -v \"$PWD/dist/bootstrap:/var/runtime/bootstrap:ro\" \\\n    public.ecr.aws/lambda/provided:al2023 hello\ncurl -XPOST http://localhost:9000/2015-03-31/functions/function/invocations -d '{\"name\":\"Ada\"}'\n```\n\nTo deploy, zip `bootstrap` at the root of the archive and create an arm64 function on the `provided.al2023` runtime. That step is untested.\n\n## Work on it\n\n```sh\nblood check && blood lint && blood test\nscripts/build-probe.sh\n```\n\n`build-probe.sh` needs macOS on arm64, Blood 0.0.26 and Docker. It writes `dist/macos-arm64/probe` and `dist/linux-arm64/bootstrap`.\n\n`check/` holds the acceptance check for those two binaries. It drives the probe through a stand-in runtime API and through the emulator. See [check/README.md](check/README.md).\n\n```sh\ncheck/run.sh --probe dist/macos-arm64/probe --bootstrap dist/linux-arm64/bootstrap\n```\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "heyjawrsh/blood-lambda/examples/hello",
+    "heyjawrsh/blood-lambda/examples/probe"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

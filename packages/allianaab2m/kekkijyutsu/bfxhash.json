@@ -1,0 +1,52 @@
+{
+  "key": "allianaab2m/kekkijyutsu/bfxhash",
+  "owner": "Allianaab2m",
+  "repo": "kekkijyutsu",
+  "path": "bfxhash",
+  "repo_id": 1508760616,
+  "first_party": false,
+  "name": "bfxhash",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "binsta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Blood packages: snapshot testing (insta), diagnostics (ariadne), pretty printing, CST, LSP, Wasm and more",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "87a26a3b2f1709ad9ff1707f5f8b33084c110781",
+  "latest_commit": 1798121158,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bfxhash/README.md",
+  "readme": "# bfxhash\n\nRust's `std::collections::HashMap<K, V, rustc_hash::FxBuildHasher>` (`FxHashMap`) and `HashSet`\n(`FxHashSet`) for Blood, including the order in which they iterate. A Blood port of a Rust\nprogram whose output depends on iterating such a map (a list of suggestions, a dump, the order\nof diagnostics) gets the same output by using `FxMap` where the Rust code used `FxHashMap`.\n\n```blood\nlet m: bfxhash.FxMap<str, u64> = bfxhash.FxMap.new()\nlet _ = m.insert(\"f\", 1)\nlet _ = m.insert(\"g\", 2)\nm.keys()   // the order Rust's FxHashMap gives: [\"g\", \"f\"]\n```\n\n## What it reproduces\n\n- The hash of rustc-hash 2.1.3 without its `nightly` feature (`FxHasher`, on a 64-bit host),\n  bit for bit: `hash_of(k)` equals Rust's `FxBuildHasher.hash_one(&k)`.\n- The table of hashbrown 0.17.1 as std's `HashMap` drives it (Rust 1.99): the control bytes and\n  their mirrored tail, the probe sequence, the capacities and growth points, the reinsertion order\n  on growth, `DELETED` and `EMPTY` tombstones on removal, and the rehash in place that clears\n  tombstones. So the bucket of every entry, and therefore the iteration order, is the Rust map's.\n- Rust's quirks that change the layout: `insert` makes room for one more entry *before* it looks\n  the key up (a full map grows even when the key is already there), while `entry` makes room only\n  for an absent key (`entry_or_insert`, `upsert`); `extend` reserves the whole length on an empty\n  map and half of it otherwise; `clear` on a map without entries keeps its tombstones.\n\nPlatform caveat: hashbrown's group width depends on the host. This package reproduces 8-byte\ngroups, which aarch64 (NEON) and hosts without SIMD use. On x86-64 with SSE2 the groups are 16\nbytes wide and Rust's order differs from this package's.\n\n## Keys\n\nA key type implements `FxHash` by making the `write_*` calls that its Rust `Hash` impl makes:\n\n- `str` (and `String`, `SmolStr` in Rust): `write_str` (the bytes, then `0xff`).\n- `u8`, `u16`, `u32`, `u64`: `write_u8` and so on; `i64`: `write_i64`; `bool`: `write_u8(0|1)`.\n- Tuples: each field in order (implemented for 2- and 3-tuples).\n- A struct wrapping a `u32`, such as `la_arena::Idx`:\n\n  ```blood\n  impl bfxhash.FxHash for DefId {\n      fn fx_hash(v: Self, mut h: bfxhash.FxHasher) {\n          h.write_u32(v.raw)\n      }\n  }\n  ```\n\n- A Rust `#[derive(Hash)]` struct hashes its fields in order; a `#[derive(Hash)]` enum hashes its\n  variant index with `write_usize`, then the fields of the variant.\n\nThe size of a Rust entry matters only when `(K, V)` takes at most one byte (`HashMap<u8, ()>`,\n`HashSet<bool>`): hashbrown then starts at 8 buckets instead of 4. Build those with `new_tiny`.\n\n## API\n\n`FxHasher`: `new`, `write`, `write_str`, `write_u8`, `write_u16`, `write_u32`, `write_u64`,\n`write_usize`, `write_i64`, `finish`. `hash_of(k)`.\n\n`FxMap<K, V>`: `new`, `new_tiny`, `insert -> Option<V>`, `entry_or_insert(k, default) -> bool`\n(whether it inserted), `upsert(k, default) { mut v => ... }`, `update(k) { mut v => ... } -> bool`,\n`get -> Option<V>` (a copy), `contains`, `remove -> Option<V>`, `retain { k, v => bool }`,\n`extend(Vec<(K, V)>)`, `reserve`, `clear`, `len`, `is_empty`, `capacity`, and in iteration order\n`keys`, `values`, `entries`, `for_each { k, v => ... }`.\n\n`FxSet<T>`: `new`, `new_tiny`, `insert -> bool`, `contains`, `remove -> bool`, `len`,\n`is_empty`, `capacity`, `clear`, and in iteration order `items`, `for_each`.\n\n## Tests\n\n```sh\nblood test pkg/bfxhash\n```\n\n`testdata/scenarios.txt` holds hashes and scripted map, set and tombstone scenarios recorded from\nRust, with the capacity, length and iteration order after the steps. `tools/gen.rs` generates it:\n\n```sh\ncargo run --release --manifest-path tools/Cargo.toml > testdata/scenarios.txt\n```\n\nRun it on aarch64 with the toolchain whose std uses hashbrown 0.17.1.\n\nA property test runs random inserts, removals, reserves, retains and clears against a `std.Map`\nand checks the table's invariants after every step: the mirrored control bytes, a key and a value\nexactly in the full buckets, and the item count within the capacity.\n\n## License\n\nLicensed under either of the MIT license (`LICENSE-MIT`) or the Apache License 2.0\n(`LICENSE-APACHE`), at your option.\n\nThis package is a port of `rustc-hash`, `hashbrown` and Rust standard library (`std::collections::HashMap`); their notices are in `NOTICE.md`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

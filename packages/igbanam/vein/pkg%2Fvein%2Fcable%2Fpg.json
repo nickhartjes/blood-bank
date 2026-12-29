@@ -1,0 +1,92 @@
+{
+  "key": "igbanam/vein/pkg/vein/cable/pg",
+  "owner": "igbanam",
+  "repo": "vein",
+  "path": "pkg/vein/cable/pg",
+  "repo_id": 1511389727,
+  "first_party": false,
+  "name": "vein.cable.pg",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "vein.cable",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.pg",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Vein (a.k.a \"Blood on Rails\") is an opinionated web development framework. Speed, replicability and scalability are a few of its goals.",
+  "topics": [
+    "blood-lang",
+    "framework",
+    "web-development"
+  ],
+  "default_branch": "release",
+  "latest_sha": "8104303baa6cf40545c1fe4c1dbbe01970cf8da6",
+  "latest_commit": 1798569035,
+  "versions": [
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/vein/cable/pg/README.md",
+  "readme": "# vein.cable.pg\n\n## Purpose\n\n`vein.cable.PubSub` on PostgreSQL with `LISTEN`/`NOTIFY`: live updates and channel broadcasts\nshared by every worker process and host of a PostgreSQL app, in the table `PubSub.Db` uses\n(`vein_cable_messages`), without the skipped messages `PubSub.Db` can have on PostgreSQL.\nGenerated PostgreSQL full apps provide it. The contract is section 20 of\n`docs/design/2026-12-24-vein-contracts.md`.\n\n## Seams\n\n- `pub layer vein.cable.pg.PubSub(config: vein.cable.pg.Config, pool: sql.pg.Pool):\n  vein.cable.PubSub`, needing `sql.Db`, `sql.pg.Pg`, `std.sys.Net`, `std.sys.Dns`, `std.sys.Poll`,\n  `std.sys.Clock`, `std.sys.Random`, `std.sys.TlsRoots` and `std.Log`. The `pool` is where its one\n  listening connection is leased from, for the layer's life.\n- `Config { channel = \"vein_cable\", retention = 24 hours }`.\n\n## Guarantees\n\n- **No skipped message within a topic.** A publish stores the message (`vein.cable.store_message`)\n  in a transaction holding the topic's `pg_advisory_xact_lock`, so a topic's ids commit in order;\n  the `NOTIFY` goes after the commit. A failed `NOTIFY` logs `Warn` (`op: \"notify\"`) and the\n  message stays.\n- A lost notification delays a message by about a second, never loses it: `poll` reads a topic\n  when it was notified, is new, was asked for from behind, filled a page, or was last read a\n  second or more ago. The first `poll` or `head` of each pump pass takes, without waiting, at most\n  1,000 notifications.\n- After each insert the topic's rows behind its newest 1,000 are deleted, inside the publish's own\n  transaction: a failed cap logs `Warn` (`op: \"cap\"`), the commit fails, and the publish fails\n  `Backend` with nothing stored. Every 100th publish also trims rows older than\n  `Config.retention` (run on PostgreSQL 15 and 19, `vein-pg cable.retention`).\n- A failed attempt to listen logs `Warn` (`op: \"listen\"`) and is retried 5 s after it returned,\n  doubling to 60 s, reset once listening works; with no free connection in the pool no attempt is\n  made. Measured on PostgreSQL 15 and 19: a restarted server refused connects at once and listening\n  resumed within one back-off window of the server answering; a notification took 0 to 15 ms.\n- A topic in a log line is its first 64 bytes, every byte outside printable ASCII written `?`.\n\n## Limits\n\n- **A PostgreSQL server that stops answering stalls every process that reads from it** (rulings\n  L-db-hang-limit and L-db-hang-scope). When the server is paused, or a network drops its\n  packets, a query waits until the server answers: Blood 0.0.25's `pg` has no read deadline. The\n  serving worker that runs the query answers nothing meanwhile, so every request that worker would\n  answer waits, `/up` and the mail relay's route included. `jobs work` (inbound mail's routing\n  jobs with it), `jobs schedule`, `jobs relay`, `db migrate` and `serve --prepare` stop where they\n  are too. While a page follows a live update the cable's pump reads the database on every tick,\n  so the server's stall begins at once; otherwise it begins with the first request that reads the\n  database. It ends the moment the server answers again. A server that refuses or drops\n  connections (stopped) is not affected: `/up` stays fast and a request that needs the database\n  fails once the connect fails. Filed upstream as https://github.com/anomalyco/blood/issues/10933.\n- Measured on PostgreSQL 15.20 with one worker: under `docker pause` `/up` timed out with a stream\n  open, and also with none once a request read the database; it answered in under a millisecond\n  after the unpause. Under `docker stop` (96 s) `/up` answered 200 every time (slowest 11 ms),\n  `/posts` failed 500 at once, and the cable wrote 6 `poll` warnings (`failures` 1, 50, 100, 200,\n  400, then 205 at recovery; `vein.cable`'s rate limit) and 6 `listen` warnings (the back-off\n  below).\n- While PostgreSQL cannot be reached, one attempt to listen per back-off window waits inside the\n  server tick until the pool's connect timeout (10 s with `sql.pg`'s default): give the cable a\n  small pool of its own (`max_size: 1`, a short `connect_timeout`), not the app's request pool.\n  Generated apps give it one connection and a 5 s connect timeout. That bound was measured for a\n  server that refuses or closes connections; one that accepts the connection and then does not\n  answer (paused) may stall the connect past it (not measured; the limit above).\n- **Inside a caller's transaction** (`sql.InTx`) a publish is a savepoint and the topic's lock is\n  held until the caller commits: other publishers on the topic wait, two transactions publishing on\n  two topics in opposite orders can deadlock, and the `NOTIFY` goes before the caller's commit, so\n  the message reaches readers about a second later, by the sweep. Publish after the commit.\n- **A publish waits for its topic's lock with no time limit** (ruling L-lock-wait): while another\n  transaction holds the topic's lock, a publish waits until it commits or rolls back. No\n  `lock_timeout` is set, because inside a caller's transaction `SET LOCAL` would change the\n  caller's own. A publisher on a request path can wait on a long transaction that published on\n  the same topic.\n- The 100th publish's retry without the trim follows any failure, so a commit whose reply was lost\n  stores the message twice (not reproduced).\n- Catch-up from `Last-Event-ID` reaches at most a topic's newest 1,000 messages.\n- Fan-out is best-effort, as for every `PubSub` (see `vein.cable`).\n\n## Personal data\n\nLive-update messages and channel broadcasts (rendered markup, a channel's JSON) are rows of\n`vein_cable_messages`. Retention: `Config.retention` (24 hours; a generated app's\n`cable.retention_hours`, 1 to 87,600) and the newest 1,000 a topic. Deletion path: the trim on\nevery 100th publish (rows older than the retention, in batches of 500) and the cap on every publish\n(`store_message`). Database backups keep rows until the backups expire.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "igbanam/vein/tools/vein-accept",
+    "igbanam/vein/tools/vein-pg"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

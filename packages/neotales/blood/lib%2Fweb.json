@@ -1,0 +1,162 @@
+{
+  "key": "neotales/blood/lib/web",
+  "owner": "neotales",
+  "repo": "blood",
+  "path": "lib/web",
+  "repo_id": 1507911215,
+  "first_party": false,
+  "name": "neotales.web",
+  "version": "0.0.5",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ratelimit",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "cache",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "metrics",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "neotales.retry",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "neotales.resilience",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "neotales.uuid",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random",
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "brotli",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Neotales Blood monorepo (lib/* libraries)",
+  "topics": [],
+  "default_branch": "dev",
+  "latest_sha": "f6bd46b7e717f299fb57e5582e511b393961ac62",
+  "latest_commit": 1798569932,
+  "versions": [
+    "v0.0.5",
+    "v0.0.4",
+    "v0.0.3",
+    "v0.0.2",
+    "v0.0.1",
+    "v0.0.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "lib/web/README.md",
+  "readme": "# neotales.web\n\nA web framework layer over `pkg/http` with routing, request context, sessions, CSRF, middleware, and typed REST error and envelope replies.\n\n[![Neotales](https://github.com/neotales/brand/raw/main/assets/logo.png)](https://github.com/neotales/blood)\n\n[![CI](https://github.com/neotales/blood/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/neotales/blood/actions/workflows/ci.yml)\n\n## Install\n\n```sh\nblood pkg add github:neotales/blood@v0.0.3 --path lib/web --name neotales.web\n```\n\nThe `http` dependency declares caps `[.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`. Blood and `pkg/http` are pre-alpha and unaudited. Do not use this package in production.\n\n## What you can do\n\n**Register routes and reply.** 🌐 Blood has no imports, so names carry the `neotales.web.` prefix. Handlers dispatch on the route id that `register` assigned.\n\n```blood\nnamespace app\n\nlayer MyApp: neotales.web.WebApp {\n    fn register(mut router: neotales.web.WebRouter) {\n        router.get(\"/\", 0u32)\n        router.get(\"/users/{id}\", 1u32)\n        router.post(\"/users\", 2u32)\n    }\n\n    fn handle_ctx(mut ctx: neotales.web.Ctx) -> http.Response {\n        match ctx.route_id() {\n            0u32 => neotales.web.Reply.text(200u16, \"home\").into_response(),\n            1u32 => {\n                match (try ctx.param_named_u64(\"id\")) {\n                    .Ok(id) => neotales.web.Reply.text(200u16, \"user ${id}\").into_response(),\n                    .Err(err) => neotales.web.Reply.problem_default(err).into_response(),\n                }\n            },\n            2u32 => neotales.web.Reply.text(201u16, \"created\").into_response(),\n            _ => neotales.web.unmatched_ctx_response(ctx),\n        }\n    }\n}\n```\n\n**Return a success collection envelope.** 📦 `ApiCollection` renders `data`, `links`, and `meta`. `ApiMeta.from_trace` always sets `activityId` and `timestamp`. The collection syncs `pageSize` and `hasMore` from the items and `links.next`.\n\n```blood\npub fn list_widgets(items: Vec<str>) -> neotales.web.Reply {\n    let meta = neotales.web.ApiMeta.from_trace(\n        neotales.web.ApiTrace.new(\"act-1\", \"2026-01-01T00:00:00Z\"),\n    )\n        .with_total_count(42u64)\n    let col = neotales.web.ApiCollection.new(\n        items,\n        neotales.web.ApiLinks.new(\"/widgets\").with_next(\"/widgets?$skiptoken=abc\"),\n        meta,\n    )\n    neotales.web.Reply.api_collection(col)\n}\n```\n\n**Return one error in two wire formats.** ⚠️ `Reply.api_error` sends `application/json`. `negotiate_error_media_type` returns `ProblemJson` only when `application/problem+json` appears explicitly with `q > 0` and a higher quality than `application/json`, or when `application/json` is absent. Missing, empty, wildcard, and `text/html` Accept values stay `Json`.\n\n```blood\npub fn show_widget(accept: Option<str>) -> neotales.web.Reply {\n    assert neotales.web.negotiate_error_media_type(.Some(\"application/json\")) == neotales.web.ErrorMediaType.Json\n    assert neotales.web.negotiate_error_media_type(.Some(\"application/problem+json\")) == neotales.web.ErrorMediaType.ProblemJson\n\n    let err = neotales.web.ApiError.new(\n        neotales.web.ApiErrorCode.NotFound,\n        \"resource.not_found\",\n        \"No widget with that id.\",\n        neotales.web.ApiTrace.new(\"act-1\", \"2026-01-01T00:00:00Z\"),\n    )\n        .with_target(\"widget-9\")\n        .with_detail(\"InvalidField\", \"The widget field is required.\", .Some(\"name\"))\n        .with_docs_base(\"https://api.example/errors\")\n    neotales.web.Reply.api_error_negotiated(err, accept, \"/api/v1/widgets/widget-9\")\n}\n```\n\n**Convert a `WebError` in one call.** `Reply.rest_error` maps the `WebError` to an `ApiError`, negotiates the media type, and sets `Vary: Accept` and `ActivityId`. It also sets `Retry-After` on 429 and `Allow` on 405.\n\n```blood\npub fn validation_reply(bag: neotales.web.ValidationErrors, accept: Option<str>) -> neotales.web.Reply {\n    neotales.web.Reply.rest_error(\n        neotales.web.WebError.Validation(bag),\n        accept,\n        \"/api/v1/widgets\",\n        neotales.web.ApiTrace.new(\"act-1\", \"2026-01-01T00:00:00Z\"),\n    )\n}\n```\n\n**Start long-running work and poll it.** ⏳ `Reply.api_accepted` returns 202 with `Location` at the operation and a `meta` only body. Poll the operation until `OperationStatus.is_terminal` returns true for `Succeeded`, `Failed`, or `Cancelled`.\n\n```blood\npub fn start_export() -> neotales.web.Reply {\n    let meta = neotales.web.ApiMeta.from_trace(\n        neotales.web.ApiTrace.new(\"act-1\", \"2026-01-01T00:00:00Z\"),\n    )\n    neotales.web.Reply.api_accepted(\"https://api.example/operations/op-1\", meta, .Some(5u64))\n}\n\npub fn poll_export() -> neotales.web.Reply {\n    let meta = neotales.web.ApiMeta.from_trace(\n        neotales.web.ApiTrace.new(\"act-1\", \"2026-01-01T00:00:00Z\"),\n    )\n    let op = neotales.web.ApiOperation.new(\n        \"op-1\",\n        \"export\",\n        neotales.web.OperationStatus.Running,\n        \"2026-01-01T00:00:00Z\",\n        \"https://api.example/operations/op-1\",\n    )\n        .with_progress(neotales.web.OperationProgress.new(40u8).with_phase(\"indexing\"))\n    assert !neotales.web.OperationStatus.is_terminal(op.status)\n    neotales.web.Reply.api_operation(op, meta)\n}\n```\n\n\n**Docs.** Existing guides stay linked here: [Inertia protocol](docs/inertia.md), [middleware and Ctx](docs/middleware-and-ctx.md), [testing and workers](docs/testing-and-workers.md), plus [recipes](docs/recipes.md) for routing groups, validation, static assets, health and resilient outbound calls.\n\n**Group routes and validate.** 🧭 `RouteGroup` scopes a prefix and middleware mask; `Validator` builds a `ValidationErrors` bag you send back with `Reply.rest_error`.\n\n```blood\nlet router = neotales.web.WebRouter.new()\nlet group = neotales.web.RouteGroup.new(\"/api/v1\", neotales.web.MiddlewareMask.api())\ngroup.get(mut router, \"/widgets/{id}\", 1u32)\nlet v = neotales.web.Validator.new()\nv.required(\"name\", .Some(name))\nv.min_len(\"name\", name, 2u64)\nlet errors: neotales.web.ValidationErrors = v.finish()\n```\n\n**Serve static files and health probes.** 📦\n\n```blood\nlet assets = neotales.web.StaticAssets.new()\nassets.add_text(\"/robots.txt\", \"User-agent: *\\n\", \"text/plain\")\nassert neotales.web.healthz_response().status == 200u16\n```\n\n## Licence\n\n[MIT](../../LICENSE.md)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "neotales/blood/lib/audit/web",
+    "neotales/blood/lib/auth/web",
+    "neotales/blood/lib/config/web"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

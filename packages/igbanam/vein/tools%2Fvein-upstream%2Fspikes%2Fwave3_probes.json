@@ -1,0 +1,86 @@
+{
+  "key": "igbanam/vein/tools/vein-upstream/spikes/wave3_probes",
+  "owner": "igbanam",
+  "repo": "vein",
+  "path": "tools/vein-upstream/spikes/wave3_probes",
+  "repo_id": 1511389727,
+  "first_party": false,
+  "name": "wave3_probes",
+  "version": "0.1.0",
+  "toolchain": "0.0.23",
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": "wave3_probes.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Vein (a.k.a \"Blood on Rails\") is an opinionated web development framework. Speed, replicability and scalability are a few of its goals.",
+  "topics": [
+    "blood-lang",
+    "framework",
+    "web-development"
+  ],
+  "default_branch": "release",
+  "latest_sha": "8104303baa6cf40545c1fe4c1dbbe01970cf8da6",
+  "latest_commit": 1798569035,
+  "versions": [
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "tools/vein-upstream/spikes/wave3_probes/README.md",
+  "readme": "# Wave 3 Step 5 probes: tick, SSE framing, image pixels, preview tools\n\n> Evidence for wave 3, Task 1, Step 5 at Blood 0.0.23 (2026-12-26). Recorded runs, not package\n> tests: `tick` opens a loopback port and `media` runs real tools (PF-21, Global \"package tests\n> open no port\"). Not run by the gates; may stop building as Blood changes.\n\nA standalone package pinned to 0.0.23, depending on `http` and `image`.\n\n```sh\n# from a scratch copy of this folder, outside the checkout, with its own store\nexport PATH=$HOME/.blood/toolchains/v0.0.23:$PATH\nexport BLOOD_DB=<tmp>/stores/p\nblood pkg lock\nblood build wave3_probes.main --release -o <tmp>/bin/w3p\n<tmp>/bin/w3p tick\n<tmp>/bin/w3p media <tmp>/media\n```\n\nThe `media` inputs and the shell references, typed in `<tmp>/media`:\n\n```sh\nffmpeg -nostdin -v error -y -f lavfi -i testsrc=duration=2:size=64x48:rate=10 -pix_fmt yuv420p in.mp4\nffmpeg -nostdin -v error -ss 1 -i in.mp4 -frames:v 1 -f image2 -c:v png ref.png\nffprobe -v error -print_format json -show_streams -show_format in.mp4 > ref.json\nffmpeg -nostdin -v error -f lavfi -i color=c=red:s=3x2 -frames:v 1 -pix_fmt rgb24 rgb.png\nffmpeg -nostdin -v error -f lavfi -i \"color=c=red@0.5:s=3x2,format=rgba\" -frames:v 1 -pix_fmt rgba rgba.png\nffmpeg -nostdin -v error -f lavfi -i color=c=gray:s=3x2 -frames:v 1 -pix_fmt gray gray.png\npdftoppm -png -singlefile -r 72 -f 1 -l 1 one.pdf ref-pdf\n```\n\n`one.pdf` is written by hand (a 144 × 72 pt page with one filled red rectangle, no `xref`\ntable):\n\n```\n%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 144 72] /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 35 >>\nstream\n1 0 0 rg 10 10 50 30 re f\nendstream\nendobj\ntrailer\n<< /Root 1 0 R /Size 5 >>\n%%EOF\n```\n\nTools: `/opt/homebrew/bin/ffmpeg`, `ffprobe`, `pdftoppm`. Machine: Apple M5 Pro, macOS (Darwin\n27.2).\n\n## 1. The tick runs only when `tick_ms` is set (for Task 2)\n\n`tick.blood` serves an exchange through `http.BoundServer.bind(http.ServerConfig { tick_ms })`\nand `http.BoundServer.run` (the path `vein.web.serve` takes), stopped by\n`ServerHandle.shutdown()` from another task, and counts `http.Ticker.on_tick` calls.\n\n```\ntick_ms None: 0 ticks in 800 ms\ntick_ms Some(100): 9 ticks in 800 ms\n```\n\n(The ticking run lasts a little longer than 800 ms: the wait starts after the SSE read below.)\nSo `Site.Tick` never runs unless `ServerConfig.tick_ms` is set (W3-3).\n\n## 2. How `http.SseHub.publish` frames a `data` holding `\\n` (for Task 2)\n\nIn the ticking run, a raw socket opens `/live` (an `add_stream` route answered\n`Outcome.Sse { head: ResponseHead.sse() }` after `SseHub.subscribe`), and the tick publishes\n`SseFrame { event: \"probe\", id: \"7\", data: \"one\\ntwo\\n\\nfour\\n\" }` once. The bytes on the wire\n(`\\r` and `\\n` made visible, one wire line per printed line):\n\n```\nHTTP/1.1 200 OK\\r\\n\nDate: Sat, 26 Dec 2026 07:41:58 GMT\\r\\n\nContent-Type: text/event-stream\\r\\n\nCache-Control: no-cache\\r\\n\nX-Accel-Buffering: no\\r\\n\nConnection: close\\r\\n\n\\r\\n\nevent: probe\\n\nid: 7\\n\ndata: one\\n\ndata: two\\n\ndata: \\n\ndata: four\\n\ndata: \\n\n\\n\n```\n\nEvery `\\n` in `data` starts a new `data:` line, an empty line included, and a trailing `\\n` gives\na final empty `data: ` line; the frame ends with a blank line. A WHATWG client therefore\nrebuilds `one\\ntwo\\n\\nfour\\n` exactly (data lines joined with `\\n`, last `\\n` removed). So the\ncable may publish a Turbo Stream's multi-line HTML as one frame's `data` without escaping; the\nbody is written close-delimited (`Connection: close`, no chunking).\n\n## 3. `image.Image.pixels` layout (for Task 9)\n\n`image.decode(bytes, image.Caps {})` and `image.probe` on PNGs made by `ffmpeg`:\n\n```\nrgb.png:  format=Format.Png w=3 h=2 channels=3 has_alpha=false; Image.w=3 Image.h=2 pixels.len=24 first bytes=[252,0,0,255,252,0,0,255,252,0,0,255]\nrgba.png: format=Format.Png w=3 h=2 channels=4 has_alpha=true;  Image.w=3 Image.h=2 pixels.len=24 first bytes=[255,0,0,127,255,0,0,127,255,0,0,127]\ngray.png: format=Format.Png w=3 h=2 channels=1 has_alpha=false; Image.w=3 Image.h=2 pixels.len=24 first bytes=[128,128,128,255,128,128,128,255,128,128,128,255]\nout-pdf.png (pdftoppm): format=Format.Png w=144 h=72 channels=3 has_alpha=false; Image.w=144 Image.h=72 pixels.len=41472\n```\n\n`Image.pixels` is always 8-bit RGBA, 4 bytes per pixel, row-major from the top-left, with no row\npadding: `pixels.len() == w * h * 4`, pixel (x, y) at `(y * w + x) * 4`. A source without alpha\ndecodes with alpha 255; grey decodes to R = G = B. The source's channel count and alpha are only\nin `image.Header` (`channels`, `has_alpha`). (The 252 in `rgb.png` is ffmpeg's colour conversion\nof `red`, not the decoder.)\n\n## 4. The preview tools through `std.sys.Command` (for Task 9; PF-17)\n\n`media.blood` runs each tool with `std.sys.Process.run_status(std.sys.Command { program: <name>,\nargs, cwd: <media>, env: .Some([\"PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin\"]),\nstdout, stderr: .Capture, timeout_ns: 30 s })` (W3-19's shape) and compares the result with the\nshell reference byte for byte:\n\n```\nffmpeg: status=code(0) timed_out=false stderr=\"\" elapsed_ms=27\nout.png (2421 bytes) vs ref.png (2421 bytes): identical\nffmpeg: status=code(0) timed_out=false stderr=\"\" elapsed_ms=28\npipe.png (2421 bytes) vs ref.png (2421 bytes): identical\nffprobe: status=code(0) timed_out=false stderr=\"\" elapsed_ms=23\nprobe.json (2625 bytes) vs ref.json (2625 bytes): identical\npdftoppm: status=code(0) timed_out=false stderr=\"\" elapsed_ms=13\nout-pdf.png (228 bytes) vs ref-pdf.png (228 bytes): identical\n```\n\n- `ffmpeg -nostdin -v error -ss 1 -i in.mp4 -frames:v 1 -f image2 -c:v png out.png` (stdout\n  `.Null`) writes the same PNG as the shell, byte for byte.\n- The same frame written to stdout (`-f image2pipe -c:v png -`) with\n  `stdout: .File { path: <media>/pipe.png }` is also byte-identical: `Stream.File` carries binary\n  stdout intact.\n- `ffprobe -v error -print_format json -show_streams -show_format in.mp4` with\n  `stdout: .File { path: <media>/probe.json }` is byte-identical to `> ref.json`.\n- `pdftoppm -png -singlefile -r 72 -f 1 -l 1 one.pdf out-pdf` works on the hand-written PDF\n  (no `xref` table; no warning printed with `stderr` captured) and writes `out-pdf.png`\n  (144 × 72 at 72 dpi, the page size), identical to the shell's.\n\n### `program` is found on the parent's `PATH`, not on `env`'s\n\nThe same binary started with a `PATH` that lacks `/opt/homebrew/bin`\n(`/usr/bin/env PATH=/usr/bin:/bin <tmp>/bin/w3p media <tmp>/media`):\n\n```\nffmpeg: could not run\nout.png vs ref.png: a file is missing\nffmpeg: could not run\npipe.png (0 bytes) vs ref.png (2421 bytes): DIFFERENT\nffprobe: could not run\nprobe.json (0 bytes) vs ref.json (2625 bytes): DIFFERENT\npdftoppm: could not run\n```\n\n`run_status` fails (the program is not found) although the child's `env` carries a `PATH` that\nholds it: a bare `program` name is looked up on the **calling** process's `PATH`, and `env` is\nonly what the child sees. Also, a `Stream.File` target is created (empty) even when the program\nnever starts. So W3-19's \"runs `ffmpeg`, `ffprobe` and `pdftoppm` by name with\n`env: .Some([\"PATH=...\"])`\" finds the tools only when the app's own `PATH` holds them; to make the\nfixed `PATH` decide, `Previewer.Tools` must resolve the name itself against the fixed folders\n(first `<dir>/<name>` that exists) and pass the absolute path as `program`, and must treat a\n`Stream.File` output as untrusted when the run failed (remove the folder, as W3-19 already says).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

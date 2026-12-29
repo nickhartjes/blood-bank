@@ -1,0 +1,69 @@
+{
+  "key": "coreyhaines31/blood-uptime",
+  "owner": "coreyhaines31",
+  "repo": "blood-uptime",
+  "path": "",
+  "repo_id": 1512991519,
+  "first_party": false,
+  "name": "uptime",
+  "version": "0.1.0",
+  "toolchain": "0.0.24",
+  "caps": null,
+  "entry": "uptime.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Open-source Blood primitive",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "60cbc965c91da83967f6b783986a68fa9faadb94",
+  "latest_commit": 1798327565,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-uptime\n\nA small uptime checker written in [Blood](https://github.com/anomalyco/blood). Give it URLs; it requests each one and reports the HTTP status, the response time, whether the URL is up, and, for HTTPS, when the TLS certificate expires. It exits non-zero when something needs attention, so it fits in cron jobs, CI, and shell scripts.\n\nIt is one binary with no accounts, no hosted service, and no telemetry. It only talks to the URLs you give it.\n\n> [!WARNING]\n> **Blood is early pre-alpha.** The language and its libraries change between releases with no backward compatibility, and Blood's TLS and cryptography are unaudited. Treat this tool as a working v1 for monitoring your own services, not as a hardened security component.\n\n```console\n$ blood-uptime -t 1 http://127.0.0.1:18080/ok http://127.0.0.1:18080/broken http://127.0.0.1:18080/slow https://example.com/\nUP      200      0 ms  http://127.0.0.1:18080/ok\nERROR   503      0 ms  http://127.0.0.1:18080/broken\nDOWN      -         -  http://127.0.0.1:18080/slow  timed out (total)\nUP      200     54 ms  https://example.com/  cert ok, expires 2027-02-22 (58 days)\n4 checked: 2 up, 1 error status, 1 down\n$ echo $?\n1\n```\n\n## Build\n\nYou need:\n\n- Blood **0.0.24**. `package.blood` pins this version, and it is the version the tests and CI run on.\n- Clang 16 or newer.\n- Linux x86-64 (Haswell, Zen, or newer), Linux arm64, or macOS 15+ on Apple Silicon. Blood's Windows support is experimental and this project has not been tried there.\n\nInstall Blood with its installer, then build:\n\n```sh\ncurl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.24/tools/install/install.sh\nsh install.sh --version 0.0.24\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\ngit clone https://github.com/coreyhaines31/blood-uptime\ncd blood-uptime\nblood pkg fetch                  # Blood's http and tls packages, pinned in package.lock\nblood test                       # all tests run against loopback servers\nblood build -o blood-uptime      # native binary in the current folder\n```\n\nIf you already have a newer Blood, it reads the `toolchain: \"0.0.24\"` pin and switches to that version, asking before it downloads it.\n\n## Run\n\n```sh\nblood-uptime https://example.com/ https://api.example.com/health\nblood-uptime --file urls.txt\nblood-uptime --json --timeout 5 --warn-days 30 --file urls.txt\n```\n\n| Option | Meaning |\n|---|---|\n| `URL...` | URLs to check, `http://` or `https://`. |\n| `-f`, `--file PATH` | Read URLs from a file, one per line. Blank lines and lines starting with `#` are skipped. Repeatable; combines with URLs on the command line. |\n| `-t`, `--timeout TIME` | Time limit per URL, in seconds (`10`) or milliseconds (`500ms`). Default 10 seconds. |\n| `-w`, `--warn-days DAYS` | Fail when a certificate expires within this many days. Default 14. |\n| `--json` | Print the report as JSON. |\n| `-h`, `--help` / `-V`, `--version` | Help and version. |\n\nEach URL gets one of three states:\n\n- **up**: the server answered with a status below 400. Redirects are not followed, so a `301` counts as up and is reported as `301`.\n- **error**: the server answered with 400 or above.\n- **down**: no answer: a bad URL, DNS failure, refused connection, TLS failure (including an expired or untrusted certificate), or timeout.\n\nFor an HTTPS URL that answered, the report adds the certificate's expiry date, days remaining, and `ok`, `expiring` (within `--warn-days`), or `expired`.\n\nThe exit status is:\n\n- `0` when every URL is up and no certificate is expired or expiring.\n- `1` when any URL is down, answered 400 or above, or has an expired or expiring certificate.\n- `2` when the command line or a URL file can't be used.\n\n### JSON\n\n`--json` prints the same results. Missing values are `null`, `ok` at the top is the run's verdict, and each result's `ok` says whether that URL passed.\n\n```json\n{\n  \"ok\": true,\n  \"checked_at\": \"2026-12-26T20:46:21Z\",\n  \"timeout_ms\": 10000,\n  \"warn_days\": 14,\n  \"results\": [\n    {\n      \"url\": \"https://example.com/\",\n      \"state\": \"up\",\n      \"ok\": true,\n      \"http_status\": 200,\n      \"response_ms\": 40,\n      \"error\": null,\n      \"cert\": {\n        \"not_after\": \"2027-02-22T23:53:08Z\",\n        \"days_remaining\": 58,\n        \"state\": \"ok\"\n      },\n      \"cert_error\": null\n    }\n  ]\n}\n```\n\n`state` is `up`, `error`, or `down`. `cert_error` explains an HTTPS URL that answered but whose certificate could not be read.\n\n## How it works\n\n- The HTTP check sends one `GET` with Blood's `http` client and stops at the response headers, so `response_ms` is the time to the headers and large pages don't slow the check. The timeout applies to connecting, to waiting for headers, and to the whole request.\n- The certificate check opens a second connection and runs a TLS 1.3 handshake with Blood's `tls` package, verifying the chain against the system's trusted roots. It keeps the leaf certificate's expiry date and hangs up without sending a request.\n- Plain `http://` and private addresses such as `127.0.0.1` or `10.0.0.5` are allowed on purpose, so you can check internal health endpoints.\n\n## Tests\n\n`blood test` runs 27 tests, none of which use the internet:\n\n- HTTP checks run against a loopback HTTP server started inside the test, covering 200, 301, 404, 503, a server slower than the timeout, a closed port, and an unsupported scheme.\n- HTTPS checks run against a loopback TLS 1.3 server that presents certificates the tests mint with Blood's certificate writer: one expiring in 10 or 40 days, one already expired, one from an untrusted CA, and a server that never answers. A test CA stands in for the system's roots. This tests reading the expiry from a real handshake, not just the date arithmetic.\n- Unit tests cover the date math at its edges (the exact warning boundary, one second past expiry, leap days, years 1950 and 9999), argument parsing, URL files, the exact text report, the JSON fields, and the exit status.\n\n## Limits of v1\n\n- **TLS 1.3 only.** Blood's TLS speaks TLS 1.3, so an HTTPS server that only supports TLS 1.2 is reported down, with a note that it may not support TLS 1.3.\n- **IPv4 only.** A host with only IPv6 addresses is reported down.\n- **An expired or untrusted certificate has no date.** Verification fails before the date can be kept, so the URL is reported down with the reason (for example `TLS: certificate expired`).\n- **Leaf expiry only.** No revocation (OCSP or CRL) checks, and intermediate certificates' dates are not reported.\n- **One request shape.** `GET` only, no redirects followed, no custom headers or authentication, and no checks on the response body.\n- **One URL at a time.** URLs are checked in order, so a list of slow URLs takes up to the timeout for each.\n- **No scheduling or alerting.** Run it from cron, CI, or a systemd timer and act on the exit status or JSON.\n- Built and tested on Linux x86-64 only.\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n\n## Related\n\nFor security scans and alerts for small SaaS teams, see [HoneyWarden](https://www.honeywarden.com/).\n\n## Other Blood primitives\n\nOther small open-source tools in the same set of Blood primitives:\n\n- [blood-analytics](https://github.com/coreyhaines31/blood-analytics): a small self-hosted collector for pageviews and custom events\n- [blood-seo-crawler](https://github.com/coreyhaines31/blood-seo-crawler): crawls a site and reports SEO problems\n- [blood-forms](https://github.com/coreyhaines31/blood-forms): a single-binary endpoint that stores HTML form submissions\n- [blood-links](https://github.com/coreyhaines31/blood-links): a short-link and UTM redirector with click reports\n- [blood-email-verifier](https://github.com/coreyhaines31/blood-email-verifier): checks whether an email address can receive mail\n- [blood-sitemap](https://github.com/coreyhaines31/blood-sitemap): checks sitemaps and robots.txt, and generates sitemaps\n- [blood-structured-data](https://github.com/coreyhaines31/blood-structured-data): checks a page's JSON-LD structured data\n- [blood-og-image](https://github.com/coreyhaines31/blood-og-image): writes 1200x630 Open Graph PNG images\n- [blood-link-preview](https://github.com/coreyhaines31/blood-link-preview): reads a page's title, description, and Open Graph and Twitter tags\n- [blood-webhooks](https://github.com/coreyhaines31/blood-webhooks): stores incoming webhooks and forwards them with retries\n- [blood-invoice](https://github.com/coreyhaines31/blood-invoice): renders an invoice PDF from JSON\n- [blood-email-auth](https://github.com/coreyhaines31/blood-email-auth): checks a domain's SPF, DMARC, and DKIM records\n- [blood-llms-txt](https://github.com/coreyhaines31/blood-llms-txt): checks that a site's llms.txt exists and has the usual shape\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

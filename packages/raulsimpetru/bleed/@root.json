@@ -1,0 +1,44 @@
+{
+  "key": "raulsimpetru/bleed",
+  "owner": "RaulSimpetru",
+  "repo": "bleed",
+  "path": "",
+  "repo_id": 1511668411,
+  "first_party": false,
+  "name": "bleed",
+  "version": "0.6.2",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Bluetooth Low Energy for Blood on macOS, Windows, Linux and Android, after Python's bleak",
+  "topics": [
+    "ble",
+    "bleak",
+    "blood-lang",
+    "bluetooth",
+    "bluetooth-low-energy"
+  ],
+  "default_branch": "main",
+  "latest_sha": "8da4e226a5b29113d88bba17051d272a30687888",
+  "latest_commit": 1798231483,
+  "versions": [
+    "v0.6.2",
+    "v0.6.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n<a href=\"https://simpetru.com/bleed/\"><img src=\"https://simpetru.com/bleed/bleed.gif\" alt=\"The word BLEAK loses its last two letters and becomes BLEED, which drips\" width=\"480\"></a>\n\n**Bluetooth Low Energy for Blood.**\n\n[Website and film](https://simpetru.com/bleed/) · [Get started](#get-started) · [Examples](#examples) · [If you know bleak](docs/bleak.md)\n\n</div>\n\nhttps://github.com/user-attachments/assets/4d4ed75e-187e-4444-9e0d-9215d9dae0db\n\n> [!WARNING]\n> **bleed and Blood are new.** bleed passed tests over real radio on macOS, Windows and Android, with one computer or phone for each system. On Linux, it ran only with a simulated device. See the [test results](docs/systems.md#test-results).\n\nbleed finds Bluetooth Low Energy devices, connects to them, and reads and writes their data. It is a version of Python's [bleak](https://github.com/hbldh/bleak) for [Blood](https://github.com/anomalyco/blood).\n\n- The same calls work on macOS, Windows, Linux and Android.\n- Each call waits for its answer. You set the maximum time.\n- You do not write callbacks. `next` gives you everything that a device sends without a request.\n- If a request times out, the next request of the same type waits for the old answer first. Thus it does not get the wrong answer.\n- On a Mac, bleed used 429 ms of CPU time for 40,000 packets from a simulated device. Rust's btleplug used 912 ms. On Windows, the two are about equal. [All measurements](docs/speed.md)\n- bleed calls Core Bluetooth and WinRT directly. On Linux, it sends D-Bus messages to BlueZ without a D-Bus library. Windows and Android each use one short C file. Android also uses one Java class.\n\n## Get started\n\nYou must have [Blood](https://github.com/anomalyco/blood#get-started) 0.0.22. Run these commands in a terminal:\n\n```sh\nblood new hello && cd hello\nblood pkg add github:RaulSimpetru/bleed@v0.6.2 --allow-ffi --caps=.Clock --caps=.Net --caps=.Env \\\n  $(printf -- '--allow-callback=ble_%s ' state found connected failed dropped services characteristics \\\n    descriptors subscribed written value signal room happened)\n```\n\nReplace the contents of `main.blood` with this code. Then run `blood run`.\n\n```rust\nnamespace hello\n\nconst SECOND: u64 = 1_000_000_000\n\npub fn main() -> u8 {\n    provide { std.sys.Host, bleed.Native } {\n        try { nearby()?; 0 } catch { e => { std.sys.Stdio.eprintln(e.text()); 1 } }\n    }\n}\n\n/// Prints every device that advertises in the next five seconds.\nfn nearby() needs { bleed.System, std.sys.Stdio } fails { bleed.BleError } {\n    let b = bleed.Ble.open(.None, 10 * SECOND)?\n    for ad in b.discover(5 * SECOND, [])? {\n        std.sys.Stdio.eprintln(\"${ad.rssi ?? 0} dBm  ${ad.name}\")\n    }\n}\n```\n\nmacOS asks you one time if your terminal can use Bluetooth. Allow it.\n\n<details>\n<summary>Permissions in the install command, and how to write them by hand</summary>\n\nBy default, Blood gives no permissions to a package from Git. bleed needs C functions, the clock, sockets for D-Bus, one environment variable (`DBUS_SYSTEM_BUS_ADDRESS`) and its callbacks. Put this text in `package.blood`:\n\n```blood\ndeps: [Dep { name: \"bleed\", source: .Git { url: \"https://github.com/RaulSimpetru/bleed\", tag: \"v0.6.2\" }, caps: [.Clock, .Net, .Env], allow_ffi: true, allow_callbacks: [\n    \"ble_state\", \"ble_found\", \"ble_connected\", \"ble_failed\", \"ble_dropped\", \"ble_services\", \"ble_characteristics\",\n    \"ble_descriptors\", \"ble_subscribed\", \"ble_written\", \"ble_value\", \"ble_signal\", \"ble_room\", \"ble_happened\"] }]\n```\n\nIf bleed is a folder in your workspace, this text is sufficient: `Dep { name: \"bleed\", source: .Path { path: \"../bleed\" }, allow_ffi: true }`.\n\n</details>\n\n| System | Uses | Needs |\n|---|---|---|\n| macOS | Core Bluetooth | Permission for the terminal or the app |\n| Windows 11 | WinRT | Nothing |\n| Linux | BlueZ, over D-Bus | A running `bluetoothd` |\n| Android 9 or later, 64-bit ARM | `android.bluetooth` | [One Java class and two permissions](docs/systems.md#in-an-android-app) |\n\n## Examples\n\nPut an example at the end of `main.blood` in the `hello` project.\n\n### Read a value\n\n`2A19` is the standard battery level. `find` stops at the first device that you accept.\n\n```rust\nfn battery(name: str) -> u8 needs { bleed.System } fails { bleed.BleError } {\n    let b = bleed.Ble.open(.None, 10 * SECOND)?\n    let .Some(ad) = b.find(10 * SECOND, [], |ad| ad.name == name)? else { fail .TimedOut }\n    b.connect(ad.device, 20 * SECOND)?\n    defer b.disconnect(ad.device)\n\n    let level = b.characteristic(ad.device, \"2A19\")?\n    b.read(level, 5 * SECOND)?[0]\n}\n```\n\n### Monitor a heart rate\n\nAfter you call `subscribe`, `next` gives you each value. It also tells you if the connection breaks.\n\n```rust\nfn watch(mut b: bleed.Ble, strap: bleed.Device) needs { bleed.System, std.sys.Stdio } fails { bleed.BleError } {\n    b.subscribe(b.characteristic(strap, \"2A37\")?, 5 * SECOND)?\n    while b.next(.None)? is .Some(event) {\n        match event {\n            .Notified { value, .. } => std.sys.Stdio.eprintln(\"${value[1]} bpm\")\n            .Disconnected { why, .. } => { std.sys.Stdio.eprintln(\"lost it: $why\"); return }\n            _ => {}\n        }\n    }\n}\n```\n\n### Write a value\n\n`write` waits until the device confirms the value. `write_unconfirmed` is faster. It waits only until there is room for the value.\n\n```rust\nfn switch_on(mut b: bleed.Ble, lamp: bleed.Device) needs { bleed.System } fails { bleed.BleError } {\n    let light = b.characteristic(lamp, \"2AE2\")?\n    b.write(light, [1], 5 * SECOND)?\n}\n```\n\n## Repository\n\n| File | Contents |\n|---|---|\n| [`docs/bleak.md`](docs/bleak.md) | All calls of bleak, their names in bleed, and the missing calls |\n| [`docs/systems.md`](docs/systems.md) | Test results, differences between the systems, and use in an Android app |\n| [`docs/speed.md`](docs/speed.md) | Measurements of bleed and btleplug on all four systems |\n| [`DESIGN.md`](DESIGN.md) | The reasons for the design |\n| [`bleed.blood`](bleed.blood) | The public calls of the library |\n| [`cocoa.blood`](cocoa.blood), [`windows.blood`](windows.blood), [`linux.blood`](linux.blood), [`android.blood`](android.blood) | One file for each system |\n\n## Issues and license\n\nReports from real devices help most, especially from Linux computers. Write an [issue](https://github.com/RaulSimpetru/bleed/issues). Give the system, the device and what happened.\n\nbleed has the [MIT license](LICENSE). Some parts come from bleak, © 2020 Henrik Blidh, which [also has the MIT license](LICENSE-bleak). The authors of Blood, bleak and btleplug did not make bleed.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,102 @@
+{
+  "key": "vilmerfrost/bbrain",
+  "owner": "vilmerfrost",
+  "repo": "bbrain",
+  "path": "",
+  "repo_id": 1512912767,
+  "first_party": false,
+  "name": "bbrain",
+  "version": "1.6.2",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bbrain.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "btelemetry",
+      "source": "git",
+      "url": "https://github.com/vilmerfrost/btelemetry.git",
+      "tag": null,
+      "branch": null,
+      "rev": "eadbecc12be38da4d1345de07addf2e2ac8194b0",
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "blas",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "watch",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Offline sub-5ms local agent memory & already-built vs. gap radar, written in Blood",
+  "topics": [
+    "ai-agents",
+    "blood",
+    "blood-lang",
+    "cli",
+    "mcp",
+    "sqlite"
+  ],
+  "default_branch": "main",
+  "latest_sha": "149b5f54c9c30f96a60f28b2b47180da5a71feaf",
+  "latest_commit": 1798574699,
+  "versions": [
+    "v0.4.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"logo/wordmark-dark.svg\">\n  <img src=\"logo/wordmark-light.svg\" alt=\"bbrain\" height=\"56\">\n</picture>\n\nbbrain tells a coding agent what is already built, what is live (vs. reverted, retired, superseded, excluded, or behind a flag), and what is still a gap — before it builds the same thing twice. Written in [Blood](https://blood-lang.org), it indexes multi-repo code symbols (Python, Blood, TypeScript/JS, C/C++, Rust, Go, shell & shebang scripts), repository documentation, policy configs, full git history, todos, specs, and past decisions into one local SQLite file with hybrid lexical BM25 + offline `pkg/blas` semantic search, live `pkg/watch` auto-refresh, and a stdio MCP server — using **zero network calls**.\n\n## Start\n\nInside a Git or Blood repository no setup or flag is needed:\n\n```sh\nbbrain query \"http retry with backoff\"       # auto-indexes on first query, then answers\nbbrain dupes \"Add HTTP retry with backoff\"   # is there a todo or commit for this?\nbbrain status                                # read-only index summary, staleness & counts\nbbrain index                                 # optional explicit refresh after changes\n```\n\n`--repo` defaults to the repository you are in, and `--db` defaults to `~/.cache/bbrain/REPO-HASH.db` (resolving linked Git worktrees via canonical `git-common-dir` so a main checkout and all of its worktrees share one index). On the first `query` or `dupes` against a missing database, bbrain automatically runs `index` and sets `\"auto_indexed\": true` plus `\"auto_index_ms\"` in JSON. Pass `--no-auto-index` to refuse missing indexes with exit `2` and print the exact `bbrain index` command. For an existing database, `query` and `dupes` use the Git source stored in the index for freshness unless you pass `--repo`. If the index has no Git source, they use the current repository. These commands run a read-only `.git/HEAD` check and surface `\"stale\": true` when HEAD has moved. Starting `bbrain mcp` without `--db` runs a global MCP server that resolves per-call `repo` (or cwd) through the same worktree-aware `git-common-dir` resolver and auto-indexes on first query; explicit `--db` is always honored verbatim.\n\n### Reading query results in 1.6.2\n\nAn `EXCLUDED` clause needs a direct match for a distinctive query term in a refusal. A heading or an engineering checklist alone is insufficient. A specific refusal in a README or design document takes precedence over a helper with the same name. Questions about how a feature works or which restrictions it enforces can return a caveat in `warnings`. Check individual clauses for mixed answers. A `GAP` means the index did not establish the requested behavior.\n\nKeep alternatives with a shared predicate in one question. Leading frames such as “In this tool,” do not count as separate features. Exact environment keys and short flags contribute to ranking. A strong match can cover a question even when it omits framing words. To refresh older indexes with the new README introduction chunks, aliases and language-aware profile paths, run `bbrain index --full` with your usual repository and database options.\n\n## What it answers\n\n```console\n$ bbrain query \"http retry and circuit breaker\"\nSTATUS: PARTIAL (foundation \"http retry\" exists; \"circuit breaker\" not found) [as_of_sha: b3ce870, indexed 5m ago, 0.61 ms]\n\nALREADY BUILT (reusable):\n- b3ce870 [COMMIT] \"Add HTTP retry with backoff (T12)\" -> src/http_retry.py\n- T12 [DONE] \"HTTP retry with backoff\" -> todo.md:3\n- retry_with_backoff [SYMBOL] \"def retry_with_backoff\" -> src/http_retry.py:1\n- parse_retry_after [SYMBOL] \"def parse_retry_after\" -> src/http_retry.py:4\n\nGAP (not found in todos, commits, or code):\n- \"circuit breaker\" (no matching symbol, spec, or merged commit)\n```\n\nEach part of the question gets its own answer, and every hit names a todo, a commit or a file and line. Every answer shows how old the index is (`index_age_s` in JSON).\n\n**Indexed:** names, signatures, full multi-line doc comments/docstrings, top-level `const`/`type` declarations (including tuple-unpacked constants and numeric unit aliases), and generic CLI flags/env vars/enum literals/qualified calls/dotfiles from Python, Blood, TypeScript, JavaScript, C, C++, Rust, Go, shell scripts, and extensionless shebang commands; repository Markdown documentation (`README.md`, `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, `PLAN.md`, `STATUS.md`, `BENCHMARKS.md`, `SKILL.md`, `docs/**/*.md`) split into paragraph/bullet sub-chunks with sentence-level negation/polarity analysis and limitation-section tagging; synthetic `repo_profile` manifests (including nested manifests & shebang scripts) & language breakdown; `.toml`/`.yaml` policy stanzas (tagging `[[tests]]` separately from production rules); every Git commit (subject, body, and `--name-status` touched/deleted files); opt-in feature flags (with opt-out kill switches such as `*_OFF` / `*_NO_*` / `NO_*` correctly marked `shipped & ON`); and todos, decisions, vetoes and memory records that you name with a flag. **Not indexed:** arbitrary prose inside function bodies, files over 1 MiB, secret files, hidden and dependency directories. Use `grep` for those.\n\n## Refresh and query a workspace\n\n```sh\nbbrain index --db brain.db --workspace-config workspace.toml --json\nbbrain query --db brain.db \"retry queue\" --json\nbbrain query --db brain.db \"retry queue\" --repo-filter service --json\n```\n\n```toml\njsonl = [\"notes.jsonl\"]\n[[repos]]\npath = \"packages/api\"\nname = \"service\"\n[[repos]]\npath = \"packages/worker\"\n```\n\nJSON accepts the same fields, for example `{\"repos\":[{\"path\":\"packages/api\",\"name\":\"service\"},{\"path\":\"packages/worker\"}],\"jsonl\":[\"notes.jsonl\"]}`. Relative paths start at the config directory. Leading `~/` uses the current home directory. The TOML reader accepts one assignment per line, double-quoted paths and a single-line JSONL array. A repo name defaults to its directory name.\n\nA clean, attached Git checkout records its source SHA separately from the commit cursor in the database. A repeat index skips the walk at the same SHA. A fast-forward refresh reads the changed paths and new commits and retires deleted symbols. Dirty, detached and rewritten trees fall back to a walk. Use `--full` to reparse all sources and rebuild history for the selected repos. With a nonzero `--max-commits`, a changed history window is rebuilt. Index JSON reports `incremental` and `files_reindexed` for source files. JSONL inputs are upserted separately.\n\nQuery JSON always has a top-level `warnings` array. Matching trap, veto, hold and regression entries include `kind`, `ref_id`, `title`, `status`, `snippet` and `path`. An entry must match every query word or pass the same relevance bar as decisions. The best matches come first, capped at `--max` but never below 10; `warnings_omitted` counts the rest. The array survives `GAP` and `ALREADY_BUILT`. Supply records with `--jsonl`, `--vetoes` or `--decisions`. A warning alone does not establish that a feature shipped.\n\n## Search benchmarks\n\nMedian of 250 runs on an Apple M5, process start included. Shorter bars are better. Each panel uses its own scale.\n\n<!-- picture -->\n<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"docs/numbers-dark.svg\">\n  <img src=\"docs/numbers-light.svg\" alt=\"Find a feature in 2,478 files: bbrain 6.1 ms, ripgrep 40 ms, git log 49 ms. Peak memory: bbrain 10.8 MiB, ripgrep 9.4 MiB, git log 36 MiB.\" width=\"760\">\n</picture>\n<!-- end picture -->\n\nbbrain is faster because it reads an index, and the other two do not need one. Building it took 6.6 s and 107 MB of disk here; refreshing it with nothing changed took 0.26 s. ripgrep used less memory, and it finds any text, where bbrain does not look inside function bodies. [All measurements and limitations](docs/numbers.md)\n\n## Mega-repo & stress benchmarks\n\nTested offline on an Apple Silicon Mac (release binary, zero network, zero GPU) against real open-source mega-repos and live concurrent WAL load:\n\n| Workload | Indexed Scale | Cold Index | `query` (`p50` / `p95`) | `dupes` (`p50`) | Query Peak RSS |\n|---|---|---|---:|---:|---:|\n| **`torvalds/linux`** (`~35M` LOC) | **1,001,463 items** (`72,527` files, `11.49M` postings) | `83.26 s` · `179 MB` RSS | **`3.19 ms`** / `5.94 ms` | **`0.85 ms`** | **`12.16 MB`** |\n| **`microsoft/vscode`** (`174k+` commits) | **310,471 items** (`174,335` commits + `136,136` symbols) | `34.61 s` *(warm git refresh: **`1.12 ms`**)* | **`5.91 ms`** / `9.46 ms` | **`4.91 ms`** | **`18.64 MB`** |\n| **9-repo multi-repo DB** | **89,970 items** (`12,706` commits + `77,260` symbols) | `12.51 s` | **`1.30 ms`** global · **`2.80 ms`** `--repo-filter` | **`1.25 ms`** | **`11.09 MB`** |\n| **600-process WAL storm** | `450` `query` + `150` `dupes` during `40` live `watch` writes | — | **`0.95 ms`** / `9.08 ms` (**`0`** `SQLITE_BUSY` errors) | — | — |\n| **500-call MCP hammer** | `400` valid + `100` malformed/missing-DB + `BBRAIN_OFF=1` | — | **`0.35 ms`** / `0.43 ms` (**`0`** crashes) | — | — |\n\nA historical commit with no matching live symbol returns `REMOVED` when its code files are gone, when a newer retirement commit (`drop`/`retire`/`remove`) supersedes an earlier add commit, or when some files are gone and none of the others defines the queried name. The clause records `deleted from HEAD` or `retired / removed` and the former commit. If files are gone but it is unproven which one held the feature (a plain-language query, or the name is still mentioned somewhere), the status is `PARTIAL_REMOVED`. Features explicitly refused in limitation docs or refusal helpers return `EXCLUDED`, and universal claims (`100%`, `without any ... fallback`) contradicted by fallback/scoping cues return `CONTRADICTED` with a warning. Explicit reverts retain `REVERTED`.\n\nVerification: `blood check`, `blood lint` (`0` findings), `blood test` (`34/34` pass), `./bbrain torture-check --all` (`35/35` pass — covering `Done != Live` reverts/re-lands/flags/supersedes, compound-intent splitting, delete/rename ghost cleanup, 20 MB hostile binaries, zero secret bytes in SQLite/WAL/output, Markdown sub-chunking/`repo_profile`/consts/configs/shebangs, tokenizer/disjunctions/union coverage, kill-switch polarity, sentence-level exclusions/retirements/universal claim guard, KWIC snippets, mirror-doc dedup, `bbrain status` + `stale` + `auto_index_ms` + atomic `--full`, and linked Git worktree `git-common-dir` + global MCP).\n\n## Build\n\n```sh\nblood check && blood lint && blood test   # needs Blood 0.0.26\nblood build --release -o bbrain           # makes one native binary\n```\n\nIndex one or more repos, keep the DB fresh automatically, query or expose via MCP:\n\n```sh\n./bbrain index --db brain.db --repo . --repo ../other-repo --todos-dir todos --decisions decisions.md\n./bbrain query --db brain.db \"is http retry built and do we have circuit breaker?\"\n./bbrain dupes --db brain.db --title \"Add HTTP retry with backoff\"\n./bbrain watch --db brain.db --repo .        # catches up first, then follows changes\n./bbrain mcp --db brain.db\n./bbrain torture-check --all\n```\n\n`--todos-dir`, `--decisions`, `--vetoes`, and `--repo-filter` are optional. Run `index` again after changes (or run `watch`); unchanged files are skipped automatically. Add `--json` to any command for scripts or agents, and set `BBRAIN_OFF=1` to turn off the MCP tools. `bbrain COMMAND --help` lists the flags, an example and the exit codes.\n\nExit `0` is an answer, also when the answer is `GAP`. Exit `1` means that the output could not be written. Exit `2` is a wrong flag or value, a missing path or index, or a database error; the message names the problem and the next command.\n\n[How it works](DESIGN.md) · [Plan](PLAN.md) · [What works](STATUS.md)\n\n## Local telemetry\n\n`btelemetry` 0.1.0 appends a local JSON line with the tool, a known command\nname, project directory name, elapsed time, peak RSS, stdout bytes written\nby the CLI, estimated tokens and exit status. It records no arguments or\noutput content and sends nothing over the network.\n\nMCP mode records one line per tool call. Each line uses a fixed label such as `mcp-query` and counts the complete framed reply. Timing excludes idle time between requests. Handshakes, notifications and server shutdown add no lines.\n\nThe log defaults to `$XDG_CACHE_HOME/bloodtools/telemetry.jsonl` or\n`~/.cache/bloodtools/telemetry.jsonl`. Set `BLOODTOOLS_TELEMETRY_FILE` to\nchoose a file. Set `BLOODTOOLS_TELEMETRY=0` or `BLOODTOOLS_NO_TELEMETRY=1`\nto disable recording, including in sensitive project directories.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

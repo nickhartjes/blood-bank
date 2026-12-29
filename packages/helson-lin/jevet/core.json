@@ -1,0 +1,64 @@
+{
+  "key": "helson-lin/jevet/core",
+  "owner": "helson-lin",
+  "repo": "Jevet",
+  "path": "core",
+  "repo_id": 963922154,
+  "first_party": false,
+  "name": "jevet_core",
+  "version": "0.1.0",
+  "toolchain": "0.0.25",
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Foldjay is a free, open-source desktop app for offline AI background removal, image compression, format conversion, and resizing, with batch processing.",
+  "topics": [
+    "background-removal",
+    "batch-processing",
+    "coreml",
+    "cross-platform",
+    "desktop-app",
+    "image-compression",
+    "image-converter",
+    "image-processing",
+    "image-resizer",
+    "image-segmentation",
+    "offline-ai",
+    "onnx-runtime"
+  ],
+  "default_branch": "main",
+  "latest_sha": "19fc099c810f224eaf0523efa0cdad3193c33686",
+  "latest_commit": 1798529033,
+  "versions": [
+    "v0.3.0",
+    "v0.2.0-beta.1",
+    "v0.0.1"
+  ],
+  "license": "AGPL-3.0",
+  "stars": 7,
+  "archived": false,
+  "fork": false,
+  "readme_path": "core/README.md",
+  "readme": "# `jevet_core` — Blood Native Core (`cdylib`)\n\nNative C11 ABI core library for **Foldjay**, written in **Blood (`v0.0.25`)**.\nReplaces Node.js `sharp`, `png2icons`, and `onnxruntime-node` with a single ~1.4 MB shared library (`libjevet_core.{so,dylib,dll}`) that loads `libonnxruntime` dynamically via `dlopen` / `LoadLibraryW`.\n\n## Capabilities\n\n- **Image Processing (`src/image_ops.blood`)**: Pure-Blood `pkg/image` probing, resize/crop (`contain` / `cover` / `fill` / `inside`, Lanczos / Bicubic / Bilinear / Nearest), alpha background flattening, format transcoding (`png`, `jpeg`, `webp`, `bmp`, `gif`, `qoi`, `ico`).\n- **ONNX Background Removal (`src/rembg.blood`, `csrc/ort_shim.c`)**:\n  - Cross-platform `dlopen` / `LoadLibraryW` loading of ONNX Runtime (`1.21.x` C API).\n  - Thread-safe 3-slot LRU `OrtSession` cache (`jevet_ort_session_warmup`, `jevet_ort_clear_cache`).\n  - Hardware EP probing (`CoreML` on macOS, `DirectML` on Windows, `CUDA` on Linux) with automatic CPU fallback.\n  - Auto-detection of input/output tensor names, spatial dimensions, and `NCHW`/`NHWC` layout.\n  - High-resolution RGB-preserving cutout (upsamples only the alpha mask via Lanczos), optional hard alpha threshold, and optional solid hex background replacement.\n- **Model Registry & Integrity (`src/models.blood`, `src/md5.blood`)**:\n  - Built-in catalog of all 6 Foldjay models (`u2net`, `u2net_human_seg`, `silueta`, `isnet-general-use`, `rmbg-1.4`, `bria-rmbg-2.0`).\n  - Pure-Blood RFC 1321 MD5 verification with `.md5` sidecar cache.\n\n## Build & Test\n\n```bash\ncd core\n\n# 1. Lock Blood dependencies & typecheck + lint\nblood pkg lock\nblood check --all-errors\nblood lint\n\n# 2. Run Blood native unit tests (15 tests)\nblood test --engine native\n\n# 3. Build shared library + auto-generated C11 header\nmkdir -p dist\nblood build jevet_core --emit cdylib --emit-header ./dist/jevet_core.h -o ./dist/libjevet_core.so\n# macOS: -o ./dist/libjevet_core.dylib\n# Windows: -o ./dist/jevet_core.dll\n\n# 4. Run end-to-end C-ABI integration tests\ngcc -O2 -Wall -Wextra -Werror -I./dist ./tests/cabi_integration_test.c \\\n  -L./dist -ljevet_core -Wl,-rpath,'$ORIGIN' -o ./dist/cabi_integration_test\n./dist/cabi_integration_test /path/to/libonnxruntime.so /path/to/model_dir /path/to/sample.jpg\n```\n\n## Exported C11 API (`dist/jevet_core.h`)\n\nAll byte-slice parameters use Blood's standard `(const uint8_t* ptr, size_t len)` pair (UTF-8, no NUL termination required). Every function returns `>= 0` on success (or byte count written to `out_buf`) and a negative error code on failure (call `jevet_last_error` for the thread-local error message).\n\n| Function | Purpose |\n| --- | --- |\n| `jevet_version(out, cap)` | Returns semantic version string (`\"0.1.0\"`) |\n| `jevet_last_error(out, cap)` | Reads calling thread's last error message (`cap=0` queries length) |\n| `jevet_ort_init(lib_path)` | Dynamically loads `libonnxruntime.{so,dylib,dll}` |\n| `jevet_ort_session_warmup(model_path, threads, use_gpu)` | Loads & caches an ONNX session |\n| `jevet_ort_cached_sessions()` | Returns cached session count (`0..3`) |\n| `jevet_ort_clear_cache()` | Releases all cached ONNX sessions |\n| `jevet_probe_image_file(in_path, json_out, cap)` | Inspects image metadata (`ImageInfo` JSON) |\n| `jevet_compress_file(in_path, out_path, opts_json, res_json, cap)` | Resizes/transcodes/compresses image (`CompressOptions` → `CompressResult`) |\n| `jevet_remove_bg_file(model_path, in_path, out_path, opts_json, res_json, cap)` | Runs ONNX background removal (`RemoveBgOptions` → `RemoveBgResult`) |\n| `jevet_models_scan(model_dir, json_out, cap)` | Scans model directory & checks MD5 (`ModelScanReport` JSON) |\n| `jevet_verify_md5(file_path, expected_md5)` | Returns `1` (match), `0` (mismatch/missing), `<0` (error) |\n\n### Error Codes\n\n| Code | Meaning |\n| ---: | --- |\n| `-1` | `ERR_INVALID_UTF8` |\n| `-2` | `ERR_INVALID_JSON` |\n| `-3` | `ERR_INVALID_ARGUMENT` |\n| `-4` | `ERR_IO` |\n| `-5` | `ERR_IMAGE` |\n| `-6` | `ERR_BUFFER_TOO_SMALL` |\n| `-10` | `ERR_ORT_NOT_INIT` |\n| `-11` | `ERR_ORT_LOAD` |\n| `-12` | `ERR_ORT_SESSION` |\n| `-13` | `ERR_ORT_INFERENCE` |\n\n### Threading Note for Foreign Callers (NSH / NSGo / Swift / C)\n\nCall `blood_thread_enter()` once on a foreign worker thread before invoking `jevet_*` and `blood_thread_leave()` before that thread exits (both are declared in `jevet_core.h`).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

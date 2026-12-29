@@ -1,0 +1,74 @@
+{
+  "key": "aarushvan/aorta/mods/complete",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/complete",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.complete",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/complete/README.md",
+  "readme": "# aorta.complete\n\nAutocomplete without a language server: a buffer word/symbol index, snippets, ranked candidates,\nan LSP item slot, commit results for the editor, and a caret-anchored popup view.\n\n## What works\n\n- **Buffer index**: `analyze(text)` scans a buffer once and records every non-keyword identifier\n  with a declaration guess (`Function`, `Type`, `Constant`, `Variable`, `Local`), occurrence\n  count, byte offset and line. Keywords are offered separately. Non-ASCII scalars count as\n  identifier characters. All offsets are UTF-8 byte offsets.\n- **Snippets**: `expand`, `expand_text` and `SnippetSession` in `snippets.blood` support `$1`,\n  `${1}`, `${1:default}`, `${1|a,b|}`, `$0`, mirrors (including mirrors before the definition),\n  escapes, nested placeholders and Unicode text. A session tracks stops and mirrors through\n  edits and walks them with Tab / Shift+Tab.\n- **Ranking and filtering**: `match_score` / `rank` prefer exact, then prefix, then substring,\n  then subsequence matches (ASCII case-insensitive, original label kept). Scores add a small\n  kind preference, occurrence frequency, caller/LSP `priority` and a length nudge, with\n  deterministic tie-breaks by label, kind and insert text. `match_spans` returns byte spans for\n  popup highlighting.\n- **Candidates**: `Completion.refresh` merges LSP items, indexed buffer words, snippets and\n  keywords, filters by the identifier prefix before the caret, deduplicates labels (LSP wins),\n  ranks and caps at `max_items` (default 50). `on_type` opens only for a non-empty prefix;\n  `trigger` (Ctrl+Space) allows an empty prefix. No matches closes the popup.\n- **Accept / commit**: `accept` / `commit(index)` return a `Commit { start, end, text, snippet,\n  expansion }`. Plain candidates insert their `insert` text; snippet candidates (and LSP items\n  with `snippet: true`) are expanded with `expand`. `Commit.session(commit)` starts a\n  `SnippetSession` at `commit.start`.\n- **Popup**: `popup_view` draws at the caret (`Anchor`) in a non-modal overlay layer. It flips\n  above near the bottom, clamps horizontally, caps at 8 visible rows and mounts only those rows.\n  Keys: Up/Down, PageUp/PageDown, Enter or Tab to accept, Escape to close; clicks pick a row;\n  wheel scrolls. The overlay uses `app/theme.blood` colors (default `Look`: panel `0x211A18`,\n  edge `0x382C28`, select `0x5A2622`, text `0xE8DFD8`, muted `0xA89C95`, accent `0xD9584C`).\n\n## State placement\n\nEverything the module keeps is plain owned data (`str`, `Vec`, numbers, enums) and fits in the\n`S` type of `ui.app.Runner.next` (`std.Storable`): a `Completion` (popup state, ranked items,\nquery, replace range, index, snippets, LSP slot) and a `SnippetSession` (active snippet stops).\nThere are no channels, processes, windows or linear handles to keep outside `S`.\n\n## App calls\n\n### Startup\n\n- Add `Dep { name: \"aorta.complete\" }` (and `Dep { name: \"aorta.app\" }`/theme access stays in\n  `app/`) to the app's dependencies; this module does not depend on `app`.\n- Keep `mut comp: aorta.complete.Completion = aorta.complete.Completion.new()` in app state.\n  `new()` installs `builtin_snippets()`; pass your own with `comp.set_snippets(move items)`.\n\n### On document change / input\n\n- After the buffer text changes and before refreshing: `comp.index_text(text)` (calls\n  `analyze(text)`; O(text bytes), so refresh on the typing/debounce path, not every frame).\n- On each typed character while completing (or after moving the caret):\n  `comp.on_type(text, caret)`; closes automatically when the prefix is empty, the caret left\n  the word, or nothing matches.\n- Explicit completion (Ctrl+Space): `comp.trigger(text, caret)`.\n- LSP responses: `comp.set_lsp(move items)`; clear with `comp.clear_lsp()`. Items stay in the\n  slot and are re-ranked on every refresh.\n- Popup messages: wrap `aorta.complete.Msg` in an app message, then in `on`:\n  `if s.comp.apply(move m) is .Some(commit) { ... }`.\n  On an accepted commit, replace document `[commit.start, commit.end)` with `commit.text`; if\n  `commit.snippet`, start snippet mode with `aorta.complete.Commit.session(commit)` and select\n  the returned session's `current()` span. For plain commits put the caret at `start + text.len()`.\n  While a `SnippetSession` is open, route Tab / Shift+Tab to `session.next()` / `session.prev()`,\n  report edits with `session.on_edit(at, removed, inserted)`, and select `session.current()`.\n- If the editor receives a press while the popup is open, call `comp.close()` (the overlay does\n  not block the editor; clicks outside reach it). `apply(.Close)` does the same from the popup.\n\n### Each frame\n\n- `aorta.complete.popup_view(mut v, s.comp, anchor, look, |move m| .Complete { m: move m })`\n  last inside the stack that fills the window, after the editor (same placement as the palette\n  view). `anchor` is the caret's view-space left/top and line height, computed by the app from\n  buffer row/column, cell width and scroll offsets. `look` can be `aorta.complete.Look {}`\n  (defaults match `app/theme.blood`) or fields copied from `c_raised()`, `c_edge()`,\n  `c_select()`, `c_text()`, `c_muted()`, `c_accent()`.\n\n### On exit\n\n- Nothing to stop or close: `Completion` and `SnippetSession` own no processes, windows or\n  handles. Simply drop them with app state.\n\n## Public API (`namespace aorta.complete`)\n\n- Snippets: `expand(snippet) -> Expansion`, `expand_text(snippet) -> str`,\n  `expand_in_context(snippet, file, time, selected, indent) -> Expansion`, `SnippetSession`\n  (`start`, `is_open`, `len`, `index`, `current`, `active_stop`, `next`, `prev`, `finish`,\n  `on_edit`, `choose`, `replace_stop`, `sync_mirrors`, `prune_descendants`), `remap_span`.\n- Index/candidates: `analyze(text) -> Index`, `keywords() -> Vec<str>`,\n  `builtin_snippets() -> Vec<Snippet>`, `context(text, caret) -> Context`,\n  `match_score(query, label) -> i64`, `match_spans(query, label) -> Vec<Span>`,\n  `rank(query, items) -> Vec<Candidate>`.\n- State: `Completion.new`, `index_text`, `set_snippets`, `set_scoped_snippets`, `set_language`,\n  `set_placement`, `set_commit_policy`, `on_commit_char`, `set_lsp`, `clear_lsp`, `refresh`,\n  `trigger`, `on_type`, `close`, `is_open`, `len`, `select`, `move_by`, `page`, `wheel`,\n  `accept`, `commit`, `apply`; `Commit.session`.\n- View: `place(anchor, count, view_w, view_h) -> Placement`, `visible_start`,\n  `popup_view`, `row_id(parent, row)`, `docs_id(parent)`, `kind_glyph`, `kind_color`,\n  `clean_spans`, `detail_room`, `row_columns`, `active_row_bg`, `hover_row_bg`, `place_docs`,\n  `scrollbar_geom`, `wrap_docs`, `candidate_docs`, constants `POPUP_W`, `ROW_H`, `PAD_X`,\n  `PAD_Y`, `MAX_ROWS`, `MARGIN`, `GAP`, `BADGE_W`, `BADGE_H`, `DOCS_W`, `DOCS_MIN_W`,\n  `DOCS_PAD`, `DOCS_GAP`, `SCROLL_W`.\n- Types: `Kind`, `SymbolKind`, `Word`, `Index`, `Snippet`, `LspItem`, `Candidate`, `Context`,\n  `Anchor`, `Placement`, `Look`, `Commit`, `Msg`, `Completion`, `Span`, `TabStop`, `Expansion`,\n  `RowColumns`, `DocsPanel`, `Scrollbar`.\n\n## What changed\n\nParity pass wiring the existing helper files into the core expander and `Completion`:\n\n- `expand` keeps a backslash before any character other than `$`, `}` or `\\` literally\n  (`\\a`, `\\,`, `\\{`, Windows path separators); `\\$`, `\\}` and `\\\\` still collapse. `\\,` in\n  a plain placeholder default is therefore literal (`a\\,b`), while choice escapes still\n  decode `\\,`, `\\|`, `\\\\`, `\\}`.\n- `${0|a,b|}` and any choice containing an empty option (`${1||}`, `${1|a,,c|}`, `${1|,b|}`,\n  `${1|a,|}`, `${1|`) are rejected as snippet syntax and kept as literal text (no tab stop,\n  and following `$n` stops still parse). `parse_choice_list` still preserves empty options\n  for callers that want them.\n- `expand` only appends an implicit `$0` when the snippet has no `$0` stop, including a\n  braced `${0}` (regression tests added; explicit `$0` is never duplicated).\n- `SnippetSession.replace_stop` and `SnippetSession.sync_mirrors` propagate a stop's text to\n  its definition and every mirror through `apply_mirror_sync`, updating the session's stops;\n  `sync_mirrors` returns `.None` when nothing needs rewriting. `SnippetSession.prune_descendants`\n  drops nested stops inside the active placeholder through `prune_descendants_on_replace`.\n- `expand_in_context(snippet, file, time, selected, indent)` substitutes\n  `$TM_SELECTED_TEXT`, file variables and time variables before `expand`; selection text is\n  escaped so it is inserted literally and never parsed as snippet syntax.\n- `Completion`: `set_scoped_snippets` + `set_language` filter and merge `ScopedSnippet`\n  entries for the current language (scoped wins over globals and over same-prefix plain\n  snippets); `set_placement(SnippetPlacement)` orders or drops snippet candidates (`Inline`\n  keeps the original ranking by default); LSP items carry `commit_chars` into candidates and\n  `set_commit_policy` + `on_commit_char(ch)` accept on item or policy commit characters.\n\n## Test command and output\n\n```\nAorta\\tools\\hb.ps1 -Lane complete-parity -Mods complete check mods/complete\nok: check\n\nAorta\\tools\\hb.ps1 -Lane complete-parity -Mods complete test mods\\complete --engine native\nok listed=0 picked=154 executed=154 passed=154 failed=0 skipped=0 refused=0\n```\n\n`complete.blood` tests ranking, matching, indexing, Unicode context, commit/LSP paths, placement\nand scrolling; `snippets.blood` tests expansion (including Unicode, mirrors before definitions,\nescapes and malformed input) and sessions; `popup_tests.blood` drives the popup through a real\nheadless `ui.Scene` (visible rows, caret placement, flipping, keys, clicks, outside clicks).\n\n## Known gaps\n\n- The index is word/declaration based, not a parser: it does not resolve scopes, types, members\n  after `.` or call signatures. `Completion` only completes the identifier prefix before the\n  caret.\n- ASCII case-insensitive matching; non-ASCII letters match literally.\n- The LSP slot is data only (`LspItem`); this module does not speak LSP. A transport in\n  `mods/lsp` must convert its completion items and push them with `set_lsp`.\n- Candidate rows draw semantic kind badges/colors ([[kind_glyph]], [[kind_color]]), crisp\n  highlight pills from [[clean_spans]], right-aligned muted detail text, deprecated\n  strikethrough styling, a bounded scrollbar ([[scrollbar_geom]]) and an anchored docs popover\n  ([[place_docs]], [[wrap_docs]], [[docs_id]]) when the selected candidate carries `doc`.\n- `analyze` walks the whole buffer on each call; very large buffers may want a debounce or a\n  future incremental index (not implemented here).\n- `expand` still accepts an unclosed `${1:default` (strips the prefix) and an unclosed\n  `${1|only` (keeps the option) as before; `expand_escaped_strict` keeps them literal for\n  code that wants full Code OSS fallback.\n- `expand_in_context` does not apply `adjust_leading_whitespace` to the final text because\n  that changes byte lengths; indentation stays a plain-text post-pass when no live stops are\n  needed (multiline `$TM_SELECTED_TEXT` is re-indented through `resolve_selected_text_var`).\n- `SnippetSession.sync_mirrors` is opt-in: after typing inside a mirrored stop the app calls\n  `session.sync_mirrors(document_text)` and stores the returned text when it is `.Some`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

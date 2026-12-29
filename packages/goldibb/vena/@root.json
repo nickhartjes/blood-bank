@@ -1,0 +1,70 @@
+{
+  "key": "goldibb/vena",
+  "owner": "goldibb",
+  "repo": "vena",
+  "path": "",
+  "repo_id": 1508703150,
+  "first_party": false,
+  "name": "vena",
+  "version": null,
+  "toolchain": "0.0.23",
+  "caps": [
+    "Env",
+    "Fs",
+    "Stdio",
+    "Clock",
+    "Random"
+  ],
+  "entry": "vena.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "jsonrpc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "4095b979c7c2b88a3048f3f92eee99c7a44ced32",
+  "latest_commit": 1798456104,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n<h1><img src=\"assets/vena.svg\" width=\"300\" alt=\"Vena\"></h1>\n\n**Follow the flow of code.**\n\n[Quick start](#quick-start) · [Worktrees](#one-index-per-worktree) · [MCP](#connect-an-agent) · [Architecture](docs/ARCHITECTURE.md) · [Roadmap](ROADMAP.md)\n\n</div>\n\nVena is a local code intelligence tool for developers and AI agents, written in [Blood](https://blood-lang.org/). It parses Go, TypeScript and TSX with Tree-sitter and returns file paths, line numbers and enclosing functions. Once built, it runs offline without an LLM, API key or background service.\n\n> [!NOTE]\n> **Experimental · macOS on Apple Silicon.** Choose a checkout or supply individual files. Results are syntax-based candidates. An empty result doesn't prove a function is unused.\n\nScoped indexes support [function search and symbol lookup](#find-a-function). The [Blood parser experiment](experiments/blood-parser/README.md) runs separately.\n\n## Quick start\n\nFrom the checkout root, with [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23), Git and Clang installed, fetch the [pinned dependencies](native/README.md) and build the CLI.\n\n```sh\nexport BLOOD_DB=\"$HOME/.cache/vena-store/$(pwd -P | shasum | cut -c1-12)\"\nsh native/prepare.sh\nblood pkg fetch\nblood build -o vena\n```\n\n`BLOOD_DB` gives each checkout a build store of its own. Blood 0.0.23 refuses one inside the checkout. Set it from the checkout root in every shell that runs `blood`. Delete the store when you delete the checkout.\n\nTry the included React example. Where is `createProject` called?\n\n```sh\n./vena callers createProject fixtures/web/*.ts fixtures/web/*.tsx\n```\n\n```text\nfixtures/web/ProjectForm.tsx:4 ProjectForm\nfixtures/web/api.ts:5 createDemo\n```\n\nThe first match is easy to miss in a text search. [ProjectForm](fixtures/web/ProjectForm.tsx#L4) imports `createProject` as `save` and calls it inside a click handler. [createDemo](fixtures/web/api.ts#L5) calls it by its original name.\n\n<details>\n<summary>Try Go and JSX component references</summary>\n\n```sh\n./vena callers CreateProject fixtures/go/*.go\n# fixtures/go/handler.go:6 HandleCreate\n# fixtures/go/handler.go:9 Retry\n\n./vena callers ProjectForm fixtures/web/*.tsx\n# fixtures/web/App.tsx:4 App\n```\n\nThe Go query covers a single package in one directory. The TSX query finds a JSX component reference. See the [Go](docs/GO_PROBE.md) and [TypeScript/TSX](docs/WEB_PROBE.md) guides for supported syntax and known gaps.\n\n</details>\n\n## One index per worktree\n\nFor repeated queries, keep a local [bsqlite index](docs/INDEX_PROBE.md). Run these commands from the worktree root. Use the same private cache directory across worktrees. Vena selects a separate database for each root.\n\n```sh\ncache=\"$(mktemp -d)\"\n./vena index --cache \"$cache\" fixtures/go/*.go fixtures/web/*.ts fixtures/web/*.tsx\n./vena callers CreateProject --cache \"$cache\"\n```\n\nTo discover Go, TypeScript and TSX files from the current directory, run `./vena index --cache \"$cache\" --discover --explain`. Repeat it to refresh. Read the [discovery policy and limits](docs/DISCOVERY.md) before scanning a checkout.\n\nIn explicit mode, refresh with the **complete file list**. Vena reuses unchanged parser results and removes omitted files. Readers can use the previous index while a writer prepares the next one. Each refresh copies the database privately and checks all inputs. A healthy unchanged refresh publishes nothing. See [concurrent reads and recovery](docs/CONCURRENCY_PROBE.md).\n\nOn a small edit, a scoped cache can [update the affected files and their callers](docs/INDEX_FORMAT.md#incremental-refresh). This requires a matching digest stored as a file attribute. Without it Vena rebuilds the graph on the next change and can still reuse parser results. Pass `--full` to reparse everything. A manual `--db` stores only callers.\n\n## Find a function\n\nFrom the same root, query a scoped explicit or discovery index.\n\n```sh\n./vena search create --cache \"$cache\" --limit 10 --json\n./vena symbol createProject --cache \"$cache\"\n```\n\nSearch returns exact names first, then literal case-sensitive prefixes. Symbol accepts an exact name or a complete `id:…` from a hit. It returns one declaration or exits 3 with a miss or ordered choices. Every span uses half-open UTF-8 byte offsets. A missing body is `null`. Only indexed functions are covered, including signatures and conditional Go declarations.\n\nFor a follow-up, copy the graph `snapshot` and the selected ID or `nextOffset` from JSON. A callers token cannot pin these commands.\n\n```sh\n./vena symbol \"$id\" --cache \"$cache\" --snapshot \"$token\" --json\n./vena search create --cache \"$cache\" --snapshot \"$token\" --offset \"$next\" --json\n```\n\nSearch defaults to 20 results (1–100). The 60,000-byte JSON limit can shorten a page. Stop when `nextOffset` is null. Memory grows with the offset. If a very deep page returns `RESULT_TOO_LARGE`, use a longer prefix. For an ambiguous name, continue via search at the number of choices received and stop at the first prefix match.\n\nEvery lookup checks the list of files and the sort keys of all functions. It verifies the facts of the files on its page, or of the one file named in an ID. It can miss damage to declarations outside the page that leaves the sort keys intact. The next `vena index` run verifies the facts of every file. Some [internal graph data](docs/INDEX_FORMAT.md#checks) can remain damaged until a full rebuild.\n\nIf an index is old or damaged, follow the recovery hint in the text output. Some errors have no hint. For example, a missing table can produce just `INDEX_UNAVAILABLE` in search and symbol or `Error.NotFound` in another command. If the hint is missing or the suggested repair fails, build a fresh index in another directory for `--cache` or another file for `--db`.\n\nBoth commands check indexed content twice by default (`--strict`). Discovery also checks membership. Strict reads require regular files with one hard link on the root device. They reject symlinks and paths below a nested `.git` marker, even when explicit indexing accepted those paths. Use `--snapshot-only` for an unchecked read of the current publication. Refresh after `STALE_INDEX`, and restart without the old token after `STALE_CONTEXT`. JSON errors go to stdout except for invalid usage (exit 2). Text errors go to stderr. See the [complete contract](docs/SEARCH_SYMBOL_PLAN.md) for identity, coverage, ordering and exit codes.\n\n## Connect an agent\n\nStart the local stdio server from the same directory, using the cache from above.\n\n```sh\n./vena mcp --cache \"$cache\"\n```\n\nAn MCP client can now call the read-only tool **`vena_callers`** with `{\"target\":\"CreateProject\"}`. Each successful response includes a snapshot token. Pass it back as `snapshot` on a later call to detect changes.\n\n| Response | What to do |\n| --- | --- |\n| `STALE_INDEX` | Check the worktree and repeat the indexing command. |\n| `STALE_CONTEXT` | The index changed. Query again without the old token and review the new results. |\n| `INDEX_BUSY` | Retry after the competing operation finishes. |\n| `INDEX_UNAVAILABLE` | Check the cache and format. Run the CLI for recovery advice. |\n\nMCP checks the contents of indexed files on every call. For a discovery snapshot it also checks for new eligible files. Cached CLI `callers` queries skip disk checks. Both verify the file list and each file's name filter. They verify all definitions and calls of every file that may mention the target before returning an answer. Damage in other files can go unnoticed until refresh. See [index checks](docs/INDEX_FORMAT.md#checks) and the [MCP protocol and limits](docs/MCP.md).\n\nAfter upgrading from the previous format, repeat `vena index --cache DIR` with the original input list or `--discover`. For a manual database, run `vena index --db FILE --full` with the original file list. If the index is damaged, use `--full` in either mode and follow the [recovery advice](docs/INDEX_FORMAT.md#checks) if the rebuild fails.\n\n## Development\n\nUse [local diagnostics](docs/DIAGNOSTICS.md) to investigate results with a trailing `--explain`. Persistent traces are off by default.\n\n<details>\n<summary>Run the checks locally</summary>\n\nThe integration tests also require Python 3 and the SQLite CLI. Use Python 3.12 and a private filesystem with extended attributes for [all integration and stress checks](docs/TESTING.md#incremental-refresh-checks).\n\n```sh\nexport BLOOD_DB=\"$HOME/.cache/vena-store/$(pwd -P | shasum | cut -c1-12)\"\nblood test\nblood test --engine native\nblood check\nblood lint\nblood build -o ./vena\nsh tests/callers.sh\nsh tests/web.sh\nsh tests/paths.sh\nsh tests/prepare.sh\nsh tests/index.sh\npython3 tests/mcp.py ./vena\npython3 tests/callers_integrity.py ./vena\npython3 tests/trace.py\npython3 tests/reasons.py ./vena\npython3 tests/diagnostics.py ./vena\npython3 tests/regressions.py ./vena\npython3 tests/publish.py\npython3 tests/worktree.py ./vena\npython3 tests/concurrency.py ./vena\npython3 tests/refresh.py ./vena\npython3 tests/refresh_parity.py ./vena\npython3 tests/test_graph_parity.py ./vena\npython3 tests/incremental.py ./vena\npython3 tests/transition_matrix.py ./vena\npython3 tests/publication.py ./vena\npython3 tests/corruption_v3.py ./vena\npython3 tests/discovery.py ./vena\npython3 tests/graph.py ./vena\npython3 tests/graph_extensions.py ./vena\npython3 tests/search.py ./vena\n```\n\n</details>\n\n- **Design** · [Vision](docs/VISION.md) · [Architecture](docs/ARCHITECTURE.md) · [Data model](docs/DATA_MODEL.md) · [Index format](docs/INDEX_FORMAT.md) · [Proposed CLI](docs/CLI.md)\n- **Decisions** · [Parsers](docs/decisions/0001-core.md) · [Storage](docs/decisions/0002-storage.md) · [Evidence](docs/decisions/0003-evidence.md)\n- **Research** · [Dependencies and licenses](docs/RESEARCH.md) · [Related tools](docs/COMPETITORS.md) · [Risks](docs/TECHNICAL_RISKS.md) · [Feasibility plan](docs/PROOF_OF_CONCEPT.md)\n- **Contributing** · [Setup](CONTRIBUTING.md) · [Testing](docs/TESTING.md) · [Reviews](docs/REVIEW.md) · [Agent instructions](AGENTS.md)\n\nVena is an independent project. A license for its source code has not been selected yet.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

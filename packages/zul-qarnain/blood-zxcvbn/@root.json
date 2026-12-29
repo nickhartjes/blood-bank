@@ -1,0 +1,43 @@
+{
+  "key": "zul-qarnain/blood-zxcvbn",
+  "owner": "Zul-Qarnain",
+  "repo": "blood-zxcvbn",
+  "path": "",
+  "repo_id": 1516959181,
+  "first_party": false,
+  "name": "zxcvbn",
+  "version": "0.1.1",
+  "toolchain": "0.0.26",
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Password strength estimation for Blood: score 0-4, guess counts, crack-time estimates and verbal feedback, ported from the Rust zxcvbn crate (Dropbox's zxcvbn algorithm). Pure Blood, no capabilities.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "rust-to-blood",
+    "zxcvbn"
+  ],
+  "default_branch": "main",
+  "latest_sha": "73f77a061e9d92110807532d2faceb9b3262d07b",
+  "latest_commit": 1798565913,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# zxcvbn for Blood\n\nPassword strength estimation for [Blood](https://blood.supply),\nported from the Rust crate\n[`zxcvbn`](https://crates.io/crates/zxcvbn) 3.1.2, which is\nitself a port of [Dropbox's zxcvbn](https://github.com/dropbox/zxcvbn).\n\nInstead of composition rules (\"one uppercase, one digit\"),\nzxcvbn models how a cracker would actually guess a password:\nit finds the cheapest combination of dictionary words,\nkeyboard walks, repeats, sequences, dates and brute-force\nspans, then reports the number of guesses that combination\nimplies, a 0–4 score, crack times for four attacker\nscenarios, and human feedback.\n\nThis package is part of the **Rust to Blood** series:\nfaithful Blood ports of well-known Rust crates, one at a\ntime, to grow the Blood ecosystem. Pilot #7 of 10.\n\n## Install\n\n```sh\nblood pkg add github:Zul-Qarnain/blood-zxcvbn@v0.1.1 --name zxcvbn\nblood pkg lock\n```\n\nOr from the [blood.supply registry](https://blood.supply/registry/#/zul-qarnain/zxcvbn):\n\n```sh\nblood pkg add zul-qarnain/zxcvbn\nblood pkg lock\n```\n\nNo caps or grants lines are needed: this package asks for nothing.\n\n## Usage\n\nIn `package.blood`:\n\n```blood\ndeps: [\n    Dep { name: \"zxcvbn\", source: .Blood, caps: [] }\n]\n```\n\nThen:\n\n```blood\nlet entropy = zxcvbn.zxcvbn(\"correcthorsebatterystaple\", [])\nentropy.score          // Score.Four\nentropy.guesses        // 273500327700640\nentropy.guesses_log10  // 14.4369...\nentropy.feedback       // None (strong enough)\n```\n\nPass words related to the user (name, site name, pet) as\nthe second argument and they are penalised like common\npasswords:\n\n```blood\nlet entropy = zxcvbn.zxcvbn(\"shihab2026\", [\"shihab\", \"dhaka\"])\nentropy.score  // Score.One — the name gives it away\n```\n\nAll passwords in this README, the tests and the example are\nfake. Never commit a real credential.\n\n## API\n\n- `zxcvbn(password, user_inputs) -> Entropy`\n  - `guesses: u64` — estimated guesses to crack; saturates\n    at `u64` max for very strong passwords.\n  - `guesses_log10: f64` — log10 of guesses; keeps the\n    magnitude when `guesses` saturates, `-inf` when empty.\n  - `score: Score` — `Zero` to `Four`\n    (`score.to_u8()`, `Score.from_u8(n)`, `score.display()`).\n    Thresholds mirror upstream exactly, including its +5\n    delta: score 0 below 1005 guesses, 1 below 1,000,005,\n    2 below 100,000,005, 3 below 10,000,000,005, else 4.\n  - `crack_times: CrackTimes` — seconds under four\n    scenarios, each with a `display()` string like\n    `\"5 hours\"` or `\"centuries\"`:\n    `online_throttling_100_per_hour()`,\n    `online_no_throttling_10_per_second()`,\n    `offline_slow_hashing_1e4_per_second()`,\n    `offline_fast_hashing_1e10_per_second()`.\n  - `feedback: Option<Feedback>` — `warning` (a `Warning`\n    enum, `display()` for text) and `suggestions` (a list of\n    `Suggestion`); `feedback.display()` joins them the way\n    upstream does. `None` for strong passwords.\n  - `sequence: Vec<Match>` — the optimal match sequence;\n    each match has `i`, `j`, `token`, `guesses`,\n    `guesses_log10` and a `pattern` (`Dictionary`, `Spatial`,\n    `Repeat`, `Sequence`, `Regex`, `Date`, `BruteForce`)\n    with upstream's fields: dictionary rank and name,\n    l33t substitution map and display string, keyboard graph\n    and turns, repeat base token and count, date parts, and\n    so on.\n- `zxcvbn_with_reference_year(password, user_inputs, year)`\n  — same, with an explicit reference year for date and\n  recent-year scoring (see honest limits).\n- `REFERENCE_YEAR = 2026`.\n\nOnly the first 100 characters of a password are evaluated,\nexactly as upstream. An empty password scores zero with\ndefault feedback.\n\n## How it works\n\nMatchers find candidate patterns — dictionary words from\nsix frequency lists (30,000 common passwords, 30,000\nEnglish Wikipedia words, 3,712 female names, 983 male\nnames, 10,000 surnames, 19,160 US TV and film terms; 93,855\nwords in total), reversed words, l33t substitutions,\nspatial patterns on qwerty/dvorak/keypad/mac-keypad\nkeyboard graphs, repeats, ascending/descending sequences,\nrecent years and dates — and a dynamic program picks the\nsequence with the fewest guesses, with brute-force spans\nfilling the gaps. The dictionaries and graphs live in\n`src/tables.blood` (about 800 KB of generated Blood),\nproduced by `tools/generate_tables.py` from the published\nRust crate; see NOTICE for attribution.\n\n## Verification\n\n- `blood check` — ok\n- `blood lint` — 0 findings\n- `blood test` — 25 tests, all passing, built from\n  Rust/Dropbox test vectors (weak and strong passwords,\n  l33t, reversed words, spatial rows, repeats, sequences,\n  dates, user-input penalty, empty input, Bangla-script\n  passwords, long passphrases, score boundaries, crack-time\n  displays, overflow saturation).\n- Cross-checked against the Rust crate 3.1.2 on a\n  deterministic corpus of 139 fake passwords plus 6\n  user-input cases: **score, guess count, match sequence\n  and feedback string agreed exactly on every case**\n  (guesses_log10 differed by at most 5e-11, float noise).\n- Example: `blood run zxcvbn.examples.score_passwords.main`\n  scores eleven fake passwords and prints score, guesses,\n  crack times, feedback and the match sequence.\n\nPins Blood `0.0.26` and declares `caps: []` — no host\ncapabilities, no network, no clock. That is deliberate: a\npassword checker should not need any.\n\n## Honest limits\n\n- **Reference year is pinned.** Rust reads the current year\n  from the system clock for date/recent-year scoring. This\n  package declares `caps: []`, so it cannot read a clock;\n  `REFERENCE_YEAR` is 2026 (the port year) and\n  `zxcvbn_with_reference_year` lets callers pin their own.\n  Scores for date-heavy passwords drift as years pass\n  unless the caller updates the year.\n- **No `calculation_time`.** Rust reports how long scoring\n  took; without a clock capability this port omits it.\n- **Case folding is not full Unicode.** Lowercasing and\n  upper/lower classification cover ASCII, Latin-1 and Latin\n  Extended-A, Greek, Cyrillic, Armenian, Georgian and\n  fullwidth forms — enough for the bundled dictionaries —\n  but not every script. Passwords in other scripts (for\n  example Bangla) still score correctly as brute-force,\n  sequence, repeat and date patterns; they just have no\n  dictionary or case-variation matching.\n- **Deterministic ordering.** Where Rust iterates hash maps\n  (dictionary order, l33t substitution order), this port\n  uses a fixed order. The l33t `sub` field is therefore a\n  sorted list of pairs instead of a map. Results agree with\n  Rust on the whole cross-check corpus; a pathological tie\n  between equal-cost matches could in principle pick a\n  different sequence than a given Rust run.\n- **Per-call dictionary build.** Blood has no lazy globals,\n  so each call rebuilds the rank maps from the packed\n  tables. That costs a few milliseconds per call — fine for\n  sign-up forms, worth knowing for bulk audits.\n\n## Attribution\n\nRust `zxcvbn` 3.1.2 by Joshua Holmer (MIT), porting\nDropbox's zxcvbn by Dan Wheeler and Dropbox, Inc. (MIT).\nThe dictionaries, keyboard graphs, scoring model and\nfeedback strings derive from those projects; see NOTICE.\nThis Blood implementation is MIT licensed; see LICENSE.\n\n## Contributing\n\nContributions are welcome — see CONTRIBUTING.md.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

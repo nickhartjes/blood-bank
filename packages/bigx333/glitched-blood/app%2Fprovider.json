@@ -1,0 +1,82 @@
+{
+  "key": "bigx333/glitched-blood/app/provider",
+  "owner": "bigx333",
+  "repo": "glitched-blood",
+  "path": "app/provider",
+  "repo_id": 1512455474,
+  "first_party": false,
+  "name": "nova.provider",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "nova.annotate.card",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "nova.lifecycle",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "nova.protocol",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Glitched Nova, a Mac app and daemon for running coding agents side by side, ported from Go to Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "6fb968d6bee7e7ef9379a7f621cd56b1d6d1ef62",
+  "latest_commit": 1798377112,
+  "versions": [],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "app/provider/README.md",
+  "readme": "# nova.provider\n\nRuns the agent CLIs (Claude Code, Codex, and ACP agents such as Antigravity) as subprocesses and turns what they say into one stream of events. Ports `internal/daemon/provider`.\n\n## Using it\n\n```blood\nlet env = provider.HostEnv.new(std.sys.Env.vars())       // once, at the start: a forked task can't read it\nprovide { provider.System, provider.Providers.Live(provider.Options { env, adapters: provider.default_adapters() }) } {\n    scope {\n        fork { provider.Providers.serve() ?? () }\n        let inbox = std.sync.Channel.new<provider.AgentEvent>(256)\n        let s = provider.Providers.start_session(\"claude\", request, inbox.sink())?\n        provider.Providers.send_turn(s, provider.TurnInput { text: \"hi\" })?\n        // read `inbox` until `.Ended`\n        provider.Providers.release(s)\n    }\n}\n```\n\n`main` wires the C calls: its package needs `ffi` and `allow_ffi: true` on this dependency. Everything else `needs { provider.Providers }` only.\n\n## How it's built\n\n- **One task owns every process.** `serve` polls all pipes, runs the timers, and ends process groups. An idle session costs no thread. (Go has four goroutines per session; blocked tasks are limited to 16 per core here.)\n- **A session is a slot with a lock.** It holds the `Link` (events, stdin, open requests, the turn's `Control`) and the driver's state. Lines, timers and calls each change it under the lock, so events come out in the order things happened.\n- **Calls run on the caller's task**, straight down the page. What waits for the CLI (`call` in `providers.blood`) waits outside the lock.\n- `Session` is a plain value naming the slot. After `release` it means nothing any more, and using it is harmless.\n\n| Go | Here |\n|---|---|\n| `adapter.StartSession(ctx, req, ctrl)` | `start_session(driver_id, req, sink)` |\n| `ctx` | the caller's task scope: cancelling it ends the wait with `Cancelled`; use `std.tasks.with_timeout` for a deadline |\n| `for ev := range session.Events()` | read the channel whose sink you passed, until `.Ended` |\n| `ctrl.StopTurn` / `session.StopTurn` | `stop_turn` / `interrupt` |\n| `ctrl.Cancel` / `session.Close` | `cancel` / `close` |\n| `ctrl.StopRequested()`, `.PID()`, `.ActiveTurnID()`, `session.ProviderSessionID()` | `status(s)` |\n| `ctrl.BeginTurn`, `MarkTurnStarted`, `EndTurn`, `RecordSteer`, `AckSteer`, `PendingSteers`, `DrainSteers` | the same names on `Providers` |\n| `errors.Is(err, ErrX)` | `e.kind == .X`; `e.message` is Go's text |\n\n## A session's life\n\n1. `start_session` finds the CLI, starts it in a process group of its own, and does the driver's handshake. If that fails, or the caller is cancelled, the process is ended and nothing is left to release.\n2. `send_turn` starts a turn. `TurnStarted` … `TurnCompleted` frame it. The turn is over before `TurnCompleted` is delivered, so the next one may be sent at once.\n3. The session ends by `close`, `cancel`, `stop_serving`, or the CLI's exit. Open tool calls are reported as failed, open requests as canceled, a running turn gets its `TurnCompleted`, and `.Ended` comes last.\n4. `drain_steers` returns what was never confirmed. Then `release` frees the slot. There are 512.\n\n### Events\n\nThey go to the sink given to `start_session`, one channel per session or one for all: each event has its `session`, and `.Ended` marks the end. When the channel is full, events wait, and with 256 waiting the CLI's output isn't read any further. Nothing is dropped until `release`.\n\n`Raw` is the CLI's line for the run journal, on the events the original sets it on. `AgentEvent.json` writes the original's JSON.\n\n### Turn outcomes\n\n| Outcome | When |\n|---|---|\n| `settled` | it finished |\n| `interrupted` | it finished, or the process ended, after `stop_turn` |\n| `aborted` | the session was cancelled |\n| `error` | the CLI reported a failure, or its process ended badly; the latter comes with an `Error` event `process_exited` that has the end of stderr |\n\n### Usage\n\n`TokenUsage` is one turn's. Claude Code and ACP agents tell the cost as the session's total, and `spending.blood` makes the turn's part of it. After a resume that can be impossible to tell; the cost is then 0 beside tokens, which means unknown everywhere.\n\n### Compacting\n\n`TurnInput.compact` has the CLI compact its conversation instead of answering. `Compacted` comes when the CLI says it has done so, and only for such a turn. One that ends without it has the outcome `error`, also when the CLI calls it a success. Ask `compacting` first: Claude Code takes instructions for it, Codex doesn't, and ACP agents can't confirm a compaction, so they refuse.\n\n### Ending a session for a while\n\n`rest` says whether a session without a turn can be ended and resumed with nothing lost, and which rights \"for the session\" to give the next one. It looks at what the driver knows and, once the agent has used a tool, at the processes (`running.c`): whatever began after that and is below the CLI, in its group, or has the thread's `NOVA_SECRETS_ENV` in its environment. macOS hides the environment of its own programs, so one of those that has left both the CLI and its group isn't found.\n\n### Steering\n\n`steer` puts the message in the ledger, then sends it. `Steered` confirms that the CLI took it into the conversation. `SteerDropped` says the CLI threw it away: it has left the ledger and must be sent again. `TurnCompleted.queued_steer_ids` are steers the CLI still holds and answers next, in a turn of its own. What's left when the process dies comes from `drain_steers`.\n\n### Stopping\n\n`stop_turn` records that the turn was asked to stop, and interrupts the CLI, which stays alive. A stop between `begin_turn` and the CLI's start of that turn isn't lost: the interrupt goes out as soon as the turn has started.\n\n### Requests\n\n`.RuntimeRequest` is a question or an approval. Answer with `respond(s, request.id, resolution)`, where the resolution has the original's keys. An unknown or answered ID fails `RequestNotFound`. A request that can't be answered any more comes again with the status canceled.\n\n### Heartbeats\n\nEvery 15 seconds (`heartbeat_ms`) while the process lives. A silent CLI is never ended for being silent.\n\n### Ending a process\n\nstdin closes, the group gets SIGTERM, and SIGKILL after the grace period (5 s). A group member that outlives the leader is killed at the same deadline, also after the session is over. If output is still open 2 seconds after SIGKILL, held by something outside the group, the session ends without it. `serve` returns only when all of this is done. When a CLI exits by itself, what it left running stays, as in the original.\n\n## The drivers\n\n| Config | CLI | Files |\n|---|---|---|\n| `.Claude` | `claude`, stream-json on stdio | `claude.blood`, `claude_lines.blood`, `claude_context.blood`, `claude_models.blood`, `claude_settings.blood` |\n| `.Codex` | `codex app-server`, JSON-RPC | `codex.blood`, `codex_lines.blood`, `codex_models.blood` |\n| `.Acp` | `agy acp --stdio`, or another agent that speaks the Agent Client Protocol: set the first seven fields of `AcpConfig` | `acp.blood`, `acp_lines.blood`, `acp_models.blood` |\n| `.Mock` | none | `mock.blood` |\n\nProbes and lists of models start a CLI for a moment (`question.blood`), so they need `serve` too.\n\n## Importing sessions\n\n`discover_sessions` lists what Claude Code and Codex keep in the user's home, and `read_session` reads one as a thread with its messages and tool calls (`importer.blood`). Both only read files and need no `Providers`. Without `home` or roots they look nowhere.\n\n## Writing a driver\n\nPut it in a file of its own: a config, a state struct, and functions for the cases in `driver.blood`. Under the lock you have `emit`, `emit_raw`, `write_value`, `send_request` and `settle` (`link.blood`), and must not block. For a request whose answer the driver handles itself, use `Then.Driver(tag)` with a deadline and get it in `on_reply`. For a timer, set `link.wake_at`. JSON goes out in Go's form: build it with `object`, `text`, `list`.\n\n## Tests\n\n`golden/` has what the Go package did with a fake CLI, and the tests check that this one does the same: see `golden/README.md`.\n\n`HostEnv.sealed` knows no program outside its own `PATH` and `HOME`. Use it in every test, with a temporary `HOME`: the real CLIs are installed on developers' machines.\n\n`AdapterConfig.Mock` plays scripts without a process. `mock_sessions` and `mock_log` tell what it was asked.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "bigx333/glitched-blood/app/orchestrator",
+    "bigx333/glitched-blood/app/server"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

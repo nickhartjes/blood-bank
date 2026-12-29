@@ -1,0 +1,52 @@
+{
+  "key": "aarushvan/aorta/mods/debugwire",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/debugwire",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.debugwire",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/debugwire/README.md",
+  "readme": "# aorta.debugwire\n\nDebug Adapter Protocol wire framing, outgoing request sequence tracking, and response/event\ndispatch. Pure owned data and functions: no I/O, no process control, and no command named in a\nmessage is ever executed or answered automatically.\n\nPackage: `aorta.debugwire` (namespace `aorta.debugwire`). Add\n`Dep { name: \"aorta.debugwire\" }` to `app/package.blood` when wiring the debugger.\n\n## What it does\n\n- `encode_frame(payload: str) -> str` wraps one JSON payload as\n  `Content-Length: <UTF-8 bytes>\\r\\n\\r\\n<payload>`. `frame_bytes(payload) -> Vec<u8>` is the same\n  ready to write.\n- `Framer` incrementally decodes a byte stream: headers and payloads may arrive split at any byte,\n  and several frames may arrive in one buffer. It validates CRLF-only headers, RFC 7230 field\n  names, printable-ASCII values, exactly one decimal `Content-Length` (no sign, spaces, or\n  overflow), optional `Content-Type` charset (UTF-8 only), payload/header caps (16 MiB / 8 KiB by\n  default), and UTF-8 of the complete payload. It fails with `FrameError`; on failure it clears\n  its buffer, so the stream should be treated as dead.\n- `Tracker` allocates outgoing request sequence numbers starting at 1 and records the command\n  awaiting each one. `resolve` removes one pending request and returns its command.\n- `parse_message(payload) -> Incoming` parses one JSON payload into `.Request`, `.Response`,\n  `.Event`, or `.Malformed { why }`. It never traps or fails on bad JSON or bad fields.\n- `Tracker.accept(mut t, payload) -> Dispatch` parses and, for a response, matches `request_seq`\n  against pending requests. `Dispatch.Response.request` is `.Some(command)` only when a pending\n  request matched; a response is removed once, so duplicates, late answers after cancellation, and\n  unknown `request_seq` values give `.None`. Events, reverse requests, and malformed messages never\n  change the pending table.\n- `Wire` combines a `Framer` and a `Tracker` for the common app path.\n\n## App state and `std.Storable`\n\n`Framer`, `Tracker`, `Pending`, `Wire`, `Incoming`, `Dispatch`, and `FrameError` are plain owned\nvalues and satisfy `std.Storable` (checked by a test). A `Wire` (or a `Framer` + `Tracker` pair)\ncan live directly in the `S` type of `ui.app.Runner.next`. Nothing here is linear or needs to live\noutside `S`; the transport's pipe/process handles belong to whatever layer owns the debug adapter\nprocess, not to this module.\n\n## Exact integration calls\n\n### Session start\n\n```blood\n// In the app state S:\nlet w = aorta.debugwire.Wire.new()\n// or: aorta.debugwire.Wire.with_limits(max_payload, max_header)\n```\n\n### Sending a request\n\nReserve the sequence number first, then put that `seq` in the request JSON and frame it:\n\n```blood\nlet seq = aorta.debugwire.Wire.begin(mut w, \"setBreakpoints\")\nlet json = \"{\\\"seq\\\":${seq},\\\"type\\\":\\\"request\\\",\\\"command\\\":\\\"setBreakpoints\\\",\\\"arguments\\\":{\\\"source\\\":{\\\"path\\\":\\\"a.blood\\\"},\\\"breakpoints\\\":[{\\\"line\\\":3}]}}\"\nlet bytes = aorta.debugwire.frame_bytes(json)\n// write bytes to the debug adapter's stdin; the response matches request_seq == seq\n```\n\n`begin` only records the pending command; nothing is sent for you.\n\n### On input (each chunk read from the adapter's stdout)\n\n```blood\nlet got: Vec<aorta.debugwire.Dispatch> = try {\n    aorta.debugwire.Wire.feed(mut w, chunk)?\n} catch {\n    err => {\n        // err: aorta.debugwire.FrameError. The stream is malformed; stop the session.\n        // Buffered bytes are already cleared; call Wire.reset(mut w) to clear pending/seq too.\n        return\n    }\n}\nfor d in move got {\n    match d {\n        .Response { seq, request_seq, success, command, message, body, has_body, request } => {\n            // request == .Some(the command passed to Wire.begin(mut w, ...)) when matched,\n            // .None for duplicate / cancelled / unsolicited responses.\n            // success == false: message is the adapter's error text; body may still be present.\n        }\n        .Event { seq, event, body, has_body } => {\n            // e.g. event == \"initialized\", \"stopped\", \"output\", \"terminated\"\n        }\n        .Request { seq, command, arguments, has_arguments } => {\n            // Reverse request from the adapter (e.g. runInTerminal). It is surfaced only;\n            // answer it explicitly with your own framed response, or ignore it. Nothing is run.\n        }\n        .Malformed { why } => {\n            // Well-framed payload that is not a valid DAP message; pending requests untouched.\n        }\n    }\n}\n```\n\nIf a payload is already separated from its `Content-Length` header, call\n`aorta.debugwire.Wire.take(mut w, payload)` instead; it returns one `Dispatch`.\n\nLower-level equivalents, if the app wants them separately:\n`Framer.new()`, `Framer.push(mut f, chunk)` -> `Vec<str>` payloads,\n`Tracker.begin(mut t, command)`, `Tracker.resolve(mut t, seq)`, `Tracker.accept(mut t, payload)`.\n\n### On exit / debug session teardown\n\n```blood\nlet abandoned = aorta.debugwire.Wire.waiting(w) // .seq and .command for each pending request\n// fail any UI waiting on those commands, then:\naorta.debugwire.Wire.reset(mut w)              // clears buffer, pending, and seq back to 1\n```\n\n`Wire.reset` (or `Framer.reset` / `Tracker.reset` individually) is the only way sequence numbers\nreturn to 1; without a reset the counter keeps increasing so a late response to an abandoned\nrequest cannot match a future one.\n\n## Limits and notes\n\n- `Wire.feed` returns frames completed by the chunk. If a later frame in the same chunk has a\n  framing error, the whole call fails and the earlier payloads from that chunk are not returned;\n  treat framing errors as fatal to the connection.\n- `Framer.pending` / `Wire.buffered` report bytes still held in the decoder buffer (partial header\n  or partial payload), not the full declared frame length.\n- Message fields: `seq` must be an unsigned JSON integer; `response` requires integer\n  `request_seq` and boolean `success`; `event` requires a non-empty string `event`; `request`\n  requires a non-empty string `command`. Missing `body`/`arguments` read as `.Null` with\n  `has_body`/`has_arguments == false`. Response `command` is `\"\"` when the adapter omits it; use\n  `request` for the command you sent.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app",
+    "aarushvan/aorta/mods/dap"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

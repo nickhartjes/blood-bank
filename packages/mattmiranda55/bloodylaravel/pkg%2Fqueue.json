@@ -1,0 +1,187 @@
+{
+  "key": "mattmiranda55/bloodylaravel/pkg/queue",
+  "owner": "mattmiranda55",
+  "repo": "BloodyLaravel",
+  "path": "pkg/queue",
+  "repo_id": 1510678458,
+  "first_party": false,
+  "name": "laravel.queue",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "laravel.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "laravel.console",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "laravel.cache",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "laravel.client",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "laravel.database",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "redis",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.pg",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Laravel... but Bloody",
+  "topics": [],
+  "default_branch": "master",
+  "latest_sha": "f6f19149505b05b1ba7b31526d0b1ab19d2685566cda88879248eecc7072f870",
+  "latest_commit": 1798389059,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/queue/README.md",
+  "readme": "# laravel.queue\n\nRuns work outside a request: jobs, workers, retries, chains and batches.\n\nA job is a struct. Its attribute has its name and its options:\n\n```blood\n@derive(std.Json, laravel.queue.Job)\n@laravel.queue.Job(name: \"podcasts.process\", queue: \"podcasts\", tries: 3, backoff: \"10s, 1m\", timeout: \"2m\")\npub struct ProcessPodcast { podcast: i64 }\n```\n\nYour `Jobs` layer runs each job by its name:\n\n```blood\nlayer Jobs.App: laravel.queue.Jobs needs { laravel.errors.Reporter } {\n    fn registered() -> Vec<laravel.queue.Registered> { [laravel.queue.registered<ProcessPodcast>()] }\n\n    fn run(mut attempt: laravel.queue.Attempt) fails { laravel.Error } {\n        let values = attempt.values.clone()\n        provide { laravel.context.Context.Scoped(values), laravel.context.FinishCallbacks.None } {\n            laravel.queue.in_context(mut attempt) { mut attempt =>\n                match attempt.name {\n                    \"podcasts.process\" => process(attempt.job<ProcessPodcast>()?)?\n                    _ => fail attempt.unknown()\n                }\n            }?\n        }\n    }\n}\n```\n\nDispatch it, and run a worker with `queue:work`:\n\n```blood\nlaravel.queue.dispatch(ProcessPodcast { podcast: 7 })?\nlaravel.queue.job(ProcessPodcast { podcast: 7 })?.on_queue(\"urgent\").delay(laravel.time.minutes(5)).dispatch()?\nlaravel.queue.chain(ProcessPodcast { podcast: 7 })?.then(NotifyListeners { podcast: 7 })?.dispatch()?\nlet id = laravel.queue.batch()?.add(ProcessPodcast { podcast: 7 })?.then(laravel.queue.callback(\"done\", 7i64)?).dispatch()?\n```\n\nIn a test, provide `Queue.Fake` and check with `assert_pushed<ProcessPodcast>()`.\n\n## Ported\n\n- The payload, in the Rust framework's format, with the context's values.\n- `Queue.Sync`, `Queue.Memory`, `Queue.Database` (SQLite and PostgreSQL), `Queue.Discard` and `Queue.Fake`. The database layer also serves the `discard` connections.\n- Delays, tries, backoff, `retry_for`, timeouts, unique jobs, rate-limited jobs, and `Attempt.release`, `delete` and `fail_with`.\n- Failed jobs, with the `Jobs.failed` hook, `FailedJobs.Database` and `FailedJobs.Discard`.\n- Chains of jobs with a failure callback. Batches of jobs with `then`, failure and `finally` callbacks, cancelling, and adding jobs.\n- `queue:work`, `queue:clear`, `queue:failed`, `queue:retry`, `queue:forget` and `queue:flush`, in the `Commands.Queue` layer.\n\n`laravel.queue.create_tables(config)` creates the tables, for a migration.\n\nGood to know:\n\n- A job that never waits can't be interrupted, so its timeout only takes effect when it next waits.\n- A trap in a job stops the worker. The job runs again once its reservation lapses, if it has tries left.\n- A worker runs one job at a time, as a `sql.Db` can't be shared between tasks. Run several processes for more.\n\n## Left out of the proof of concept\n\n- The Redis, SQS and cloud drivers, MySQL and failover connections.\n- Debouncing, deduplication, `max_errors`, and pausing or restarting workers from another process.\n- Dispatching after a commit. A job pushed to the `database` queue inside a transaction on the same database already joins it.\n- Job middleware, job events and encrypted payloads.\n- Batches inside chains and chains inside batches. A payload that has a batch in its chain fails with an error.\n- `queue:monitor`, and pruning or retrying whole batches.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mattmiranda55/bloodylaravel/pkg/events",
+    "mattmiranda55/bloodylaravel/pkg/foundation",
+    "mattmiranda55/bloodylaravel/pkg/notifications",
+    "mattmiranda55/bloodylaravel/pkg/testing",
+    "mattmiranda55/bloodylaravel/skeleton"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

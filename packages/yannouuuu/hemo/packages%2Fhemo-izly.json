@@ -1,0 +1,58 @@
+{
+  "key": "yannouuuu/hemo/packages/hemo-izly",
+  "owner": "yannouuuu",
+  "repo": "Hemo",
+  "path": "packages/hemo-izly",
+  "repo_id": 1513186944,
+  "first_party": false,
+  "name": "hemo-izly",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "hemo-core",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../hemo-core",
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Fast, composable student API toolkit in Blood. Unified CAS auth and algebraic effects for ScoDoc, Moodle, and more.",
+  "topics": [
+    "api",
+    "blood",
+    "ent",
+    "moodle",
+    "university",
+    "wrapper"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b7d48b4c5d9db011300bacace0add76eb0638102c8dad718f5f5e0158231fc5a",
+  "latest_commit": 1798558233,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/hemo-izly/README.md",
+  "readme": "<p><strong>English</strong> | <a href=\"README.fr.md\">Français</a></p>\n\n# `hemo-izly`\n\nEffect-driven **100% pure Blood** client for the **Izly CROUS student payment protocol** (SOAP `Logon`, REST `IsSessionValid`, `GetContactDetails`, `GetHomePageOperations`, `LogonLight`, and offline HMAC-SHA1 HOTP payment codes).\n\n`hemo-izly` declares `caps: []` and depends **only** on `hemo-core` — zero coupling to `hemo-scodoc`, `hemo-moodle`, or `hemo-ent`. The exact same code runs live over Blood's native TLS 1.3 (`hemo-live`) and offline against deterministic mock layers (`hemo-core`).\n\n## Endpoints & Capabilities\n\n| Operation | Underlying Izly Endpoint | Returns |\n|---|---|---|\n| `login(config, identifier, password)` | `POST soap.izly.fr/Service.asmx` (`Service/Logon`) | `LoginChallenge` (`salt`, `uid`; triggers activation email/SMS) |\n| `extract_activation_url(url)` | `GET https://...` (`Location: izly://...`) | Resolved `izly://<id>/<code>` activation URI |\n| `tokenize(config, activation_url)` | `POST soap.izly.fr/Service.asmx` (`Service/Logon` + `actCode`) | `TokenizeResult` (`Identification`, `Profile`, initial `balance_eur`) |\n| `fetch_balance(config, ident)` | `POST rest.izly.fr/.../IsSessionValid` | `Balance` (`amount_eur`, `cash_amount_eur`, `currency`) |\n| `fetch_tariff(config, ident)` | `POST rest.izly.fr/.../GetContactDetails` | `Tariff` (`tariff_number`, `society_code`, `is_scholarship`, `meal_price_eur`) |\n| `fetch_operations(config, ident, group, limit)` | `GET rest.izly.fr/.../GetHomePageOperations` | `Vec<Transaction>` for `Payments` (`0`), `TopUps` (`1`), or `Transfers` (`2`) |\n| `fetch_all_operations(config, ident, limit)` | All 3 operation groups merged newest-first | `Vec<Transaction>` |\n| `fetch_summary(config, ident, limit)` | Balance + merged operations + best-effort tariff | `AccountSummary` |\n| `refresh_session(config, ident, password)` | `POST rest.izly.fr/.../LogonLight` (`passOTP`) | Updated `Identification` (new tokens, `session_id`, `counter + 1`) |\n| `generate_payment_otp(seed, counter)` | Pure offline HMAC-SHA1 + URL-safe Base64 | `PaymentOtp` (`otp_code`, `counter`, `next_counter`, `ttl_seconds: 30`) |\n\n## Library Usage Example (Pure Blood)\n\n```blood\nlet cfg = hemo.izly.Config {}\n\nprovide {\n    http.DnsLookup,\n    http.Client.Live,\n    http.Client.Cookies(jar),\n    http.Client.Decompress(16_777_216),\n    hemo.live.Http.Live,\n    hemo.live.Clock.Live,\n    hemo.core.Cache.Memory(),\n    hemo.live.Retry.Live(hemo.core.RetryPolicy {}),\n    hemo.core.Logger.Memory(),\n    hemo.core.I18n.Catalog(.En),\n} {\n    // 1. First login + activation\n    let _ = hemo.izly.login(cfg, identifier, pin)?\n    let activated = hemo.izly.tokenize(cfg, activation_url)?\n\n    // 2. Fetch balance, CROUS tariff, and full transaction history\n    let summary = hemo.izly.fetch_summary(cfg, activated.identification, 100)?\n\n    // 3. Generate offline QR payment OTP (no network required)\n    let qr = hemo.izly.generate_payment_otp(activated.identification.seed, 0)?\n}\n```\n\n## CLI Usage (Live & Mock)\n\n```sh\n# Offline mock fixtures\nhemo izly summary --json\nhemo izly balance --json\nhemo izly tariff --json\nhemo izly operations --json\nhemo izly otp --json\nhemo izly login --json\nhemo izly tokenize --json\nhemo izly refresh --json\n\n# Live Step 1: trigger activation email/SMS\nHEMO_IZLY_IDENTIFIER=\"student@example.edu\" HEMO_IZLY_PASSWORD=\"123456\" \\\n  hemo izly login --live --json\n\n# Live Step 2: activate with https:// or izly:// link (save returned Identification!)\nHEMO_IZLY_ACTIVATION_URL=\"https://...\" \\\n  hemo izly tokenize --live --json\n\n# Live balance / summary / operations / tariff\nHEMO_IZLY_ACCESS_TOKEN=\"...\" HEMO_IZLY_SESSION_ID=\"...\" HEMO_IZLY_IDENTIFIER=\"...\" \\\n  hemo izly summary --live --json\n\n# Offline payment QR OTP generation from saved seed & counter\nHEMO_IZLY_SEED=\"...\" HEMO_IZLY_COUNTER=\"0\" \\\n  hemo izly otp --live --json\n\n# Refresh expired session via LogonLight (increments counter)\nHEMO_IZLY_ACCESS_TOKEN=\"...\" HEMO_IZLY_SESSION_ID=\"...\" HEMO_IZLY_IDENTIFIER=\"...\" \\\nHEMO_IZLY_SEED=\"...\" HEMO_IZLY_COUNTER=\"0\" HEMO_IZLY_PASSWORD=\"123456\" \\\n  hemo izly refresh --live --json\n```\n\nJSON contract: [`schema/izly.schema.json`](../../schema/izly.schema.json) (`npx quicktype -s schema schema/izly.schema.json -o izly.ts`).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "yannouuuu/hemo/packages/hemo-cli",
+    "yannouuuu/hemo/packages/hemo-discover"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

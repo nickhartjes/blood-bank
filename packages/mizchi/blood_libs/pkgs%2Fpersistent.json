@@ -1,0 +1,37 @@
+{
+  "key": "mizchi/blood_libs/pkgs/persistent",
+  "owner": "mizchi",
+  "repo": "blood_libs",
+  "path": "pkgs/persistent",
+  "repo_id": 1510346724,
+  "first_party": false,
+  "name": "persistent",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Experiments in Blood with a WAL-backed KV store, model checking, WebAssembly, FlatBuffers, SIMD image processing and Parquet",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "d0677dd1d2e676ea4598778d129eddac45e9be9c",
+  "latest_commit": 1798545538,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkgs/persistent/README.md",
+  "readme": "# persistent\n\nLists, maps and sets that keep their old versions, and share with them every part that has not changed.\n\nA port of the Rust crate [`imbl`](https://crates.io/crates/imbl) 7.1.0. Written for [Blood](https://blood-lang.org/) 0.0.26.\n\n```sh\nblood pkg add github:mizchi/blood_libs@persistent-v0.1.0 --path pkgs/persistent\n```\n\n```blood\nlet doc: persistent.List<str> = persistent.List.from_vec([\"a\", \"b\", \"c\"])\nlet before = doc.save()\ndoc.insert(1, \"new\")\ndoc.set(0, \"A\")\nassert doc.to_vec() == [\"A\", \"new\", \"b\", \"c\"]\nassert doc.at(before)?.to_vec() == [\"a\", \"b\", \"c\"]\ndoc.restore(before)?\ndoc.len() // => 3\n```\n\n`save` takes the same short time however long the list is, and a change afterwards copies only the few nodes on the way to it. This suits undo, snapshots, and comparing two states.\n\n| Type | What it is | Crate |\n| --- | --- | --- |\n| `List<T>` | A list that is quick to change, cut and join anywhere | `Vector` |\n| `SortedMap<K, V>`, `SortedSet<T>` | In the order of the keys. Needs `Ord` | `OrdMap`, `OrdSet` |\n| `HashMap<K, V>`, `HashSet<T>` | Found by hash, in no order of their own. Needs `Eq` and `Hash` | `HashMap`, `HashSet` |\n\n```blood\nlet stock: persistent.SortedMap<str, u64> = persistent.SortedMap.from_vec([(\"apple\", 3), (\"pear\", 5), (\"plum\", 2)])\nlet monday = stock.save()\nlet _ = stock.insert(\"fig\", 7)\nlet _ = stock.remove(\"pear\")\nlet _ = stock.edit(\"plum\") { mut n => n += 1 }\nlet friday = stock.save()\nlet log: Vec<str> = []\nstock.diff(monday, friday) { change => match change {\n    .Added(k, n) => log.push(\"+$k $n\")\n    .Removed(k, _) => log.push(\"-$k\")\n    .Changed(k, old, new) => log.push(\"$k $old>$new\")\n} }?\nlog // => [\"+fig 7\", \"-pear\", \"plum 2>3\"]\n```\n\n## Versions\n\n| Call | What it does |\n| --- | --- |\n| `save()` | Keeps the contents as they are now, and returns a `Version` |\n| `at(version)` | Lends that version for reading: `get_view`, `for_each`, `to_vec`, `==` and so on |\n| `restore(version)` | Makes the contents what they were then. The version stays |\n| `forget(version)` | Gives back what only that version used. Until then it stays in memory |\n\nA version belongs to the container that made it. After `forget`, `at` and `restore` fail with `NotFound`.\n\nWhat takes a second container in the crate takes a version here: `append`, `union`, `intersection`, `difference`, `symmetric_difference`, `union_with` and `diff`. And what gives a second one, as `split_off` and `take_out`, returns a version.\n\n<!-- speed -->\n## Speed\n\nHow fast the port is when the crate is 1: above 1 it is faster, below 1 slower. Both got the same input and gave the same output. [How it was measured](../../bench/CRATES.md).\n\n| | What is measured | Crate | Speed |\n| --- | --- | --- | ---: |\n| `hash_get` | Look up 10,000 keys in a hash map of 10,000 | `imbl` 7.1.0 | 1.64 |\n| `hash_insert` | Put 10,000 keys into a hash map | `imbl` 7.1.0 | 1.03 |\n| `hash_remove` | Take 10,000 keys out of a hash map | `imbl` 7.1.0 | 1.11 |\n| `hash_union` | Put two hash maps of 10,000 together | `imbl` 7.1.0 | 1.01 |\n| `hash_versions` | Change a hash map of 10,000 in 1,000 places, and keep every version | `imbl` 7.1.0 | 2.25 |\n| `hash_walk` | Visit 10,000 keys of a hash map | `imbl` 7.1.0 | 3.99 |\n| `hash_words` | Count 20,000 words in a hash map | `imbl` 7.1.0 | 2.30 |\n| `list_edit` | Put 1,000 numbers into a list of 20,000 and take 1,000 out | `imbl` 7.1.0 | 108.40 |\n| `list_get` | Read 10,000 places in a list of 100,000 | `imbl` 7.1.0 | 1.00 |\n| `list_join` | Cut a list of 20,000 in two and join it the other way round, 200 times | `imbl` 7.1.0 | 15.68 |\n| `list_push` | Add 20,000 numbers to a list, and take them out in front | `imbl` 7.1.0 | 2.01 |\n| `list_versions` | Change a list of 20,000 in 1,000 places, and keep every version | `imbl` 7.1.0 | 5.53 |\n| `sorted_diff` | Find 20 changes between two versions of a sorted map of 10,000 | `imbl` 7.1.0 | 0.70 |\n| `sorted_get` | Look up 10,000 keys in a sorted map of 10,000 | `imbl` 7.1.0 | 0.85 |\n| `sorted_insert` | Put 10,000 keys into a sorted map | `imbl` 7.1.0 | 0.95 |\n| `sorted_remove` | Take 10,000 keys out of a sorted map | `imbl` 7.1.0 | 0.92 |\n| `sorted_union` | Put two sorted maps of 10,000 together | `imbl` 7.1.0 | 1.69 |\n| `sorted_versions` | Change a sorted map of 10,000 in 1,000 places, and keep every version | `imbl` 7.1.0 | 1.13 |\n| `sorted_walk` | Visit 10,000 keys in order | `imbl` 7.1.0 | 1.54 |\n<!-- /speed -->\n\n`list_edit` is so far apart because the crate cuts and joins the list for every insertion in the middle.\n\n## Differences from the crate\n\n- One container holds all of its versions. In the crate each version is a value of its own, which `clone` makes and which counts its nodes with atomic counters. So two containers can't share nodes here, and a version can't go to another thread by itself.\n- `difference` keeps the keys that the other one lacks. That is `relative_complement` in the crate, where `difference` is a deprecated name for `symmetric_difference`.\n- `split_off(key)` puts the key itself into the second part. The crate's `split` drops it.\n- `HashMap` hashes with the `Hash` of the key and a fixed mixing step, not with a random seed. Someone who picks the keys can make many of them collide, which makes it slow. For such input, use `SortedMap`.\n- `HashMap` goes through its keys in another order than the crate. `HashMap.diff` is new.\n- `List.retain` is right on every list. In 7.1.0, `Vector::retain` looks at the wrong elements if some were added with `push_front`, so the comparison with the crate does without it.\n- `Focus`, `FocusMut`, `leaves`, the parallel iterators and the bridges to other crates are left out.\n\n## Licence\n\nMPL-2.0. The copyright notice of the original is in [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mizchi/blood_libs/tests/crates"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

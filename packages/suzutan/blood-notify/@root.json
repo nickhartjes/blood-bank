@@ -1,0 +1,58 @@
+{
+  "key": "suzutan/blood-notify",
+  "owner": "suzutan",
+  "repo": "blood-notify",
+  "path": "",
+  "repo_id": 1514697763,
+  "first_party": false,
+  "name": "notify",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Send notifications to Discord, ntfy, Gotify and webhooks from one API. Written in Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a04c0085d48fbd1c02bee5f5f14ca6e1d62577f0",
+  "latest_commit": 1798438840,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-notify\n\nSend a text message to Discord webhooks, ntfy, Gotify or generic webhooks\nwith the `notify` Blood package or CLI. The examples use stubs.\nDelivery to live services has not been verified.\n\n> Blood's TLS and cryptography are unaudited. Do not use them in production.\n\n## Build and test\n\nUse [Blood v0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)\nand Clang 16 or later. The workspace pins the compiler and `package.lock` pins\nthe HTTP dependencies.\n\n```sh\nblood pkg fetch\ngit diff --exit-code -- package.lock\nblood check --frozen\nblood test --frozen\nblood build notify_cli.main --dev --frozen -o ./notify\n```\n\nWith `TMPDIR` set to a writable scratch directory, run\n`python3 tests/cli.py ./notify` for loopback tests and `python3 tests/examples.py`\nto run the examples in a separate local workspace.\n\n## CLI\n\nSet `NOTIFY_URLS` to one service URL per line, then run `notify \"message\"`.\nThe CLI checks every line before sending. It exits with **0** for success,\n**1** if any delivery failed (including an empty message), or **2** for\ninvalid arguments or configuration.\n\nBy default the CLI rejects plaintext HTTP and private addresses. Two independent\nenvironment variables accept comma-separated, zero-based line numbers in\n`NOTIFY_URLS`. For example, `NOTIFY_ALLOW_HTTP=1` allows the second destination\nto request plaintext with `?transport=http`. `NOTIFY_ALLOW_PRIVATE_IPS=1`\nallows it to reach a private address. Plaintext on a LAN requires both.\nUpdate permissions when reordering lines.\n\n## Library\n\nBefore adding `notify`, declare Blood's [`http` package](https://github.com/anomalyco/blood/blob/v0.0.25/pkg/http/README.md)\nas a direct dependency and grant its dependencies the capabilities they need.\nFor a standalone app, start with this `package.blood`. In a workspace, put\n`toolchain` and `grants` in `workspace.blood` and keep `deps` in the app's manifest.\n\n```text\nPackage {\n    name: \"app\"\n    toolchain: \"0.0.25\"\n    deps: [\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n    ]\n    grants: [\n        Grant { via: [\"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nRun this command in the app directory to install `notify` v0.1.0.\n\n```sh\nblood pkg add github:suzutan/blood-notify@v0.1.0 --name notify --caps Clock,Fs,Net,Process,Random,Scheduler\n```\n\nUse the same two calls for one or many destinations. A configuration error\nprevents the entire send.\n\n```text\nnotify.configure(urls: [str]) -> notify.Sender fails { notify.ConfigError }\nnotify.send(sender: notify.Sender, body: str) -> Vec<notify.Outcome>\n    needs { http.Client, std.sys.Clock }\n```\n\n- `configure` performs no I/O. It returns an opaque, reusable `Sender` that owns\n  its settings. Both calls borrow their arguments.\n- `ConfigError` is `EmptyList`, `BadUrl { index: u64 }`, `UnsupportedService { index: u64 }`\n  or `BadOption { index: u64 }`. Report the first invalid entry, counting from zero.\n- `send` returns one `Outcome` per input, in order, including duplicates.\n  `Accepted` means the client successfully read a 2xx response for every part.\n  `Failed { accepted_parts: u64, cause: DeliveryError }` counts only confirmed parts.\n  Both `Outcome` and `DeliveryError` are `Copy`.\n- `DeliveryError` is `EmptyBody` (no requests), `Blocked` (network policy),\n  `Transport` (including DNS, TLS and timeouts) or `Http { status: u16 }`.\n  Identify failures by vector index. Results, errors and CLI diagnostics omit\n  URLs, credentials, headers, bodies and raw client errors.\n\n## Examples\n\nThese snippets share one namespace. The final test calls the first helper.\n\n### Send once\n\nThe caller supplies the URL from configuration. A program can provide\n`http.Client.Host` in `main` for live HTTP and a clock.\n\n```blood\nfn announce(url: str) -> notify.Outcome\n    needs { http.Client, std.sys.Clock } fails { notify.ConfigError } {\n    let sender = notify.configure([url.clone()])?\n    let results = notify.send(sender, \"Build passed\")\n    results[0]\n}\n```\n\n### Check a partial failure\n\nThe first destination returns 503. The second accepts the message.\n\n```blood\ntest \"one failure does not stop delivery\" {\n    provide { http.Client.Stub(.empty()), std.sys.Clock.Test } {\n        http.ClientStubCtrl.on_post(\"/primary\", 503, \"\")\n        http.ClientStubCtrl.on_post(\"/backup\", 200, \"\")\n        let sender = notify.configure([\n            \"ntfy://example.invalid/primary\",\n            \"ntfy://example.invalid/backup\",\n        ])?\n        let results = notify.send(sender, \"Build passed\")\n        assert results.len() == 2\n        assert results[0] is .Failed { accepted_parts: 0, cause: .Http { status: 503 } }\n        assert results[1] is .Accepted\n    }\n}\n```\n\n### Inspect the body offline\n\n`needs` names the services a function uses. `provide` selects their implementations.\nThis test calls the same `announce` helper without a network connection.\n\n```blood\ntest \"announce posts the build result\" {\n    provide { http.Client.Stub(.empty()), std.sys.Clock.Test } {\n        http.ClientStubCtrl.on_post(\"/builds\", 200, \"\")\n        let result = announce(\"ntfy://example.invalid/builds\")?\n        assert result is .Accepted\n        let requests = http.ClientStubCtrl.requests()\n        assert requests.len() == 1\n        assert requests[0].body == http.ClientBody.Text { data: \"Build passed\" }\n    }\n}\n```\n\n## Service URLs\n\nAngle brackets mark placeholders and square brackets mark optional parts.\nThe links point to Shoutrrr's parsers. Unlisted options fail configuration.\n\n| Service | URL form | Scope compared with Shoutrrr |\n| --- | --- | --- |\n| [Discord webhook][discord] | `discord://<credential>@<id>` | Same order, numeric ID, no thread or raw mode. POST JSON `content`. |\n| [ntfy][ntfy] | `ntfy://<host>[:<port>]/<topic>` | Require a host and one topic. No base path or authentication. POST plain text. |\n| [Gotify][gotify] | `gotify://<host>[:<port>][/<base>]/<app-key>` | Keep the final path segment as the application key. Send it only in `X-Gotify-Key` with JSON to `/message` under the base path. |\n| [Generic webhook][generic] | `generic://<host>[:<port>]/<path>` | Plain-text POST only. No templates, custom headers or query forwarding. |\n\nOnly ntfy and Gotify accept `?priority=<n>` for integers 1–5. Pass the number\nthrough as the ntfy `Priority` header or Gotify JSON `priority`. Omit it by default.\n\n## Delivery and transport\n\n- Split Discord text at 2,000 UTF-16 units and ntfy text at 4,096 UTF-8 bytes,\n  preserving Unicode scalar boundaries. Send other bodies whole. Stop at the\n  first failed part for that destination and continue with the next destination.\n  Resending the whole message can duplicate accepted parts.\n  Before [ntfy v2.39.0](https://github.com/binwiederhier/ntfy/releases/tag/v2.39.0),\n  servers could treat a part exactly at the default 4,096-byte limit as an attachment.\n- Retry only HTTP 429, at most twice per part. Wait the integer number of\n  seconds in `Retry-After` (0–60). A missing or invalid delay, a longer wait\n  or a third 429 ends the part with `Http { status: 429 }`.\n- Use HTTPS and reject LAN/private addresses by default. For non-Discord\n  destinations, `transport=http` explicitly requests plaintext. The live client\n  must also set `allow_http: true`. Private addresses independently require\n  `allow_private_ips: true`. Combine query options with `&`. Scope exceptions\n  to a separate [ClientFetch](https://github.com/anomalyco/blood/blob/v0.0.25/pkg/http/client/live.blood)\n  provider for the intended destination. The CLI does this for each line.\n  Library callers supply the client and must preserve these policies.\n  Use a single-hop client without redirect or retry middleware.\n\n## Blood v0.0.25 constraints\n\nBlood provides [service injection](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/effects.md),\n[URL parsing](https://github.com/anomalyco/blood/blob/v0.0.25/std/url.blood)\nand the [HTTP stub](https://github.com/anomalyco/blood/blob/v0.0.25/pkg/http/client/stub.blood).\nThe CLI's `http.ClientFetch` connects over [IPv4 only](https://github.com/anomalyco/blood/blob/v0.0.25/pkg/http/h1/fetch.blood#L1069-L1088)\nand buffers each response. Even after a 2xx status, delivery can return\n`Transport` if the client cannot finish reading the body, for example when it\nexceeds the [default 8 MiB limit](https://github.com/anomalyco/blood/blob/v0.0.25/pkg/http/client/request.blood#L6-L7).\n\nBlood's live clients load system trust roots and expose no per-client custom\nCA bundle ([#2936](https://github.com/anomalyco/blood/issues/2936)).\n[Blood may break compatibility before 1.0](https://github.com/anomalyco/blood/blob/v0.0.25/README.md).\n\n[discord]: https://github.com/nicholas-fedor/shoutrrr/blob/4fba5b0b48cc9a99997e77ee2fc3b95020946f57/pkg/services/chat/discord/discord_config.go\n[ntfy]: https://github.com/nicholas-fedor/shoutrrr/blob/4fba5b0b48cc9a99997e77ee2fc3b95020946f57/pkg/services/push/ntfy/ntfy_config.go\n[gotify]: https://github.com/nicholas-fedor/shoutrrr/blob/4fba5b0b48cc9a99997e77ee2fc3b95020946f57/pkg/services/push/gotify/gotify_config.go\n[generic]: https://github.com/nicholas-fedor/shoutrrr/blob/4fba5b0b48cc9a99997e77ee2fc3b95020946f57/pkg/services/specialized/generic/generic_config.go\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "suzutan/blood-notify/cli"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

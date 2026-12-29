@@ -1,0 +1,46 @@
+{
+  "key": "msalexms/blood-credentials",
+  "owner": "msalexms",
+  "repo": "blood-credentials",
+  "path": "",
+  "repo_id": 1510005948,
+  "first_party": false,
+  "name": "credentials",
+  "version": "0.1.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Saved passwords for Blood: the Windows Credential Manager, and the Secret Service of Linux over D-Bus",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "credentials",
+    "dbus",
+    "keyring",
+    "secret-service",
+    "windows-credential-manager"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c23ed03e43aeb736ba7515cb70ea30e1bffa551b",
+  "latest_commit": 1798294779,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\".github/header.svg\" alt=\"blood-credentials: Saved passwords in the Windows and Linux system keyrings\" width=\"100%\"></p>\n\n# blood-credentials\n\n[![CI](https://github.com/msalexms/blood-credentials/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/msalexms/blood-credentials/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/msalexms/blood-credentials?color=d3202f)](https://github.com/msalexms/blood-credentials/releases) ![Blood 0.0.23](https://img.shields.io/badge/Blood-0.0.23-d3202f) ![Platforms: Linux, Windows](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-grey) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-grey)](LICENSE)\n\n**Saved passwords for Blood, kept where the system keeps them.**\n\nSave, read and delete secrets in the Credential Manager on Windows and in the desktop's keyring on\nLinux. The way to the keyring, D-Bus and the Secret Service API, is written here in Blood. It runs no\nother program and has no dependencies.\n\nRequires Blood 0.0.23. With Blood 0.0.19, use [`v0.1.0`](https://github.com/msalexms/blood-credentials/tree/v0.1.0). Blood is pre-alpha, so expect this library to change with it.\n\n## Features\n\n- Three calls, `set`, `get` and `delete`, the same code on both systems.\n- The same names as the Rust crate [keyring](https://crates.io/crates/keyring), so programs in both languages share what they save.\n- Secrets are encrypted on their way to the keyring when the service can.\n- A locked keyring asks the person for its password, and a missing default keyring is made.\n\n## Install\n\nIn your `package.blood`:\n\n```blood\ndeps: [\n    Dep { name: \"credentials\", source: .Git { url: \"https://github.com/msalexms/blood-credentials\", tag: \"v0.1.1\" }, caps: [.Net, .Env, .Random], allow_ffi: true }\n]\n```\n\nYour own package also has to declare that it uses FFI, or `provide` of `WinCredSys` is refused:\n\n```blood\nffi: Ffi {}\n```\n\nThen run `blood pkg lock`.\n\n## Quick start\n\n```blood\nnamespace app\n\npub fn main() -> u8 {\n    provide { std.sys.Host, credentials.WinCredSys } {\n        try {\n            credentials.set(\"my-app\", \"user\", \"hunter2\")?\n            let saved = credentials.get(\"my-app\", \"user\")? ?? \"nothing\"\n            std.sys.Stdio.eprintln(\"saved: $saved\")\n            let _ = credentials.delete(\"my-app\", \"user\")?\n        } catch {\n            credentials.CredentialError { message, .. } => {\n                std.sys.Stdio.eprintln(message)\n                return 1\n            },\n        }\n    }\n    0\n}\n```\n\nThe code is the same on both systems, also `WinCredSys`, which does nothing on Linux.\n\n## Guide\n\n### Where they go\n\n| | |\n| --- | --- |\n| Windows | a generic credential called `<user>.<service>`, with the secret in UTF-16 |\n| Linux | an item of the default collection with the attributes `service` and `username`, and the secret in UTF-8 |\n\nAny program run by the same person can read them. That is how both systems work.\n\n## API\n\n| Name | What it is |\n| --- | --- |\n| `set(service, user, secret)` | saves the secret, or replaces the one there was |\n| `get(service, user)` | the secret, or `.None` |\n| `delete(service, user)` | deletes it, and says whether there was one |\n| `target_name(service, user)` | the name it has in the Credential Manager |\n| `CredentialError` | what the calls fail with: the Windows error `code`, or 0, and a `message` |\n| `MAX_SECRET`, `MAX_USER` | the limits of Windows |\n\n## Platforms\n\n| System | Where | Notes |\n| --- | --- | --- |\n| Windows | Credential Manager | |\n| Linux | Secret Service | every change is tested with GNOME Keyring |\n\nOn macOS every call fails: it has no keychain support yet.\n\n## Standards\n\n| Document | What is covered |\n| --- | --- |\n| [Secret Service API 0.2](https://specifications.freedesktop.org/secret-service/latest/) | searching, saving, reading, deleting, unlocking, prompts, and making the default collection |\n| | sessions with `dh-ietf1024-sha256-aes128-cbc-pkcs7` (the group of [RFC 2409](https://www.rfc-editor.org/rfc/rfc2409#section-6.2), HKDF of [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869), AES-128-CBC), and `plain` when the service has nothing else |\n| [D-Bus](https://dbus.freedesktop.org/doc/dbus-specification.html) | what a client of the session bus needs: messages of both byte orders, `EXTERNAL` authentication, calls and signals |\n\nOf D-Bus, not covered: abstract sockets, TCP and `DBUS_COOKIE_SHA1`. The bus is reached by a socket\nwith a path, as today's systems have it.\n\n## Limits\n\n- On Linux there must be a session bus and a keyring, such as GNOME Keyring, KWallet or KeePassXC.\n  Without them, as in most servers, every call fails with a `CredentialError` that says so.\n- Tested on Linux with GNOME Keyring, and in both directions with `keyring` 4.2 from Rust. Nobody has\n  tried KWallet or KeePassXC yet.\n- On Linux, when the keyring has several items with the same service and user, the calls fail instead\n  of choosing one.\n- Windows itself can lose a credential when several programs save or delete theirs at the same\n  instant. It happens to programs in any language; saving again is enough.\n- If the keyring is locked, the call waits while the system asks for its password.\n- Nobody has audited this code.\n\n## Development\n\n```sh\nblood test\n```\n\nThe tests save secrets under the name `blood-credentials-tests` and delete them. On Linux they need\nan unlocked keyring; `.github/workflows/test.yml` shows how to have one without a desktop.\n\n## Related\n\n- [blood-ssh](https://github.com/msalexms/blood-ssh): the logins whose passwords are worth keeping.\n- [blood-sessions](https://github.com/msalexms/blood-sessions): saved SSH sessions, without their passwords.\n\n## Licence\n\nMIT, see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

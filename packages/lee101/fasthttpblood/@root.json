@@ -1,0 +1,57 @@
+{
+  "key": "lee101/fasthttpblood",
+  "owner": "lee101",
+  "repo": "fasthttpblood",
+  "path": "",
+  "repo_id": 1514480409,
+  "first_party": false,
+  "name": "fasthttpblood",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Partial fasthttp port to Blood with native HTTP/1.1 handlers, Go parity tests and loopback benchmarks",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "d50ee9ca83024db4e4c18aa3639a9b5eb2d3dc9b",
+  "latest_commit": 1798423441,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# fasthttpblood\n\nA partial port of [fasthttp v1.75.0](https://github.com/valyala/fasthttp/tree/v1.75.0)\nand a native Blood HTTP/1.1 example. [go2blood](https://github.com/lee101/go2blood)\ntranslates the HTTP method and header constants, status lookup and decimal\nwidth functions, redirect decisions, default port selection and response drain bound. The server\nuses Blood's `http` package for socket I/O, HTTP parsing and response framing.\nThe Go client, connection pools, compression, cookies, TLS and general\nRequestCtx API have not been ported. No Go runtime is linked into the Blood\nserver. This is experimental software for local testing.\n\n## Use the library\n\nAdd the Git dependency to a Blood project. The example uses Blood 0.0.24.\nInclude the direct `http` dependency and the grants shown in\n[package.blood](package.blood) when serving HTTP.\n\n```sh\nblood pkg add github:lee101/fasthttpblood@v0.2.0 --caps Clock,Fs,Net,Process,Random,Scheduler\n```\n\n```blood\nlet message = fasthttpblood.status_message(404)\nlet line = fasthttpblood.status_line(200)\nlet follow = fasthttpblood.is_redirect(307)\nlet address = fasthttpblood.add_missing_port(\"[::1]\", true)\nlet limit = fasthttpblood.drain_limit(16384)\n```\n\nSee [bench/main.blood](bench/main.blood) for a loopback server using\n`StatusHandler`. A GET to `/status/404` returns HTTP 200 with the body\n`Not Found`. This endpoint demonstrates a lookup, so its response code\ndoes not mirror the requested number. The handler accepts decimal paths\nand supports HEAD. The separate `App.Status` example uses the standard router.\nThe two handlers share the benchmark's valid GET workload and differ on\ninvalid routes.\n\n## Reproduce\n\nInstall Blood and Go, Python 3 and Make. Generated sources are committed.\nRegeneration also needs go2blood on PATH.\n\n```sh\ngo install github.com/lee101/go2blood@fbe10849ff980ab9f13dd5d4a37d32f3b50bc230\n```\n\nBoth Blood manifests pin their\npackage dependencies and the Go oracle uses bench/go.mod and bench/go.sum.\n\n```sh\nmake generate\nmake test\nmake wire\nmake bench\n```\n\nThe last command runs on macOS and replaces [bench/results.json](bench/results.json).\nAllow at least 2,048 open files per process. All listeners bind only to\n127.0.0.1. The load generator rotates through 16 status numbers including\nunknown codes and compares every response status and body to Go. There is\none outstanding request per persistent socket, no pipelining and no TLS.\nEach trial starts a fresh process on a distinct port, ramps up at most 32\nhandshakes at once, warms up for 0.5 seconds and measures a fresh set of\nconnections for two seconds after a successful request on each. A run\nwith any error fails. After the last reply the client closes with\nSO_LINGER set to zero to avoid exhausting ephemeral ports across trials.\nThis benchmark measures persistent requests and excludes graceful shutdown. Four permutations rotate which server runs first.\nReported values are medians of the four trials, including per-trial p99s.\nThe client and server share one machine. Results include client parsing,\nloopback and scheduling and cannot isolate language or compiler speed.\n\nThe Blood handler borrows the target path from the input buffer and\nindexes a fixed set of prepared replies. This trades startup memory for\nless per-request work. The router baseline parses a route parameter and\nconstructs a fresh response. The Go handler uses fasthttp's path parser,\nParseUint, StatusMessage and SetBodyString. Go runs both at its default\nparallelism and with GOMAXPROCS=1. Blood uses one HTTP reactor.\n\n## Loopback results\n\nApple M4, macOS-27.0.1-arm64-arm-64bit-Mach-O, go version go1.27.4 darwin/arm64 and blood 0.0.24 (store vintage #e480e909).\n\n| Clients | Blood prepared | Blood router | Go default | Go single | Prepared vs Go default |\n| ---: | ---: | ---: | ---: | ---: | ---: |\n| 64 | 160,791 / 1.24 | 162,206 / 1.19 | 151,452 / 1.37 | 149,318 / 1.34 | +6.2% |\n| 512 | 145,413 / 7.63 | 136,831 / 9.08 | 145,131 / 8.91 | 117,495 / 11.11 | +0.2% |\n| 1024 | 138,046 / 17.93 | 138,417 / 13.84 | 130,248 / 16.91 | 98,699 / 23.22 | +6.0% |\n\nEach cell gives requests per second / p99 latency in milliseconds. Across 48 timed trials, the client verified 13,336,106 replies with 0 errors.\n\nAt 1,024 clients the standard Blood router had the highest median\nthroughput and lowest p99. The prepared handler had its clearest advantage\nover the router at 512 clients. At that load its throughput was within\n0.2% of default Go. The runs varied substantially on this shared machine.\nThese short runs do not establish a consistent speedup under sustained\nload. Earlier incomplete runs hit local connection setup errors. The\npublished 48 trials use the same bounded setup and teardown for every\nserver. Run `python3 bench/report.py` to regenerate the table.\n\n## License\n\nMIT. See [LICENSE](LICENSE) for fasthttp attribution and [LICENSE-Go](LICENSE-Go)\nfor the Go standard-library notices that apply to HTTP constants.\n\n## Optional compact reply cache\n\nUse `fasthttpblood.CompactStatusHandler.new()` in place of\n`fasthttpblood.StatusHandler.new()` to share one fallback across gaps in\nthe status table. It prepares 63 replies instead of 414 and adds an index\nof 414 unsigned 64-bit integers. This reduces the reply count by 85%.\nProcess memory was not measured.\n\nOn this M4, four trials per handler with 1,024 persistent clients gave\n156,899 requests/s for the default and 147,724 for compact. Median trial\np99s were 12.66 ms and 12.31 ms respectively. Both had zero validation\nerrors. Compact was 5.8% slower by median throughput, so the original\nhandler remains the default. These are separate runs from the Go comparison.\nSee [raw samples](bench/cache-results.json). Run `make wire` and then\n`(cd bench && python3 cache.py)` to repeat the comparison.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

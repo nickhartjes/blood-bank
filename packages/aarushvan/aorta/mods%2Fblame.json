@@ -1,0 +1,68 @@
+{
+  "key": "aarushvan/aorta/mods/blame",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/blame",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.blame",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Process",
+    "Env",
+    "Fs",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/blame/README.md",
+  "readme": "# aorta.blame\n\nGit blame for Aorta: a parser for `git blame --line-porcelain`, the annotation shown for the\ncurrent row, a per-file cache with explicit invalidation, and a small background worker. Git is\nonly read (`rev-parse` and `blame`); nothing in this module stages, commits, checks out or writes\nto a repository.\n\n## What works\n\n- **Porcelain parser** (`parse`): reads `<commit> <orig> <final> [<count>]` headers (40- or\n  64-character hex ids, optional line count), `author`, `author-mail`, `author-time`, `author-tz`,\n  `committer*`, `summary`, `filename`, `boundary`, `previous <commit> <filename>` and the\n  tab-prefixed content line. Unknown metadata is ignored, entries without content are dropped,\n  CRLF output is tolerated, and content keeps leading tabs/spaces exactly.\n- **Current line annotation** (`annotate`, `annotation_text`): zero-based editor row to author,\n  email, UTC-offset-adjusted author date (`YYYY-MM-DD`), short/full commit, summary, filename,\n  original/final line and boundary flag. Zero commit ids are reported as uncommitted;\n  `Annotation.text` gives `\"Not committed yet\"` for them and\n  `\"Alice, 2024-01-01 · 1111111 · First commit\"` otherwise.\n- **Cache** (`Cache`, `Key`, `Stamp`): one entry per path, valid only when the caller's buffer\n  `rev`, repository `head`, and file `stamp` (`len`, `modified_ns`, `changed_ns`) all match.\n  `put` replaces the path's entry; `invalidate` removes only stale entries; `forget`, `retain`,\n  `clear` cover closing files and switching folders.\n- **Read-only Git runner** (`locate`, `root`, `head`, `load`): finds Git on `PATH` or the usual\n  Windows/Homebrew locations, strips redirecting `GIT_*` variables, sets `LC_ALL=C`, and runs\n  with `--no-pager --no-optional-locks -c core.fsmonitor=false -c gc.auto=0\n  -c maintenance.auto=false -c core.quotePath=false`. Only `rev-parse --show-toplevel`,\n  `rev-parse --verify --quiet HEAD` and `blame --line-porcelain -- <path>` are invoked.\n- **Worker** (`serve`, `Ask`, `Job`, `Reply`): answers `Open` (work-tree root) and `Load`\n  (HEAD plus porcelain lines for a path relative to the root) in order until the job channel\n  closes, so Git never runs on the UI thread.\n\n## Test command and output\n\nFrom `Aorta`:\n\n```\npowershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane blame test mods/blame --engine native\n```\n\nReal output:\n\n```\nquery-v2 test scope=reaching\nok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0\n```\n\n`tools\\hb.ps1 -Lane blame check mods/blame` prints `ok: check`. Tests use synthetic porcelain\nstrings for the parser, dates, annotation and cache; the one integration test builds a throwaway\nrepository under the system temporary directory, commits with fixed author dates, and removes it.\nNo workspace repository is written.\n\n## Public API (`namespace aorta.blame`)\n\nData and parsing:\n- `Line { commit, original_line, final_line, author, author_mail, author_time, author_tz,\n  committer, committer_mail, committer_time, committer_tz, summary, filename, boundary,\n  previous_commit, previous_filename, content }` (`Eq`, `Show`); `Line.row(l) -> u64`,\n  `Line.is_uncommitted(l) -> bool`.\n- `parse(text: str) -> Vec<Line>`\n- `Annotation { commit, short_commit, author, author_mail, author_time, date, summary, filename,\n  original_line, final_line, boundary, uncommitted }`; `Annotation.text(a) -> str`.\n- `annotate(lines: [Line], row: u64) -> Option<Annotation>`\n  (zero-based `row`; `final_line == row + 1`)\n- `annotation_text(lines: [Line], row: u64) -> str`\n- `format_date(unix: i64, tz: str) -> str`\n\nInline and hover presentation:\n- `clean_summary(text: str) -> str`, `truncate_summary(text: str, max_chars: u64) -> str`\n- `relative_time(unix: i64, now: i64) -> str`\n- `Annotation.inline_text(a, now) -> str`, `Annotation.inline_text_limited(a, now, max_summary) -> str`\n- `HoverAction { label, command, payload }` with label/command helpers;\n  `HoverCard { commit, short_commit, author, author_email, date, relative_time, subject, body,\n  body_lines, actions, uncommitted }`\n- `hover_card(a, now) -> HoverCard`, `hover_card_message(a, now, message) -> HoverCard`,\n  `HoverCard.meta(c) -> str`, `HoverCard.text(c) -> str`\n\nCache:\n- `Stamp { len, modified_ns, changed_ns }` (`Copy`, `Eq`); `stamp(path) -> Option<Stamp>\n  needs { std.sys.Fs }`\n- `Key { rev: u64, head: str, stamp: Option<Stamp> }` (`Eq`; not `Copy`, clone when reusing)\n- `Entry { path, key, lines }`\n- `Cache` (`new`, `is_fresh(c, path, key)`, `lines(c, path, key)`,\n  `annotation(c, path, key, row)`, `put(mut c, path, key, lines)`,\n  `invalidate(mut c, path, key) -> bool`, `forget(mut c, path) -> bool`,\n  `retain(mut c, paths: [str])`, `clear(mut c)`, `len(c)`, `is_empty(c)`)\n\nGit reads and worker:\n- `Problem { Missing, NoRepo, TimedOut, Failed { message } }`; `Problem.text(p) -> str`\n- `locate() -> Option<Git> needs { std.sys.Env, std.sys.Fs }`\n- `root(g, folder) -> str needs { std.sys.Process } fails { Problem }`\n- `head(g, root_dir) -> str needs { std.sys.Process } fails { Problem }` (empty on unborn HEAD)\n- `load(g, root_dir, path) -> Vec<Line> needs { std.sys.Process } fails { Problem }`\n  (`path` is relative to `root_dir`)\n- `serve(tool: Option<Git>, jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>)\n  needs { std.sys.Process }`\n\n## Calls the app makes\n\nState kept in `S` of `ui.app.Runner.next` (`std.Storable`): `blame: aorta.blame.Cache`, the\nopened work-tree root `Option<str>`, the latest HEAD `str`, a folder generation `u64`, and a\npending-row counter. Channels, the worker `Task`, and `Git` must live outside `S` because they are\nlinear.\n\n- **Startup**: `let tool = aorta.blame.locate()` once; fork a worker running\n  `aorta.blame.serve(tool, jobs, replies)` with two channels.\n- **On opening a folder**: increment the generation, clear the cache, and send\n  `Job { gen, ask: .Open { folder } }`. On its reply set `root`/`head` (and ignore replies whose\n  `gen` is old); `root` also gives the app the relative path to pass to `Load` for each buffer.\n- **Each frame for the buffer with focus**: build\n  `key = Key { rev, head, stamp: aorta.blame.stamp(full_path) }` where `rev` changes whenever\n  the buffer text revisions change. Call\n  `let annotation = aorta.blame.Cache.annotation(s.blame, full_path, key.clone(), row)` with\n  the zero-based current cursor row. If it is `.Some(a)`, draw `a.text()` (or fields) near the\n  current line. Also call `Cache.invalidate(mut s.blame, full_path, key.clone())`; if the buffer\n  has no fresh entry and no request is already pending for `(path, rev, stamp)`, send\n  `Job { gen, ask: .Load { path: relative, rev } }` and increment the pending count.\n- **On a worker reply**: decrement the pending count. On `Load`, if `gen` matches and\n  `reply.problem` is `.None`, store the result under\n  `Key { rev: reply.rev, head: reply.head, stamp: aorta.blame.stamp(full_path) }` with\n  `Cache.put` (only if the current stamp still matches the stamp captured when the job was sent;\n  otherwise let the next frame request again). Keep `reply.head` as the latest HEAD. On a\n  `problem`, show `Problem.text(p)` in the status line and do not cache anything.\n- **On closing a file**: `Cache.forget(mut s.blame, full_path)`.\n- **On input**: no calls of its own; moving the cursor only changes the `row` passed to\n  `Cache.annotation` and editing changes `rev`/`stamp`, which makes the cached key stale.\n- **On exit**: close `jobs`, join the worker, release both channels. Nothing needs cleanup in\n  the cache.\n\n## Known gaps\n\n- `previous` is recorded but not used to follow renames; `--follow` is not passed.\n- Filenames containing unusual characters may arrive in Git's C-quoted form; the parser does\n  not unquote them. Blame output is decoded lossily if the file is not valid UTF-8.\n- `load` blames the working tree only; blaming an arbitrary revision is not exposed.\n- The cache holds every loaded path until `retain`/`forget`/`clear`; there is no size cap.\n- The worker has no cancellation: a request already running finishes even if the buffer closed.\n- The app still needs to wire the annotation drawing and worker into its own package; this\n  module does not touch `app/`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

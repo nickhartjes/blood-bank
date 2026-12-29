@@ -1,0 +1,43 @@
+{
+  "key": "r3diance/blood-cron",
+  "owner": "R3DIANCE",
+  "repo": "blood-cron",
+  "path": "",
+  "repo_id": 1511734643,
+  "first_party": false,
+  "name": "cron",
+  "version": "0.1.0",
+  "toolchain": "0.0.23",
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Cron expressions and a job queue for Blood: next and previous runs, seconds, L, W and #, daylight saving, readable errors. Allocation-free once warm.",
+  "topics": [
+    "blood-lang",
+    "cron",
+    "scheduler"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3e15b6e36100b69ee6decd0c58b30a8a59dc1dd3",
+  "latest_commit": 1798283055,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-cron\n\nCron expressions and a job queue for [Blood](https://blood-lang.org/). Ask when a schedule runs\nnext, or give a queue your tasks and let it tell you what is due.\n\n```sh\nblood pkg add github:R3DIANCE/blood-cron@v0.1.0 --name cron\n```\n\n```blood\nnamespace app\n\nenum Task {\n    Backup,\n    Report { to: str },\n}\n\nfn now() -> i64 needs { std.sys.Clock } {\n    std.i64.div_floor(std.time.wall_ns(), 1_000_000_000)\n}\n\nfn main() needs { std.sys.Clock, std.sys.Stdio } fails { cron.Error } {\n    let jobs: cron.Jobs<Task> = cron.Jobs.new()\n    jobs.add(\"0 3 * * *\", .Backup, now())?\n    jobs.add(\"*/15 9-17 * * MON-FRI\", .Report { to: \"team\" }, now())?\n\n    while true {\n        while jobs.due(now()) is .Some(run) {\n            if jobs.task(run.job) is .Some(task) {\n                match task {\n                    .Backup => std.sys.Stdio.eprintln(\"backing up\"),\n                    .Report { to } => std.sys.Stdio.eprintln(\"report for $to\"),\n                }\n            }\n        }\n        std.time.sleep(std.time.seconds(jobs.wait(now(), 60).to_i64()))\n    }\n}\n```\n\nThe package never reads a clock and never sleeps. You pass the time in, as Unix seconds, so it\nneeds no permissions and your tests decide what time it is.\n\n## Schedules\n\n```blood\nlet s = cron.parse(\"30 9 * * MON-FRI\")?\ns.next(t)          // the first run after t, as Option<i64>\ns.prev(t)          // the last run before t\ns.matches(t)       // does it run at t?\ns.describe()       // At 09:30, Monday to Friday\n\"$s\"               // 30 9 * * 1-5\n\nlet runs = s.runs(t)\nwhile runs.next() is .Some(at) { .. }\n```\n\nTwo expressions that mean the same give equal schedules, and `\"$s\"` prints both the same way.\n\n| | |\n|---|---|\n| `30 9 * * *` | minute, hour, day of month, month, day of week |\n| `*/10 30 9 * * *` | six fields: seconds first |\n| `1,15` `9-17` `*/5` `10-40/5` `5/10` | lists, ranges, steps, and steps from a start |\n| `22-2` `FRI-MON` `NOV-FEB` | ranges that go past the end |\n| `JAN`-`DEC`, `SUN`-`SAT` | names in any case; Sunday is 0 or 7 |\n| `L` `L-3` | the last day of the month, three days before it |\n| `15W` `LW` | the working day (Monday to Friday) nearest the 15th, the last working day |\n| `FRI#2` `FRIL` | the second Friday, the last Friday |\n| `?` | the same as `*`, in the two day fields |\n| `@yearly` `@monthly` `@weekly` `@daily` `@hourly` | also `@annually` and `@midnight` |\n| `@every 1h30m` | an interval, in `d`, `h`, `m` and `s` |\n\nIf day of month and day of week are both restricted, a day needs only one of them, as in classic\ncron: `0 0 13 * FRI` runs on every 13th and every Friday. A field that starts with `*` does not\ncount as restricted, so with `*/2` in one of them a day needs both.\n\nMistakes are explained, and days that no month has are refused:\n\n```\n0 25 * * *\n  ^ hour, column 3: 25 is outside 0 to 23\n0 0 31 2 *\n    ^ day of month, column 5: no month has such a day, so this would never run\n```\n\nThat is `e.point(text)`. `\"$e\"` is the sentence alone, and `e.kind`, `e.field` and `e.at` are for\nprograms.\n\n## Time zones\n\n```blood\nlet berlin = cron.Zone.parse(\"CET-1CEST,M3.5.0,M10.5.0/3\")?\ns.next_in(t, berlin)\n```\n\nA zone is `Zone.utc()`, `Zone.fixed(seconds)` or a POSIX rule like this one. The rule for a place\nis the last line of its tzdata file; Blood's own `time` package reads those files and returns it\nfrom `footer()`.\n\nWhen clocks change, a schedule that names particular hours still runs once that day. If its time\nis skipped, it runs at the moment of the change; if its time comes twice, only the first counts.\nA schedule for every hour, such as `*/10 * * * *`, just goes on through both.\n\nA zone knows one rule and uses it for all years, so runs in years with other rules can be off. It\nreads the `M` form of dates, which almost all zones use, and not the `J` form.\n\n## Jobs\n\n`jobs.add(text, task, now)` is the short way. `add_with` takes a parsed schedule and options:\n\n```blood\njobs.add_with(s, task, now, cron.Options { zone: berlin, spread: 300, key: cron.key(\"backup\") })\n```\n\n| | |\n|---|---|\n| `zone` | the zone the schedule is read in |\n| `catch_up` | after a break, `false` gives one run for everything missed, `true` gives each missed run |\n| `max_late` | drops runs that are more than this many seconds late |\n| `spread`, `key` | delays the job by up to `spread` seconds, always the same for the same key, so jobs do not all start at once |\n| `limit` | removes the job after this many runs |\n\n`due(now)` returns a `Run`: its `job`, the time `at` it was planned for, `since` for the oldest run\nit stands for, and `last`. There is also `next_wake`, `wait`, `pause`, `resume`, `reschedule`,\n`remove`, `next_run`, `each` and `restart`. A handle to a removed job never reaches a later one.\n\nJobs live in memory only. To notice runs missed while your program was off, save the time of the\nlast run and pass it as `now` when you add the job.\n\n## Memory\n\n| | bytes |\n|---|---|\n| `Schedule` | 40, `Copy`, nothing on the heap |\n| `Zone` | 24, `Copy` |\n| job in a queue | 84, plus your task as an `Option` |\n\nParsing and searching never allocate. A queue allocates only while it grows, and `jobs.reserve(n)`\ndoes that up front. Tests check all of this.\n\n## Speed\n\n`blood bench` on a Windows desktop PC:\n\n| | |\n|---|---|\n| next run of `*/15 * * * *` | 10 ns |\n| next or previous run of `30 9 * * MON-FRI` | 18 to 20 ns |\n| the same in Berlin time | 43 to 47 ns |\n| next run of `0 0 * * FRIL` | 16 ns |\n| next run of `0 0 29 2 *` | 15 to 16 ns |\n| read an expression | 100 ns |\n| take a due run and plan the next, 1,000 jobs | 65 ns |\n| the same with 100,000 jobs | 120 to 150 ns |\n| add a job to 10,000 others and remove it | 36 ns |\n\nThe search goes from one matching month to the next and never steps through minutes, so a leap day\nyears away costs about as much as tomorrow morning.\n\n## Limits\n\n- Times are whole seconds from the year 1 to 9999. There is no year field and no leap second.\n- `@reboot` and commands in the expression are refused: this is not a crontab file reader.\n- `L` alone as a day of week is refused, because programs disagree about it.\n\nIf five fields are all you need, Blood's own `schedule` package also reads those, next to its\nretry policies.\n\n## Licence\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "giton22/bloody/core"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

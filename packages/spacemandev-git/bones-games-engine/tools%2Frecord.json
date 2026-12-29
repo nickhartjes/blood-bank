@@ -1,0 +1,83 @@
+{
+  "key": "spacemandev-git/bones-games-engine/tools/record",
+  "owner": "spacemandev-git",
+  "repo": "bones-games-engine",
+  "path": "tools/record",
+  "repo_id": 1508018088,
+  "first_party": false,
+  "name": "record",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Net",
+    "Clock",
+    "Env",
+    "Stdio",
+    "Random",
+    "Process",
+    "Fs",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "pilot",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "episode",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "AI-native game engine in Blood: native and WebGPU from one source",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f7b737521dd5558f94588f183bf20d7a9a57db25",
+  "latest_commit": 1798501851,
+  "versions": [
+    "v0.9.0",
+    "v0.8.0",
+    "v0.7.0",
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 54,
+  "archived": false,
+  "fork": false,
+  "readme_path": "tools/record/README.md",
+  "readme": "# record\n\nPlays a game many times over, with varied players in varied worlds, and leaves a data set: pictures, actions, exact labels, state, and a recipe that makes\neach episode again. What the files hold stands in [docs/WORLD_DATA.md](../../docs/WORLD_DATA.md); this page is about the program that makes them.\n\n```\ntools/bones record my_game --hours 2 --layers rgb,depth       two hours of play in data/my_game\ntools/bones record my_game --hours 5 --layers rgb,depth       the same data set, three hours longer; also goes on after Ctrl-C\ntools/bones record --check data/my_game                       looks for faults\ntools/bones record --again data/my_game --size 512x512        the same episodes, drawn larger, and compared state by state\ntools/bones record my_game --episodes 200 --branches 8        25 moments, each continued in 8 ways\n```\n`tools/bones record --help` lists every option. The game needs [`agent`](../../engine/agent/README.md) (every `kit` game has it), and nothing else: the program finds\nout by itself what the keys do that the game declares with `agent.control`. It presses no others, and moves the mouse only in games that call `agent.mouse_look`, or that are played by pointing.\n\n## What happens\n1. The game is built with `--release`. One copy tries every key and the mouse and sees what they move; another records two seconds. Now the program knows whether the\n   game is walked, driven, flown or pointed at, and tells how much space and time the whole takes. It stops when the disk is too small.\n2. `--jobs` games play at once, and as many more load meanwhile. **Each episode has a process of its own**: nothing is left over from the one before.\n3. Whole episodes go into `train-00000.tar` and its followers of about 500 MB. `episodes.jsonl` gets a line, in the order of the numbers.\n4. At the end, or after Ctrl-C, `dataset.json` is written and the quality is told.\n\nThe episodes depend on the options and `--seed` alone, not on `--jobs` (up to 8), on the load of the machine or on stops in between. A stop with Ctrl-C only makes the next\narchive begin earlier.\n\n## Players\n| Name | What it does |\n| --- | --- |\n| `random` | holds keys for random times and sweeps the mouse smoothly |\n| `explore` | goes where this and earlier episodes have seldom been, finds ways round walls, looks about, keeps off places where it fell |\n| `goals` | goes to the goals and markers the game declares, the seldom met first; takes the game's own way when it answers `Agent.wants_way` |\n| `mix` | changes between them, presses wrong keys, rests |\n| `file` | `--script FILE`: lines `TICK KIND CODE X Y`, as `BONES_SCRIPT` takes them |\n| `yours` | `--yours \"python3 my_player.py\"`: a program of your own |\n\n`--players explore=2,goals=1` sets the shares. Every choice comes from the seed of the episode. No player presses keys whose name says quit, pause, menu, restart and the like.\n`explore` and `goals` know what the episodes up to 24 numbers before theirs have seen; so thin places are filled by themselves as the set grows.\n\n**Your own player** gets one line of JSON before each frame: first the full state, as `tools/bones state` shows it, then the answer to each action. It answers each with one\nline of inputs, `kind:code:x:y` with spaces between, and `@N` for N ticks later. An empty line changes nothing.\n```python\nimport json, sys\nfor line in sys.stdin:                                   # W is key 26; 1 presses, 2 lets go; 4 moves the mouse by x and y pixels\n    state = json.loads(line)\n    print(\"1:26:0:0 4:0:3:0\" if state[\"tick\"] < 60 else \"2:26:0:0\", flush=True)\n```\nIt is started anew for each episode, and has 10 seconds to read a line and answer it. If it takes longer, the episode counts as broken; when the first four break, the recorder stops and says why.\nA program that ends early is no fault: the game goes on without inputs.\n\n## Variety\n`--variants 100` is the number of worlds. A game that asks `agent.variant()` builds each itself. In any other `kit` game the program changes sun, clouds, haze, fog, wind and exposure;\n`--plain` leaves them alone, `--camera` changes the lens and the height of the eye too. What was chosen stands in `varied` with each episode.\n\n`--hold-out` keeps variants for the split `test`: `10%`, a number, or which ones: `4,8-12`. Another twentieth goes to `val`. No seed, variant or moment is in two splits.\nEach episode draws its variant, so a set of a few episodes may have none for testing.\n\n`--branches N` plays up to a moment, and from there on in N ways: what would have happened with other actions. All N have the same `moment`, the same first frame and the same split.\n\n## What is left out\n- **Nearly the same**: an episode that ends in the same state as one of the 2000 before it, or in which for more than 95 of 100 seconds the same keys were held within half a square of the same\n  place. A square is 1 m for a walker and larger for the fast. With `--again` nothing is left out.\n- **Standing still**: an episode ends when nothing has moved for 10 s.\n- **Broken**: a crash, or a number that is not one. It costs that one episode; `findings.jsonl` keeps its recipe, the reason and the last lines of the log: a bug of the game to look\n  at. When the graphics card reports errors or loses pictures, the episode is played once more in a new process; if it fails again, the run stops and says which one it was.\n\n## Quality\nTold at the end, and kept under `quality` in `dataset.json`: how much of the time each key is held, how long nothing moved, how many squares were seen, how many new ones the first and the last episodes\nfound, how often each goal was met. Lines that begin with `thin` name what is missing. Read them before you record for days: new squares at the end mean that more hours show more of the world; none mean\nthat more hours show the same.\n\n## Folder\n`dataset.json`, `episodes.jsonl`, `findings.jsonl` and the `.tar` files are the data. `.record/` holds what the program needs to go on: the plan, what the keys do, a note for each episode, and the logs of\nthe games. Without it the data are whole, but cannot be added to.\n\n## Limits\n- Players know keys, places and markers, not rules. They light fires and pass gates, but seldom finish a game; a ship that must first be talked out of the harbour stays there ([`voyage`](https://github.com/spacemandev-git/bones-games-engine/tree/v0.4.0/games/voyage) of v0.4.0).\n- In games seen from the side `explore` and `goals` still fall early.\n- A game that has no kit and does not ask for its variant shows the same world and the same light each time.\n- Rain is not varied by the program, since `kit` does not draw it.\n- A game that shows several views in one picture (split screen, mirror, a further camera, as `start_split`) records `rgb` alone, just as it stands on the screen; other layers are refused.\n- The same data for any number of games at once holds up to `--jobs 8`; with more, players know what happened a little later.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "spacemandev-git/bones-games-engine/tools/bench",
+    "spacemandev-git/bones-games-engine/tools/bench/solver",
+    "spacemandev-git/bones-games-engine/tools/players",
+    "spacemandev-git/bones-games-engine/tools/recorder"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

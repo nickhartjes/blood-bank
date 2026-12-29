@@ -1,0 +1,60 @@
+{
+  "key": "zombodb/whynot",
+  "owner": "zombodb",
+  "repo": "whynot",
+  "path": "",
+  "repo_id": 1510663040,
+  "first_party": false,
+  "name": "whynot",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "pgsys",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "d16775d7d48e64b00b7c0ef6d9a9a1eee949a8f2",
+  "latest_commit": 1798151570,
+  "versions": [],
+  "license": "PostgreSQL",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# whynot\n\nAsk Postgres why a row is not in your result. An extension in [Blood](https://blood-lang.org), made with [Aorta](https://github.com/zombodb/aorta), for Postgres 15 to 19.\n\n```text\nexplain (costs off, whynot 'o.id = 44')\nselect c.region, count(*), sum(o.total)\nfrom orders o join customers c on c.id = o.customer_id\ngroup by c.region having sum(o.total) > 30;\n\n HashAggregate\n   ...\n Why Not: o.id = 44\n   found: o.id = 44\n   kept: c.id = o.customer_id\n     c.id is 9, o.customer_id is 9\n   kept: GROUP BY c.region\n     c.region is US\n   lost: HAVING sum(o.total) > (30)::numeric\n     sum(o.total) is 20\n   kept: count(*)\n   ignored: sum(o.total)\n     it leaves out NULLs, and o.total is NULL\n```\n\n## Set up\n\n```sql\ncreate extension whynot;\nalter database mydb set session_preload_libraries = 'whynot';   -- for new sessions\n```\n\n`create extension` makes the function `whynot.row`, which gives rows that SQL can go on with:\n\n```sql\nselect * from whynot.row('select id from orders where total > 5', 'id = 44');\n```\n\nThe option of `EXPLAIN` is a hook, and Postgres has a hook only in sessions that have loaded the library. That is what the setting is for. It replaces the value that is there, so name the other libraries too if you have any. Without it, a session knows `WHYNOT` after its first call of `whynot.row`, or after `load 'whynot'`, which only a superuser may do.\n\n## What it says\n\n| Verdict | |\n|---|---|\n| `found`, `absent` | whether there is such a row at all |\n| `kept`, `lost` | what a condition did to it |\n| `ignored` | the row is in the group, but this aggregate makes nothing of it |\n| `unknown` | it cannot be said, for the reason that is given |\n\nAll conditions are tried, not only the first that fails. Without the ones that are lost or unknown, the row would be in the result.\n\nIt runs the query, in parts, also for a plain `EXPLAIN`, as the user who asks and with that user's rights. A row that a policy hides from you is `absent`, like one that does not exist.\n\nIt explains one `SELECT` with all that can be in it: joins of every kind, `LATERAL`, subqueries, `GROUP BY` and `HAVING`, `DISTINCT ON`, `UNION`, `INTERSECT` and `EXCEPT`, `ORDER BY` with `LIMIT` and `OFFSET`. With `EXPLAIN`, also `EXECUTE` of a prepared statement, and a query in PL/pgSQL with its variables.\n\n```text\nexplain (whynot 'id = 7') select id from t order by n limit 5;\n   lost: LIMIT 5\n     it is one of rows 6 to 7 of 10, which ORDER BY does not tell apart\n```\n\n**What it does not run again is `unknown`:** a condition with a volatile function such as `random()` or `nextval()`, and a `TABLESAMPLE` without `REPEATABLE`. A condition that raises an error, such as a division by zero, is `unknown` too, with the error as the reason. All others are still answered.\n\n**With `UNION` and its like,** each `SELECT` that knows the names in your condition is explained, one after the other. The row is in the result if one of them loses nothing.\n\n**What it refuses:** statements that write, also in a `WITH`, and rows of a subquery that has a volatile function.\n\nThis is early. [DESIGN.md](DESIGN.md) has how it works, and what comes next.\n\n```sh\naorta run          # psql, with the extension in it\naorta test all     # its tests, on every major\n```\n\n[PostgreSQL License](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

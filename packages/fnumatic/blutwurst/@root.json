@@ -1,0 +1,42 @@
+{
+  "key": "fnumatic/blutwurst",
+  "owner": "fnumatic",
+  "repo": "blutwurst",
+  "path": "",
+  "repo_id": 1508407647,
+  "first_party": false,
+  "name": "kdl",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "KDL v2 parser and serializer in Blood",
+  "topics": [
+    "blood",
+    "kdl",
+    "parser",
+    "programming-language"
+  ],
+  "default_branch": "main",
+  "latest_sha": "eddd662a76b7e9ee10bc2b97aaac75c40ee72faa",
+  "latest_commit": 1798363258,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blutwurst\n\n[![Language: Blood](https://img.shields.io/badge/language-Blood-b91c1c?style=flat)](https://github.com/anomalyco/blood)\n[![KDL v2](https://img.shields.io/badge/KDL-v2-blue?style=flat)](https://kdl.dev)\n[![License: MIT](https://img.shields.io/badge/license-MIT-green?style=flat)](LICENSE)\n\nKDL v2 parser and serializer written in [Blood](https://github.com/anomalyco/blood), ported from\n[`@bgotink/kdl`](https://github.com/bgotink/kdl) 0.4.1.\nPure Blood: no capabilities, no FFI, no dependencies.\n\n## Links\n\n- [Blood](https://github.com/anomalyco/blood) – the language this package is written in\n- [fnumatic/blutwurst](https://github.com/fnumatic/blutwurst) – this repository\n- [KDL](https://kdl.dev) – the document language specification\n- [`@bgotink/kdl`](https://github.com/bgotink/kdl) – upstream JavaScript implementation\n\n## Using it in another project\n\nAdd `kdl` to the dependencies in your `package.blood`:\n\n```blood\ndeps: [Dep { name: \"kdl\", source: .Git { url: \"https://github.com/fnumatic/blutwurst\", tag: \"v0.1.0\" } }]\n```\n\nInside a shared workspace, a local dependency works too:\n\n```blood\ndeps: [Dep { name: \"kdl\", source: .Path { path: \"../blutwurst\" } }]\n```\n\nA `.Path` dependency needs a `workspace.blood` at the common ancestor of both packages.\nRun `blood pkg lock` after editing dependencies, then use `kdl.parse`, `kdl.to_kdl`, and the\ntypes below.\n\n## API\n\n```blood\nnamespace kdl\n\npub fn parse(text: str) -> Document fails { Error }\npub fn to_kdl(doc: Document) -> str\npub fn dump(doc: Document) -> str           // canonical single-line dump for differential tests\npub fn write_value(v: Value) -> str         // one value incl. type annotation, KDL syntax\npub fn is_bare_ident(s: str) -> bool\n\npub struct Document { pub nodes: Vec<Node> }\npub struct Node {\n    pub tag: Option<str>\n    pub name: str\n    pub args: Vec<Value>\n    pub props: Vec<Entry>\n    pub children: Option<Vec<Node>>\n}\npub struct Entry { pub name: str, pub tag: Option<str>, pub value: Value }\npub struct Value { pub tag: Option<str>, pub kind: ValueKind }\npub enum ValueKind { Null, Bool(bool), Int(i64), Float(f64), String(str) }\npub struct Error { pub kind: ErrorKind, pub message: str, pub line: u64, pub col: u64, pub offset: u64 }\n```\n\n`Entry.tag` is reserved (always `.None`): in KDL v2 a type annotation sits on the property value\n(`key=(t)value`), never on the key. The annotation of a property value lives in `Entry.value.tag`.\n\n## What is ported\n\n- KDL v2 document grammar: nodes, arguments, properties, children, `;` and newline terminators, BOM.\n- Identifiers, quoted strings, raw strings (`#\"...\"#` to any hash count), multiline strings with\n  indentation trimming and escaped-newline continuation, raw multiline strings.\n- Escapes `\\n \\r \\t \\\\ \\\" \\b \\f \\s \\u{...}` and `\\u{...}` scalar validation.\n- Numbers: decimal, `0x`, `0o`, `0b`, `_` separators, floats with fraction/exponent, signs.\n- Keywords `#true #false #null #inf #-inf #nan`; case-sensitive, wrong case rejected.\n- Bare identifiers as string values (matches the library), keyword-like or number-like identifiers rejected.\n- Type annotations on nodes, arguments and property values.\n- `//` line comments, nested `/* */` block comments, slashdash `/-` on nodes, entries and children blocks.\n- Error diagnostics with kind, message, 1-based line/column and byte offset.\n- Serializer `to_kdl` (canonical formatting) and `write_value`.\n\n## Not ported\n\n- KDL v1 compatibility mode (`v1-compat`).\n- Query language (`query`, `parse-query`).\n- JSON embedding helpers (`json`).\n- Whitespace/comment preservation on the model (`leading`, `trailing`, `format`, `clear-format`).\n- Source locations per node/entry (only error positions are tracked).\n\n## Limits\n\n- `Int` is `i64`; literals outside `i64` are rejected. The JS library uses IEEE-754 doubles.\n- `Float` is `f64`. Serialization uses Blood's shortest round-trip formatter and appends `.0` when the\n  result has no decimal point or exponent.\n- Recursion depth capped at 128 for nested nodes/children (`ErrorKind.DepthLimit`).\n\n## Requirements and tests\n\nTested with Blood 0.0.25 on x86_64 Linux. Blood is pre-alpha software; see the\n[Blood repository](https://github.com/anomalyco/blood) for supported platforms and installation.\nInstall Blood, then run:\n\n```sh\nblood check && blood test\n```\n\n`blood test` runs:\n\n- `kdl_tests.blood`: hand-written tests for args, props, children, comments, slashdash, strings,\n  multiline escapes, numbers, keywords, type annotations and error kinds.\n- `diff_tests.blood`: generated differential corpus of 31 valid documents compared dump-for-dump\n  against `@bgotink/kdl` 0.4.1, each also round-tripped through `to_kdl`, plus 13 invalid documents\n  that must be rejected.\n\nDifferential tools live in `tools/differential/`. To regenerate `diff_tests.blood`, install\n`@bgotink/kdl@0.4.1` where Node can resolve it and run:\n\n```sh\nnode tools/differential/gen.mjs\n```\n\nIf the package lives elsewhere, point `KDL_ORACLE` at its entry file:\n\n```sh\nKDL_ORACLE=/path/to/node_modules/@bgotink/kdl/index.js node tools/differential/gen.mjs\n```\n\n## License\n\nMIT. See [LICENSE](LICENSE) for this project and\n[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the upstream `@bgotink/kdl` license.\n\n## Name\n\n*Blutwurst* is the German name for blood sausage, a traditional cooked sausage made with blood. The project keeps the Blood language name and borrows the German speciality as its title. Similar sausages go by different names elsewhere:\n\n| Region | Name |\n|---|---|\n| Germany | Blutwurst, Rotwurst, Schwarzwurst |\n| Austria, Bavaria | Blunzn / Blunzen |\n| Switzerland | Rotwurst |\n| United Kingdom, Ireland | black pudding |\n| France | boudin noir |\n| Spain, Latin America | morcilla |\n| Portugal | morcela |\n| Netherlands | bloedworst |\n| Poland | kaszanka |\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

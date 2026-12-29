@@ -1,0 +1,125 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/block-admission-queue",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/block-admission-queue",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_block_admission_queue",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_header_parser",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_header_consensus_pipeline",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_block_body_validation",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_block_admission_pipeline",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_tn10_daa_consensus_check",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "kaspa_block_validation",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_contextual_header_validation",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/block-admission-queue/README.md",
+  "readme": "# Offline bounded block-processing queue (v0.10)\n\nA deterministic, single-worker **laboratory scheduler** for ordinary Kaspa\nheader/body processing dependencies using the actual Blood block-admission\nsubset. It is not the concurrent upstream worker implementation, a real\norphan pool/network service, a status database or full block acceptance.\n\n## Public interfaces\n\n- `new_queue()` creates a private in-memory queue. `submit_header(raw,id)`\n  accepts canonical header hash-preimage bytes only, parses the actual\n  canonical header, checks its exact claimed hash, and extracts direct\n  parent identities. Hash-keyed identical duplicate submissions are\n  idempotent: one entry, one stored header, one byte count. Malformed\n  header/claim, mismatch, conflicting bytes under one ID or exceeded\n  local capacity do not mutate state.\n- `submit_body(id,preimages)` adds one ordered canonical transaction body\n  candidate to a previously registered header. It runs the real bound-body\n  check immediately, using the exact header's own Merkle root and fixed\n  TN10 body limits. Identical duplicate submissions do not repeat work\n  or change retained bytes. A candidate that fails Merkle root (or is\n  unsupported/malformed) can be replaced. A previously accepted body, or a\n  supported nonretryable body-rule rejection *after* the root gate, is\n  retained as bound to its committed header; an unrelated body cannot\n  overwrite it. Empty body submissions are rejected as malformed requests;\n  a header without a submitted body is a header-only queue entry.\n- `note_trusted(id,Known::{Header,Body,Invalid})` explicitly records an\n  **externally authenticated** known-status witness. It is a trust boundary,\n  not a peer authentication mechanism or automatic result of validation.\n  Header→Body or explicit Invalid may advance an existing witness; duplicate\n  status is idempotent. Invalid is terminal; Body→Header downgrade/pruning\n  is unavailable. These witnesses are not authoritative Rust DB writes.\n- `dependencies(queue,parents)` checks actual known-status witnesses in\n  declared parent order. Direct invalid parent overrides earlier missing\n  headers as in upstream. Absent header is missing; known header without\n  body preserves separate missing-body dependency. Reports both ordered\n  missing lists when no invalid status exists.\n- `ready(queue)` returns task IDs in deterministic arrival order. A hash\n  still queued as a local direct parent defers the child, even if the child\n  arrived earlier. Once its pending group attempt completes, the child\n  can be re-evaluated; failed parent attempts do not automatically become\n  authenticated invalid statuses. Orphans become ready when all known\n  header dependencies arrive or trusted invalid status is observed.\n  Body-waiting entries become ready when parent bodies are known or\n  invalidity is observed. New invalid status also requeues previously\n  context-blocked entries. Context/history/resource failures need explicit\n  new information and manual re-evaluation, not a self-spinning loop.\n- `attempt(queue,id,now_ms,anchor,previous,pruning)` runs a single explicit\n  processing attempt (returns None for missing ID or queued direct parent).\n  It checks that supplied anchor and every previous header are present\n  with trusted known status. The actual anchored pipeline still requires\n  canonical full previous headers, complete inherited caches and complete\n  common-past context; an ID/status note alone is never an authentication\n  of the full history. For unavailable trusted scope, it passes a bounded\n  explicitly incomplete anchor into the actual header pipeline to obtain\n  a real unavailable-context outcome, not a fake caller-derived result.\n  Header-only entry uses `kaspa.header_pipeline.check_tn10` directly;\n  body-bearing entry uses `kaspa.block_admission.review_tn10` with the\n  same immutable header and retained ordered body.\n- `status(queue,id)` exposes local phase, attempt count, current direct\n  dependency report and actual last header/body diagnostics where available.\n  `known`, `count`, and `used_bytes` are read-only queries.\n\n## Processing stages and exact limits\n\nThe existing header pipeline first performs actual identity/PoW isolation,\nthen anchored context. Isolation refusal precedes the dependency outcome\n(as the ordinary Rust header rule ordering). The queue's local phase\ndistinguishes known invalid, isolated rejection/unavailable proof, invalid\nancestor, missing headers, unavailable trusted context, contextual rejection,\nsuccessful header subset awaiting body, body retry/rejection, parent-body\nwait and **AwaitingFurtherValidation**. The last phase requires the actual\nheader subset partial pass *and* body isolation acceptance and known parent\nbodies. It deliberately does not represent Rust's StatusUTXOPendingVerification\nor UTXOValid: contextual body coinbase/subsidy/lock-time requirements,\nUTXO/script validation and status persistence still need implementation.\nA local partial/rejected result **never creates a trusted known header/body\nor authoritative invalid record**. Only explicit externally trusted\nstatus notes alter those witnesses. In particular, local header isolation\nerrors are not automatically propagated to descendants as permanent\ninvalidity; pinned ordinary processing does not persist every pre-context\nerror. A direct authoritative invalid parent blocks that child. No\nfabricated transitive invalid statuses are inserted.\n\nPinned body processor has explicit retry exceptions for BadMerkleRoot,\nMissingParents and PrunedBlock. This module models the Merkle/body\nreplacement and missing dependency behavior; it does not implement pruning\nor a PrunedBlock state transition. Malformed/unsupported local body domains\nare never declared network-invalid. Unknown/currently unsupported context\ncannot progress through the full-status gate. Header and body phase\nclassification is a bounded simulation, not a claim of exact asynchronous\nordering or durable hash-group Futures/subscribers from Rust.\n\nLocal retention bounds: 128 queued headers, 256 externally known status\nwitnesses, 64 KiB canonical header, at most 16 direct parents for scheduling,\n128 supported transactions per body, 64 KiB each, 1 MiB canonical aggregate\nbody, 16 MiB total retained header/body bytes. The underlying validators'\nmore specific input/activation/graph bounds remain active. Retained-byte\ncounter excludes small metadata/result objects and transient compiler/validator\nallocations. Trusted-context staging additionally checks parent header byte\ncaps and cache record widths/counts before cloning. No eviction, persistence,\nthreading, networking, mining, signing, or wallet interactions.\n\n## Verification\n\n- Independent Python canonical source/vector checks for three unchanged\n  public same-block TN10 fixtures (22 total transactions). Actual integrated\n  attempts show correct body isolation and header PoW success, followed by\n  explicit missing ancestor context. Registering known parent IDs schedules\n  retry; still no actual complete ancestor/window context, so the result\n  remains blocked. An externally known invalid direct parent overrides an\n  earlier missing parent after actual isolation. Header-only attempt\n  also runs genuine header isolation. If trusted scope is absent, the\n  real context result is UntrustedAnchor.\n- Wrong complete public body supplied against a different actual header\n  root: precise BadMerkleRoot, then accepted correct replacement with exact\n  retained-byte accounting and idempotent duplicates. Attempt still fails\n  closed at missing context; accepted body cannot be overwritten.\n- Twelve independently generated Python parent-status vectors compare\n  missing-header/body list order and invalid precedence. Synthetic\n  content-addressed child arrives before both queued parents; deterministic\n  task queue defers until the parents' actual zero-target isolation attempts\n  refuse them. The child then becomes ready; no failed attempt is promoted\n  to an invalid trusted predecessor. Those synthetic headers deliberately\n  have zero target, not generated PoW.\n- A canonical independently root-bound synthetic non-coinbase body rejects\n  FirstTxNotCoinbase; replacement cannot silently change committed body.\n  Its proof is not evaluated. Stage-reducer-only tests construct component\n  results to cover awaited body, parent bodies, retry, rejection and\n  further-validation gate: not a fixture of actual full consensus or valid\n  proof.\n- Width/identity/oversize guards fail without partial queue mutation;\n  trusted witness capacity, monotone status, terminal invalid, explicit\n  retry count and known invalid stop behavior tested.\n\nThe test harness uses the existing actual public proof and body validators,\nnot simulated successful validation. Complete authenticated current public\nhistory is unavailable, so there is intentionally no positive actual\nheader-context/full admission fixture. Further-validation phase is a\nclassification witness only until real complete context/remainder exists.\n\nReproduce using verified Blood 0.0.22 / native Clang 19.1.7:\n\n```sh\npython3 generate.py --check\nexport TMPDIR=/absolute/private/workspace-temp\nbash test.sh\n```\n\nFresh source-only common workspace stages original header/body admission\ndependencies; the two byte-identical target helpers are verified by\n`cmp` and included once via the temporary DAA dependency manifest. Test\ndependency manifests are trimmed only in the temporary workspace. Existing\nsource packages remain unchanged. See fixture-manifest.json and\nVERIFICATION.md for measured results.\n\n## Pinned primary references\n\nRusty Kaspa v2.3.0 commit `2607c4629fe3eddad4e957247c6955358fc96e04`:\n- `consensus/src/pipeline/deps_manager.rs`: pending hash group, dependent\n  retry, ready parent sequencing and per-hash queue;\n- `consensus/src/pipeline/header_processor/{processor,pre_ghostdag_validation}.rs`:\n  ordinary header processing, known-invalid gate, direct parent existence\n  and invalid-parent precedence;\n- `consensus/src/pipeline/body_processor/processor.rs`: header-only gate,\n  body rejection exceptions BadMerkleRoot/MissingParents/PrunedBlock and\n  body commit;\n- `consensus/src/pipeline/body_processor/body_validation_in_context.rs`:\n  parent-body existence rule, coinbase and transaction header-context rules;\n- `consensus/core/src/blockstatus.rs`: actual header/body status membership.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/consensus-replay-orchestrator",
+    "mrzeku2000xttt/blood-kaspa/blood-port/node-grpc-readonly-loopback/app",
+    "mrzeku2000xttt/blood-kaspa/blood-port/node-replay-coordinator",
+    "mrzeku2000xttt/blood-kaspa/blood-port/peer-block-delivery-driver/driver",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-configured-native-daa-verified/overlay/rpc-lab",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-daa-rpc-successor/app",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-local-predecessor-authority",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-node-evidence-coordinator",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-node-pipeline"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

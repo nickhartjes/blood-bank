@@ -1,0 +1,111 @@
+{
+  "key": "adonm/blood-data/pkg/iceberg",
+  "owner": "adonm",
+  "repo": "blood-data",
+  "path": "pkg/iceberg",
+  "repo_id": 1509615296,
+  "first_party": false,
+  "name": "iceberg",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "s3fifo",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "columnar",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "formats",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "snappy",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure-Blood (zero unsafe, zero FFI) data & lakehouse monorepo — S3-FIFO object cache/VFS, columnar vectors, Parquet/CSV/JSON/Arrow IPC, Iceberg, Delta Lake, DuckLake, TPC-H, and SQLLogicTest",
+  "topics": [
+    "apache-iceberg",
+    "arrow",
+    "blood",
+    "blood-lang",
+    "columnar",
+    "data-engineering",
+    "delta-lake",
+    "ducklake",
+    "lakehouse",
+    "parquet",
+    "s3-fifo",
+    "tpch",
+    "vfs",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1d9ca3b54e60d19ecf4afd6082965551dd6d32be",
+  "latest_commit": 1798371410,
+  "versions": [
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/iceberg/README.md",
+  "readme": "# blood-iceberg (`iceberg`)\n\nPure-[Blood](https://github.com/anomalyco/blood) (zero `unsafe`, zero FFI) **Apache Iceberg v2** table format reader & writer built on [`blood-s3fifo`](https://github.com/adonm/blood-s3fifo), [`blood-columnar`](https://github.com/adonm/blood-columnar), and [`blood-formats`](https://github.com/adonm/blood-formats), with pure-Blood **Apache Avro OCF** manifest codecs and **ZSTD/Snappy Parquet** support.\n\n## Features\n\n- **Apache Avro Object Container File (OCF) reader & writer** (`avro.blood`)\n  - Reads real Spark / Trino / PyIceberg / DuckDB / AWS S3 Tables manifest-list and manifest files (`Obj\\x01`, `null`, `deflate`, and `snappy` block codecs with sync-marker verification).\n  - Writes spec-compliant Avro OCF files with custom Iceberg v2 header metadata (`build_avro_ocf`, `build_avro_ocf_with_meta`, `avro_write_zigzag`, `avro_write_bytes`, `avro_write_str`).\n- **Apache Iceberg v1/v2 metadata & catalog resolution** (`metadata.blood`)\n  - Zero-alloc `std.json.Cursor` parser (`parse_table_metadata_json`) for `vN.metadata.json` tables, schemas, and snapshot histories.\n  - Resolves table roots via `metadata/version-hint.text` (with lexicographic `metadata/*.metadata.json` fallback) or explicit metadata URIs through `s3fifo.ObjectCache` (`load_table_metadata`).\n- **Snapshot scanning, pruning, time travel & positional deletes** (`metadata.blood`)\n  - Manifest-level lower/upper column bounds pruning (keyed by Iceberg `field_id`) and identity partition-value pruning **before** opening Parquet data objects.\n  - Iceberg `field_id`-based schema evolution mapping (renamed, reordered, or newly added nullable columns).\n  - Snapshot time travel (`snapshot_id_opt`), column projection, row-group zone-map pushdown, and v2 positional delete application (`content = 1`).\n- **Apache Iceberg v2 snapshot & delete writer** (`metadata.blood`)\n  - `append_iceberg_snapshot`: writes ZSTD-compressed Parquet data files, Avro OCF manifests with per-column bounds, Avro OCF manifest lists carrying forward prior manifests, `vN.metadata.json`, and `version-hint.text`.\n  - `write_iceberg_position_deletes`: writes positional delete Parquet files (`file_path`, `pos`), delete manifests (`content = 1`), updated manifest lists, and metadata snapshots.\n\n## Installation\n\nAdd `iceberg` to your Blood package (targets Blood `v0.0.25`):\n\n```sh\nblood pkg add --name iceberg --path pkg/iceberg github:adonm/blood-data@v0.1.0\n```\n\nOr add the dependency directly in `package.blood`:\n\n```blood\ndeps: [\n    Dep {\n        name: \"iceberg\"\n        source: .Git { url: \"https://github.com/adonm/blood-data.git\", tag: \"v0.1.0\", path: \"pkg/iceberg\" }\n        caps: [.Clock, .Scheduler]\n    }\n]\n```\n\n## Usage\n\n### Write snapshots, apply positional deletes, time travel, and prune by manifest bounds\n\n```blood\nlet mem = s3fifo.MemoryStoreHandle.new()\ndefer s3fifo.MemoryStoreHandle.release(move mem)\nlet oc = s3fifo.ObjectCache.new(s3fifo.CacheConfig.default())\ndefer s3fifo.ObjectCache.release(move oc)\n\nlet schema = columnar.Schema.new([\n    columnar.ColumnDef { name: \"id\", ty: .Int64 },\n    columnar.ColumnDef { name: \"val\", ty: .Float64 },\n])\n\nlet chunk1 = columnar.DataChunk.from_columns([\n    columnar.ColumnVector.from_i64([1i64, 2i64, 3i64, 4i64]),\n    columnar.ColumnVector.from_f64([10.0, 20.0, 30.0, 40.0]),\n])\nlet chunk2 = columnar.DataChunk.from_columns([\n    columnar.ColumnVector.from_i64([100i64, 101i64, 102i64]),\n    columnar.ColumnVector.from_f64([1000.0, 1010.0, 1020.0]),\n])\n\nprovide {\n    s3fifo.ObjectStore.Memory(move mem.inner.share()),\n    std.sys.Clock.Fixed,\n    std.tasks.PoolTasks,\n} {\n    let s1 = iceberg.append_iceberg_snapshot(oc, \"s3://lake/ice/orders\", schema, [chunk1])?\n    let s2 = iceberg.append_iceberg_snapshot(oc, \"s3://lake/ice/orders\", schema, [chunk2])?\n    let _s3 = iceberg.write_iceberg_position_deletes(\n        oc,\n        \"s3://lake/ice/orders\",\n        \"s3://lake/ice/orders/data/part-$s1.parquet\",\n        [1u64, 3u64],\n    )?\n\n    // Latest snapshot applies positional deletes (4 + 3 - 2 = 5 rows)\n    let cur = iceberg.scan_iceberg_table(oc, \"s3://lake/ice/orders\", .None, [], [])?\n    assert cur.rows_deleted == 2\n\n    // Time travel back to snapshot s1 (original 4 rows)\n    let hist = iceberg.scan_iceberg_table(oc, \"s3://lake/ice/orders\", .Some(s1), [], [])?\n\n    // Manifest-level bounds pruning skips s1's data file before opening Parquet\n    let filters = [formats.RowGroupFilter { col_idx: 0, op: .Ge, value: .Int64(100) }]\n    let pruned = iceberg.scan_iceberg_table(oc, \"s3://lake/ice/orders\", .Some(s2), [], filters.view_of())?\n    assert pruned.data_files_total == 2 && pruned.data_files_pruned == 1\n}\n```\n\n## Public API (`namespace iceberg`)\n\n| Module | Key Symbols |\n|---|---|\n| **Avro OCF & Errors (`avro.blood`)** | `Error` (`Vfs`, `Format`, `Avro`, `Metadata`), `Error.message`, `AvroTypeId`, `AvroField`, `AvroType`, `AvroSchemaArena`, `AvroVal` (`.field`, `.as_str`, `.as_i64`, `.as_bytes`), `read_avro_ocf`, `avro_write_zigzag`, `avro_write_bytes`, `avro_write_str`, `build_avro_ocf`, `build_avro_ocf_with_meta` |\n| **Iceberg Metadata, Scanner & Writer (`metadata.blood`)** | `Field`, `Snapshot`, `TableMetadata` (`.schema`), `ManifestFile`, `DataFileEntry`, `ScanResult`, `parse_table_metadata_json`, `load_table_metadata`, `scan_iceberg_table`, `append_iceberg_snapshot`, `write_iceberg_position_deletes` |\n\n## Development\n\n```sh\nblood pkg fetch\nblood check --all-errors\nblood lint iceberg\nblood test\n```\n\n## License\n\nApache-2.0 — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "adonm/duckblood/engine/expr",
+    "adonm/duckblood/engine/sql"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

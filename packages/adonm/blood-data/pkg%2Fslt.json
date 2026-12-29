@@ -1,0 +1,79 @@
+{
+  "key": "adonm/blood-data/pkg/slt",
+  "owner": "adonm",
+  "repo": "blood-data",
+  "path": "pkg/slt",
+  "repo_id": 1509615296,
+  "first_party": false,
+  "name": "slt",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "columnar",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure-Blood (zero unsafe, zero FFI) data & lakehouse monorepo — S3-FIFO object cache/VFS, columnar vectors, Parquet/CSV/JSON/Arrow IPC, Iceberg, Delta Lake, DuckLake, TPC-H, and SQLLogicTest",
+  "topics": [
+    "apache-iceberg",
+    "arrow",
+    "blood",
+    "blood-lang",
+    "columnar",
+    "data-engineering",
+    "delta-lake",
+    "ducklake",
+    "lakehouse",
+    "parquet",
+    "s3-fifo",
+    "tpch",
+    "vfs",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1d9ca3b54e60d19ecf4afd6082965551dd6d32be",
+  "latest_commit": 1798371410,
+  "versions": [
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/slt/README.md",
+  "readme": "# blood-slt (`slt`)\n\nPure-[Blood](https://github.com/anomalyco/blood) (`caps: []`, zero `unsafe`, zero FFI) SQLLogicTest (`.test`) parser, `loop`/`foreach` expander, DuckDB-compatible value formatter, result comparator, MD5 hash verifier, and capability-typed pluggable test runner (`SltExecutor`).\n\n## Features\n\n- **Full SQLLogicTest parser & preprocessor** — `parse_slt` / `parse_slt_file` and `preprocess_slt_lines` supporting `statement ok|error|maybe`, `query <types> [nosort|rowsort|valuesort] [conn] [label]`, `loop`, `concurrentloop`, `foreach`, `concurrentforeach` (including multi-variable tuples, `<integral>`, `<signed>`, `<unsigned>`, `<numeric>`, `<alltypes>`, `<all_types_columns>`, `<compression>`, `<empty>`, and `!exclusion` macros), loop-variable `onlyif`/`skipif`/`continue`, `require`, `require-env`, `require-env-not`, `test-env`, `load`, `restart`, `reconnect`, `mode skip|unskip`, `halt`, `hash-threshold`, `reset label`, `set seed|variable|ignore_error_messages`, multi-statement SQL splitting (`split_sql_statements`), and `{TEST_DIR}`/`{DATA_DIR}` placeholder substitution.\n- **DuckDB-compatible value formatting** — `format_slt_value`, `format_slt_value_with_tz`, `format_tz_offset`, `format_slt_cell`, and `format_slt_cell_with_tz` (with pluggable timezone formatter callback), ISO WKB/EWKB to OGC WKT geometry rendering (`try_format_wkb_as_wkt`), and context-aware nested `LIST`/`STRUCT`/`MAP`/`TUPLE`/`UNION` vs raw JSON display.\n- **Honest result comparison & hashing** — `compare_slt_result` / `compare_slt_result_with_tz` supporting `nosort`, `rowsort`, `valuesort`, `<N> values hashing to <md5>` (`compute_slt_hash`, `md5_hex`), IEEE-754 floating-point tolerance (`-0.0 == 0.0`, `NaN == NaN`, signed `±inf`, exact integer comparison), `<REGEX>:` / `<!REGEX>:` cell and whole-output patterns, `<FILE>:` pipe-CSV expected results (`parse_slt_file_expected`), and strict error-class/regex matching (`statement_error_matches`).\n- **Capability-typed pluggable runner** — provide `SltExecutor` (`fn exec_sql(conn: str, sql: str) -> SltExecOutcome`) and run full `.test` suites with `run_slt_script(src)` or `run_slt_script_with_control(...)` on any Blood SQL engine (`bsqlite`, `duckblood`, custom engines, or mock executors).\n- **Pure Blood** — `caps: []`, depends only on [`blood-columnar`](https://github.com/adonm/blood-columnar) and Blood's bundled `regex` package.\n\n## Installation\n\nAdd `slt` to your Blood package (targets Blood `v0.0.25`):\n\n```sh\nblood pkg add --name slt --path pkg/slt github:adonm/blood-data@v0.1.0\n```\n\nOr add the dependency directly in `package.blood`:\n\n```blood\ndeps: [Dep { name: \"slt\", source: .Git { url: \"https://github.com/adonm/blood-data.git\", tag: \"v0.1.0\", path: \"pkg/slt\" } }]\n```\n\n## Usage\n\n### Run a SQLLogicTest script against any SQL engine\n\n```blood\nlayer MySqlEngine: slt.SltExecutor {\n    fn exec_sql(conn: str, sql: str) -> slt.SltExecOutcome {\n        // Execute `sql` on `conn` and return `.Ok(slt.SltQueryTable.from_chunks(schema, chunks))`\n        // or `.Err(message)`.\n        .Ok(slt.SltQueryTable { columns: [\"x\"], rows: [[.Int64(1)]] })\n    }\n}\n\ntest \"run slt\" {\n    provide { MySqlEngine } {\n        let report = slt.run_slt_script(\"\"\"\nquery I\nSELECT 1\n----\n1\n\"\"\")\n        assert report.is_ok()\n        assert report.passed == 1\n    }\n}\n```\n\n### Parse and inspect a `.test` file without executing\n\n```blood\nlet parsed = slt.parse_slt(\"\"\"\nloop i 1 4\nquery I\nSELECT ${i}\n----\n${i}\nendloop\n\"\"\")\nassert parsed.steps.len() == 3\n```\n\n### Format & compare results with custom timezone formatting\n\n```blood\nlet table = slt.SltQueryTable.from_chunks(schema, chunks.view_of())\nlet mismatch = slt.compare_slt_result_with_tz(\n    table,\n    \"IT\",\n    .RowSort,\n    [\"1\\t2026-01-01 09:00:00+09\"],\n    slt.SltCompareContext { sql: \"SELECT id, ts FROM events\", tz_name: \"Asia/Tokyo\" },\n) { utc_us, _tz => slt.format_slt_timestamptz_us(utc_us, 9 * 3600) }\nassert mismatch.is_none()\n```\n\n## Public API (`namespace slt`)\n\n### Data Types (`types.blood`)\n\n| Symbol | Description |\n|---|---|\n| `SltSortMode`, `SltMode`, `SltStatementExpect`, `NestedFormatMode` | Core SLT enums |\n| `SltStepKind`, `SltStep`, `SltParsedFile` | Parsed `.test` directive AST |\n| `SltFailure`, `SltReport` | Structured test results (`.is_ok`) |\n| `SltRunOptions`, `SltPathContext`, `SltColContext`, `SltCompareContext` | Runner & formatting configuration |\n| `SltCell`, `SltQueryTable`, `SltExecOutcome` | Tabular results (`.empty`, `.from_chunks`, `.col_count`, `.row_count`) |\n| `SltControlEvent`, `SltControlResult` | Optional lifecycle & `<FILE>:` hook types |\n\n### Parser & Preprocessor (`parser.blood`)\n\n| Symbol | Description |\n|---|---|\n| `parse_slt`, `parse_slt_file`, `parse_slt_lines` | Preprocess and parse `.test` scripts into `SltParsedFile` |\n| `preprocess_slt`, `preprocess_slt_lines` | Expand `loop`, `concurrentloop`, `foreach`, `concurrentforeach`, and conditional `continue` |\n| `expand_foreach_macros`, `eval_slt_cond_expr` | Macro expansion and compound `onlyif`/`skipif` expression evaluation |\n| `split_sql_statements`, `strip_sql_line_comments`, `extract_select_item_exprs` | Quote/comment/dollar-tag-aware SQL splitting and projection parsing |\n| `apply_slt_placeholders`, `derive_slt_work_dir`, `sanitize_slt_test_id`, `derive_slt_test_uuid` | Path & template variable substitution |\n\n### Formatting & Comparison (`format.blood`, `compare.blood`)\n\n| Symbol | Description |\n|---|---|\n| `format_slt_value`, `format_slt_value_with_tz`, `format_slt_cell`, `format_slt_cell_with_tz` | Scalar and context-aware DuckDB cell formatting |\n| `format_tz_offset`, `format_slt_timestamp_us`, `format_slt_timestamptz_us`, `try_format_wkb_as_wkt` | Timestamp/TZ and WKB->WKT formatters |\n| `classify_nested_col_mode`, `is_timestamptz_column`, `record_tstz_columns_from_sql` | Context-aware column display classification |\n| `compare_slt_result`, `compare_slt_result_with_tz`, `compare_slt_cells` | Result verification (`nosort`, `rowsort`, `valuesort`, hash, regex) |\n| `cell_matches_slt`, `row_matches_slt`, `float_within_slt_tol` | Cell/row and IEEE-754 float tolerance matching |\n| `md5_hex`, `md5_hex_str`, `compute_slt_hash`, `parse_values_hashing_line` | MD5 digest and `values hashing to` verification |\n| `regex_matches_text`, `statement_error_matches`, `error_is_ignored`, `normalize_error_key`, `parse_slt_file_expected` | Regex, error-class, and `<FILE>:` helpers |\n\n### Pluggable Runner (`runner.blood`)\n\n| Symbol | Description |\n|---|---|\n| `SltExecutor` | `pub service` with `fn exec_sql(conn: str, sql: str) -> SltExecOutcome` |\n| `SltControl`, `DefaultSltControl` | Optional `pub service` and default layer for `require`/`load`/`restart`/`<FILE>:` hooks |\n| `run_slt_script`, `run_slt_script_with_options`, `run_slt_parsed` | Run scripts or parsed files against `SltExecutor` |\n| `run_slt_script_with_control`, `run_slt_parsed_with_control` | Run with custom `SltControl` layer |\n\n## Development\n\n```sh\nblood pkg fetch\nblood check --all-errors\nblood lint slt\nblood test\n```\n\n## License\n\nApache-2.0 — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "adonm/duckblood/adapters/slt"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

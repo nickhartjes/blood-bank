@@ -1,0 +1,74 @@
+{
+  "key": "aarushvan/aorta/mods/linejoin",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/linejoin",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.linejoin",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta.graphemes",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "aorta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/linejoin/README.md",
+  "readme": "# aorta.linejoin\n\nJoin lines and split at selections for Aorta. Pure Blood text logic: each command returns the\nwhole next text, the mapped selections and the exact undo ranges; it never touches files, UI,\nclocks or processes. The package depends only on `aorta` core (`LineIndex` and `newline_at`)\nand has no capabilities.\n\nAll offsets are UTF-8 byte offsets. Input selections may be reversed or out of range; endpoints\nare clamped to the text and snapped left to extended grapheme cluster boundaries (so a combining\nsequence, emoji, lone CR or CRLF pair is never split). One output selection is returned per input\nselection, in the same order, so the primary selection stays last.\n\n## What works\n\n- **Commands**: `Command.JoinLines` and `Command.SplitAtSelections`. `commands()` lists both in\n  palette order; `Command.title`, `Command.id` and `Command.name` give `\"Join Lines\"` /\n  `\"editor.action.joinLines\"` / `\"join_lines\"` and `\"Split at Selections\"` /\n  `\"linejoin.splitAtSelections\"` / `\"split_at_selections\"`. `Command.from_command` accepts\n  those ids, names and titles. `run(text, selections, command)` dispatches to `join_lines` and\n  `split_at_selections`.\n- **Join lines** (`join_lines`, `run(..., .JoinLines)`):\n  - Rows come from `aorta.LineIndex`: LF, CRLF and lone CR each end a row, and a trailing\n    terminator leaves a final empty row.\n  - A caret or a selection on one row joins that row with the next row. A selection spanning\n    several rows joins every row from its first through its last (including a row whose start\n    is the selection end). A caret on the last row, or any selection already on the last row,\n    is a no-op.\n  - Joining follows Code OSS Join Lines: following rows lose their leading spaces and tabs and\n    join with one space; a blank row adds nothing; an empty joined prefix adds nothing before\n    the first word; trailing whitespace (including tabs, vertical tab, form feed, NBSP, BOM and\n    the common Unicode space bytes Code OSS strips) collapses to one space before the next word.\n  - **Line endings**: only the terminators between joined rows are removed. The terminator\n    after the last joined row and every byte outside the join are copied exactly, so LF, CRLF,\n    lone CR, mixed endings and a missing final newline are preserved. Joining the content row\n    with the empty row after a final terminator removes that final break, matching Code OSS;\n    a selection ending before the final break keeps it.\n  - Caret mapping: a joined caret lands at the seam before the appended word (before the\n    inserted space; after any collapsed trailing whitespace). A single-row selection keeps its\n    offsets in the joined text. A multi-row selection keeps its first endpoint and ends at the\n    same place inside the last selected row, preserving direction.\n  - Several selections: disjoint joins become separate changes in document order; joining\n    requests whose byte ranges overlap are merged into one join so no row is joined twice and\n    no undo ranges overlap. Adjacent row joins stay separate changes and keep the terminator\n    between them. Each original selection is mapped through the merged result.\n- **Split at selections** (`split_at_selections`, `run(..., .SplitAtSelections)`):\n  - An empty caret inserts one line ending at the caret. A non-empty selection is the cut\n    delimiter: its bytes are replaced by one line ending (`\"a,b,c\"` with both commas selected\n    becomes `\"a\\nb\\nc\"`). Every input selection collapses to just after its inserted break, so\n    each result selection is empty.\n  - **Line endings**: each inserted break is `aorta.newline_at(text, start)`: the line's own\n    ending (`\\r\\n`, `\\r` or `\\n`), or the previous ending for an unterminated last line, or\n    `\\n` when the text has no ending. Mixed endings therefore stay mixed and no existing bytes\n    are rewritten. Selecting bytes that already equal the break is a no-op (no change recorded).\n  - Several selections are sorted and merged like multi-cursor edits: overlapping selections\n    and duplicate or contained empty carets edit once as their union; a caret touching a\n    non-empty selection joins that selection; adjacent non-empty selections stay separate and\n    produce two consecutive breaks. An empty selection list is a no-op.\n- **Undo ranges** (`Outcome.changes`): `Change { at, removed, inserted }` is the exact splice in\n  original-text coordinates: replace `text[at..at + removed.len)` with `inserted`. Changes are\n  sorted by `at`, never overlap (separate split runs / adjacent joins may touch), never include\n  no-op splices, and replaying them right-to-left reproduces `Outcome.text` exactly. They map\n  one-to-one to a `Change { at, removed, inserted }` splice inside one app undo group. `changed`\n  is true exactly when `changes` is non-empty; a no-op returns a copy of the input text, the\n  (snapped) selections and no changes.\n- **State**: `Command`, `Selection`, `Change` and `Outcome` contain only numbers, booleans,\n  owned `str` and `Vec` of those, so all satisfy `std.Storable`, can live inside the `S` type of\n  `ui.app.Runner.next`, and are covered by a compile-time check in the tests. The module is\n  stateless between calls; nothing linear exists, so nothing must live outside `S`.\n\n## Test command and output\n\nFrom `Aorta`:\n\n```\ntools\\hb.ps1 -Lane linejoin check mods/linejoin\nok: check\n\ntools\\hb.ps1 -Lane linejoin test mods/linejoin --engine native\nok listed=0 picked=24 executed=24 passed=24 failed=0 skipped=0 refused=0\n```\n\nTests cover: command names/ids/titles and dispatch; `std.Storable` types and outcome round trip;\ncaret joins and seam placement; indentation, blank lines, trailing whitespace including NBSP and\nBOM; single-row, multi-row, reversed and column-one selections; LF, CRLF, lone CR, mixed endings,\ntrailing terminators and missing final newlines; last-row and empty-text no-ops; several disjoint\nand adjacent selections; overlapping merges (including transitively overlapping requests) with\nall selections mapped; duplicate carets and\ncontained selections; insertion at carets and text boundaries; non-empty delimiter replacement;\nlarge multi-line joins with mixed endings and many disjoint join/split selections; native perf\nbudgets for a 1 MiB join and many-caret split;\noverlapping, duplicate, contained, touching and adjacent split selections; UTF-8, CRLF snapping\nand out-of-range clamping; selecting an existing ending as a no-op; and replaying every change\nlist right-to-left against the original text.\n\n## Known gaps\n\n- No UI, palette registration, keybinding or `app/` wiring is included; see the calls below.\n  Nothing outside `mods/linejoin` was changed.\n- Split only inserts line endings at selection positions. It does not trim surrounding spaces,\n  re-indent the new line, or remove a space that a previous join inserted; it has no bracket or\n  language-aware splitting and no option to keep the selected delimiter text.\n- Join uses ASCII space and tab for leading indentation and the fixed Code OSS trailing\n  whitespace set above; other Unicode spaces are treated as content. It does not consult\n  language comments or strings, so joining inside a block comment adds the same space it would\n  in code.\n- `Outcome.text` is rebuilt as one owned string per call and `Change.removed` duplicates the\n  removed slices; there is no streaming or rope path for very large buffers.\n- Selections are not stored across undo by this module; after undo the app should restore or\n  clamp its own selection as usual. No persistence, merge or cross-buffer operation exists.\n\n## API\n\n```blood\nnamespace aorta.linejoin\n\n@derive(Copy, Eq, Show) pub enum Command { JoinLines, SplitAtSelections }\n@derive(Copy, Eq, Show) pub struct Selection { pub anchor: u64, pub caret: u64 }\n@derive(Eq, Show) pub struct Change { pub at: u64, pub removed: str, pub inserted: str }\n@derive(Eq) pub struct Outcome {\n    pub text: str\n    pub changed: bool\n    pub selections: Vec<Selection>\n    pub changes: Vec<Change>\n}\n\npub fn Selection.new(anchor: u64, caret: u64) -> Selection\npub fn Selection.lo(s: Selection) -> u64\npub fn Selection.hi(s: Selection) -> u64\npub fn Selection.is_empty(s: Selection) -> bool\npub fn Selection.collapsed(at: u64) -> Selection\npub fn Change.end(c: Change) -> u64\n\npub fn commands() -> [Command; 2]\npub fn Command.title(c: Command) -> str\npub fn Command.id(c: Command) -> str\npub fn Command.name(c: Command) -> str\npub fn Command.from_command(name: str) -> Option<Command>\n\npub fn run(text: str, selections: Vec<Selection>, command: Command) -> Outcome\npub fn join_lines(text: str, selections: Vec<Selection>) -> Outcome\npub fn split_at_selections(text: str, selections: Vec<Selection>) -> Outcome\n```\n\n### Calls the app makes\n\n- **Startup**: none. The module allocates nothing until a command runs.\n- **Each frame**: none. There is no view, timer, poll or background work to drive.\n- **On input** (a palette command or keybinding for Join Lines / Split at Selections): take the\n  active buffer's text and its selections as `Vec<Selection>` (one entry per caret/selection,\n  primary last; `Selection { anchor, caret }` matches the buffer's byte-offset fields). Then:\n\n  ```blood\n  let o = aorta.linejoin.join_lines(text, selections)\n  // or:\n  let o = aorta.linejoin.split_at_selections(text, selections)\n  // or dispatch from a palette id/name/title:\n  let cmd = aorta.linejoin.Command.from_command(command_name)\n  // with .Some(c): let o = aorta.linejoin.run(text, selections, c)\n\n  if o.changed {\n      // Apply as one whole-text replacement (o.text) via become_text so it is one undo step, or\n      // apply o.changes one by one right-to-left inside one app undo group. The ranges use\n      // original-text coordinates, so the last change (largest `at`) is applied first; recording\n      // right-to-left (descending `at`) keeps every `at` valid against the text at the moment\n      // that splice is applied. Then assign o.selections (same order as the input selections) to\n      // the buffer's cursors and recompute each goal column from its caret.\n  }\n  ```\n\n  Do not apply any change when `o.changed` is false.\n  `o.changes` is the undo-range plan only: it is not applied to the buffer by this module.\n  Ascending forward application would shift later original offsets and is not valid.\n- **On exit**: none. Nothing is linear and no handle, view, closure or process exists to close.\n\n### Wiring changes needed outside this folder (not made here)\n\n- Add `Dep { name: \"aorta.linejoin\" }` to `app/package.blood` (the package has no deps or\n  caps of its own). `workspace.blood` already includes `mods/*`.\n- Register the two commands (`Command.title` / `Command.id`) in the palette/keybinding layer and\n  call `join_lines` or `split_at_selections` from the active buffer, then apply `Outcome.text`,\n  record `Outcome.changes` as one grouped undo step, and install `Outcome.selections`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

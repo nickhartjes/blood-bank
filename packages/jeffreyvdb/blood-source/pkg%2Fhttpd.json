@@ -1,0 +1,58 @@
+{
+  "key": "jeffreyvdb/blood-source/pkg/httpd",
+  "owner": "JeffreyVdb",
+  "repo": "blood-source",
+  "path": "pkg/httpd",
+  "repo_id": 1512539047,
+  "first_party": false,
+  "name": "httpd",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f67105d6490fba47ca1d9c3786bb23984e9486da0b139b6116ceb5fa25f594e2",
+  "latest_commit": 1798569302,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/httpd/README.md",
+  "readme": "# httpd\n\nAn HTTP/1.1 and 1.0 server for handlers that block. A handler may query a database, wait for a child process, and read or write bodies of any size without holding them in memory. It uses the parser, router and chunk codec of Blood's `http`, and brings its own connections and threads. It knows nothing of Blood Source.\n\nOne thread, the poller, accepts connections and watches the silent ones. It also waits for the bodies of requests and for clients that read their replies slowly. A worker gets a request when all of it is there, and is free as soon as the reply is written, however slowly the client takes it. So neither an idle nor a slow client costs a thread.\n\nA handler begins earlier when the body is larger than 1 MiB, when more than that of one in chunks has come, or when the client asks with `Expect: 100-continue`, so that it can refuse before anything is sent. If it reads the body, it ends there and begins again once the body is whole. So read with `?`, and change nothing before that.\n\nThat holds for what fits into memory. A handler that streams calls `call.move_to(.Exchange)` or `call.move_to(.Download)` first and goes on in a lane with threads and places of its own. `.Costly` is a third one, for replies of which the program can afford only a few at once. There a request keeps a thread as long as its client takes, and [the places are shared out](#lanes).\n\n## A site\n\n```blood\nnamespace hello\n\npriv const HOME: u32 = 1\npriv const UPLOAD: u32 = 2\n\npriv layer Hello: httpd.Site needs { httpd.Io, std.sys.Stdio } {\n    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {\n        b.add(.Get, \"/hello/{name}\", HOME)?\n        // `Pipe`: a body of any length.\n        b.add(.Post, \"/upload\", UPLOAD, http.RoutePolicy { body_plan: http.BodyPlan.Pipe })?\n    }\n\n    fn handle(mut call: httpd.Call) fails { httpd.Error } {\n        match call.route_id() {\n            HOME => call.reply(http.Response.text(200, \"Hello, ${call.param_named(\"name\") ?? \"you\"}\\n\"))?,\n            UPLOAD => {\n                let total: u64 = 0\n                let buffer = std.bytes.Bytes.new()\n                while call.read(mut buffer, 65_536)? > 0 {\n                    total += buffer.len()\n                    buffer.clear()\n                }\n                call.reply(http.Response.text(200, \"$total bytes\\n\"))?\n            },\n            // No reply: the server answers with 404 or 405.\n            _ => (),\n        }\n    }\n\n    fn begin(mut call: httpd.Call) {\n        let _ = call.set_header(\"X-Content-Type-Options\", \"nosniff\")\n    }\n\n    fn finished(call: httpd.Call, done: httpd.Done) {\n        std.sys.Stdio.eprintln(\"${call.method()} ${call.raw_path()} ${done.status} ${done.sent}\")\n    }\n}\n\npub fn main() -> u8 {\n    provide { std.sys.Host, std.tasks.PoolTasks, httpd.Sys, httpd.Io.Live, Hello } {\n        let stopper = httpd.Stopper.new()\n        defer stopper.release()\n        try {\n            let listener = httpd.bind(\"127.0.0.1:3000\")?\n            httpd.serve(move listener, stopper, httpd.Config { workers: 64 })?\n        } catch { e => {\n            std.sys.Stdio.eprintln(\"can't serve: $e\")\n            return 1\n        } }\n    }\n    0\n}\n\ntest \"it greets\" {\n    provide { std.sys.Stdio.Null, httpd.Io.Memory, Hello } {\n        assert httpd.Request.get(\"/hello/Ada\").send()?.text() == \"Hello, Ada\\n\"\n        assert httpd.Request.post(\"/upload\", b\"12345\").in_chunks(2).send()?.text() == \"5 bytes\\n\"\n    }\n}\n```\n\nThe program's `package.blood` allows the one C call, `getpeername`, that Blood's `std.sys` doesn't offer:\n\n```blood\nDep { name: \"httpd\", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }\n```\n\n## Replies\n\n- `call.reply(response)` sends a whole `http.Response`.\n- `call.start(status, headers)`, then `call.write(bytes)`: a stream, chunked for HTTP/1.1 and until the connection closes for 1.0. `start_sized` announces the length. `start_events` begins server-sent events.\n- `call.flush()` sends what is gathered, `call.pause(ms)` waits and says if the client left or the server is stopping.\n- If a handler fails before anything was sent, the client gets the status that fits the `httpd.Error`. If it fails later, the connection is closed, so the client does not treat a partial reply as complete.\n\nHeader names and values are checked in `call.set_header`, `http.HeaderBuf` and `Response.with_header`. Don't write to `Response.headers` by hand: that is raw text.\n\n## Limits\n\nAll in `httpd.Config`. `workers`, `exchanges`, `downloads`, `uploads`, `costly` and `waiting` are the maximum threads of the six lanes. For `Lane.Short`, a hot primary pool sized to the available CPUs (`clamp(width * 4, 4, 32)`, capped by `workers`) handles fast bursts without excessive contention, while overflow workers up to `workers` and placed-lane workers (`exchanges`, `downloads`, `uploads`, `costly`, `waiting`) spawn lazily on demand when blocking work arrives. When all workers are busy, requests wait in a queue; when that is full or they waited too long, they get 503 with `Retry-After`. At `max_connections` new ones wait in the kernel. A client must move `min_progress` bytes in each `body_ms` or `write_ms` of waiting; `call.limit_wait` changes that for one request and `call.limit_body` its largest body.\n\nA client can be `max_behind` bytes behind with its reply before the handler has to wait for it, and `max_held` is the most that is kept for all of them together. Beyond that, whoever has the most loses the largest.\n\n## Lanes\n\nA request that finds no place in its lane waits for `place_ms`, then gets 503. `Site.who` says for whom it counts, which is the address unless the site knows better, as behind a proxy.\n\n- One address has at most three quarters of a lane. `Lane.Waiting` has no such limit: the site decides who may wait before it moves a request there.\n- Slow is who moves less than 128 KiB in 8 seconds, or nothing in 4, while the server waits for them. Slow clients keep their place as long as nobody waits for one.\n- If somebody waits, slow ones have at most half of the lane, and half of what one address may have. The slowest of the address with the most places end first.\n\nSIGINT and SIGTERM stop the server: it refuses new connections, closes idle ones and lets running requests finish for `drain_ms`. Requests that are still in the queue get 503 once shutdown begins. A second signal ends the process at once.\n\nNot supported: TLS, HTTP/2, and upgrades such as WebSocket. Put a reverse proxy in front for TLS and HTTP/2.\n\n## Tests\n\n`blood test pkg/httpd` runs requests in memory. `tests/httpd/run.py` does it over real sockets, with slow, vanishing and hostile clients; `--asan` and `--tsan` build with a sanitizer, `--bench` measures.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "jeffreyvdb/blood-source/server",
+    "jeffreyvdb/blood-source/tests/httpd/site"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,77 @@
+{
+  "key": "ericjuta/omb/packages/natives_media",
+  "owner": "ericjuta",
+  "repo": "omb",
+  "path": "packages/natives_media",
+  "repo_id": 1508331260,
+  "first_party": false,
+  "name": "omb_natives_media",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "omb_fonts",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "omb_idna",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "oh-my-pi, the terminal coding agent, rewritten in Blood. Work in progress; usable now.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "edbb8c4e1d309725886f0511c5a4d726fb5e510b",
+  "latest_commit": 1798563352,
+  "versions": [],
+  "license": "MIT",
+  "stars": 12,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/natives_media/README.md",
+  "readme": "# omb_natives_media\n\nDraws SVG files as PNG, as upstream's `rasterizeSvg` does, and paths into pixels for whoever needs them.\n\n## SVG\n\n```blood\nfn preview(svg: [u8]) -> Vec<u8> needs { omb_fonts.SystemFonts } fails { omb_natives_media.SvgError } {\n    let fonts = omb_natives_media.system_fonts()\n    omb_natives_media.rasterize_svg(svg, omb_natives_media.SvgOptions { max_width: 800, max_height: 600, scale: 2.0 }, mut fonts)?\n}\n```\n\n- `system_fonts()` looks through the font directories, which takes much longer than drawing. A program that draws more than once uses the service `SvgPainter` with its layer `Live()`: it looks once, and gives each picture its own `Fonts`.\n- SVG and SVGZ are told apart by their first bytes.\n- The picture is drawn at `scale` times its own size and shrunk to fit the limits. The limits together may not exceed 16,777,216 pixels.\n- With `cell` the limits round down to whole cells, and the canvas has transparent pixels to the right and below up to whole cells.\n- No file is read but fonts. Pictures inside count only as `data:` links.\n- `draw_svg` gives the same picture as a `Surface` in place of a PNG.\n- The work takes from under a millisecond to some seconds for a hostile file, so run it off the main loop.\n- `SvgError.message` is upstream's text.\n\nA program provides `omb_fonts.SystemFonts.Host(omb_fonts.FontVars.read())`. `SystemFonts.None` has no fonts; add your own with `Fonts.new(db)`, where `db.add_data(bytes)` took a font file.\n\n## Paths\n\n`raster/` knows nothing of SVG or fonts.\n\n```blood\nlet surface = Surface.new(200, 100) ?? return\nlet b = PathBuilder.new()\nb.move_to(10.0, 10.0)\nb.cubic_to(60.0, 0.0, 90.0, 80.0, 150.0, 90.0)\nif (move b).finish() is .Some(path) {\n    let paint = Paint { shader: .Solid(Color.from_rgba8(200, 30, 30, 255)), blend: .Multiply }\n    surface.fill_path(path, mut paint, .Winding, Transform.from_rotate(10.0), [])\n    surface.stroke_path(path, mut paint, Stroke { width: 2.0 }, Transform {}, clip.data)\n}\n```\n\n- A `Surface` holds premultiplied RGBA, 8 bits each. `into_straight` and `from_straight` change to and from straight alpha.\n- A `Shader` is a colour, a gradient (`Shader.linear`, `Shader.radial`) or a picture (`Pattern`). A paint comes back from each call as it was; it is `mut` because its picture is lent to the drawing.\n- The last argument is a clip: empty, or one byte of coverage for each pixel. `Mask.fill_path` and `Mask.intersect_path` make one from paths.\n- `BlendMode` has the Porter-Duff operators and the blend modes of PDF and CSS.\n- `Path.stroke`, `Path.dashed` and `Path.transform` give new paths. `Path.tight_bounds` is the box of the curve, `path.bounds` that of its points.\n- Outlines of glyphs come from `omb_fonts`: `Program.path(gid)` in font units with y upward.\n\n## Frames\n\n`frames*.blood` draw a transcript as a picture for a model, as upstream's `resolveSnapcompactFont` and `renderSnapcompactPng` do.\n\n```blood\nfn frame(mut fonts: omb_natives_media.SnapcompactFonts, chars: str, page: str) -> str needs { omb_fonts.SystemFonts } fails { omb_natives_media.SnapcompactError } {\n    let .Some(font_id) = fonts.resolve(chars) else { return \"\" }\n    omb_natives_media.render_snapcompact_png(fonts, page, omb_natives_media.SnapcompactOptions { size: 1568, font_id, cell_width: 8, cell_height: 13 })?\n}\n```\n\n- `system_snapcompact_fonts()` finds the fonts of the machine. Call it once and keep the `SnapcompactFonts`: it holds the faces that were read, and the numbers from `resolve` count only in it.\n- A program that draws more than one page uses the service `SnapcompactPainter` with its layer `Live()`: it keeps the faces, for all tasks.\n- `resolve` gives the one face that has all characters, an installed one if there is any, else the bundled subset of DejaVu Sans Mono. It takes each character once; a face without them is turned down by its table of characters alone. The first call may take some tenths of a second.\n- `render_snapcompact_png` only reads `fonts`, so pages can be drawn side by side. The PNG comes in Base64. A character without a glyph is an error, also one beyond the last cell.\n- `U+000E` and `U+000F` switch gray ink on and off, `█` fills its cell. The caller has made all other line breaks and counts cells with the same ranges of wide characters.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ericjuta/omb/packages/ca_cli",
+    "ericjuta/omb/packages/ca_eval",
+    "ericjuta/omb/packages/ca_files",
+    "ericjuta/omb/packages/ca_session",
+    "ericjuta/omb/packages/ca_tui",
+    "ericjuta/omb/packages/ca_util",
+    "ericjuta/omb/packages/snapcompact"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

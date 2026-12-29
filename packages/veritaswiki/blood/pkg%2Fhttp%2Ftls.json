@@ -1,0 +1,91 @@
+{
+  "key": "veritaswiki/blood/pkg/http/tls",
+  "owner": "veritaswiki",
+  "repo": "blood",
+  "path": "pkg/http/tls",
+  "repo_id": 1511910966,
+  "first_party": false,
+  "name": "http.tls",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "lectio-v0.0.22",
+  "latest_sha": "aa28c69952ee6ce1a86a4f5e5a807d8204e72d40",
+  "latest_commit": 1798207928,
+  "versions": [
+    "v0.0.23",
+    "v0.0.22"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/http/tls/README.md",
+  "readme": "# http.tls\n\n> [!WARNING]\n> **Blood TLS in `http.tls` is early pre-alpha and unaudited. Do not use it in production.** APIs will change.\n\nPure-Blood client TLS provider (`http.tls.Live`) implementing `pkg/http`'s\n`service http.Tls` over `pkg/tls/io` and `pkg/tls`.\n\nCallers using `service http.Tls` (such as `http.HttpStream`) that provide `http.TlsNone`\nomit the native TLS transport (note: host validation still reuses `tls.ServerName.parse`,\nand `http.ClientFetch`, `http.H2Socket`, and `http.accept_tls` still depend on `pkg/tls` and\n`pkg/tls/io` directly);\ncallers that\nwant TLS 1.3 provide `http.tls.Live` alongside the host (or simulated)\n`std.sys` services it needs:\n\n- `std.sys.Net`\n- `std.sys.Poll`\n- `std.sys.Clock`\n- `std.sys.Random`\n- `std.sys.TlsRoots`\n\nThe package declares the `caps` ceiling of its `http` dependency (see\n`package.blood`, with no `provide` sites of its own) and zero FFI: every OS interaction passes through\nthose explicit service requirements.\n\n## Surface\n\n- `http.tls.Live`: zero-argument layer implementing `http.Tls`. Each\n  `provide { http.tls.Live }` scope mints a fresh `http.TlsMintCap` via\n  `http.TlsIssuer.next()` and maintains an isolated, mutex-guarded,\n  generation-stamped slot table. Live linear `tls.io.Stream` instances sit in\n  shared typed `std.hot` boxes so the slot-table mutex is never held across\n  network or poll I/O.\n\n`http.tls.Live` is the sole public export; `map_alpn` and `map_tls_error` are\npackage-private helpers.\n\n## Ownership and lifecycle\n\n- `connect(fd_raw_or_token, config)` validates the token and server name (via\n  `tls.ServerName.parse`), loads trust anchors via `tls.TrustStore.system()`,\n  draws and zeroizes a 32-byte handshake seed from `std.sys.Random`, configures\n  the socket non-blocking, and drives the TLS 1.3 handshake over `tls.io.Wire`\n  under `config.timeout_ms` (defaulting to 30 seconds when `0`, retrying `EINTR`,\n  and offering `[\"h2\", \"http/1.1\"]` when `config.alpn_h2` is `true`, otherwise\n  `[\"http/1.1\"]`), flushing the client `Finished` flight before returning\n  `http.TlsOpened`.\n- On any `connect` failure, `http.tls.Live` aborts the handshake, closes its\n  `std.sys.Poller`, and releases the descriptor back via `std.os.into_raw`\n  without calling `std.sys.Net.close`, so the caller retains ownership of the\n  underlying descriptor or token as promised by `http.Tls.connect`.\n- `connect_start(fd_raw_or_token, config)` performs the same validation, setup,\n  and `tls.TlsHandshake.client` construction without blocking on handshake I/O,\n  leaving descriptor ownership with the caller on error and transferring it to\n  the returned linear `http.TlsStream` on success. `handshake_within(s,\n  timeout_ns)` advances that single in-progress handshake (and flushes the\n  final client `Finished` flight) in bounded 50 ms `CLOSE_POLL_SLICE_NS`\n  slices, returning `None` when `timeout_ns` elapses without closing the\n  stream, `Some(alpn)` once established, or failing on TLS/I/O/state error.\n  `read_within` and `write_some_within` fail `TlsErrorKind.Protocol` until\n  `handshake_within` returns `Some(alpn)`.\n- On `connect` success (or `connect_start` success), `http.tls.Live` owns the\n  descriptor inside the returned linear `http.TlsStream`. `read_within` (and\n  the unbounded `http.Tls.read`\n  helper) buffers any unread tail of a decrypted TLS record so returning at most\n  `max_bytes` never drops plaintext, retries `EINTR`, and returns `None` when\n  its `timeout_ns` elapses without closing the stream. `write_some_within`\n  (and `http.Tls.write_some`) seals up to 16 KiB per call, drains queued\n  ciphertext, returns `Some(n)` once sealed (so callers never double-seal on a\n  flush timeout), and flushes queued ciphertext when passed an empty slice.\n- `close(move s)` always consumes `s` via `http.TlsStream.unpack(cap, move s)`.\n  Handles with a zero, foreign, out-of-range, or stale generation are ignored\n  without touching any live slot. For a valid handle, `close` frees the slot,\n  bumps its generation, closes the poller, zeroizes any buffered unread\n  plaintext, and calls `tls.io.Stream.shutdown_write().close()`, which sends a\n  best-effort `close_notify`, wipes the TLS session, and closes the underlying\n  descriptor on every outcome.\n\n## Verification\n\n```sh\nblood check pkg/http/tls\nblood lint pkg/http/tls\nblood test pkg/http/tls/native_tls_tests.blood\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

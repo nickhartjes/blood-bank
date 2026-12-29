@@ -1,0 +1,62 @@
+{
+  "key": "helms-ai/ferro/blood/pkg/svg",
+  "owner": "Helms-AI",
+  "repo": "ferro",
+  "path": "blood/pkg/svg",
+  "repo_id": 1514602675,
+  "first_party": false,
+  "name": "svg",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "color",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "xml",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Ferro — Helms AI systems programming language (downstream of Helms-AI/blood).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0d3cb2ea1b163eb1d0f1ce29e275783731a2e974",
+  "latest_commit": 1798571681,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/pkg/svg/README.md",
+  "readme": "# svg\n\nPure-Blood SVG 1.1 parser and analytic anti-aliased RGBA8 CPU renderer (`namespace svg`).\n\n**Status:** alpha · `caps: []` · zero `unsafe` · zero FFI · reuses `pkg/xml`\n\n## Usage\n\nRender an SVG directly to a tightly packed straight RGBA8 `Surface`. Pass `0` for `width` or\n`height` to use the document's intrinsic size or `viewBox` (preserving aspect ratio when only one\nside is given).\n\n```blood\nfn render_icon(doc: [u8]) -> svg.Surface fails { svg.Error } {\n    svg.render(doc, 64, 64)?\n}\n```\n\nTo encode the rendered pixels as PNG, hand the straight RGBA8 buffer to `pkg/image`:\n\n```blood\nfn render_png(doc: [u8]) -> Vec<u8> fails { svg.Error, image.Error } {\n    let surf = svg.render(doc, 256, 256)?\n    image.png_encode(image.Image {\n        w: surf.width.to_u32(),\n        h: surf.height.to_u32(),\n        pixels: move surf.pixels,\n    })?\n}\n```\n\nFor repeated renders without reallocating scratch buffers, allocate once with\n`svg.svg_context_new()` and `svg.canvas_try_new(vp.width, vp.height)`, call\n`svg.render_svg_into(...)`, and convert the premultiplied canvas with `svg.canvas_to_rgba8`.\nUnlike `render` and `render_with_background` (which fail with `Error.LimitExceeded`),\n`render_svg_into` cannot fail: exceeding the XML event or attribute cap renders only the scanned\nprefix and skips definition indexing (disabling gradients and `<use>`).\n\n## Supported vs Missing\n\n| Area | Supported | Missing |\n|---|---|---|\n| **Paths** | SVG 1.1 `d` (`M/L/H/V/C/S/Q/T/A/Z`, absolute and relative, implicit repeats, compact numbers/arc flags, implicit moveto after `Z`, XML entities) | — |\n| **Shapes** | `<rect>` (`rx`/`ry`), `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, `<polygon>` | — |\n| **Transforms** | `matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY` with finiteness guards | — |\n| **Colors & Fills** | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `transparent`, `none`, `currentColor`, all 148 SVG 1.1 / CSS3 named colors, `fill-opacity`, `fill-rule` (`nonzero`, `evenodd`) | `hsl()` / `hsla()`, `url(#id)` fallback paint |\n| **Gradients** | `<linearGradient>` (`userSpaceOnUse`, `objectBoundingBox`, `pad`/`reflect`/`repeat`, `gradientTransform`, `href` inheritance up to 64 hops, `<stop>`) | `<radialGradient>` |\n| **Strokes** | `stroke`, `stroke-opacity`, `stroke-width`, `stroke-linecap` (`butt`, `round`, `square`), `stroke-linejoin` (`miter`, `round`, `bevel`), `stroke-miterlimit` | `stroke-dasharray`, `stroke-dashoffset` |\n| **Styling** | Presentation attributes, inline `style=\"...\"`, `<g>`/`<svg>`/`<a>` inheritance, `display=\"none\"`, `visibility` | `<style>` CSS stylesheets and selectors |\n| **Viewport & Clipping** | `width`/`height` (`px`, `pt`, `pc`, `mm`, `cm`, `in`, `%`), `viewBox`, `preserveAspectRatio`, nested `<svg>` / `<symbol>` viewports with outward-rounded axis-aligned pixel-rect clipping (`overflow=\"visible\"` or `\"auto\"` disables clipping) | `<clipPath>` geometry clipping, non-axis-aligned viewport clips |\n| **Compositing** | Offscreen premultiplied layers for group `opacity` | `<mask>`, `<pattern>`, `<filter>` (blur, drop-shadow, etc.), blend modes |\n| **Reuse & Safety** | `<defs>`, `<symbol>`, `<use href=\"#...\">` / `xlink:href` with cycle/ancestor guard, max depth 16; per-render budgets of 1M element visits, 8M path-command units (covering parsed path commands, attribute counts, and scanned tag/attribute bytes at 1 unit per 64 bytes) and 64M derived path segments (rendering stops there and keeps what is painted); 1,048,576 commands per path and edges per fill; bounded XML 1.0 via `pkg/xml` (XML errors, including duplicate attributes, stop scanning rather than failing) and 2,097,152 events / 4,194,304 attributes per document (`render` / `render_with_background` fail with `Error.LimitExceeded`; `render_svg_into` renders the scanned prefix and skips definitions); 32,768 side / 256 MiB RGBA8 cap; cubic flattener drain | External references, DTD entity expansion (intentionally disabled) |\n| **Text & Media** | — | `<text>` / `<tspan>` / fonts, `<marker>`, `<image>`, animations, scripts |\n| **Output** | Straight RGBA8 `Surface`, premultiplied `Canvas`; optional PNG/WebP/JPEG via `pkg/image` | Built-in image file encoders |\n\n## Tests\n\n```sh\nblood test pkg/svg/\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

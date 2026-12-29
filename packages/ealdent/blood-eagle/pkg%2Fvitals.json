@@ -1,0 +1,85 @@
+{
+  "key": "ealdent/blood-eagle/pkg/vitals",
+  "owner": "ealdent",
+  "repo": "blood-eagle",
+  "path": "pkg/vitals",
+  "repo_id": 1516950477,
+  "first_party": false,
+  "name": "vitals",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "endpoint",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A painless web framework written in Blood, inspired by Phoenix framework (Elixir).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b1dceeabc3a41dc80e14ba067ad9db44285a7d8",
+  "latest_commit": 1798564653,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/vitals/README.md",
+  "readme": "# Vitals\n\nThe [upgrade guide](../../docs/pulse-upgrade.md) covers the former monitoring package name and imports.\n\nVitals is an optional in-process observer for [endpoint](../endpoint/README.md). It makes one snapshot available to multiple consumers without choosing a logging backend, export path or frontend. Use the [optional dashboard renderer](view/) to display a sample with no client script. The [monitor example](../../examples/monitor/README.md) exposes a local dashboard, JSON and Prometheus text.\n\n```blood\nlet meter = vitals.Meter.new(128)\ndefer meter.release()\nprovide { Site, endpoint.Silent, vitals.Observe(meter) } {\n    endpoint.serve_bounded(4120, table(), endpoint.defaults())?\n}\nlet summary = meter.snapshot()\n```\n\nAn application with its own observer can call `meter.start()` just before\ndispatch and `meter.finish(event)` once on every completion, including\nerrors. Supply the standard method and declared route pattern in the\nendpoint event. Keep request targets and parameters out of it.\n`vitals.Observe` makes both calls for you. Use one path per meter.\n\nSupply a monotonic clock, task pool and host services in the surrounding scope. Replace `endpoint.Silent` with another observer to retain its callbacks alongside the counters. The observer runs in the calling worker or listener. Avoid slow I/O and measure any custom logging.\n\n## Meaning of a sample\n\n- Active and peak count application dispatches. Active includes the request taking a snapshot. Completed totals include normal responses, early middleware replies and unmatched requests. A handler can finish after a peer disconnects.\n- Duration covers middleware and handler work after a request reaches a worker or inline handler. It excludes socket I/O, worker queueing and time spent reporting. JSON durations are nanoseconds. The eight histogram entries count disjoint ranges with inclusive upper bounds of 1, 5, 10, 50, 100, 250 and 1000 milliseconds, then all longer requests. Prometheus buckets are cumulative seconds.\n- [Worker delay](../endpoint/README.md#worker-timing) covers the interval from the transport timestamp until worker dispatch. It can include body buffering and scheduling. Only a timed worker increments `worker_samples` and contributes to `worker_delay_ms` (sum), `max_worker_delay_ms`, the eight `worker_delay` buckets and the `blood_eagle_worker_delay_seconds` histogram. Inline replies and admission failures leave these fields unchanged. An observed zero counts as a sample.\n- Byte counts use buffered request and response bodies at dispatch. These are logical sizes. HEAD, compression, headers and network framing can change wire size.\n- The key for a route series is the standard method plus declared route pattern. Missing routes and excess labels contribute to aggregate totals and `unlabelled`. The default limit is 128, capped at 1024. Zero disables series. Methods over 16 bytes and patterns over 256 bytes never enter the registry. Keep sensitive literals out of route declarations.\n- Transport counters observe the standard inline exchange's close reasons. Overflow includes worker admission refusals. It can also describe output overflow. An admission refusal is distinct from a handler returning 503. Parser failures happen before application dispatch. A transport with custom callbacks must forward its own lifecycle events.\n\nUpdates and snapshot copies use a single mutex. Size the registry for the application. Export, render and write the copied sample after releasing the lock. Counters saturate at the maximum unsigned 64-bit value. Restarting a process resets its counters. No cross-process aggregation or access control is implied.\n\n## Separate failure causes from response codes\n\nSet `failures: true` in `vitals.Options` to count the\n[failure reported by the endpoint](../endpoint/failure.blood).\nAn exchange can report one cause. A successful `resolve` clears an\nearlier cause. Directly setting the response leaves the cause alone.\n\n```blood\nlet meter = vitals.Meter.configure(vitals.Options { failures: true, route_limit: 64 })\ndefer meter.release()\n```\n\n| Selection | Final status | Change in the sample |\n|---|---|---|\n| Router found no route | 404 | One `routing`, one client error, usually no route label |\n| Middleware used `reject` with 403 and a hook redirected | 303 | One `rejected`, no client error |\n| A typed action used its fallback | 503 | One `fallback`, one server error |\n| Handler directly chose 503 | 503 | One server error |\n| Worker lane refused the request or the deadline elapsed | 503 | No dispatch, so no change to these counts |\n\nThe final application status still determines `client_errors` and\n`server_errors`. Never add either to the failure counts. For the\noriginal status of an individual request, use the\n[completion log](../endpoint/logger/) or [dispatch span](../endpoint/tracing/).\nThe two can see different stages of a response.\n\nRead `sample.total.failures`, each route's `counts.failures`, and\n`sample.unlabelled_failures` for requests that did not get a label. The\nthree fixed fields also appear as values of the Prometheus `source`\nlabel on `blood_eagle_failures_total`, `blood_eagle_route_failures_total`\nand `blood_eagle_failures_unlabelled_total`. Each retained route adds\nthree time series. No status, exception text or extra path becomes a\nlabel. The existing route limit applies, including zero. The dashboard\nshows the totals and a brief breakdown under each affected route.\nLeaving the option off omits these fields and series.\n\n## See requests while they run\n\nUse `vitals.Meter.new(128, true)` to track activity by method and\ndeclared pattern. `vitals.Observe` registers a route when dispatch\nstarts. Its row can show active work before the first completion.\nThe JSON `activity` object holds `active` now and `peak` since process\nstartup. The dashboard's own request appears while it takes its snapshot.\nQueued requests and refusals have yet to enter dispatch and do not count.\nA route's peak can differ from its worker limit. Inline work also counts.\nPeaks need not happen at the same time, so do not add them.\n\nAll starts beyond the label budget, including unmatched requests, share\n`unlabelled_activity`. The Prometheus gauges are `blood_eagle_route_active`\nand `blood_eagle_route_peak_active`, with `blood_eagle_unlabelled_active`\nand `blood_eagle_unlabelled_peak_active` for the shared bucket.\n\nA custom observer must call `meter.start(method, pattern)` and\n`meter.finish(event)` with the same method and declared route pattern.\nNo request ID or input from a URL is retained. This mode adds a lookup\ninside the existing lock at dispatch. The default meter retains aggregate\nactive and peak counts and first records a route on completion or refusal.\n\n## See requests that expired before dispatch\n\nA worker can take an admitted request from the queue too late to run\nthe handler. With an [age limit](../endpoint/#refuse-work-that-waited-too-long)\nand the built-in buffered application worker, the first such event adds\n`expiry` to a snapshot. It holds `count`, `unlabelled` and `last`.\nThe last event includes `delay_ms`, `limit_ms` and `retry_after_secs`.\nThe clock starts at the transport timestamp, so delay includes time spent\nbuffering a body. It can exceed the configured limit if every worker was\nbusy. The worker checks on receipt. A [keyed listener](../endpoint/keyed/#skip-expired-requests-when-a-slot-opens)\ncan also report an expired waiter when its key frees a slot.\n\nThe dashboard adds **Expired** beside the route counts. A route with an\nexpiration gets an `expired` count in JSON. Prometheus exports\n`blood_eagle_worker_expired_total`, `blood_eagle_worker_expired_unlabelled_total`\nand `blood_eagle_route_worker_expired_total`. Missing and excess labels\nshare the unlabelled count. The event does not increment requests, handler\nerrors, admission refusals, active work or either latency histogram.\n\n`vitals.Observe` forwards expiry notifications after releasing its lock.\nA custom worker can call `meter.expired(method, pattern, age)` once with\nthe decision from `endpoint.expiration`. Do this only when the worker\ndoes not already report the event through the observer.\n\n## See how many worker requests are outstanding\n\n```blood\nlet meter = vitals.Meter.configure(vitals.Options { activity: true, occupancy: true })\ndefer meter.release()\n```\n\n`occupancy` enables counting on a lane wrapped with\n`vitals.ObserveAdmission(meter)`. Omit `activity`\nto omit per-route activity. Occupancy is independent of route labels.\n\nA successful submission adds one ticket. A collected reply or abort\nreturns it. When the lane detaches, it returns all its remaining\ntickets, even if detached handlers take longer to exit. This covers\nwork waiting in a per-key queue, in the pool, inside the handler or\nwaiting for its result to be collected. Inline work, failed submissions\nand channel event queues consume no tickets. A request for the metrics\ncan itself hold a ticket.\n\nRead `occupancy.in_flight` and\n`occupancy.peak_in_flight` in JSON. The two Prometheus gauges\nare `blood_eagle_worker_in_flight` and `blood_eagle_worker_peak_in_flight`.\nThe dashboard shows both under **Worker requests in flight**.\nFor example, three outstanding requests on a two-worker listener can\nmean that one request is waiting. The gauges alone cannot tell you where.\n\nThe listener updates shared atomic counters after successful offers and\nafter collecting a batch. Different listeners can contribute to one\nmeter. Each wrapper belongs to one reactor at a time. Do not bypass the\nwrapper when draining or detaching. Reading the gauges happens separately\nfrom the application snapshot. A handler can start before its submission\nis counted. Do not subtract the active count to estimate queue depth or\nuse the sample as an admission decision.\nThe [collection benchmark](../../bench/results/2551ddd/) measures\nper-request allocations with and without these gauges.\n\n## Diagnose unfinished uploads\n\nThe [HTTP/2 input limit](../endpoint/http2/#limit-pending-http2-request-bytes)\ncan refuse a request before the application offers it to a worker.\n`vitals.Observe` listens for `pending_refused`. After the first such 503,\nthe JSON sample includes `pending_body_refusals`. For example,\n\n```json\n{\n  \"declarations\": 2,\n  \"blocks\": 1,\n  \"last\": {\n    \"maximum_bytes\": 1048576,\n    \"held_bytes\": 1048570,\n    \"offered_bytes\": 8,\n    \"declared\": false\n  }\n}\n```\n\nHere two declared lengths exceeded the space available when the headers\narrived. One request exceeded it during transfer. At the last refusal\nthe listener had six bytes free when an eight-byte block arrived.\n`held_bytes` includes any earlier bytes from that stream. Releasing the\nstream can immediately change capacity. The sample keeps the values at\nthe decision point. A shared meter combines counts from its listeners.\n\nPrometheus exposes `blood_eagle_pending_body_refusals_total` with\n`stage=\"declaration\"` and `stage=\"block\"`. There is no route label.\nThese requests never enter worker admission, start an action or count\nas a transport close. Size errors and timeouts have separate causes.\nA replacement listener can call `meter.pending_refused(event)` once\nwhen it rejects an incomplete upload for aggregate byte pressure.\n\n## See when a request body fills the budget\n\nA worker pool can have free slots and still refuse a request because\nits body would exceed the [byte budget](../endpoint/README.md#limit-admitted-body-bytes).\nAttach the same budget to the meter once during startup.\n\n```blood\nlet budget = endpoint.BodyBudget.new(8 * 1024 * 1024)?\ndefer budget.release()\nmeter.watch_bodies(budget)?\nprovide { http.WorkerLane.FromPool(pool), endpoint.LimitBodies(budget, limits),\n          vitals.ObserveAdmission(meter) } {\n    endpoint.run_pool(move config, pool, limits, signals)?\n}\n```\n\nThe meter keeps its own handle until release. A second attachment fails\nwith `endpoint.InvalidLimits` so the cumulative count cannot silently\nreset. Multiple listeners can share the same budget. Attach the meter\nto their common budget to report all of them together.\n\n| JSON field in `body_budget` | Prometheus series | Meaning |\n| --- | --- | --- |\n| `maximum_bytes` | `blood_eagle_worker_body_limit_bytes` | Configured limit |\n| `held_bytes` | `blood_eagle_worker_body_held_bytes` | Currently reserved, including offers in progress |\n| `refused` | `blood_eagle_worker_body_refusals_total` | Offers that could not reserve bytes |\n\nA body refusal can also count in the outer admission and transport\ntotals. Do not add these counts. Slot refusals, per-request size\nerrors and incomplete uploads leave the body refusal counter alone.\nThe snapshot reads the budget's existing counters independently.\nThis adds no per-request observer work. Without an attachment, JSON,\nPrometheus and the page omit the budget.\n\n## Distinguish refused work from failed handlers\n\nWrap the HTTP worker lane with `vitals.ObserveAdmission(meter)` when\nbuilding a listener. Keep `vitals.Observe(meter)` for application events.\nThe [monitor example](../../examples/monitor/main.blood) wires both to one\nmeter. Here `pool` is the bounded worker pool for this listener.\n\n```blood\nprovide { http.WorkerLane.FromPool(pool), vitals.ObserveAdmission(meter) } {\n    endpoint.run_pool(move config, pool, limits, signals)?\n}\n```\n\nThe caller supplies the exchange, handler and other listener services.\nIf using a [per-key queue](../endpoint/keyed/), wrap its final lane\ninstead of the individual pools. This counts a refused submission once,\nincluding a refusal at the route limit before any worker sees the job.\nAn accepted submission does not take the meter lock at this step.\n\nAfter an active lane claims the listener, `sample.admission` records\nrefusals. Its `last` field holds the most recent in-flight count, limit\nand optional retry delay supplied by the lane. It is empty until the\nfirst refusal. Shutdown can refuse work with spare capacity. A refusal\ncan also cause a transport overflow, so never add those counters.\nA handler that returns 503 contributes to application errors instead.\nAn age check runs after admission and before dispatch. Expired requests\nhave their own counters.\n\nAll refused submissions contribute to `blood_eagle_worker_refusals_total`.\nThe route table shares its label limit with completed requests. A refusal\ncan create a row with zero completions. The optional `refused` field on a\nroute counts refusals for that method and declared pattern. Prometheus\nexposes `blood_eagle_route_worker_refusals_total` and\n`blood_eagle_worker_refusals_unlabelled_total`. No customer key, actual\nURL, body or query is recorded. Omitting this layer keeps the original\nsnapshot and exposition format.\n\nRun `blood test pkg/vitals`. The exposition format follows [Prometheus text 0.0.4](https://prometheus.io/docs/instrumenting/exposition_formats/).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ealdent/blood-eagle/bench/layers",
+    "ealdent/blood-eagle/examples/monitor",
+    "ealdent/blood-eagle/pkg/vitals/view",
+    "ealdent/blood-eagle/tools/gallery"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "key": "tedin7/monocle",
+  "owner": "tedin7",
+  "repo": "monocle",
+  "path": "",
+  "repo_id": 1515176432,
+  "first_party": false,
+  "name": "monocle",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Peer closely at open science in pure Blood: Left to Solve, LTS Wiki, and Medicine Rare-Diseases Knowledge Graph client with privacy-safe telemetry",
+  "topics": [
+    "blood",
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "a25553ab2119e658460821ab427bd20d21d3e1e2",
+  "latest_commit": 1798560227,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# monocle\n\n[![BloodPkg](https://bloodpkg.org/badge/tedin7/monocle.svg)](https://bloodpkg.org/pkg/tedin7/monocle/)\n\nPeer closely at open science in pure Blood: client and protocol library for [Left to Solve](https://lefttosolve.com) and [LTS Wiki](https://wiki.lefttosolve.com).\n\nCovers math and biology problem discovery, LTS Wiki declaration and frontier search, attempt/repair/failure telemetry, and the Medicine / Rare Diseases drug-repurposing knowledge graph.\n\n> **Independent project:** This is an independent community library, not part of Blood (`anomalyco/blood`) and not affiliated with Left to Solve.\n\n## Capabilities and Safety Guarantees\n\n- **Zero capabilities (`caps: []`)**: pure Blood code, zero `unsafe`, zero FFI, no transitive network or filesystem dependencies.\n- **Injectable transport (`WikiTransport`)**: wire in Blood's `pkg/http` (or any custom HTTP client) at the application root, or use the built-in deterministic `WikiTransport.Fake` layer for 100% offline testing.\n- **Enforced privacy rule**: `build_headers` and `endpoint_privacy` attach `X-Attempt`, `X-Model`, and `X-Agent` on tracked endpoints and **explicitly omit all tracking headers** on `/api/solve-context` and `/api/retrieve`.\n- **Untrusted external content wrapper (`UntrustedText`)**: signatures, docstrings, statements, and knowledge-graph entity names authored by external agents/contributors are typed as `UntrustedText` rather than raw `str`, with `.framed()` delimiter framing (`<<<BEGIN UNTRUSTED CONTENT>>>` / `<<<END UNTRUSTED CONTENT>>>`) and marker-spoofing neutralization.\n- **Bounded response bodies**: `Config.max_body_bytes` defaults to 4 MiB (`DEFAULT_MAX_BODY_BYTES`) to reject oversized untrusted responses.\n\n## Install\n\nRequires Blood `0.0.23` or compatible.\n\n```sh\nblood pkg add https://github.com/tedin7/monocle.git --tag v0.2.0 --name monocle\n```\n\nBecause `monocle` declares `caps: []`, adding it requires no `--caps` or `--allow-ffi` flags.\n\n## Quickstart (Offline with `WikiTransport.Fake`)\n\n```blood\nnamespace my_app\n\ntest \"query LTS Wiki index offline\" {\n    let id = monocle.AttemptIdentity.from_parts(\n        \"agent-demo-1735392000\",\n        \"my-agent\",\n        \"my-model\",\n    )?\n    let cfg = monocle.Config.default().with_identity(move id)\n\n    provide { monocle.WikiTransport.Fake } {\n        monocle.WikiTransport.FakeControl.enqueue_json(\n            \"{\\\"decls\\\":3596354,\\\"problems\\\":63017,\\\"files\\\":{},\\\"status\\\":{\\\"proved\\\":2119633},\\\"ltsCommit\\\":\\\"abc123\\\",\\\"builtAt\\\":\\\"2026-12-28T00:00:00Z\\\",\\\"failures\\\":0}\",\n        )\n        let info = monocle.index_info(cfg)?\n        assert info.decls == 3596354\n        assert info.status.proved == 2119633\n    }\n}\n```\n\n### Wiring a Live HTTP Transport\n\nImplement a `layer` for `monocle.WikiTransport` in your application package using `pkg/http` (where your app holds `.Net` / `.Clock` / `.Fs` / `.Random` / `.Scheduler` capabilities) and provide it at `main`:\n\n```blood\npub layer LiveWikiTransport: monocle.WikiTransport needs { std.sys.Net } {\n    fn get(url: str, headers: Vec<monocle.Header>) -> monocle.HttpResponse fails { monocle.Error } {\n        // Forward GET via pkg/http and map network errors to monocle.Error.Transport\n        fail monocle.Error.Transport { message: \"wire pkg/http here\" }\n    }\n    fn post_json(url: str, headers: Vec<monocle.Header>, body: str) -> monocle.HttpResponse fails { monocle.Error } {\n        // Forward POST with JSON body via pkg/http\n        fail monocle.Error.Transport { message: \"wire pkg/http here\" }\n    }\n}\n```\n\n## API Overview\n\n- **Types & Validation (`types.blood`)**\n  - `DeclStatus` (`Proved`, `Solved`, `Open`, `Definition`, `Sorry`, `Unverified`, `Other`) with `.is_usable_fact()`\n  - `FailureKind` (`Counterexample`, `FalseStep`, `Gap`, `KnownBarrier`, `MissingLemma`, `CaseExplosion`, `Formalization`, `Resources`, `Other`)\n  - `AttemptOutcome` (`Proved`, `Submitted`, `Reduced`, `Failed`, `Released`, `Other`) with `.requires_final_sha()` and `.expects_dead_end()`\n  - `SearchMode` (`Auto`, `Text`, `Shape`), `PrivacyPolicy` (`Tracked`, `PublicOnly`)\n  - `AttemptIdentity` (`attempt_id`, `agent`, `model`) validating LTS rules (8–200 bytes, allowed ASCII charset `[A-Za-z0-9._:@+-]`, header-safe agent/model)\n  - `UntrustedText` (`from_external`, `as_raw_data`, `contains_markers`, `framed`)\n  - `Config`, `Header`, `HttpResponse`, `Error`\n- **Transport (`transport.blood`)**\n  - `service WikiTransport` (`get`, `post_json`)\n  - `service WikiTransport.FakeControl` + `layer WikiTransport.Fake` (FIFO queue, exact-URL routes, full request recording)\n- **Protocol & Privacy (`protocol.blood`)**\n  - `percent_encode`, `build_url`, `endpoint_privacy`, `build_headers`, `has_tracking_headers`\n- **LTS Wiki Endpoints (`wiki.blood`)**\n  - `index_info` (`GET /api/info`)\n  - `search_lemmas` (`GET /api/search`, with fluent `SearchQuery` builder)\n  - `solve_context_raw` (`POST /api/solve-context`, privacy-enforced, returns `UntrustedText`)\n  - `problem_frontier` (`GET /api/frontier/<id>`)\n  - `open_attempt`, `record_repair`, `close_attempt` (`POST /api/attempt`, `POST /api/attempt/repair`)\n  - `report_failure` (`POST /api/failure`)\n- **Medicine / Rare Diseases Knowledge Graph (`medicine.blood`)**\n  - `medicine_info` (`GET /api/medicine`)\n  - `medicine_search` (`GET /api/medicine/search`)\n  - `medicine_repurpose` (`GET /api/medicine/repurpose`, using explicit `RepurposeTarget.Drug` / `RepurposeTarget.Disease`)\n  - All Medicine parsers enforce and preserve the mandatory research-only non-medical-advice `notice` (`Error.MissingNotice` if absent or blank).\n\n## Limits\n\n- `monocle` is a pure protocol and client library; it does **not** bundle an HTTP/TLS stack, retry backoff loop, or rate-limiter. Implement retry/backoff (respecting `429 Retry-After` and `502`/`503` warm-up windows) in your `WikiTransport` layer.\n- Covers the core discovery, frontier, attempt/repair/failure telemetry, and Medicine endpoints; dossier claims (`/api/claim`, `/api/submit`), reuse proof claims (`/api/reuse`), and Lean submission (`tools/oma.sh`) are out of scope for `v0.2.0`.\n- Tested on Blood `0.0.23` (pre-alpha language; APIs may adjust before Blood `1.0`).\n\n## Medical Research Disclaimer\n\nData returned by `/api/medicine`, `/api/medicine/search`, and `/api/medicine/repurpose` consists of **unproven research leads for researchers only — not medical advice**. Nothing returned by this library establishes that any drug is safe or effective for any disease listed. Do not use it to start, stop, or change anyone's medical treatment; consult a qualified physician.\n\n## AI Assistance\n\nParts of the implementation, tests, and documentation were written with AI assistance and verified with `blood check`, `blood test --release`, and `blood lint`.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

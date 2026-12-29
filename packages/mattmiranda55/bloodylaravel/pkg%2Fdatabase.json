@@ -1,0 +1,118 @@
+{
+  "key": "mattmiranda55/bloodylaravel/pkg/database",
+  "owner": "mattmiranda55",
+  "repo": "BloodyLaravel",
+  "path": "pkg/database",
+  "repo_id": 1510678458,
+  "first_party": false,
+  "name": "laravel.database",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "laravel.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "decimal",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.pg",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Laravel... but Bloody",
+  "topics": [],
+  "default_branch": "master",
+  "latest_sha": "f6f19149505b05b1ba7b31526d0b1ab19d2685566cda88879248eecc7072f870",
+  "latest_commit": 1798389059,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/database/README.md",
+  "readme": "# database\n\nLaravel's database layer in `namespace laravel.db`: the query builder, transactions, the schema builder, migrations and seeders, over Blood's `sql.Db`.\n\n```blood\n@derive(Eq, Show, laravel.db.FromRow)\nstruct Flight { id: i64, name: str }\n\nlayer Migrations: laravel.db.Migrations needs { sql.Db } {\n    fn all() -> Vec<laravel.db.Migration> { [laravel.db.migration(\"2026_10_27_143000_create_flights_table\")] }\n    fn migrate(name: str) fails { laravel.Error } {\n        match name {\n            \"2026_10_27_143000_create_flights_table\" => laravel.db.schema.create(\"flights\", |table| [\n                table.id()\n                table.string(\"name\")\n                table.integer(\"seats\").default(0i64)\n                table.timestamps()\n            ])?\n            _ => fail laravel.db.unknown_migration(name)\n        }\n    }\n}\n\ntest \"flights\" {\n    provide { std.sys.Clock.Fixed, sql.sqlite.Memory, laravel.db.AfterCommit.None } { provide { laravel.db.Connection } { provide { Migrations } {\n        let _ = laravel.db.migrate()?\n        let flights = laravel.db.table(\"flights\")\n        laravel.db.transaction(|| {\n            let _ = flights.insert([laravel.db.values().set(\"name\", \"London\").set(\"seats\", 180i64)])?\n        })?\n        let open = flights.filter(laravel.db.col(\"seats\").gt(0i64)).order_by(\"name\").get<Flight>()?\n        assert open == [Flight { id: 1, name: \"London\" }]\n    } } }\n}\n```\n\n`Connection` holds one transaction, so provide one for each request, job or command over the pool they share. A layer that queries the database in that transaction, such as `Migrations`, goes in a `provide` inside of it. `AfterCommit` goes outside.\n\n## Ported\n\n- **Queries.** `table`, `Query` with selects, nested wheres, joins, unions, aggregates, grouping, ordering, limits, locks, JSON columns, full-text and raw expressions. A `Query` is a value: it borrows nothing, and `to_sql` gives its text and bindings. SQLite, PostgreSQL, MySQL and MariaDB grammars write the same SQL as the Rust ones.\n- **Running them.** `get`, `first`, `find`, `sole`, `value`, `pluck`, `exists`, chunks by page or id, `insert`, `insert_get_id`, `insert_returning`, `upsert`, `update`, `update_or_insert`, `increment`, `delete` and `truncate`.\n- **Rows.** `@derive(laravel.db.FromRow)` with `rename` and `json`, tuples, single values and `Row`.\n- **Transactions.** Savepoints, attempts after a deadlock, and `after_commit` work, which an `AfterCommit` layer does by name.\n- **Threads.** `SharedConnection` and `OverShared` let threads use one SQLite connection, because Blood's SQLite checks the whole file again after another connection writes to it. PostgreSQL's pool needs no such help.\n- **Schema.** `laravel.db.schema`: `create`, `alter`, `drop`, `rename`, every column type and modifier, indexes, foreign keys and checks, `without_foreign_key_constraints`, and `tables`, `columns`, `indexes`, `foreign_keys` and `views`. SQLite recreates a table for the changes it can't make in place.\n- **Migrations.** The `migrations` table with batches, `migrate`, `migration_status` and `migrate_fresh`.\n- **Seeders.** `seed`, with each seeder once in a run, and the whole run in one transaction.\n\nEverything that runs is tested on `sql.sqlite.Memory`. `postgres_tests.blood` also runs migrations, queries, transactions and table changes on the disposable database of `LARAVEL_TEST_POSTGRES_URL` when it's set, and drops every table there. It passed on PostgreSQL 16. The MySQL and MariaDB grammars are tested as strings only.\n\n## Not ported\n\nBlood doesn't have it:\n\n- Running on MySQL and MariaDB: there's no driver.\n- The database's own error text: `sql.Error` only says which kind of failure it was, so messages name the kind and the SQL.\n- Row cursors: `sql.Db` returns whole results. `lazy_by_id` and `chunk` read in pages.\n- Temporary tables on SQLite, which its engine refuses.\n- `#[seeder]` and `migrations!` discovery: functions can't be stored or found by name, so a layer lists them.\n\nLeft out of the proof of concept:\n\n- Schema dumps and squashing, `make:migration`, and creating a missing database.\n- Paginators here: the model package has pagination, and `for_page` with `count` pages a plain query.\n- Several named connections, read and write replicas, and opening pools from the configuration: the application provides one `sql.Db` pool.\n- Query listeners, hooks before a query, and transaction observers.\n- Encrypted columns, and derived bindings for enums and newtypes: bind `.name()` or the inner value.\n- Embeddings from text in vector queries.\n- A `migrate:fresh` for MySQL and MariaDB.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mattmiranda55/bloodylaravel/pkg/auth",
+    "mattmiranda55/bloodylaravel/pkg/cache",
+    "mattmiranda55/bloodylaravel/pkg/events",
+    "mattmiranda55/bloodylaravel/pkg/foundation",
+    "mattmiranda55/bloodylaravel/pkg/http",
+    "mattmiranda55/bloodylaravel/pkg/model",
+    "mattmiranda55/bloodylaravel/pkg/notifications",
+    "mattmiranda55/bloodylaravel/pkg/queue",
+    "mattmiranda55/bloodylaravel/pkg/testing",
+    "mattmiranda55/bloodylaravel/pkg/validation",
+    "mattmiranda55/bloodylaravel/skeleton"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

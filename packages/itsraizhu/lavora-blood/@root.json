@@ -1,0 +1,69 @@
+{
+  "key": "itsraizhu/lavora-blood",
+  "owner": "itsraizhu",
+  "repo": "Lavora-BLOOD",
+  "path": "",
+  "repo_id": 1513211696,
+  "first_party": false,
+  "name": "lavora",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "lavora.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Laundry Management System Built with BLOOD",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "2f192c0af6dfc667f86e31b6a71a98ee704f5a2d",
+  "latest_commit": 1798348563,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Lavora\n\nAplikasi manajemen laundry berbasis **Blood**, **SQLite**, dan antarmuka web sederhana (HTML/CSS/JavaScript). Lavora menyediakan antarmuka baris perintah (CLI), REST API HTTP, pengujian otomatis yang terisolasi per file SQLite, serta dashboard web untuk operasional harian.\n\n---\n\n## Fitur Utama\n\n* **Manajemen Pelanggan** — lihat daftar pelanggan, tambah pelanggan baru, dan hapus pelanggan (dilengkapi proteksi jika pelanggan masih memiliki pesanan aktif).\n* **Katalog Layanan** — tampilkan daftar layanan laundry beserta satuan dan tarif per unit.\n* **Manajemen Pesanan** — buat pesanan baru, validasi jumlah pesanan, serta perbarui status pesanan sesuai alur yang valid (`diterima` → `diproses` → `selesai` → `diambil`).\n* **Pencatatan Pembayaran** — catat pembayaran untuk pesanan dengan validasi nominal positif, metode pembayaran tidak kosong, dan pencegahan kelebihan bayar (*overpayment*).\n* **Ringkasan Dashboard** — statistik total pelanggan, total pesanan, total nilai pesanan, total yang sudah dibayar, dan sisa tagihan.\n* **Isolasi Database Test** — pengujian paralel aman dari bentrok kunci file SQLite (`SQLITE_BUSY`) melalui pemisahan `layer LavoraDb`.\n\n---\n\n## Struktur Proyek\n\n```text\nlavora-demo/\n├── api.blood       # Service LavoraDb, LavoraApi, DTO, handler SQLite, dan test HTTP\n├── main.blood      # Logika inti domain laundry, enum OrderStatus, dan entry point CLI\n├── server.blood    # Entry point HTTP server (port 8090, memakai LavoraDb.Prod)\n├── web/\n│   └── index.html  # Dashboard web (pelanggan, layanan, pesanan, status, pembayaran)\n├── data/\n│   └── lavora.db   # Database SQLite utama (file test_api_*.db diabaikan di Git)\n├── .gitignore      # Mengabaikan binary build dan database sementara\n└── README.md       # Dokumentasi proyek\n```\n\n---\n\n## Arsitektur Database (`LavoraDb`)\n\nAkses path database diabstraksikan lewat `service LavoraDb` di `api.blood` agar lingkungan produksi dan pengujian tidak saling mencampuri data:\n\n| Layer | Path Database | Penggunaan |\n|---|---|---|\n| `LavoraDb.Prod` | `data/lavora.db` | Server HTTP (`server.blood`) dan data utama |\n| `LavoraDb.Test` | `data/test_lavora.db` | Referensi layer database pengujian |\n| `LavoraDb.Test1` .. `TestN` | `data/test_api_*.db` | Isolasi per test case saat `blood test` berjalan paralel |\n\n> **Catatan:** Mode `WAL` diaktifkan pada file database SQLite untuk membantu efisiensi baca/tulis, sementara pengujian tetap menggunakan file terpisah per tes agar tidak terjadi `SQLITE_BUSY`.\n\n---\n\n## Prasyarat\n\n* **Blood** compiler & test runner (`blood`)\n* **SQLite** (lewat pustaka `bsqlite` bawaan paket proyek)\n* **Python 3** (opsional, untuk menjalankan reverse proxy UI di lingkungan lokal atau Google Colab)\n* **curl** (opsional, untuk smoke test endpoint)\n\n---\n\n## Dokumentasi REST API\n\nBase URL default saat dijalankan secara lokal:\n\n```text\nhttp://127.0.0.1:8090\n```\n\n### Daftar Endpoint\n\n| Method | Path | Deskripsi | Status Code |\n|---|---|---|---|\n| `GET` | `/api/health` | Mengecek status dan versi layanan API | `200` |\n| `GET` | `/api/dashboard` | Ringkasan statistik pelanggan, pesanan, dan pembayaran | `200`, `500` |\n| `GET` | `/api/customers` | Mengambil seluruh daftar pelanggan | `200`, `500` |\n| `POST` | `/api/customers` | Menambahkan pelanggan baru | `201`, `500` |\n| `DELETE` | `/api/customers/{id}` | Menghapus pelanggan berdasarkan ID | `200`, `404`, `409`, `500` |\n| `GET` | `/api/services` | Mengambil seluruh daftar layanan laundry | `200`, `500` |\n| `GET` | `/api/orders` | Mengambil seluruh daftar pesanan | `200`, `500` |\n| `POST` | `/api/orders` | Membuat pesanan baru | `201`, `400`, `404`, `500` |\n| `PATCH` | `/api/orders/{id}/status` | Memperbarui status pesanan | `200`, `400`, `404`, `409`, `500` |\n| `POST` | `/api/orders/{id}/payments` | Mencatat pembayaran untuk suatu pesanan | `201`, `400`, `404`, `409`, `500` |\n\n### Contoh Request & Response\n\n#### 1. Health Check — `GET /api/health`\n```bash\ncurl http://127.0.0.1:8090/api/health\n```\nResponse (`200 OK`):\n```json\n{\"status\":\"ok\",\"service\":\"lavora\",\"version\":\"0.1.0\"}\n```\n\n#### 2. Tambah Pelanggan — `POST /api/customers`\n```bash\ncurl -X POST http://127.0.0.1:8090/api/customers \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"name\":\"Budi Santoso\",\"phone\":\"081234567890\"}'\n```\nResponse (`201 Created`):\n```json\n{\"id\":14,\"name\":\"Budi Santoso\",\"phone\":\"081234567890\"}\n```\n\n#### 3. Hapus Pelanggan — `DELETE /api/customers/{id}`\n```bash\ncurl -X DELETE http://127.0.0.1:8090/api/customers/14\n```\nResponse (`200 OK`):\n```json\n{\"id\":14,\"deleted\":true}\n```\n* `404 Not Found`: ID pelanggan tidak ditemukan (`CustomerNotFound`).\n* `409 Conflict`: pelanggan masih memiliki pesanan (`CustomerInUse`).\n\n#### 4. Buat Pesanan — `POST /api/orders`\n```bash\ncurl -X POST http://127.0.0.1:8090/api/orders \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"customer_id\":1,\"service_id\":1,\"quantity\":3}'\n```\nResponse (`201 Created`):\n```json\n{\"id\":10,\"customer_id\":1,\"service_id\":1,\"quantity\":3}\n```\n* `400 Bad Request`: jumlah pesanan tidak valid (`InvalidQuantity`).\n* `404 Not Found`: pelanggan (`CustomerNotFound`) atau layanan (`ServiceNotFound`) tidak ditemukan.\n\n#### 5. Ubah Status Pesanan — `PATCH /api/orders/{id}/status`\nNilai status yang valid: `\"diterima\"`, `\"diproses\"`, `\"selesai\"`, `\"diambil\"`.\n\n```bash\ncurl -X PATCH http://127.0.0.1:8090/api/orders/1/status \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"status\":\"diproses\"}'\n```\nResponse (`200 OK`):\n```json\n{\"id\":1,\"status\":\"diproses\"}\n```\n* `400 Bad Request`: string status tidak dikenali.\n* `404 Not Found`: pesanan tidak ditemukan (`OrderNotFound`).\n* `409 Conflict`: transisi status tidak sesuai alur (`InvalidStatusTransition`).\n\n#### 6. Catat Pembayaran — `POST /api/orders/{id}/payments`\n```bash\ncurl -X POST http://127.0.0.1:8090/api/orders/1/payments \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"amount\":15000,\"method\":\"cash\"}'\n```\nResponse (`201 Created`):\n```json\n{\"id\":5,\"order_id\":1,\"amount\":15000,\"method\":\"cash\"}\n```\n* `400 Bad Request`: nominal `<= 0` (`InvalidAmount`) atau metode kosong (`InvalidPaymentMethod`).\n* `404 Not Found`: pesanan tidak ditemukan (`OrderNotFound`).\n* `409 Conflict`: total pembayaran melebihi nilai pesanan (`Overpayment`).\n\n---\n\n## Pengujian\n\nJalankan pemeriksaan tipe/kompilasi dan seluruh rangkaian test:\n\n```bash\nblood check\nblood test\n```\n\nUntuk menjalankan satu tes tertentu secara spesifik (misalnya saat debugging):\n\n```bash\nblood test 'lavora.Lavora HTTP API rejects invalid order quantity with 400' --engine native\n```\n\nStatus verifikasi terakhir: **21 passed** (`blood check` clean).\n\n---\n\n## Build & Menjalankan Server\n\n1. Kompilasi binary HTTP server:\n   ```bash\n   blood build lavora.server.main -o ./lavora-server\n   ```\n2. Jalankan server:\n   ```bash\n   ./lavora-server\n   ```\n3. Server akan menampilkan:\n   ```text\n   Lavora API listening on http://127.0.0.1:8090\n   ```\n\n---\n\n## Dashboard Web\n\nAntarmuka web berada di `web/index.html` dan mencakup:\n* Kartu ringkasan statistik dari `/api/dashboard`\n* Form tambah pelanggan & tombol hapus pelanggan\n* Tabel daftar layanan laundry\n* Form buat pesanan baru & tabel pesanan\n* Dropdown ubah status pesanan langsung (`PATCH /api/orders/{id}/status`)\n* Tombol `+ Bayar` untuk mencatat pembayaran (`POST /api/orders/{id}/payments`)\n\nAgar bebas kendala CORS (terutama saat dijalankan di Google Colab), sajikan `web/` lewat reverse proxy lokal pada port `8091` yang meneruskan semua request `/api/*` ke `http://127.0.0.1:8090`.\n\n---\n\n## Rencana Pengembangan Selanjutnya\n\n* Endpoint CRUD layanan (`POST /api/services`, `PATCH /api/services/{id}`).\n* Endpoint riwayat pembayaran per pesanan (`GET /api/orders/{id}/payments`).\n* Pengelolaan pesan error JSON yang lebih detail di respons HTTP.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

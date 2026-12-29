@@ -1,0 +1,121 @@
+{
+  "key": "didntchooseaname/focus/blood/focus/link",
+  "owner": "didntchooseaname",
+  "repo": "focus",
+  "path": "blood/focus/link",
+  "repo_id": 1462059665,
+  "first_party": false,
+  "name": "focus.link",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "focus.paths",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "focus.windows",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "focus.wire",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Focus opens your Markdown notes and Obsidian vaults. Your Obsidian vault in a native application: the same Markdown files, drawn without a web view. Written in Blood, with full-text search, graph view, Bases, diagrams, a PDF viewer, an assistant, an MCP server and an operations mode for pentest engagements. Linux builds.",
+  "topics": [
+    "desktop-app",
+    "full-text-search",
+    "graph-view",
+    "knowledge-base",
+    "linux",
+    "markdown",
+    "mcp",
+    "note-taking",
+    "notes",
+    "obsidian",
+    "obsidian-alternative",
+    "pentesting",
+    "pkm",
+    "red-team",
+    "second-brain",
+    "wayland",
+    "blood",
+    "mermaid",
+    "pdf-viewer"
+  ],
+  "default_branch": "main",
+  "latest_sha": "0f6c41c73b57670a6dc756c3c55edbb30996d21c",
+  "latest_commit": 1798503947,
+  "versions": [
+    "v0.13.0",
+    "v0.12.0",
+    "v0.11.1",
+    "v0.11.0",
+    "v0.10.0",
+    "v0.9.0",
+    "v0.8.0",
+    "v0.7.1",
+    "v0.7.0",
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.0",
+    "v0.3.4",
+    "v0.3.3",
+    "v0.3.2",
+    "v0.3.1",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "AGPL-3.0",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/focus/link/README.md",
+  "readme": "# focus.link\n\nHow another program of the same user talks to the open application. The MCP server asks, and so does a second\nlaunch of the application. The window answers. One line of JSON goes each way, over a Unix socket, and then the\nconnection is over.\n\n- `message.blood`: `Request` and `Answer`, and the limits of a request. `arrival.blood`: what a launch was given.\n- `place.blood`: `socket_of(vault)`, where the application that shows this vault listens, and\n  `socket_of_launches(folder)`, where the one that has its settings in this folder hears of other launches.\n- `ask.blood`: `ask(socket, request)`, for the program that asks. It waits 5 seconds at most, and 10 for a line\n  that is captured, because the window writes it before it answers.\n- `entrance.blood`: `enter(socket, arrival)`, for a launch. It is the first one, or gives what it has to the first.\n- `listener.blood`: `Listener`, for the application. It has no task of its own.\n\n## In a window\n\n```blood\nlet link = Listener.open(socket_of(vault) ?? return)?\n\n// each turn, in the function that declares what to wait for\nfor descriptor in model.link.descriptors() { sh.fd(descriptor, .Link(descriptor)) }\n\n// on the message .Link(descriptor)\nfor call in move model.link.ready(descriptor) {\n    let answer = model.answer_to(call.request)\n    let _ = model.link.answer(move call, answer)\n}\n```\n\nA `Call` is linear, so a request that nobody answers does not compile. Declare the descriptors anew\neach turn: a connection that is over leaves the list at once, and its number is not used again\nbefore a turn went by without it.\n\n`ready` never waits. `answer` waits a tenth of a second at most, and only for a caller that does not\nread what it asked for: it then says so. The listener keeps 8 callers. One that did not finish its request after 5\nseconds leaves its place to the next. One whose request is with the window keeps its place.\n\n## One window for the settings\n\n```blood\nlet entered = try enter(socket_of_launches(folders.config) ?? .., arrival)\nmatch move entered {\n    .Ok(.Some(listener)) => // the first launch: `ready` brings `.Arrive` and `.Capture`\n    .Ok(.None) => // the first launch has it all: this one ends\n    .Err(why) => // no other launch can be reached: this one opens its window all the same\n}\n```\n\n- Answer `.Arrive` with `.Done` at once, before the files are opened: the other launch waits for it.\n- Answer `.Capture` with `.Written(path)` once the line is on the disk, `.NoVault` when the window shows none, or\n  `.Failed(why)`. After `.NoVault` the terminal writes the line itself.\n- The token of an `Arrival` is what a desktop needs to let the window come to the front. One that looks odd is\n  dropped, and the files open all the same.\n- A launch has 256 files, 16 addresses of 64 KiB and 256 KiB in all, at most. A line that is captured has 64 KiB.\n\n## Who can talk\n\n- The socket is in `$XDG_RUNTIME_DIR/focus`, a folder that is made or put at `0700`. Only its owner\n  can do that, so the folder of somebody else is refused. The socket is at `0600`, whatever the umask.\n- Both sides ask the system who is at the other end, and refuse another user.\n- A socket that a program left behind is replaced. Any other file in the way is kept, and refused.\n\n## Unlike the version in Rust\n\n- `Reload` is new. An older application says that it cannot read it.\n- The limits of a request are applied by the listener, so the window gets no request beyond them.\n- Launches use the same listener as the MCP server. One that is slow holds no other up: the version in Rust heard\n  them one after the other.\n- Two launches at the same time, or one that starts as the window closes, try again up to three times. One of them\n  could be left without a window or without its files.\n- What cannot be opened is not lost: a launch that the first one refuses opens a window and says why.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "didntchooseaname/focus/blood/focus/app",
+    "didntchooseaname/focus/blood/focus/arriving",
+    "didntchooseaname/focus/blood/focus/mcp",
+    "didntchooseaname/focus/blood/focus/view/arriving"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

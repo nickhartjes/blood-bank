@@ -1,0 +1,55 @@
+{
+  "key": "arobida/m2v-bd",
+  "owner": "arobida",
+  "repo": "m2v-bd",
+  "path": "",
+  "repo_id": 1510899559,
+  "first_party": false,
+  "name": "m2v_bd",
+  "version": "0.1.3",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "model2vec written in blood 🩸",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "72c9d62eda02ce1c9b406b4c353bd863059b5563",
+  "latest_commit": 1798482442,
+  "versions": [
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# m2v-bd\n\n[model2vec-rs](https://github.com/MinishLab/model2vec-rs)'s command-line tool, rewritten in [Blood](https://github.com/anomalyco/blood). It turns text into static embeddings.\n\n```sh\nblood build m2v_bd.main -o m2v_bd\n./m2v_bd encode-single \"parse command line arguments\" minishlab/blink-code-16M\n./m2v_bd encode texts.txt ./my-model --output embeddings.json\n```\n\n`encode` takes a text, or a file with one text per line. The model is a local folder or a Hugging Face repo ID.\n\nSparse models such as `minishlab/shimmer` work too. They encode documents, or search queries with `--query`, and the score of a document is the dot product of the two. Each text becomes `{\"indices\":[...],\"values\":[...]}`, always as JSON:\n\n```sh\n./m2v_bd encode docs.txt minishlab/shimmer --output docs.json\n./m2v_bd encode-single --query \"how do cats purr\" minishlab/shimmer\n```\n\n- Hub downloads need `curl` and are cached in `~/.cache/m2v-bd` (or `$XDG_CACHE_HOME/m2v-bd`). Set `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN` to send a bearer token for private or gated models; `HF_TOKEN` takes precedence.\n- Loading a `tokenizer.json` of 4 MiB or more with a Unigram model saves the parsed vocab in `vocab/` under that cache directory (about 18 MB for the multilingual model), so later runs start much faster. Each model gets its own file, matched by the content of its `tokenizer.json`, and the four most recently used are kept. The folder is safe to delete.\n- Supported tokenizers: WordPiece with BERT normalization, Unigram, and BPE. Unigram and BPE work with Metaspace, ByteLevel, WhitespaceSplit and Split pre-tokenizers, and with SentencePiece `Precompiled` normalizers. Added tokens work with all their flags. Anything else is refused with an error.\n- Blood library API: `resolve_model_files`, `Encoder`, and teacher tokenization on `Tokenizer`, documented below. The Rust and Python library APIs are not reproduced.\n- Left out on purpose: int8 quantization of a loaded model, which only makes a single run slower. Use a model published as int8, such as `minishlab/blink-8M-int8`.\n\n`unicode_tables.blood` is generated: `cargo run --release --manifest-path tools/ucd-gen/Cargo.toml > unicode_tables.blood`.\n\nSee `THIRD_PARTY_LICENSES` for the original project's license.\n\n## Use as a package\n\nm2v_bd can also be a dependency of another Blood program, which calls `resolve_model_files` and `Encoder` directly. Add it to your `package.blood`:\n\n```blood\nPackage {\n    name: \"demo\"\n    entry: \"demo.main\"\n    deps: [Dep { name: \"m2v_bd\", source: .Git { url: \"https://github.com/arobida/m2v-bd.git\", tag: \"v0.1.3\" }, caps: [.Fs, .Env, .Process, .Scheduler] }]\n}\n```\n\nThen run `blood pkg lock`.\n\nA minimal program that loads a model and encodes one text:\n\n```blood\nnamespace demo\n\npub fn main() -> u8 {\n    provide { std.sys.Host, std.tasks.PoolTasks } {\n        try {\n            let a = std.os.args()\n            let files = m2v_bd.resolve_model_files(a[0])?\n            let tokenizer = std.sys.Fs.read(files.tokenizer)?\n            let model = std.sys.Fs.read(files.model)?\n            let config = std.sys.Fs.read(files.config)?\n            // true encodes queries with a sparse model; a dense model refuses it.\n            let encoder = m2v_bd.Encoder.from_bytes(tokenizer, model, config, false)?\n            match encoder {\n                .Dense(m) => {\n                    let row = m.encode(\"parse command line arguments\")\n                    std.sys.Stdio.write_out(\"dense dim ${row.len()} first ${row[0]}\\n\")?\n                },\n                .Query(s) => {\n                    let q = s.encode_query(\"how do cats purr\")\n                    std.sys.Stdio.write_out(\"query nonzero ${q.indices.len()}\\n\")?\n                },\n                .Document(s) => {\n                    let d = s.encode_document(\"how do cats purr\")\n                    std.sys.Stdio.write_out(\"document nonzero ${d.indices.len()}\\n\")?\n                },\n            }\n            0\n        } catch {\n            m2v_bd.ModelError { message } => {\n                std.sys.Stdio.eprintln(\"error: $message\")\n                1\n            },\n            std.sys.IoError { path, .. } => {\n                std.sys.Stdio.eprintln(\"io error: $path\")\n                1\n            },\n        }\n    }\n}\n```\n\n`resolve_model_files` takes a local folder in one of its supported layouts, or a Hugging Face repo ID. A path that does not exist is treated as a repo ID and downloaded with `curl` into the cache (`~/.cache/m2v-bd`), so it may use the network. With a dense model, `Encoder.from_bytes` returns `.Dense`, and passing `true` is an error. With a sparse model, it returns `.Query` for `true` and `.Document` for `false`.\n\n`StaticModel.encode_batch` returns one flat `Vec<f32>` of `texts.len() * dim` values. The vector for `texts[i]` is at `[i * dim .. (i + 1) * dim]`, in input order.\n\n## Teacher tokenization\n\nFor teacher distillation and featurization (BERT, XLM-RoBERTa), `Tokenizer` has a second tokenization entry point next to `tokenize`:\n\n```blood\npub fn Tokenizer.tokenize_teacher(t: Tokenizer, text: str, max_length: u64) -> Vec<u32>\n```\n\n`Tokenizer.tokenize(text, max_length)` is unchanged for static models: it pre-cuts text by `max_length * median_token_length` characters, cuts to `max_length` ids, and drops `unk_id` tokens.\n\n`tokenize_teacher` instead:\n\n- runs the loaded tokenizer pipeline (added tokens, normalizer, pre-tokenizer, then WordPiece or Unigram/Viterbi), reusing the same implementation as `tokenize`;\n- keeps `unk_id` tokens, including unknown words and literal `<unk>`/`[UNK]` tokens;\n- returns at most the first `max_length` ids (`0` returns `[]`), with no character-count pre-truncation;\n- adds no special tokens or padding and ignores `post_processor`, leaving wrapping to the caller.\n\nPass the content budget (`max_seq_len - 2`) as `max_length`, then wrap and pad in the caller. BERT uses `[CLS]` and `[SEP]`; XLM-RoBERTa uses `<s>` (id 0) and `</s>` (id 2), whose literal text inside `text` is tokenized by Unigram like any other vocab piece:\n\n```blood\nlet tokenizer = m2v_bd.Tokenizer.from_json(std.sys.Fs.read(files.tokenizer)?)?\nlet content = tokenizer.tokenize_teacher(text, max_seq_len - 2)\nlet seq: Vec<u32> = [bos_id] // 0 for `<s>`, or the BERT `[CLS]` id\nseq.append_cloned(content)\nseq.push(eos_id) // 2 for `</s>`, or the BERT `[SEP]` id\n```\n\n`tokenize_teacher` does not add padding masks, token type ids, or pair sequences, and does not apply `post_processor`.\n\n### Reference checks\n\n`tools/check_teacher_tokenizer.py` checks `tokenize_teacher` and caller-side wrapping against Python `tokenizers==0.22.2` (padding and truncation disabled for content ids, then sliced to `max_length`; `tokenizers` truncation plus `post_processor` for wrapped sequences). It verifies the tokenizer JSON SHA-256 of each cached snapshot and downloads nothing. Pinned fixtures:\n\n- `optimum-intel-internal-testing/tiny-random-xlm-roberta` at `6f420d7386861f787448a3ecc1e3ecb8c64ddc90` (Unigram)\n- `optimum-intel-internal-testing/tiny-xlm-roberta` at `771f2933e68e28539c4c855bc679336459f8bb3d` (Unigram)\n- `sentence-transformers/all-MiniLM-L6-v2` at `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` (WordPiece)\n- `BAAI/bge-base-en-v1.5` at `a5beb1e3e68b9ab74eb54cfd186867f64f240e1a` (WordPiece)\n\nIt also checks synthetic WordPiece and Unigram tokenizers. Run with the pinned package version:\n\n```sh\nuv run --offline --with tokenizers==0.22.2 python tools/check_teacher_tokenizer.py\n# release-mode probe:\nuv run --offline --with tokenizers==0.22.2 python tools/check_teacher_tokenizer.py --release\n```\n\n`blood test -k teacher` runs the Blood teacher tests, including the cached pinned XLM-R fixtures when they are present in `$HF_HOME/hub` or `~/.cache/huggingface/hub`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "arobida/m2v-bd/cli"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

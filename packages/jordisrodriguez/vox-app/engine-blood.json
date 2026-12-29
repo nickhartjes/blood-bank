@@ -1,0 +1,42 @@
+{
+  "key": "jordisrodriguez/vox-app/engine-blood",
+  "owner": "JordiSRodriguez",
+  "repo": "vox-app",
+  "path": "engine-blood",
+  "repo_id": 1515890582,
+  "first_party": false,
+  "name": "oye",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Stdio",
+    "Clock"
+  ],
+  "entry": "oye.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Dictation that runs whole on your PC. Windows, English and Spanish.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "e96f7606490751e1889d92e2150bac0c06034c57",
+  "latest_commit": 1798445464,
+  "versions": [
+    "v0.1.0-1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine-blood/README.md",
+  "readme": "# The speech engine in Blood\n\nWhisper on the graphics card, written in [Blood](https://github.com/anomalyco/blood) with Vulkan. It talks to Vox like `crates/vox-engine` (protocol 7, frames on stdin and stdout), so `oye.exe` ships as `vox-engine.exe`, with nothing else to install: no CUDA libraries, only the driver.\n\nIt reads the same `ggml-*.bin` models: f16, q8_0 and q5_0. On a card with 8-bit cooperative matrices it works with those.\n\n## What is where\n\n- `serve.blood`: the protocol, the queue and what is remembered of each sound. With no arguments the program is the engine.\n- `search.blood`: writing the text. It keeps the tree of texts it has looked at, so that more sound of the same phrase only costs what is new. For the text someone waits for, the decoder reads again only the end and wherever it had doubts (`Ask.keep`, `Ask.doubt`).\n- `net.blood`: the model, as programs for the card. In the silence after the sound it only works on one position of every 16, or of every 4 when the model has fewer decoder layers than encoder layers (`thin`). Over 60 recordings that mix Spanish and English, with one of every 16, TheWhisper (4 decoder layers) was less than 80 % sure of the language in 14 and took 8 for English, with 69 wrong words of 1,626; with one of every 4, one, and 54 wrong words. large-v3 was sure in the 29 it was tried on. It costs some 60 MB. Those models also hear the whole dictation again each time (`grow`): when more is said after a pause, the silence they summed up then goes on saying that nothing follows, and TheWhisper ended there, sure of itself. That gives back some 150 MB, what is kept of each layer of the encoder. `mel.blood`: the spectrogram. `model.blood`: the file. `doubts.blood`: how sure it is of each word.\n- `sh/`: the programs for the card, in GLSL. `gpu/`: the C that talks to Vulkan and Windows; `gpu/blobs.c` is `sh/` compiled.\n- `main.blood`: with arguments, it measures. `lab.blood` (`--lab`) times matrices of made-up sizes: **not on a card that draws a screen**, it has reset the driver once.\n\n## A driver that falls\n\nOn 24 December 2026 an RTX 4090 (driver 621.47, Windows) reset twice while trying shapes of matrix that Vox does not use. The cause is not proven. The checks below found no read outside a buffer, and NVIDIA has [acknowledged a fault](https://forums.developer.nvidia.com/t/windows-vulkan-unused-compute-pipeline-causes-device-loss-on-rtx-4090-4070-super/383848) where a program that only exists, and never runs, loses the card. So:\n\n- The engine makes no program that it will not run (`Uses` in `net.blood`), and makes them all before it listens.\n- `Net.step` refuses what does not fit before it is sent.\n- When the card is lost the engine leaves without answering the work under way, and Vox starts it again and sends that work once more (`a_card_that_is_lost_costs_no_dictation` in `vox-core/tests/engine_supervision.rs`). The new one waits up to 5 seconds for the card.\n- What the driver knows of the fault goes to the log: the address, and with `VX_WATCH=1` the program too.\n- A new shape does not go to a card that draws a screen until somebody agrees to that risk.\n- `vx_besides` says in the log what the driver keeps in the card besides what the engine asked for, and again when it grows by 64 MB. The engine's messages go straight to the pipe, not through C's `stderr`: with the first version that wrote this line, none reached Vox's log on Windows, though they did in Wine.\n\nWhat others have found since points the same way. A program that does not fit in the registers keeps the rest in memory of each thread, and with [a lot of it](https://forums.developer.nvidia.com/t/vulkan-621-47-device-lost-local-memory-backing-size-wraps-at-32-bits-above-16448-bytes-thread/393078) the card is lost; the driver may also make such a version of a program by itself while it runs. llama.cpp is [leaving out its large tiles](https://github.com/ggml-org/llama.cpp/pull/35147) for that. Whether that is what reset the 4090 is not proven: `--lab` tried larger blocks than those Vox uses, but the shape of the second time was no larger. With the ones Vox uses, Windows counted 231 MB more than the engine asks for, after nine dictations and again with the next version, which asks for 667 MB less: a fixed cost, and about 1 KB for each thread if all of it were that.\n\n## Memory\n\nWith large-v3 the engine takes 2,180 MB: 1,693 of the model, in 8 bits, and the rest to work. That room is for some seven seconds of speech and 1,024 cells of text (`HEARS`, `KEEPS`). It grows by half when three quarters are in use, after answering, up to 30 seconds and 2,560 cells (some 2,820 MB in all), and goes back after half a minute with no work (`Net.room`, `Net.widen`, `Net.shrink`). The programs and their shapes are the same whatever the room. If the card is full, the engine lets go of the sound it remembers and hears it again.\n\n## Cohere Transcribe 2\n\n`cohere.blood` runs the small and the large one from the Q8_0 GGUF files of transcribe.cpp, and Vox asks for them over the same protocol. Weights stay in the 8 bits of the file and are multiplied in 16. It writes the likeliest token each time, as the original, and tries the last draft in one go. It finds the languages on its own. The words of the prompt are a bonus for what the model has already begun, as in `vox-engine-light`.\n\n    ENGINE MODEL.gguf SHADERS --cohere [--words FILE] [--twice] WAV...\n\nWhat is added after a product is stored 16 times: the units for matrices take 16 rows of it at once.\n\n## Building\n\nFrom Linux, `tools/build-windows.sh oye.exe`. After a change in `sh/`: `sh sh/build.sh` (glslang 16) and `python3 sh/blobs.py`.\n\n## Checking\n\nEverything runs on any computer with Mesa's llvmpipe, slowly; `ggml-tiny.bin` is enough.\n\n- `VX_GUARD=1` with `--emu` and the shapes of the real card (see `Engine.open`) stops at the first read or write outside a buffer, and says at the end which programs `NEVER RAN`: those are not checked, so use a sound and words long enough. It cannot check the units for matrices, which only a real card has. Do it before a change of `sh/` or `net.blood` reaches a real card.\n- `ENGINE MODEL.gguf SHADERS x --cohere --check` (and `--emu`): Cohere 2, the products of this card against plain ones. Do it first on a new card.\n- `ENGINE --serve --shaders spv --emu`: the engine as Vox runs it, with the programs of the real card.\n- `VX_STATS=1 ENGINE x \"\" --programs NAME:NUMBERS...`: makes programs, runs none, and shows what the driver says of each.\n- `tools/habla.py ENGINE MODEL WAV`: every message of the protocol.\n- `tools/dictar.py ENGINE MODEL EVERY_MS WAV...`: drafts and a final text, as Vox asks for them.\n- `tools/seguido.py \"ENGINE ARGS\" MODEL EVERY_MS WAV[:SECONDS]... [waitSECONDS]`: several dictations in a row, with the text and the score of each answer, to compare two versions. With `VX_FULL=MB` the card has only so much memory.\n- `tools/firmes.py`: how often the words shown as settled change later.\n\nVariables: `VX_TALK=file` writes down what each work took, without its text; `VX_AHEAD` says how much to ask Windows for (0, nothing; 1, priority in the processor; 2, also in the card).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

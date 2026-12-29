@@ -1,0 +1,144 @@
+{
+  "key": "igbanam/vein/pkg/vein/storage",
+  "owner": "igbanam",
+  "repo": "vein",
+  "path": "pkg/vein/storage",
+  "repo_id": 1511389727,
+  "first_party": false,
+  "name": "vein.storage",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "vein.crypto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random",
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "vein.mime",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Vein (a.k.a \"Blood on Rails\") is an opinionated web development framework. Speed, replicability and scalability are a few of its goals.",
+  "topics": [
+    "blood-lang",
+    "framework",
+    "web-development"
+  ],
+  "default_branch": "release",
+  "latest_sha": "8104303baa6cf40545c1fe4c1dbbe01970cf8da6",
+  "latest_commit": 1798569035,
+  "versions": [
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/vein/storage/README.md",
+  "readme": "# vein.storage\n\n## Purpose\n\nFiles for Vein apps: bytes kept by key (`Blobs`), a row per file (`Blob`, table `vein_blobs`),\nlinks from records to files (`attach`, `attached`, `detach`), image variants and previews,\ndirect uploads, `Files`, the service that serves a file by signed path, and the clean-up of\nfiles nothing refers to. The contract is section 19 of\n`docs/design/2026-12-24-vein-contracts.md`.\n\n## Seams\n\n- The service `Blobs` (`put`, `get`, `get_range`, `remove`, `exists`, `url`, `upload_target`)\n  with `Blobs.Disk(root)` and `Blobs.Memory`; the S3 layer is `vein.storage.s3.Blobs`.\n- `Blob { id, key, filename, content_type, byte_size, checksum, created_at }`; `store`, `attach`,\n  `attached`, `detach`, `purge`, `signed_path`, `find`, `schema_sql`.\n- Media: `variant(blob, Variant { width, height, fit, format })`, `Fit` (`Limit`, `Fill`, `Pad`),\n  `preview(blob, spec)`, `analyze(blob)` → `Metadata`; the service `Previewer` with\n  `Previewer.Tools(work_root)` and `Previewer.None`.\n- Serving and uploads: `Files` (`show`, `redirect`, `direct_upload`, `disk_upload`), mounted at\n  `FILES_PATH` (`/vein/files`), layer `Files.Live`; `DIRECT_UPLOADS_PATH`, `UploadTarget`,\n  `blob_from_signed`, `disk_upload_bytes`; the script `js/vein_upload.js` (see `js/README.md`).\n- Clean-up: `purge_if_unattached(blob) -> bool`, `sweep_unattached(older_than, limit = 500, after\n  = 0) -> Swept`, `sweep_disk_tmp(root, older_than) -> Swept`, and `Swept { removed, kept, failed,\n  last, examined }`.\n- `Error`: `NotFound` (404), `Io` (500), `TooLarge` (413), `Integrity` (422), `Unavailable { tool\n  }` (503), `Timeout` (504), `Database` (500), `Signature` (404).\n\n## Guarantees\n\n### Storing and serving\n\n- `store(filename, content_type, data)` takes at most 100 MiB. The stored type comes from the\n  bytes (`vein.mime.sniff`); a declared type is kept only when the bytes are not recognised and\n  it is `text/plain`, `text/csv`, `application/octet-stream`, `application/pdf` or\n  `application/zip`. `checksum` is the lowercase hex SHA-256 of the bytes.\n- `signed_path(blob, expires_in)` gives `/vein/files/<token>/<filename>`, valid for at most seven\n  days. The path holds only `[A-Za-z0-9._%/-]`.\n- `Files.show` answers 404, the same way, for a forged, tampered, expired or foreign token, a blob\n  that is gone, or a filename that is not the blob's own. Every answer says\n  `X-Content-Type-Options: nosniff`. A file is served `inline` only when its type is PNG, JPEG,\n  GIF, WebP or PDF and its first bytes are that type; every other file (HTML, SVG, all text, a\n  declared but unrecognised PDF) is an `attachment` and carries\n  `Content-Security-Policy: default-src 'none'; sandbox`.\n- `Files.redirect` sends only a file served inline to the backend's own URL; every other file is\n  served by `Files` itself.\n- `Blobs.Disk(root)` keeps a file at `<root>/<k[0..2]>/<k[2..4]>/<key>`; keys are 28 characters\n  of `[a-z0-9]` (any other key is `NotFound` before the file system is touched); files are made\n  `0600` and key folders `0700`; a write goes to a temporary file created exclusively and renamed\n  into place, so two writes of one key each write their own file and the last rename wins.\n\n### Media\n\n- `variant` resizes or re-encodes an image in Blood (`image`), with no outside tool: `Limit`\n  (inside the box, never enlarged), `Fill` (cover, crop from the centre), `Pad` (inside, centred\n  on a box-sized canvas); `png`, `jpeg` (quality 82) or `webp`, empty to keep the source's. A\n  variant is made and stored on first request and recorded (`vein_variant_records`).\n- `preview(blob, spec)` is a still of a video (the frame at one second) or a PDF (the first\n  page), then `variant(still, spec)`. A still that failed `Integrity`, `TooLarge` or `Timeout` is\n  recorded and later previews fail the same way without running the tool; a recorded `Timeout` is\n  honoured for one hour, then tried again.\n- `Previewer.Tools(\"tmp\")` runs `ffmpeg`, `ffprobe` (MP4 and WebM only, demuxer pinned from the\n  sniff, `-protocol_whitelist file`) and `pdftoppm` by absolute path from `/usr/local/bin`,\n  `/opt/homebrew/bin`, `/usr/bin` or `/bin`, with an argument array, an environment of only that\n  `PATH`, a 30-second budget and 20 MiB of output at most, in a fresh `0700` folder removed\n  afterwards. Only bytes the sniffer names a video or a PDF reach a tool.\n\n### Clean-up\n\nA blob is *referred to* when an attachment names it or one of its variants, or when a variant\nrecord makes it another blob's variant.\n\n- `purge_if_unattached(blob)` deletes the blob's row only when nothing refers to it, in one\n  statement, then its variants' records, attachments and rows, and removes all their bytes inside\n  the same write transaction. A removal that fails rolls the rows back, so it never leaves bytes\n  without a row. On PostgreSQL (READ COMMITTED) it locks the blob's row, then its variants' rows,\n  with `lock_timeout` 5 s: a concurrent attach either commits first and is seen (the blob stays) or\n  waits and then fails on the foreign key. Held on PostgreSQL 15 and 19 by `tools/vein-pg`.\n- `sweep_unattached(older_than, limit, after)` examines at most `limit` blobs with an id above\n  `after`, oldest id first, that nothing refers to and that were created more than `older_than`\n  ago, and purges each through `purge_if_unattached`. A grace below two hours (negative included)\n  is read as two hours: a direct upload's target is valid for one hour. `Swept`: `removed` (what\n  went), `kept` (attached meanwhile, already gone, or held by a reference: a foreign key refusal),\n  `failed` (any other failure; three in a row stop the call), `last` (the highest id examined, or\n  `after`), `examined`. Walk the whole table by calling again with `after = last` while\n  `examined == limit`.\n- `sweep_disk_tmp(root, older_than)` removes the `<key>.<n>.tmp` files a crashed `Blobs.Disk`\n  write left in the key folders, older than `older_than`; it never follows or removes a symbolic\n  link and leaves every other file. It fails nothing.\n- What stays: a blob attached to a record; one saved rich text embeds; one holding an inbound\n  message; every variant of a blob that stays; a blob whose variant is attached.\n- An app's own foreign key to `vein_blobs` keeps a file (counted `kept`). SQLite on Blood 0.0.25\n  enforces foreign keys by default (no pragma; pinned by `foreign_keys_tests.blood`).\n\nWhat users may be promised: Vein removes a stored file only when nothing is attached to it or to\nany of its variants, and only once it is older than the grace period, which **counts from the\nupload**, not from the detachment: 24 hours in generated apps, at the next nightly run. It removes\na file's variants with it and the temporary files a crashed disk write left. A file attached to a\nrecord, embedded in saved rich text, or copied from a message onto a record of the app's is never\nremoved by these jobs.\n\nNot promised: that a file detached today is kept for a further day; that an image uploaded into\nan editor survives if the text is saved more than a day later (**a missing embed is dropped from\nthe saved text without an error**); that bytes left by a failed write are always found; that\nclean-up is prompt during a storage outage; that a reference the app keeps to a blob outside\n`vein_attachments` protects it.\n\n## Limits\n\n- **An app's key to `vein_blobs` declared `ON DELETE CASCADE` or `SET NULL` lets the sweep delete,\n  or blank, the app's own rows.** A key declared `DEFERRABLE INITIALLY DEFERRED` refuses only at\n  the commit, after the bytes went: the row comes back without its bytes (`failed`).\n- On SQLite the purge holds the write lock while the bytes are removed: with a failing remote store\n  that is up to 90 s per blob, and every writer of the app waits. A job calling it must not retry\n  at once. Never call it inside a caller's transaction.\n- Failures that are not consecutive are not capped: one call of 500 candidates each waiting the 5 s\n  lock timeout could take about 40 minutes.\n- **The nightly walk is capped** (L-walk-limit): the generated `StorageSweep` looks at no more than\n  10,000 candidates a night, from the lowest id, keeping no place between nights. An app holding\n  more than 10,000 files by its own references to `vein_blobs` (not through attachments) that are\n  older than its orphans reaches no orphan until it raises `MOST_SWEEP_ROUNDS` in its\n  `app/storage_sweep.blood`; the night's record shows it (`kept` near `examined`, `more=true`).\n- Bytes that no row names (a `store` whose insert and byte removal both failed) have no deletion\n  path: no `Blobs` operation lists keys.\n- Memory: a whole-file reply holds the file in memory. `Files.Live` counts the bytes of whole-file\n  replies **while they are built** and answers 503 (`Retry-After: 1`) past 256 MiB; provide it once\n  around the app's serve. Bytes the server is still writing to slow clients are not counted:\n  they are bounded only by the server's connection limit. A single-`Range` reply is not counted;\n  it holds at most its part, under 64 MiB.\n- Uploads to `Files.disk_upload`: on Blood 0.0.25 the server reads the whole request body (up to\n  100 MiB) into memory before `disk_upload` runs (`BodyPlan.Spool` is not built). What bounds the\n  bodies held at once is the generated `Site.Root`, which takes at most four disk-upload bodies at\n  once per process and answers 503 past that before reading a body.\n- `blob_from_signed` cannot check that the bytes exist: a form submitted before its upload\n  finished attaches a byte-less blob, and `show` answers 404. An S3 direct upload is never\n  sniffed.\n- A PNG source over 16,777,216 bytes fails `TooLarge` before decoding (Blood's `image` cannot\n  decode some such files); other sources over 50 MiB or 16,777,216 pixels are `TooLarge`; a side\n  is held at 4,096. Each distinct variant spec is a new stored file: fix sizes in code.\n- **Make previews in a job.** A tool run (up to 30 s) and an S3 read with retries block the\n  calling thread, on the serving reactor every other request of the worker. A tool child has no\n  memory limit of its own: limit the container's memory in production. The generated `Dockerfile`\n  installs none of the tools: add `ffmpeg poppler-utils` to show video and PDF previews.\n- `Blobs.Disk` does not `fsync`.\n\n## Personal data\n\nUploaded files can hold personal data.\n\n| Store | Setting (default) | Deletion path |\n|---|---|---|\n| a file attached to a record | none: kept while attached | `purge(blob)` when the record is deleted or a person asks for erasure; `detach` removes links only |\n| a file nothing is attached to | `storage.sweep_grace_hours` (24, 2–87,600; counted from the upload) | the nightly `StorageSweep` in generated full apps: `sweep_unattached` walked with the cursor, at most 10,000 a night from the lowest id, then `sweep_disk_tmp` for `.tmp` files |\n| `.tmp` files of a crashed disk write | the same grace | `sweep_disk_tmp` in the same job |\n\n`purge(blob)` deletes, in one transaction, the blob's row, its links and its variants' rows, then\nremoves the bytes of every row it deleted; bytes already gone are not an error. The sweep needs\n`jobs work` and `jobs schedule` running. Backups of the database and of the storage root keep\ndeleted files until the backups expire; plan their retention with the same care.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "igbanam/vein/examples/blog",
+    "igbanam/vein/pkg/vein/mailbox",
+    "igbanam/vein/pkg/vein/richtext",
+    "igbanam/vein/pkg/vein/storage/s3",
+    "igbanam/vein/tools/vein-pg"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

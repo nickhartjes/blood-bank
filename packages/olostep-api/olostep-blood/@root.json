@@ -1,0 +1,68 @@
+{
+  "key": "olostep-api/olostep-blood",
+  "owner": "olostep-api",
+  "repo": "olostep-blood",
+  "path": "",
+  "repo_id": 1516575869,
+  "first_party": false,
+  "name": "olostep",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "blood SDK of the Olostep API (olostep.com)",
+  "topics": [
+    "information-technology",
+    "web-crawler",
+    "web-data",
+    "web-scraping"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9a3b8c9a98b552749c6517926bf8056533b521a3",
+  "latest_commit": 1798569709,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Olostep SDK for Blood\n\n> [!WARNING]\n> **This SDK is experimental. Do not use it in production.** Blood and its `http` package still\n> change between releases, and the TLS code in `http` is early pre-alpha and unaudited.\n\n`olostep` calls the [Olostep API](https://docs.olostep.com) from Blood. It covers scrapes, batches,\ncrawls, maps, answers, searches and retrieve. It supports exactly one compiler: `blood` 0.0.26.\n\nThe SDK opens no connection itself. Its functions declare `needs { http.Client }`, and your program\nprovides the transport.\n\n## Install\n\nVersion 0.1.0 is not released yet. After the release, add the package by its Git tag. List `http`\nas well, because your program names its layers.\n\n```blood\nPackage {\n    name: \"app\"\n    toolchain: \"0.0.26\"\n    entry: \"app.main\"\n    deps: [\n        Dep {\n            name: \"olostep\"\n            source: .Git { url: \"https://github.com/olostep-api/olostep-blood.git\", tag: \"v0.1.0\" }\n            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]\n        }\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n    ]\n    grants: [\n        Grant { via: [\"olostep\", \"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"olostep\", \"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"olostep\", \"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nKeep the three grants as they are. With `http` as a direct dependency, `blood` refuses a fourth grant\nfor `[\"olostep\", \"http\"]`.\n\nThen run `blood pkg lock`.\n\n## Quickstart\n\nGet an API key from [Olostep.com/dashboard](https://www.olostep.com/dashboard). Set `OLOSTEP_API_KEY`, and run this program with `blood run`:\n\n```blood\nnamespace app\n\nfn scrape_markdown(client: olostep.Client, url: str) -> str\n    needs { http.Client }\n    fails { olostep.ApiError, olostep.DecodeError, olostep.TransportError, olostep.ValidationError, olostep.TimeoutError }\n{\n    let scrape: olostep.Scrape = client.create_scrape(olostep.ScrapeRequest {\n        url_to_scrape: url.clone()\n        formats: [\"markdown\"]\n    })?\n    let content: Option<view std.json.Value> = scrape.result.get_view(\"markdown_content\")\n    if content is .Some(value) { value.as_str() ?? \"\" } else { \"\" }\n}\n\nfn report(api_key: str, url: str) -> str needs { http.Client } {\n    try {\n        let client: olostep.Client = olostep.Client.new(api_key)?\n        defer client.close()\n        scrape_markdown(client, url)?\n    } catch {\n        olostep.ApiError { status, code, request_id, .. } => \"The API refused the request: HTTP $status, code $code, request $request_id\"\n        olostep.DecodeError { detail, .. } => \"The API sent an unexpected response: $detail\"\n        olostep.TransportError { detail, retryable } => \"The request failed: $detail (safe to resend: $retryable)\"\n        olostep.ValidationError { field, detail } => \"The value of $field $detail\"\n        olostep.TimeoutError { phase } => \"The request timed out: $phase\"\n    }\n}\n\npub fn main() fails { std.sys.IoError } {\n    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig.default()) } {\n        let api_key: str = std.sys.Env.var(\"OLOSTEP_API_KEY\") ?? \"\"\n        std.sys.Stdio.write_out(\"${report(api_key, \"https://example.com\")}\\n\")?\n    }\n}\n```\n\n[`examples/quickstart`](examples/quickstart) holds the same program with offline tests.\n\n### Close the client\n\n`olostep.Client` owns the API key and is a linear value: the compiler refuses a path that drops it.\nWrite `defer client.close()` right after you create it. `close` wipes the key from the client.\n\n`Client.new` calls `https://api.olostep.com`. `Client.with_base_url` calls another origin.\n\n## Read a response\n\nEach response has typed fields for what the API always sends. `raw` holds the whole JSON object, so\nyou can also read fields that this version does not know. The `result` of an answer or a search is\n`null` when the API sends none.\n\n## Handle errors\n\n| Error | What happened |\n| --- | --- |\n| `ApiError` | The API answered with a status outside 200 to 299. It carries `status`, `code`, `error_type`, `title`, `detail`, `request_id`, `retry_after`, `errors` and `raw`. |\n| `DecodeError` | A 2xx response was not the JSON that the SDK expects. |\n| `TransportError` | The exchange ended without a complete response, or the body was larger than 32 MiB. `retryable` is true only when the SDK knows that no request was sent. |\n| `ValidationError` | The SDK refused a value before it sent a request. |\n| `TimeoutError` | A phase of the request took too long. `phase` names it. |\n| `PaginationError` | A page walk met a cursor that it cannot use, or used up its page budget. |\n| `WaitTimeoutError` | A wait used up its time budget. The job keeps running. |\n| `JobStateError` | A batch or a crawl reached a status other than `in_progress` or `completed`. |\n\nWhen you print an error, the SDK puts no API key, request header or response body into the text.\nOnly short, single-line ASCII identifier labels for `code`, `type`, `FieldError.field`, and job\nstatuses are printed; values with spaces, newlines or free-form text are omitted. `raw`, `detail`,\n`title` and `message` of an `ApiError` hold more text from the API. Check any text from the API\nbefore you log it.\n\n## Set a timeout\n\nA call may take 90 seconds in total. Pass `timeout` to change that for one call:\n\n```blood\nfn read_scrape(client: olostep.Client, id: str) -> olostep.Scrape\n    needs { http.Client }\n    fails { olostep.ApiError, olostep.DecodeError, olostep.TransportError, olostep.ValidationError, olostep.TimeoutError }\n{\n    client.get_scrape(id, olostep.CallOptions { timeout: .Some(http.ClientTimeout { total_ms: 20_000 }) })?\n}\n```\n\n## Avoid duplicate work\n\nThe SDK sends each request once. It never retries and never creates an idempotency key. To resend a\nrequest safely, pass your own key and use the same key again. Create and metadata update calls accept\none; the other typed calls refuse it.\n\n```blood\nfn create_batch_once(client: olostep.Client, key: str) -> olostep.Batch\n    needs { http.Client }\n    fails { olostep.ApiError, olostep.DecodeError, olostep.TransportError, olostep.ValidationError, olostep.TimeoutError }\n{\n    let body: olostep.BatchRequest = olostep.BatchRequest {\n        items: [olostep.BatchItem { url: \"https://example.com\", custom_id: .Some(.Str(\"item-1\")) }]\n    }\n    client.create_batch(body, olostep.CallOptions { idempotency_key: .Some(key.clone()) })?\n}\n```\n\n`idempotent_replayed` tells you whether the API replayed an earlier response.\n\n## Use metadata\n\nMetadata values are text, numbers or flags. An update merges: it keeps the keys that you do not send.\nTo remove a key, call `clear_key` or set `.Null`. `MetadataPatch.Clear` removes all of them.\n\n```blood\nfn tag_scrape(client: olostep.Client, id: str) -> olostep.Scrape\n    needs { http.Client }\n    fails { olostep.ApiError, olostep.DecodeError, olostep.TransportError, olostep.ValidationError, olostep.TimeoutError }\n{\n    let changes: olostep.Metadata = olostep.Metadata.new()\n    changes.set(\"team\", .Text(\"growth\"))\n    changes.set(\"reviewed\", .Flag(true))\n    changes.clear_key(\"draft\")\n    client.update_scrape_metadata(id, .Merge(changes))?\n}\n```\n\nTo send metadata with a create call, set `metadata: .Some(m.to_json())`. Create calls accept a\nmetadata object (omit the field to leave metadata unset). The item of a batch accepts text values\nonly.\n\n## Wait for a job, then read its pages\n\n`wait_for_batch` and `wait_for_crawl` poll until the job completes. They stop after 10 minutes unless\nyou pass other `WaitOptions`. One final status read runs at the deadline, and a request already\nrunning is not interrupted.\n\n`next_batch_items_page` and `next_crawl_pages_page` read one page at a time. A walk stops after 100\npages with `PaginationError`; its `next_cursor` string carries the cursor you can parse to `i64`\nand pass to `PageWalk.starting_at`.\n\n```blood\nfn count_items(client: olostep.Client, batch_id: str) -> u64\n    needs { http.Client, std.sys.Clock }\n    fails {\n        olostep.ApiError, olostep.DecodeError, olostep.TransportError, olostep.ValidationError, olostep.TimeoutError\n        olostep.WaitTimeoutError, olostep.JobStateError, olostep.PaginationError\n    }\n{\n    let _ = client.wait_for_batch(batch_id, olostep.WaitOptions { max_wait_ms: 60_000, poll_interval_ms: 2_000 })?\n    let count: u64 = 0\n    let walk: olostep.PageWalk = olostep.PageWalk.new()\n    while client.next_batch_items_page(batch_id, olostep.BatchItemsParams {}, mut walk)? is .Some(page) {\n        count += page.items.len()\n    }\n    count\n}\n```\n\n`collect_batch_items` and `collect_crawl_pages` return all entries at once.\n\n## Call other endpoints\n\n`raw_request` sends a request to any path of the API with the same key, limits and errors:\n\n```blood\nfn list_monitors(client: olostep.Client) -> std.json.Value\n    needs { http.Client }\n    fails { olostep.ApiError, olostep.DecodeError, olostep.TransportError, olostep.ValidationError, olostep.TimeoutError }\n{\n    client.raw_request(olostep.RawRequest { method: .Get, path: \"/v1/monitors\", query: [(\"include_deleted\", \"true\")] })?.raw\n}\n```\n\n## Choose a transport\n\n**For development, use `http.ClientFetch`**, as in the quickstart. It opens a new connection for each\nrequest, follows no redirect, and connects over IPv4 only. Its TLS is the unaudited Blood code.\n\n**On Linux, `http.Client.ReactorWithTls` accepts a TLS layer of your choice.** It reuses connections\nand takes its TLS from an `http.ClientTls` layer. Blood ships `tls.openssl.Live`, a TLS 1.3 client\nover the system's OpenSSL 3.0 or later. That layer implements `tls.Tls`, not `http.ClientTls`, so you\nmust write the `http.ClientTls` layer that connects the two. This SDK ships no such layer, and **no\ntest covers the SDK over OpenSSL**. The OpenSSL package runs native code, so its dependency needs\n`allow_ffi: true` and `caps: [.Fs, .Random]`. It does not rotate encryption keys on long connections\nby itself. Read `pkg/tls/openssl/README.md` in the Blood repository at tag `v0.0.26` first.\n\nIf you stack `http.Client.Retry` over your transport, it resends `GET` requests. With its default\nsettings it does not resend a `POST`.\n\n## Test your code\n\nProvide `http.Client.Stub` instead of a real transport. This test sends nothing:\n\n```blood\ntest \"the report holds the Markdown of the page\" {\n    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {\n        http.ClientStubCtrl.on_post(\"/v1/scrapes\", 200, r##\"{\"id\":\"s1\",\"object\":\"scrape\",\"created\":1,\"url\":\"https://example.com\",\"retrieve_id\":\"r1\",\"result\":{\"markdown_content\":\"# Example\"},\"metadata\":{}}\"##)\n        assert report(\"test-key\", \"https://example.com\") == \"# Example\"\n    }\n}\n```\n\n## Work on this repository\n\nThe repository is a workspace with two members: the SDK and `examples/quickstart`. `workspace.blood`\npins the compiler and holds the grants. Run these commands from the root:\n\n```sh\nblood pkg lock\nblood check\nblood lint --json\nblood test\n```\n\nTo build the example, run `blood build` inside `examples/quickstart`, or `blood build quickstart.main`\nfrom the root.\n\n## License\n\n[MIT](LICENSE)\n\n## Links\n\n- [Website](https://www.olostep.com)\n- Docs\n  - [SDK docs](https://docs.olostep.com/sdks/overview)\n  - [API reference](https://docs.olostep.com/get-started/welcome)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "olostep-api/olostep-blood/examples/quickstart"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

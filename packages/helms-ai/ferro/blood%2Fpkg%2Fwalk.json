@@ -1,0 +1,61 @@
+{
+  "key": "helms-ai/ferro/blood/pkg/walk",
+  "owner": "Helms-AI",
+  "repo": "ferro",
+  "path": "blood/pkg/walk",
+  "repo_id": 1514602675,
+  "first_party": false,
+  "name": "walk",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "git.config",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Ferro — Helms AI systems programming language (downstream of Helms-AI/blood).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0d3cb2ea1b163eb1d0f1ce29e275783731a2e974",
+  "latest_commit": 1798571681,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/pkg/walk/README.md",
+  "readme": "# walk\n\nThe shared directory walk behind `bgrep`, `bfd`, `bdu`, and `blood-loc`, in pure Blood. For\nstreaming serial walks, a caller pulls one `Entry` at a time without a second walker; for parallel\ntrees, `par_walk.blood` provides a descriptor-relative work-stealing walker.\n\n## What it does\n\n- **One listing per directory.** `Fs.list` already carries each entry's kind from the kernel's\n  `d_type`, so a file, directory or symlink costs no extra `lstat`. Only `-t e` asks for a size.\n- **Darwin lists with one `getattrlistbulk(2)`.** `darwin_bulk.blood` asks the kernel for names,\n  kinds, sizes, mtimes and modes in the same syscall that lists a directory, so on macOS a size or\n  modification-time filter (`bfd -S`, `--changed-*`), `-t e`/`-t x` and the `-t s|p|b|c` bits read\n  the listing instead of one `fstatat` per entry. `RawListConfig.want_meta` turns it on, each\n  `RawDirItem` then carries a `BulkMeta`, and a volume that cannot answer bulk (some FUSE and\n  network mounts) falls back to the `getdirentries64` cursor transparently.\n- **Ignore files come out of that same listing.** `.gitignore`, `.ignore`, and `.rgignore` are found\n  by name in the entries already read, so a directory without them costs no probe. Walks also discover\n  upward ancestor `.git` directories (including worktree/submodule `.git` pointer files), ancestor\n  `.gitignore`/`.ignore`/`.rgignore`, `.git/info/exclude`, and optional global gitignore files\n  (`resolve_global_ignore`). Ignore files strip leading UTF-8 BOMs and stack in precedence tiers\n  (`add_tiered` / `add_bytes_tiered`). `GitIgnorePolicy { RepoOnly, Always, ForceRepo, Never }` decides\n  whether `.gitignore` waits for a repository (`RepoOnly` is `rg --require-git`, the default;\n  `Always` is `--no-require-git`); callers also choose whether `.git` is entered and whether hidden\n  entries are shown.\n- **Every ignore source has its own switch.** `IgnoreOptions` carries `no_ignore_dot`\n  (`--no-ignore-dot`: no `.ignore`/`.rgignore`/`.fdignore`), `no_ignore_global`\n  (`--no-ignore-global`), `no_ignore_exclude` (`--no-ignore-exclude`), `no_ignore_files`\n  (`--no-ignore-files`, which drops every `--ignore-file` rule) and\n  `ignore_file_case_insensitive` (`--ignore-file-case-insensitive`: rule patterns keep their\n  exact bytes and only the `exact`/`ext` bucket keys and Bloom masks are indexed folded, so the\n  matchers fold literals and class ranges while matching and `[[:upper:]]` or `[A-_]` keep their\n  meaning; queried paths are never rewritten). `Options.one_file_system`\n  (`--one-file-system`) records each root's `st_dev` and never descends into a child directory on a\n  different one. `Options.ignore` default to today's sources, so a caller that names\n  none of them walks exactly as before.\n- **`.fdignore` is opt-in and outranks every shared source.** `Options.tool = ToolIgnore.FdIgnore` (bfd) loads\n  `.fdignore` from the walked root, every ancestor and every entered directory at `Tier.FdIgnore`,\n  above `.rgignore`/ignore/global rules, so its `!` rules re-include (and prune) exactly like the\n  shared tiers while a broken `.fdignore` reports through `bad`/`errors` like any ignore file.\n- **A whitelist beats the hidden filter, exactly like `rg`.** A dotfile/dotdir is kept when hidden\n  entries are requested or an ignore rule re-includes it with `!` (`!.env.example`, `!.gitignore`,\n  `!.dir/`); `.git` stays skipped unless `enter_git` is set or a `!` rule names it. `hidden_allowed`\n  is the single policy behind `Walk` and bgrep's raw walkers.\n- **A forward-only glob matcher.** `*` stays inside one path segment, `**` spans zero or more whole\n  segments (`**/x` matches `x` at the root, `a/**/b` matches `a/b`), and a single star is retried\n  one byte further on a mismatch, so `*a*a*a*a*b` is linear and never backtracks exponentially.\n- **No recursion.** An explicit frame stack, capped at `MAX_DEPTH = 4096`, ends any pathological tree.\n- **Nothing ends the walk.** A directory that cannot be listed, and an ignore file that cannot be\n  read (or is not valid UTF-8 when `IgnoreOptions.report_non_utf8` or `ToolIgnore.FdIgnore` is active),\n  are recorded in `Walk.all_errors` while the walk continues.\n- **Parallel work stealing (`par_walk.blood`).** Bounded descriptor-relative traversal up to\n  `MAX_WORKERS = 32`, with per-worker FD pin budgeting (`FdPlan`, `compute_fd_plan`,\n  `compute_fd_plan_for`), `DirJob` / `ActiveDirJob`, `StealConfig`, `StealShared`, `StealWorker`, and\n  `detach_job_pin`. Callers start the workers with `std.tasks.run_workers`.\n\n## API\n\n- `EntryKind { File, Dir }` and `CaseMode { Sensitive, Insensitive }` — explicit enums for\n  directory-only matching and ASCII case-folding parameters across glob and ignore queries.\n- `Ignore` — `empty`, `set_fold` (taking `CaseMode`), `is_fold`, `add`, `add_tiered`,\n  `add_bytes_tiered`, `verdict`, `ignored` (taking `EntryKind`), `mark`, `rewind`, `enter_repo`,\n  `peek_repo`, `restore_repo`; a tiered stack of rules, the last match winning.\n- `Glob` — `parse`, `matches` (taking `EntryKind`); plus `excluded`, `excluded_bytes`,\n  `exclude_verdict_entry`, `allowed`, and `allowed_entry` for `-E` and `--glob` lists.\n- `glob_at`, `glob_at_bytes` (taking `CaseMode`), `glob_at_bytes_with` / `GlobOptions`, and\n  `glob_at_plain_bytes` / `GlobstarMode`: the matcher itself, with optional ASCII case folding,\n  `cross_separator` on `glob_at_bytes_with` so `*`, `?`, and `[...]` may match `/` (with `**`\n  collapsing to `*`), and zero-allocation brace-free raw-`[u8]` pattern matching on\n  `glob_at_plain_bytes` (with opt-in `GlobstarMode.MultiStar` for whole-segment `***`+ runs).\n- `Walk` / `Options` / `Entry` — `GitIgnorePolicy`, `IgnoreOptions`, `Options.new` (`Vec<std.path.OsPath>`),\n  `Options.from_strs` (`[str]`), `max_depth: Option<u64>`, `tool`, `one_file_system`, `resolve_global_ignore`,\n  `root_stat`, `Walk.new`, `Walk.next` (`std.sys.Fs`), `Walk.next_raw` (raw `DirFd`), `Walk.all_errors`, `dir_dev`, `dir_file_id`.\n  `Entry.{path,rel,name}` are `std.path.OsPath`. An explicit non-regular root (`/dev/null`, a FIFO) is yielded\n  like `rg --files /dev/null` answers it; do not interleave `next` and `next_raw` on one `Walk`.\n- `RootIgnore` / `DirIgnore` — `is_ignored_entry` and `entry_verdict` (taking `EntryKind`; `Some(true)` ignored,\n  `Some(false)` re-included, `None` unmatched) so a `!` whitelist can also un-hide a dot-entry.\n- `par_walk.blood` — `MAX_WORKERS = 32`, `FdPlan`, `compute_fd_plan`, `compute_fd_plan_for`,\n  `DirJob`, `ActiveDirJob`, `StealConfig`, `StealShared`, `StealWorker`, `detach_job_pin`; callers\n  start the workers with `std.tasks.run_workers<T>(workers, run_one)`.\n- `DigBank` — `DigBank.new`, `DigBank.publish`, `DigBank.take`, `DigBank.release`,\n  `DigBank.snapshot`, `DigBank.live_slots`, `publish_dig`, `resolve_dig`, `release_dig`,\n  `publish_and_release_dig`, `retain_dig`; the one refcounted per-directory `DirIgnore` snapshot bank\n  that `bgrep` and `bfd` both queue jobs through (bgrep's three walkers share `walk.DigBank`).\n  Each handle packs a generation beside its slot, so a stale handle from a finished job can never\n  free, read or bump the snapshot that later recycled its slot.\n\nPure Blood: `package.blood` declares `caps: [.Env, .Fs]` and `test_caps: [.Env, .Fs, .Process, .Scheduler]` (authority follows each function's `needs {}`: `std.sys.Fs`, `std.sys.Env`, `std.os.Libc`, and `DarwinBulkSys`), no C sources, no `unsafe`, and one macOS-only FFI symbol (`getattrlistbulk(2)` via `DarwinBulkSys` in `darwin_bulk.blood`).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "helms-ai/ferro/blood/apps/bdu",
+    "helms-ai/ferro/blood/apps/bfd",
+    "helms-ai/ferro/blood/apps/bgrep",
+    "helms-ai/ferro/blood/apps/blood-loc",
+    "helms-ai/ferro/blood/pkg/git",
+    "helms-ai/ferro/blood/pkg/watch"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

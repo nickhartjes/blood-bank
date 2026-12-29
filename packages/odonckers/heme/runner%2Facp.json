@@ -1,0 +1,54 @@
+{
+  "key": "odonckers/heme/runner/acp",
+  "owner": "odonckers",
+  "repo": "heme",
+  "path": "runner/acp",
+  "repo_id": 1503514358,
+  "first_party": false,
+  "name": "heme_acp",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "runner.acp.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "runner",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../runner",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Heme, the supervised agent harness for botd. Includes the existing Bitloop libraries during the Blood port.",
+  "topics": [
+    "agent",
+    "ai-agents",
+    "botd",
+    "llm",
+    "rust",
+    "swift"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4516754ea78ba0666f523a5f6d737ba8d6669456",
+  "latest_commit": 1798258729,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "runner/acp/README.md",
+  "readme": "# One complete OpenCode TestLLM session over ACP\n\nThis Linux lab runs the four-request PR #8 turn under botd. The Blood worker\nserves one ACP v1 session and one prompt per process. Use a disposable host.\nThe only supported prompt is the original user message from the read tape.\n\n```text\nRead value.js, change 1 to 2 and run bun test.js.\n```\n\n## Build\n\nUse Python 3.11+, Git, Bash, Bun 1.4.4, Blood 0.0.22, Clang 19 and PostgreSQL 17\non PATH. Set OPENCODE to a disposable clean odonckers/opencode clone at\n`1df3dca34ca83a4894fb6c1bf90c84ebbb2cf3ac` with\n`bun install --frozen-lockfile --ignore-scripts` run at its root. Install the\nfull workspace because the comparisons execute both CLI and core code.\nSet BOTD to the absolute path to the odonckers/botd executable at\n`7be73dd39c2b3cba691a2328e7442b2a773f0b05`, built with\n`CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --bin botd`.\n\nFrom Heme, choose a short unused absolute LAB path outside the checkout.\nKeep LAB, the pinned OpenCode dependencies and the Bun installation in\nplace for the lifetime of the worker. Treat them as trusted code. No live\nprovider, credentials or network listener is needed.\n\n```bash\nset -eu\ngit fetch origin df0d08de5ab56141bf4311ef41b9904bd2d1bf16\ngit fetch origin 5b75f284d622fc70b12a3e6889317ff896b01575\npython3 runner/acp/stage.py \"$LAB\"\npython3 -B runner/acp/oracle.py \"$OPENCODE\" \"$LAB\"\n(cd \"$LAB\" && blood check && blood test --engine vm && blood build runner.acp.main -o heme-acp)\npython3 runner/acp/direct.py \"$LAB\"\npython3 runner/acp/botd.py \"$BOTD\" \"$LAB\"\nTMPDIR=\"$LAB\" bash \"$LAB/runner/tools/verify-integrated.sh\" \"$OPENCODE\" \"$PWD\"\n```\n\n## Attach from Pulse\n\nIn a fresh disposable XDG home set `botd/config.toml` as follows, substituting\nthe absolute executable path. Do not move the executable to another host.\n\n```toml\n[threads]\npermission_mode = \"approval_required\"\n[profiles.heme]\nharness = \"acp\"\nbinary = \"/absolute/lab/path/heme-acp\"\n```\n\nStart `botd serve`. In the same environment and an empty disposable Git\nrepository run the following, using the full standalone thread UUID.\n\n```bash\nTHREAD_ID=$(botd new --project \"$PWD\" --model heme/default 'Read value.js, change 1 to 2 and run bun test.js.')\npulse attach --thread \"$THREAD_ID\"\n```\n\nApprove read, edit and the fixed test with `once`, or choose `reject` at any\nrequest. Use a fresh session for each trial. The Trace session ID\n`ses_runner_test` belongs to the fixture. Only botd's UUID identifies the\nthread on Wire. The adapter never writes to the attached project. ACP\nlocations use its cwd for display as upstream does. The underlying read,\nedit and test target private synthetic copies of value.js.\n\n## Contracts and sources\n\nThe fork and anomalyco/opencode share the commit above. See the\n[MIT notice](../LICENSE.opencode). Stage exports #9 at `df0d08d` excluding\nits old adapter, and #8 at `5b75f28` for the oracle.\n\n- `session.blood` admits one exact user text block, optionally preceded by\n  the digest-checked botd plain-session skill. That block is host context\n  outside the original TestLLM prompt. Other prefixes and prompts fail.\n- `attempt.blood` follows the incremental outer session handoff. The\n  adapter delivers the request assembled by `runner.outer.nextRequest` to\n  the real TestLLM layer in `model.mjs`. It consumes raw StreamEvents with\n  `runner.provider.start`, `runner.feed` and `runner.drain`. The outer port\n  retains drained rows via `observe` and consumes each result exactly once\n  via `acceptSettled`. Only its terminal Exit produces the ACP response.\n  Continue leaves the prompt open. Trace framing follows the pinned\n  `runner/outer/session_main.blood.txt`. Keep stderr separate from ACP stdout.\n- `model.mjs` uses `packages/ai/src/testing.ts` and AI.Service.stream.\n  TestLLM receives the scripted model stimuli from the original turn, in\n  order, via a fresh Bun process for each request. The request history,\n  decisions, tool results and session exit are never read from expected\n  traces. The worker has no general provider mode. Synthetic requests pass\n  in process arguments, so never use this bridge for private inputs.\n- `runner.hold` publishes the actual permission assertion before the worker\n  waits. A matching selected option goes through `runner.reply`. Only a\n  successful assertion invokes `effect.mjs`, the test registration from\n  `compatibility/opencode/turn.ts`. It checks the exact model arguments and\n  runs only the fixed Bun test from `capture.sh`, without a shell or user\n  program. The worker carries synthetic file bytes between callbacks.\n  `session/cancel` and a cancelled outcome call `runner.cancel`. Stale or\n  ambiguous ACP answers fail closed. Botd owns all durable authority.\n- `translate.blood` follows `packages/cli/src/acp/translate.ts`,\n  `permission.ts` and `tool.ts`. The distinct Bun projection in `oracle.mjs`\n  runs those upstream functions. Wire maps tool, edit and command outcomes\n  differently. The separate direct test checks ACP display bytes.\n- `oracle.py` runs real Session.prompt/resume with a fixed clock, fresh\n  Git directories and the upstream fixture. It verifies the whole approved\n  session against #8. Shortened model queues with rejection at each call\n  generate additional expected sessions. The outer port's independent\n  probe supplies six non-history request settings, instruction delta and\n  Effect fiber IDs. No probe messages or terminal outcomes feed Blood.\n\n## Verification and remaining bridges\n\nThe approved run matches 41,567 raw bytes including all four requests,\npublications and the final Exit. Rejecting read, edit or test matches\n10,878, 21,180 or 31,842 bytes respectively. The direct check additionally\ncompares each ACP payload and exercises interruption during the second\napproval. Cancellation checks the observed failure and absence of a later\neffect. Exact upstream cancellation fiber parity is unqualified.\n\nThe Wire test subscribes to each exact thread, checks all resolutions,\nusage on success, conflicting prior answers during continuation, rejection\nat each approval, cancellation, worker loss and expired late answers.\nIt restarts the same disposable store with the Rust botd-loop profile and\nchecks registration only. The pinned server skips native Codex. No fallback\ninference is attempted.\n\nThe final build command separately exercises the combined native tool\nregistry, including the request and permission ports. PR #8 uses a custom\ntest registry with filePath, plain text, bash and no save. The native\nread/edit plugins use path, numbered text, save and preview metadata.\nThey cannot be substituted without changing the model request and trace.\nLive suspension through those native plugins, a persistent TestLLM stream,\nunrestricted user input, additional turns, interrupt during provider or\ntool execution, retries, crash recovery, live providers, Pulse rendering\nand Rex input remain unqualified.\n\nStop the disposable daemon, restore the prior botd profile and restart to\nroll back. The original single-attempt experiment remains reproducible\nfrom Heme `467ea6f6ae58960f142954ec03e92947d70121ba` using its own\n`runner/acp/README.md`. Its end_turn at Continue is unsuitable for sessions.\nReverting the session change returns to that test-only adapter.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

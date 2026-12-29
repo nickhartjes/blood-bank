@@ -1,0 +1,77 @@
+{
+  "key": "spachava753/blood-classifier",
+  "owner": "spachava753",
+  "repo": "blood-classifier",
+  "path": "",
+  "repo_id": 1514036151,
+  "first_party": false,
+  "name": "classifier",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "classifier.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "gguf",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native Blood + Apple Metal 4 inference engine and OpenAPI 3.1 server for pplx-decider-flash-v1.3",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "85f67cf8ff5569004cde983648782d9fe69797e6",
+  "latest_commit": 1798391355,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-classifier\n\nRun [Perplexity’s pplx-decider-flash-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-flash-v1.3) locally on Apple Silicon. Send text, structured JSON, or images to an OpenAPI 3.1 HTTP server and ask one or more questions. Each question gets a single forward pass. The model scores the available answers directly, so `usage.output_tokens` is always `0`.\n\n| Question type | What you supply | What you get |\n| --- | --- | --- |\n| `noul` | A yes/no question | Probability of true |\n| `choice` | A map of names to descriptions | Winning name, probabilities and confidence |\n| `score` | An ordered list of levels | Expected zero-based index, probabilities, legend and confidence |\n\nThe server and CLI use Blood 0.0.24 and Apple Metal 4. The executable links only Apple system frameworks and libraries. Python and external ML frameworks stay out of the serving path.\n\n## Quickstart\n\nUse an Apple Silicon Mac with a Metal 4 capable GPU, macOS and Xcode Command Line Tools with Metal 4 support, and [Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.24). The preparation scripts use [uv](https://docs.astral.sh/uv/) and Python 3.12 or later. Run these commands from the repository root.\n\n```sh\nblood toolchain install 0.0.24\nblood build --release\n\nuv run scripts/download_checkpoint.py\nuv run scripts/convert_to_gguf.py --quant q8_0\n\ndir=\"$HOME/models/pplx-decider-flash-v1.3\"\n./classifier serve --host 127.0.0.1 --port 8450 \\\n  --model \"$dir/pplx-decider-flash-v1.3-q8_0.gguf\" \\\n  --tokenizer \"$dir/tokenizer.json\"\n```\n\nThe downloader verifies the pinned checkpoint under `$dir/hf`. Keep room for both the original weights (about 8.5 GiB) and the converted file (4.8 GiB). Once prepared, the server reads just the GGUF and tokenizer. See the [scripts guide](scripts/README.md) for F16 conversion, parity checks and benchmarks.\n\n## Try the API\n\nIn another terminal, run these examples from the repository root. The server has no built-in authentication and ignores the `Authorization` header. Keep it on loopback unless you provide separate access controls.\n\n```sh\nbase=http://127.0.0.1:8450\ncurl -fsS \"$base/health\"\ncurl -fsS \"$base/v1/models\"\ncurl -fsS \"$base/openapi.json\"\n```\n\nBoth `POST /v1/systemone` and `POST /v1/decisions` accept the same JSON. For a single yes/no decision, read `answers.reply.noul` from the response.\n\n```sh\ncurl -fsS \"$base/v1/systemone\" -H 'Content-Type: application/json' -d '{\n  \"state\": \"Can you confirm the delivery time?\",\n  \"questions\": {\n    \"reply\": {\"type\": \"noul\", \"instructions\": \"Is a reply requested?\"}\n  }\n}'\n```\n\nTo route a report and estimate urgency independently, put both questions in one request. Here the urgency scale runs from 0 to 2.\n\n```sh\ncurl -fsS \"$base/v1/decisions\" -H 'Content-Type: application/json' -d '{\n  \"state\": {\"event\": \"All backups failed overnight\", \"reason\": \"Disk full\"},\n  \"questions\": {\n    \"team\": {\"type\": \"choice\", \"instructions\": \"Who should investigate?\",\n             \"criteria\": {\"ops\": \"Infrastructure\", \"sales\": \"Sales enquiries\"}},\n    \"urgency\": {\"type\": \"score\", \"instructions\": \"When should we act?\",\n                \"criteria\": [\"Next week\", \"Today\", \"Immediately\"]}\n  }\n}'\n```\n\nFor an image, send a base64 data URI. This example uses a bundled synthetic fixture.\n\n```sh\npng=$(base64 < testdata/images/shapes.png | tr -d '\\n')\ncurl -fsS \"$base/v1/systemone\" -H 'Content-Type: application/json' --data-binary @- <<JSON\n{\n  \"state\": \"Inspect the shapes.\",\n  \"images\": [\"data:image/png;base64,$png\"],\n  \"questions\": {\n    \"left\": {\"type\": \"choice\", \"instructions\": \"Which shape is on the left?\",\n             \"criteria\": {\"circle\": \"Red circle\", \"square\": \"Blue square\"}}\n  }\n}\nJSON\n```\n\nHTTP accepts inline PNG, JPEG and WebP via `images` or named `assets`. It rejects remote URLs and file paths. The request body limit is 32 MiB. Each question can use up to 16,384 tokens including the shared state, images, instructions and options. Usage counts the shared context once per question. Set `include_logits` to `true` for raw scores.\n\n## How inference works\n\n- The Qwen3.5 text backbone alternates groups of three causal Gated DeltaNet layers with one non-causal grouped-query attention (GQA) layer, for 24 recurrent and 8 full-attention layers. A 24-layer vision transformer encodes each image once per request.\n- Below 256 shared prefix tokens, wide Q8_0 projections use fused MSL 4.0 Metal Performance Primitives (MPP) tiles. At 256 or more, the engine expands weights for Metal Performance Shaders (MPS) matrix multiplication.\n- MPSGraph scaled dot-product attention (SDPA) starts at 256 tokens per Q8_0 sequence or 2,048 patches per image. The engine flushes the command buffer before a 33rd graph encode would exceed Metal’s 32 residency sets.\n- Independent questions share projections in batches of up to 4,096 rows. Each keeps separate positions, attention and recurrent state. Longer questions run alone, and the engine releases large row-dependent Metal scratch buffers after the request.\n\nSee the [model specification](SPEC.md) for tensor layouts, prompt formatting and scoring.\n\n## Performance snapshot\n\nMeasured on an Apple M6 Mac mini with 16 GiB unified memory and Q8_0 weights. These are approximate warmed, single-question text results. Throughput varies with input length and image processing.\n\n| Input tokens | Latency | Requests per second |\n| ---: | ---: | ---: |\n| 100 | 0.10 s | ~10 |\n| ~512 | 0.34 s | ~3 |\n| 16,384 | 12.2 s | ~0.08 |\n\nPeak prefill reached **1,844 tokens/s**. The 4.8 GiB GGUF is memory-mapped. Idle resident memory measured about 166 MiB after file-backed pages were reclaimed. RSS varies with page residency and excludes some GPU allocations. SDPA scratch space grows linearly with sequence length, while full-attention computation remains quadratic. The [benchmark report](testdata/stage2d-perf.json) covers separate text and image workloads.\n\n## Running under launchd\n\nCopy [the LaunchAgent template](deploy/blood-classifier.plist.example) to `~/Library/LaunchAgents/org.example.blood-classifier.plist`. Replace every `/path/to/…` with an absolute path and create the log directory. Stop any foreground instance using the same port before loading the agent.\n\n```sh\nplist=\"$HOME/Library/LaunchAgents/org.example.blood-classifier.plist\"\nplutil -lint \"$plist\" && launchctl bootstrap \"gui/$(id -u)\" \"$plist\"\n```\n\n## License\n\nCopyright 2026 Shashank Pachava. The code is licensed under [Apache-2.0](LICENSE). The separately downloaded [Perplexity model](https://huggingface.co/perplexity-ai/pplx-decider-flash-v1.3) derives from Qwen3.5-4B and is also licensed under Apache-2.0. See its [license](https://huggingface.co/perplexity-ai/pplx-decider-flash-v1.3/blob/main/LICENSE) and [notice](https://huggingface.co/perplexity-ai/pplx-decider-flash-v1.3/blob/main/NOTICE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

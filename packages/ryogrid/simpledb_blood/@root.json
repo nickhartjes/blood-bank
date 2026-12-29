@@ -1,0 +1,60 @@
+{
+  "key": "ryogrid/simpledb_blood",
+  "owner": "ryogrid",
+  "repo": "SimpleDB_Blood",
+  "path": "",
+  "repo_id": 1515945896,
+  "first_party": false,
+  "name": "simpledb",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": [
+    "Fs",
+    "Stdio",
+    "Net",
+    "Scheduler",
+    "Clock",
+    "Env",
+    "Random"
+  ],
+  "entry": "simpleclient.simple_ij.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "A port of SimpleDB 3.4, the teaching RDBMS by Edward Sciore from Database Design and Implementation, from Java to Blood.",
+  "topics": [
+    "blood",
+    "formal-verification",
+    "simpledb"
+  ],
+  "default_branch": "master",
+  "latest_sha": "974a8b14e02efb15c440fad475b400448499d545",
+  "latest_commit": 1798552686,
+  "versions": [],
+  "license": null,
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# SimpleDB in Blood\n\nA port of [SimpleDB](http://www.cs.bc.edu/~sciore/simpledb/) 3.4, the teaching RDBMS by Edward Sciore from *Database Design and Implementation*, from Java to [Blood](https://blood-lang.org/).\n\nIt is the whole engine: files, log, buffer pool, transactions with locking and recovery, records, catalog, SQL parser, planners, hash and B-tree indexes, sorting, grouping and joins, the embedded and the network client interface, a server, and the client programs. Packages and classes are where they are in Java, so `simpledb/buffer/BufferMgr.java` is `simpledb/buffer/buffer_mgr.blood`.\n\nDatabases are compatible in both directions: Java can open a database that this version wrote, and the other way round.\n\n[docs/DESIGN.md](docs/DESIGN.md) explains how the Java constructs were mapped, and every difference in behaviour.\n\n## Requirements\n\n- Linux on x86-64 with glibc 2.27 or later, and a CPU with AVX2 (Intel Haswell, AMD Zen, or newer). This is the only platform the port was tested on. Blood also supports Linux on arm64 and macOS on Apple Silicon.\n- Clang 16 or later, which Blood uses to generate code. On Ubuntu 24.04: `sudo apt install clang`.\n- Blood **0.0.26**. The language is young and changes between releases, so `package.blood` pins this version.\n\n## Install Blood\n\nWith the official installer, which checks the SHA-256 of what it downloads and installs into `~/.blood`:\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood --version    # blood 0.0.26 (...)\n```\n\nOr by hand, from the release on GitHub:\n\n```sh\nbase=https://github.com/anomalyco/blood/releases/download/v0.0.26\ncurl -fsSLO $base/blood-0.0.26-linux-x86_64.tar.gz\ncurl -fsSLO $base/SHA256SUMS.txt\nsha256sum --check --ignore-missing SHA256SUMS.txt\nmkdir -p ~/.local/blood\ntar xzf blood-0.0.26-linux-x86_64.tar.gz -C ~/.local/blood\nexport PATH=\"$HOME/.local/blood:$PATH\"\n```\n\n## Build\n\n```sh\ngit clone https://github.com/ryogrid/SimpleDB_Blood.git\ncd SimpleDB_Blood\nblood check                                                # type and ownership check only\ntools/build.sh simpleclient.simple_ij simpledb.server.start_server\n```\n\n`tools/build.sh` puts executables into `build/`, named after their namespace. Without arguments it builds all 46 programs, which takes one to two minutes. It is a thin wrapper around the compiler, which you can also call yourself:\n\n```sh\nblood build simpleclient.simple_ij.main -o build/simpleclient.simple_ij\n```\n\n## Run\n\nA database is a directory below the current one. It is created when it does not exist.\n\n### The SQL interpreter\n\n```console\n$ build/simpleclient.simple_ij\nConnect> \njdbc:simpledb:studentdb\ncreating new database\ntransaction 1 committed\n\nSQL> create table student(sid int, sname varchar(10), majorid int)\ntransaction 2 committed\n0 records processed\n\nSQL> insert into student(sid, sname, majorid) values(1, 'joe', 10)\ntransaction 3 committed\n1 records processed\n\nSQL> select sid, sname from student where majorid = 10\n    sid      sname\n------------------\n      1        joe\ntransaction 4 committed\n\nSQL> exit\ntransaction 5 committed\n```\n\n`blood run` does the same without a separate build step, because the interpreter is the entry point of the package. Every statement goes on one line. The URL decides how to connect:\n\n| URL | Connects to |\n|---|---|\n| `jdbc:simpledb:studentdb` | the database `studentdb` in this process |\n| `jdbc:simpledb://localhost` | a server |\n\nSimpleDB understands this subset of SQL:\n\n```sql\ncreate table T(A int, B varchar(9))\ncreate view V as select B from T where A = 1\ncreate index I on T(A)\ninsert into T(A, B) values(1, 'one')\nupdate T set B = 'uno' where A = 1\ndelete from T where A = 1\nselect B, D from T, U where A = C and D = 'x'\n```\n\n### Server and clients\n\n```sh\nbuild/simpledb.server.start_server studentdb          # terminal 1; prints \"database server ready\"\n\ntools/build.sh simpleclient.network.create_student_db simpleclient.network.student_major\nbuild/simpleclient.network.create_student_db          # terminal 2\nbuild/simpleclient.network.student_major\n```\n\nThe server listens on port 1099 of 127.0.0.1. A second argument selects another address, for example `0.0.0.0`. There is no authentication and no encryption, so do this only in a network you trust. Stop it with Ctrl+C: like the original it has no shutdown command, and the next start recovers the database.\n\nJava clients cannot connect to this server, and these clients cannot connect to a Java server, because Blood has no Java RMI. The port has its own small protocol, described in `simpledb/jdbc/network/protocol.blood`.\n\nThe client programs are `create_student_db`, `student_major`, `find_majors` and `change_major`, each in `simpleclient.embedded` and `simpleclient.network`, and `simpleclient.student_major_no_jdbc`.\n\n### Other planners and indexes\n\nThe original selects its planners and the kind of index by commented-out lines. Here they are options, with the same defaults:\n\n```blood\nlet options = simpledb.server.Options { query_planner: .Heuristic, update_planner: .Index, index_kind: .BTree, buffer_size: 20 }\nlet db = simpledb.server.SimpleDB.with_options(\"studentdb\", options)?\n```\n\nAs in the original, the default update planner does not maintain indexes, and an index contains only rows that were changed after its creation. The programs above use the defaults.\n\n## Test\n\n```sh\nblood test                   # all tests below tests/, about a minute\ntools/build.sh && tools/server_test.sh      # concurrent clients, vanished clients, kill -9 and recovery\n```\n\n`blood test` needs no real disk and no real time. The first run downloads `verify`, Blood's model checker, from GitHub, in the version that `package.lock` records. The programs themselves have no dependencies.\n\n| Tests | What they check | Run only these |\n|---|---|---|\n| `tests/model/` | Model checking: serializable and strict transactions, no lost wake-ups, write-ahead logging, and recovery after a crash at any moment. Each model also has to catch planted mistakes | `blood test -k tests.model` |\n| `tests/crash_test.blood` | The real engine, stopped at every single write to a simulated disk and started again | `blood test -k tests.crash` |\n| `tests/index_test.blood` | Both kinds of index, for every short sequence of operations | `blood test -k tests.index` |\n| the others | Unit tests | |\n\n[Section 15 of the design document](docs/DESIGN.md#15-model-checking-and-exhaustive-tests) says what exactly is proved, and within which limits.\n\nThe code states its assumptions as refinement types and contracts, which the compiler uses to leave out run-time checks. To see which checks of a function are proved, and to measure:\n\n```sh\nblood profile simpledb.file.load_int --prove\nblood bench                  # the functions in tests/speed_bench.blood\n```\n\n### On GitHub\n\nThe workflow [CI](.github/workflows/ci.yml) runs all of this and the comparison with the original below. It starts only by hand: on the **Actions** tab, choose **CI**, then **Run workflow**. With the GitHub CLI: `gh workflow run ci.yml`.\n\n### The programs of the original\n\nThe `*Test` classes of the original are small programs. They are all here and run like any other, for example `blood run simpledb.tx.tx_test.main` for `TxTest`. Their files are called `*_test_main.blood`, because Blood reserves the ending `_test.blood` for unit tests.\n\n## Layout\n\n| Path | Contents |\n|---|---|\n| `simpledb/` | the engine, one folder for each Java package |\n| `simpleclient/` | the SQL interpreter and the client programs |\n| `tests/` | unit tests, crash tests and benchmarks |\n| `tests/model/` | the models for the model checker |\n| `tools/` | build script, server test, and the comparison with Java |\n| `docs/DESIGN.md` | the porting plan, its review, the differences from Java, and what is verified |\n| `.github/workflows/` | the CI workflow |\n\nThe nine programs in the original's `derbyclient` are clients of Apache Derby, not of SimpleDB. They are not ported.\n\n## Limits\n\nThe port keeps the limits of the original, which is a teaching system. The ones you will meet first:\n\n- Names of tables and fields may have 16 characters, and view definitions 100. Longer ones damage the catalog.\n- A string that is longer than its `varchar(n)` overwrites the next field.\n- Strings are stored in ASCII. Other characters become `?`.\n- A record must fit into a 400-byte block. The port rejects a table for which this is impossible; the original hangs.\n- There are 8 buffers, and a lock or buffer request gives up after 10 seconds.\n- A string of more than about 360 characters can be inserted but not updated, because the old value has to fit in a block of the log.\n- Only one process can have a database open. A second one gets an error message.\n\n## License\n\nThe original source files name Edward Sciore as their author, and their repository contains no licence. This port adds none either.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "key": "allianaab2m/kekkijyutsu/bwit_component",
+  "owner": "Allianaab2m",
+  "repo": "kekkijyutsu",
+  "path": "bwit_component",
+  "repo_id": 1508760616,
+  "first_party": false,
+  "name": "bwit_component",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bwasm",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "bwit_parser",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "binsta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Blood packages: snapshot testing (insta), diagnostics (ariadne), pretty printing, CST, LSP, Wasm and more",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "87a26a3b2f1709ad9ff1707f5f8b33084c110781",
+  "latest_commit": 1798121158,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bwit_component/README.md",
+  "readme": "# bwit_component\n\nWebAssembly components built from a core module and a WIT world, as Rust's `wit-component`\n0.261 builds them, byte for byte. Pure Blood, no capabilities. Built on\n[`bwasm`](../bwasm) (the encoder and reader) and [`bwit_parser`](../bwit_parser) (the WIT data\nmodel, decoding and merging).\n\n```blood\n// The world, from WIT text (see bwit_parser).\nlet resolve = bwit_parser.Resolve.new()\nlet pkg = resolve.push_str(\"world.wit\", source)?\nlet world = resolve.select_world([pkg], .Some(\"my-world\"))?\n\n// Embed the world in the core module, then build the component.\nlet core: Vec<u8> = ...\nbwit_component.embed_component_metadata(mut core, resolve, world, .UTF8, true)?\nlet encoder = bwit_component.ComponentEncoder.new()\nencoder.module(core)?\nencoder.validate(true)\nlet component = encoder.encode()?\n```\n\nFailures are `bwit_component.Error { message }`.\n\n## API\n\n- `embed_component_metadata(mut bytes, resolve, world, encoding, canonical_names)`: appends a\n  `component-type` custom section describing `world` (`wit_component::embed_component_metadata`).\n- `encode_metadata(resolve, world, encoding, canonical_names) -> Vec<u8>`: the contents of that\n  section (`metadata::encode` without extra producers).\n- `ComponentEncoder`: `new()`, `module(bytes)`, `validate(bool)`, `encode() -> Vec<u8>`\n  (`wit_component::ComponentEncoder` with its default options).\n- `encode_world(resolve, world, canonical_names) -> bwasm.ComponentType`\n  (`wit_component::encode_world`).\n- `decode_metadata(module) -> (Option<Vec<u8>>, Bindgen)`, `Bindgen`, `Bindgen.merge`,\n  `ModuleMetadata`, `EncodingMap` (`wit_component::metadata`).\n- `Producers` (`wasm_metadata::Producers`: `empty`, `add`, `merge`, `from_bytes`,\n  `raw_custom_section`, `add_to_wasm` for modules), `base_producers()`.\n- `StringEncoding` (`UTF8`, `UTF16`, `CompactUTF16`).\n- `validate_module` and the `Import` / `Export` classification (`validation.rs`).\n\n### For the Emela Wasm emitter\n\n`crates/emela-codegen-wasm/src/component.rs`'s `wrap(core, optional)` is, in Blood:\n\n```blood\nfn wrap(core: [u8], optional: OptionalImports) -> Vec<u8> fails { bwit_component.Error, bwit_parser.Error } {\n    let resolve = bwit_parser.Resolve.new()\n    for (path, source) in deps() {           // deps/random.wit ... deps/http.wit, in this order\n        let _ = resolve.push_str(path, source)?\n    }\n    let pkg = resolve.push_str(\"emela.wit\", world_source(optional))?\n    let name = if optional.service { \"service\" } else { \"emela\" }\n    let world = resolve.select_world([pkg], .Some(name))?\n    let bytes = std.slice.to_vec(core)\n    bwit_component.embed_component_metadata(mut bytes, resolve, world, .UTF8, true)?\n    let encoder = bwit_component.ComponentEncoder.new()\n    encoder.module(bytes)?\n    encoder.validate(true)\n    encoder.encode()?\n}\n```\n\nwith the WIT sources embedded in the emitter and `world_source` inserting the optional imports\nat the `// @optional-imports` marker exactly as `component.rs` does. The error messages to wrap\n(`cannot load the vendored WIT ...`, `the core module does not match the command world: ...`)\nstay in the emitter.\n\n## What is covered\n\nThe path `wit-component` takes for a main module without adapters, with the default options:\n\n- `metadata::encode` / `embed_component_metadata` for any world (`encoding/wit.rs`,\n  `encoding/types.rs`), with or without canonical names.\n- `ComponentEncoder::module`: the `component-type` sections are decoded (`wit_parser::decoding`\n  ported in `bwit_parser`), merged twice into a default `Bindgen` as Rust does, and the\n  producers they carry are added to the module.\n- `ComponentEncoder::encode` (`validation.rs`, `encoding/world.rs`, `encoding.rs`,\n  `encoding/fixup.rs`): legacy name mangling; imported interfaces and world functions; sync and\n  `[async-lower]` lowerings; lowerings that need memory or `realloc` go through the shim and\n  fixup modules (the module exports its memory); resource drops; every `stream`/`future`\n  intrinsic (`new`, `read`, `write`, `cancel-*`, `drop-*`, `forward`); `task.return`\n  (direct or through a shim), `task.cancel`, backpressure, `context.get/set`, subtasks,\n  waitable sets, error contexts; exported interfaces and world functions, sync or\n  `[async-lift]` with callbacks and post-returns, with the shim component that gives an exported\n  interface its types; exported resources with destructors; `_initialize`.\n\nNot covered, and refused with a message that says so: adapters and libraries (`adapter`,\n`library`, the GC of adapters), `env` and `__main_module__` imports (imported memory, TLS\nbase), the `cm32p2` (standard32) name mangling, the thread intrinsics, the task hook, merging of\nsemver-compatible imports and nominal type ids (when they would change anything), duplicate\nimports (`ModuleImportMap`), the historical `0x03` metadata format, and the `debug_names`,\n`shim_return_call_ref`, `realloc_via_memory_grow`, `import_name_map` and canonical-name options\nof the encoder. A `name` section of the input module is copied as it is rather than decoded and\nwritten again as `wasm-metadata` does.\n\n`validate(true)` is accepted, but this encoder does not run a component validator on its output:\nits parity tests compare the output with `wit-component`'s, which `wasmparser` validated.\n\n## Tests\n\n`blood test pkg/bwit_component`. The fixtures in `testdata/` come from a Rust program pinned to\n`wit-parser`, `wit-component`, `wasm-encoder`, `wasmparser` and `wasm-metadata` 0.261.0 (see\n\"Regenerating\" below), for the 64 combinations of optional imports of the Emela Wasm target\n(`p00` to `p63`: environment 1, random 2, system clock 4, monotonic clock 8, filesystem 16,\nHTTP service 32):\n\n- `cores/pNN.wasm`: the core module the Emela compiler emits for that combination, minimized to\n  what `wit-component` reads (types, imports, memory, exports, and the exported functions with\n  `unreachable` bodies) so that the 64 cores stay small. `real-p00.wasm` is one real core.\n- `metadata.txt`, `decoded.txt`, `merged.txt`, `components.txt`: per combination, the length and\n  SHA-256 of the metadata section, of the JSON of the decoded resolve, of the JSON of the merged\n  resolve `ComponentEncoder` works on, and of the component; `components.txt` also has the real\n  component of `real-p00.wasm`.\n- `metadata-NN.bin`, `decoded-NN.json`, `merged-NN.json`, `component-NN.wasm` in full for 00 and\n  63, so that a mismatch shows where it starts.\n\n## Regenerating\n\nThe generator is the Cargo project `gen/wit-golden`, pinned to the 0.261.0 crates. It needs the\noracle (an `emela` binary built from commit `cc709495`, `$EMELA_ORACLE`) and a work directory for\nthe 64 programs and their cores (`$WIT_GOLDEN_WORK`, by default\n`~/.cache/bloody-emela/wit-golden`):\n\n```sh\ncd gen/wit-golden\ncargo gc run --release -- programs            # builds the 64 programs, keeps their cores\ncargo gc run --release -- fixtures <repo>/bloody   # writes bwit_parser/testdata and bwit_component/testdata\n```\n\n`programs` writes one Emela program per combination, builds it with the oracle\n(`emela build --target wasm`), takes the core module out of the component, checks that the core\nimports exactly what the combination says, and checks that wrapping the core again gives the\noracle's component. `fixtures` checks the same for the core without its `producers` section (what\nthe emitter writes) and then minimizes it.\n\n## License\n\nLicensed under either of the MIT license (`LICENSE-MIT`) or the Apache License 2.0\n(`LICENSE-APACHE`), at your option.\n\nThis package is a port of `wit-component` and `wasm-metadata`; their notices are in `NOTICE.md`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

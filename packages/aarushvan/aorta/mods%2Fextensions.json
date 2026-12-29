@@ -1,0 +1,67 @@
+{
+  "key": "aarushvan/aorta/mods/extensions",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/extensions",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.extensions",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Env"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/extensions/README.md",
+  "readme": "# aorta.extensions\n\nLocal extension manifest discovery. Scans one extensions directory, reads each direct child\nfolder's `package.json`, and returns typed summaries. Nothing is executed, activated, imported,\ndownloaded or sent over the network; manifests are only parsed as data.\n\n## What works\n\n- `aorta.extensions.scan(root)` lists direct child folders of `root`, skipping plain files and\n  hidden entries (names starting with `.`). For each folder it reads `package.json` (at most\n  `MAX_MANIFEST_BYTES`, 1 MiB) and either records a `Discovered` manifest or an `Issue`.\n- `aorta.extensions.parse(text)` parses one manifest without touching the filesystem and returns\n  `.Ok(Manifest)` or `.Err(Issue)` (with empty `folder` / `manifest_path`; `scan` fills those in).\n- Typed fields: `id` (explicit `id`, else `publisher.name`, else `name`), `name`, `version`,\n  `display_name` (`displayName`, falling back to `name`), `description`, `publisher`,\n  `engines: Vec<Engine>` (string-valued entries of the `engines` object), and\n  `contributes: Vec<Contribution>` — one summary per top-level key of `contributes` with the item\n  `count` and item labels (`title`, `id`, `name`, `label`, `command`, or a plain string).\n- Validation: `name` must be non-empty letters/digits/`-`/`_`; `version` must be a non-empty string\n  without whitespace; `id` must be non-empty letters/digits/`-`/`_` with single `.` separators.\n  Optional fields of the wrong JSON type are ignored rather than failing the manifest.\n- Every failure is reported, never raised: `RootMissing`, `RootUnreadable`, `MissingManifest`,\n  `Unreadable`, `TooLarge`, `Malformed`, `NotObject`, `BadName`, `BadId`, `BadVersion`.\n  `scan(\"\")`, a missing directory, or a non-directory root sets `root_problem`; a good folder is\n  still returned when other folders are broken.\n- Helper calls: `ScanResult.find(id)` (first match), `ScanResult.ok_count()`,\n  `ScanResult.issue_count()`, `ScanResult.is_clean()`, `Manifest.engine_version(name)`,\n  `Manifest.contribution(kind)`, `Issue.format()`.\n\n## Public API (namespace `aorta.extensions`)\n\nConstants: `MAX_MANIFEST_BYTES`, `MANIFEST_FILE`.\n\nTypes: `Engine { name, version }`, `Contribution { kind, count, names }`,\n`Manifest { id, name, version, display_name, description, publisher, engines, contributes }`,\n`IssueKind`, `Issue { folder, manifest_path, kind, detail }`,\n`Discovered { folder, manifest_path, manifest }`,\n`ScanResult { root, found, issues, root_problem }`.\n\nFunctions: `parse(text) -> Result<Manifest, Issue>`, `scan(root) -> ScanResult needs { std.sys.Fs }`,\n`Issue.format(i) -> str`, `Manifest.engine_version(m, engine) -> Option<str>`,\n`Manifest.contribution(m, kind) -> Option<Contribution>`, `ScanResult.find(r, id) -> Option<Manifest>`,\n`ScanResult.ok_count(r) -> u64`, `ScanResult.issue_count(r) -> u64`, `ScanResult.is_clean(r) -> bool`.\n\n## App integration\n\nAdd `Dep { name: \"aorta.extensions\" }` to `app/package.blood`. No UI is drawn by this module.\n\n- On startup / when the user runs \"Reload Extensions\": call\n  `aorta.extensions.scan(extensions_dir)` and store the returned `ScanResult` in app state.\n  `extensions_dir` is a plain path chosen by the app (for example under the user's config folder).\n  To show what was found, iterate `result.found` (`d.manifest.display_name`, `d.manifest.id`,\n  `d.manifest.version`) and `result.issues` (`i.format()`); if `result.root_problem` is `.Some(p)` the\n  folder itself could not be listed.\n- Each frame: no call. The module keeps no timers, handles or background work.\n- On input: no call unless the user asks to rescan, then call `scan` again (local directory read,\n  bounded by `MAX_MANIFEST_BYTES` per manifest).\n- On exit: no call. Nothing to close and no files are written.\n- State: `ScanResult` contains only `str`, `Vec`, `Option`, plain structs and `@derive(Copy, Eq)`\n  enums, so it fits `std.Storable` inside the `S` type of `ui.app.Runner.next`. No linear handle or\n  external resource must live outside it.\n\n## Known gaps\n\n- Only direct child folders and only `package.json`; no workspace-level scanning, nested extension\n  folders, symlink following, or file-watching. Rescanning is the caller's decision.\n- Manifests must be strict JSON (no comments or trailing commas); UTF-8 BOM is rejected as\n  `Malformed`. A file larger than `MAX_MANIFEST_BYTES` is read and then refused as `TooLarge`.\n- Duplicate ids are all kept in `found`; `find` returns the first in listing order.\n- `version` is checked only for being non-empty without spaces; engine ranges are not evaluated.\n- `main`, `activationEvents`, `extensionDependencies` and other manifest fields are not read, and\n  contribution summaries only collect labels, not full command/theme/language data.\n- No UI view or panel is included; presentation is left to the app.\n\n## Tests\n\nRun from the Aorta folder:\n\n```\npowershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane extensions test mods/extensions --engine native\n```\n\nReal output:\n\n```\nok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0\n```\n\nThe six tests cover full parsing, id/optional-field fallbacks, malformed/invalid manifests,\na mixed real directory scan in a temp directory, missing/non-directory/empty roots, and unreadable\nbinary manifest text. All filesystem tests use `std.r#test.TempDir` and `provide { std.sys.Host }`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app",
+    "aarushvan/aorta/mods/extview"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

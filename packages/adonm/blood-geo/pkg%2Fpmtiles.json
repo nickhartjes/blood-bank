@@ -1,0 +1,107 @@
+{
+  "key": "adonm/blood-geo/pkg/pmtiles",
+  "owner": "adonm",
+  "repo": "blood-geo",
+  "path": "pkg/pmtiles",
+  "repo_id": 1508762201,
+  "first_party": false,
+  "name": "pmtiles",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Stdio",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "s3fifo",
+      "source": "git",
+      "url": "https://github.com/adonm/blood-data.git",
+      "tag": "v0.1.2",
+      "branch": null,
+      "rev": null,
+      "path": "pkg/s3fifo",
+      "caps": [
+        "Clock",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood (zero unsafe, zero FFI) geospatial monorepo — OGC geometries, WKB/WKT/GeoJSON, STR R-Tree, CRS/PROJ transforms, H3, MVT, and GeoParquet/GeoTIFF/COG/FlatGeobuf/OSM I/O",
+  "topics": [
+    "blood-lang",
+    "blood",
+    "cog",
+    "flatgeobuf",
+    "geojson",
+    "geoparquet",
+    "geospatial",
+    "geotiff",
+    "gis",
+    "h3",
+    "mvt",
+    "proj",
+    "rtree",
+    "vector-tiles",
+    "wkb"
+  ],
+  "default_branch": "main",
+  "latest_sha": "2389ad7ccfdb3ae312405c698a8fc72ed0897d4a",
+  "latest_commit": 1798572464,
+  "versions": [
+    "v0.3.2",
+    "v0.3.1",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/pmtiles/README.md",
+  "readme": "# blood-pmtiles (`pmtiles`)\n\nPure-[Blood](https://github.com/anomalyco/blood) (zero `unsafe`, zero FFI, zero C `libsqlite3`) **PMTiles v3** and **MBTiles 1.3** cloud-native map tile archive reader & writer with exact Hilbert tile addressing, range-cached cloud reads over [`blood-data`](https://github.com/adonm/blood-data) (`pkg/s3fifo`), and None / Gzip / Zstd compression.\n\n## Features\n\n- **Exact PMTiles v3 Hilbert curve addressing (`0..=26`)** — Protomaps spec-compliant `zxy_to_tile_id` / `tile_id_to_zxy` and `TileCoord` helpers with verified bijection across zoom levels `0..=26` plus MBTiles TMS Y-axis flipping (`tms_y`).\n- **Ranged cloud reads via `s3fifo.ObjectCache`** — `inspect_ranged`, `read_metadata_ranged`, `get_tile_ranged`, and `get_coord_ranged` fetch only the 127-byte header, root/leaf directories, and target tile byte range (skipping >90% of archive bytes with zero full-file downloads).\n- **In-memory PMTiles v3 reader (`PmTilesArchive`)** — zero-capability in-memory reader supporting single-root and multi-leaf directories, consecutive RLE entries, JSON metadata decoding, and None / Gzip / Zstd payloads.\n- **Hilbert-clustered PMTiles v3 writer (`write_pmtiles_v3` / `PmTilesArchive.encode`)** — automatic Hilbert clustering, last-write-wins coordinate deduplication, consecutive RLE payload deduplication, configurable leaf directory splitting (`max_root_entries`), WGS84 bounding-box calculation, and independent `internal_compression` / `tile_compression` (`COMPRESSION_NONE`, `COMPRESSION_GZIP`, `COMPRESSION_ZSTD`).\n- **Pure-Blood MBTiles 1.3 reader & writer (`MbTilesArchive`)** — built directly on Blood's `bsqlite` with zero C/C++ SQLite dependencies; supports reusable on-disk handles (`open`, `metadata`, `get_tile`, `get_coord`, `close`), direct file helpers (`write_file`, `read_metadata_file`, `get_tile_file`), and in-memory byte buffers via `std.sys.MemFs` (`encode_bytes`, `read_metadata_bytes`, `get_tile_bytes`) with automatic XYZ ↔ TMS `tile_row` conversion.\n- **Fuzz-hardened codecs** — rejects truncated headers, bad magic/version, `u64` range overflows, directory varint allocation bombs, 10th-byte LEB128 overflows, trailing garbage, and out-of-bounds coordinates with typed `pmtiles.Error` values instead of trapping.\n\n## Installation\n\nAdd `pmtiles` to your Blood package (targets Blood `v0.0.25`):\n\n```sh\nblood pkg add --name pmtiles --path pkg/pmtiles github:adonm/blood-geo@v0.3.0\n```\n\nOr add the dependency directly in `package.blood`:\n\n```blood\ndeps: [\n    Dep {\n        name: \"pmtiles\"\n        source: .Git { url: \"https://github.com/adonm/blood-geo.git\", tag: \"v0.3.0\", path: \"pkg/pmtiles\" }\n        caps: [.Clock, .Fs, .Scheduler, .Stdio]\n    }\n]\n```\n\n## Usage\n\n### Write and read a PMTiles v3 archive in memory\n\n```blood\nlet tiles: Vec<pmtiles.Tile> = [\n    pmtiles.Tile { z: 0u8, x: 0u32, y: 0u32, data: root_mvt },\n    pmtiles.Tile { z: 10u8, x: 164u32, y: 357u32, data: seattle_mvt },\n]\nlet meta = pmtiles.Metadata.from_pairs([(\"name\", \"world\"), (\"format\", \"pbf\")])\nlet raw = pmtiles.write_pmtiles_v3(\n    tiles.view_of(),\n    meta.to_json(),\n    pmtiles.WriteOptions.zstd(pmtiles.TILE_TYPE_MVT),\n)?\n\nlet archive = pmtiles.PmTilesArchive.from_bytes(move raw)?\nlet json = archive.metadata_json()?\nif archive.get_tile(10u8, 164u32, 357u32)? is .Some(tile_bytes) {\n    // Decompressed MVT payload\n}\n```\n\n### Ranged cloud reads via `s3fifo.ObjectCache` (zero full-file download)\n\n```blood\nlet oc = s3fifo.ObjectCache.new(s3fifo.CacheConfig.default())\ndefer s3fifo.ObjectCache.release(move oc)\n\nprovide {\n    object_store_layer,\n    std.sys.Clock.Fixed,\n    std.tasks.PoolTasks,\n} {\n    let header = pmtiles.inspect_ranged(oc, \"s3://tiles/world.pmtiles\")?\n    let meta = pmtiles.read_metadata_ranged(oc, \"s3://tiles/world.pmtiles\")?\n    if pmtiles.get_tile_ranged(oc, \"s3://tiles/world.pmtiles\", 8u8, 49u32, 99u32)? is .Some(tile) {\n        // Fetched only header + root/leaf directory + single tile range\n    }\n}\n```\n\n### Read and write MBTiles 1.3 (on-disk or in-memory, pure Blood)\n\n```blood\n// Direct on-disk archive with reusable handle (zero C libsqlite3)\npmtiles.MbTilesArchive.write_file(\"world.mbtiles\", tiles.view_of(), [\n    (\"name\", \"world\"),\n    (\"format\", \"pbf\"),\n])?\n\nlet mb = pmtiles.MbTilesArchive.open(\"world.mbtiles\")?\ndefer { pmtiles.MbTilesArchive.close(move mb) }\nlet mb_meta = mb.metadata()?\nlet tile = mb.get_tile(10, 164, 357)?\n\n// In-memory MBTiles byte roundtrip via MemFs\nlet sqlite_bytes = pmtiles.MbTilesArchive.encode_bytes(tiles.view_of(), [(\"format\", \"pbf\")])?\nlet mem_tile = pmtiles.MbTilesArchive.get_tile_bytes(sqlite_bytes.view_of(), 10, 164, 357)?\n```\n\n## Public API (`namespace pmtiles`)\n\n| Area | Key Symbols |\n|---|---|\n| **Domain Types** | `TileCoord`, `Tile`, `Header`, `DirEntry`, `Metadata`, `WriteOptions`, `Error`, `Error.message` |\n| **Constants** | `PMTILES_HEADER_SIZE`, `MAX_ZOOM`, `MAX_DECOMPRESSED_BYTES`, `COMPRESSION_*` (`UNKNOWN`/`NONE`/`GZIP`/`BROTLI`/`ZSTD`), `TILE_TYPE_*` (`UNKNOWN`/`MVT`/`PNG`/`JPEG`/`WEBP`/`AVIF`) |\n| **Hilbert Addressing** | `zxy_to_tile_id`, `tile_id_to_zxy`, `TileCoord.new`, `TileCoord.is_valid`, `TileCoord.tile_id`, `TileCoord.from_tile_id`, `TileCoord.tms_y` |\n| **Binary Codecs** | `parse_header`, `encode_header`, `decode_directory`, `encode_directory` |\n| **PMTiles v3 (Memory & Writer)** | `PmTilesArchive` (`from_bytes`, `len`, `metadata_json`, `get_tile`, `get_coord`, `encode`), `write_pmtiles_v3` |\n| **PMTiles v3 (Ranged Cloud)** | `inspect_ranged`, `read_metadata_ranged`, `get_tile_ranged`, `get_coord_ranged` |\n| **MBTiles 1.3 (`bsqlite`)** | `MbTilesArchive` (`open`, `close`, `metadata`, `get_tile`, `get_coord`, `encode_bytes`, `read_metadata_bytes`, `get_tile_bytes`, `write_file`, `read_metadata_file`, `get_tile_file`) |\n\n## Development\n\n```sh\nblood pkg fetch\nblood check --all-errors\nblood lint pmtiles\nblood test\n```\n\n## License\n\nApache-2.0 — see [LICENSE](../../LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "adonm/duckblood/engine/sql"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

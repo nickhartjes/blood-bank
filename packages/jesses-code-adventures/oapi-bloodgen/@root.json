@@ -1,0 +1,85 @@
+{
+  "key": "jesses-code-adventures/oapi-bloodgen",
+  "owner": "jesses-code-adventures",
+  "repo": "oapi-bloodgen",
+  "path": "",
+  "repo_id": 1509500640,
+  "first_party": false,
+  "name": "oapi_bloodgen",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Clock",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": "oapi_bloodgen.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "yaml",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "vendor/yaml",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "19151eb08c7c54941fe452c6650ccc09129bdb39",
+  "latest_commit": 1798434634,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# oapi-bloodgen\n\nA spec-first OpenAPI 3.0 generator **written in Blood**, targeting Blood 0.0.25.\nThe unchanged Trek and PAPI app/partner/admin specs are regression fixtures.\n\n```sh\nblood pkg lock\nmake build\n.build/oapi-bloodgen spec.yaml generated/api.blood [namespace [unchecked-replies] [unchecked-decimals] [unchecked-ips] [named-bad-ids]]\n\nmake trek   # testdata/trek/openapi.yaml -> .build/trek.blood, namespace trek\nmake papi   # all three PAPI specs -> .build/papi-{app,partner,admin}.blood\nmake test   # unit tests + generate, compile and test Trek and PAPI offline\n```\n\nThe optional namespace defaults to `api`. Input can be YAML or JSON. Duplicate\nYAML keys, aliases, anchors and tags are rejected; input size and nesting are\nbounded. Unsupported contract features fail generation before writing output.\n\n## Generated API\n\n- `Api`: the service your application implements.\n- `App`: the public HTTP application; validates requests and responses against\n  the embedded contract. Secured specs require an explicit\n  `oapi_bloodgen.Authorizer` provider; there is no permissive default.\n- `AppFrom(first_route)`: the same, for a server with several generated APIs. Each\n  registers its routes with IDs from its own `first_route`.\n- `Client { base: str }`: typed methods using `http.Call`, including response\n  validation. Auth arguments are explicit and sent in their declared headers/cookies.\n- Models, inline body/response types, string enums and transparent scalar wrappers.\n- `OperationDefault { status, body }` for declared default error responses:\n  `.answer()` returns `http.Answered` for a handler to fail with;\n  `.from_error(http.ClientError)` decodes and validates a client's error payload.\n- `OperationStatus400 { body }` (and other declared error codes) provides the\n  same helpers with a fixed status. Unspecified errors remain `http.ClientError`.\n- Multiple successful statuses/media types, redirects or response headers produce\n  `OperationResult`, an enum of `Status200ApplicationJson(http.With<Body>)` etc.\n  The `http.With` value preserves response headers, including `Set-Cookie`/`Location`.\n- `CONTRACT`: the complete OpenAPI document, including annotations and schemas.\n\nUse `provide { YourApi, YourAuthorizer, generated.App }` for a secured server.\nThe low-level `http.Api` service and its bindings are private, so normal callers\ncannot accidentally select an unvalidated/unauthenticated server.\n\nThe authorizer implements `authorize(scheme: str, credential: str) -> bool`.\nVerify both the named scheme and the credential; this is where your application\nchecks sessions, API keys or Bearer tokens. Generated code checks per-operation\nsecurity (falling back to root security), OR alternatives and AND requirements.\nThere is no token-signature implementation or built-in identity provider.\n\nFor multiple schemes, client methods accept `oapi_auth_Scheme: Option<str>`;\nsupply `.None` for unused alternatives. Bearer arguments are complete header\nvalues (`.Some(\"Bearer token\")`); the authorizer receives just the token.\nThe original single-header API-key case retains `oapi_api_key: str`.\n\nFor an unsecured spec, omit the Authorizer provider. The runtime also exposes\n`Error.BadRequest` (400) and `Error.Unavailable` (503). Schema-invalid requests\nget 422, saying which field is wrong; invalid handler responses get 500, unless\ngenerated with `unchecked-replies`, for servers whose spec is not exact. With\n`unchecked-decimals`, a string that is not a decimal reaches the handler, and\nwith `unchecked-ips` one that is not an IPv4 address. With `named-bad-ids`,\nthe refusal of a parameter that is not a UUID says which it is and what it was. Existing framework errors without\na declared response/default remain framework errors.\n\n## Supported features exercised by Trek and PAPI\n\n- All **11 operations and 16 component schemas**, including unused components.\n- All **404 PAPI operations and 317 component schemas** across three specs.\n- Named and inline objects; required fields and omitted optional fields.\n- JSON string enums with matching query serialization.\n- `allOf` object composition and single-reference wrappers.\n- Untagged `oneOf` enums with exact-one-member validation and JSON codecs.\n- Required nullable fields use `Option<T>`; optional nullable fields use\n  `oapi_bloodgen.Nullable<T>` (`Missing`, `Null`, `Value`) to retain all three states.\n- Typed `additionalProperties` maps and free-form JSON objects.\n- Path-level parameters merged with operation parameters, including reusable\n  `components.parameters`; path/query/header/cookie bindings.\n- Repeated query arrays and comma-separated `oapi_bloodgen.Csv<T> { items }`\n  (`style: form`, `explode: false`).\n- Local schema references, scalar aliases, primitive types, arrays.\n- Required/optional JSON bodies, with absent optional bodies distinct from `{}`.\n- Multipart bodies as raw `Vec<u8>` plus an explicit `oapi_content_type` argument\n  containing the boundary. Validation checks framing and declared fields; binary\n  uploads need not be UTF-8.\n- JSON/text/HTML/CSV responses, PDF and octet-stream responses as `Vec<u8>`, empty bodies, multiple successes, redirects,\n  response headers, declared errors and default JSON errors.\n- Header/cookie API keys and Bearer auth, checked **before schema/body decoding\n  or handler calls**. Framework framing/body-size limits still run before App.\n- String/item/property bounds, numeric minimum/maximum, regex patterns, enums,\n  required fields, nullability, and formats: UUID, date, date-time, URI, email,\n  decimal, IPv4, base64 bytes.\n\nFormatted strings remain strings on the wire and in models; server-boundary\nvalidation enforces their declared formats. Decimals are syntax-checked without\nfloat conversion or fixed-precision truncation. Email validation currently\naccepts ASCII dot-atom addresses, not quoted/internationalized local parts.\nGo-only type annotations are retained as metadata, not treated as Blood types.\nTyped scalar wrappers expose `.value` and serialize transparently.\nDefaults and Go type extensions remain annotations, not instructions to fill\nomitted fields. Schema defaults are checked for validity during generation.\nOpenAPI custom formats (e.g. `phone`, `jwt`, `password`) are annotations;\nrecognized formats and explicit regex patterns are enforced.\n\nPrivate route groups keep large APIs below Blood's derive depth limit. Their\nroute IDs are disjoint and their placeholder names are canonicalized, while the\npublic API and embedded contract retain the original names.\n\n## YAML parser fix\n\nThe generator uses `vendor/yaml`, the actual Blood YAML package with an aligned\nflow-closing-indicator fix. The separate checkout `../blood-yaml-flow-fix`\ncontains the unpushed `fix/yaml-flow-closing-indent` branch, tests and `PR.md`.\nSee `vendor/README.md` for provenance. Input specs are not rewritten.\n\n## Deliberate limits\n\nNot a complete OpenAPI compiler: external refs, `anyOf`, OAuth, non-JSON/non-multipart\nrequest bodies, required query arrays, and mixed named properties/typed additional\nproperties are not supported yet. Text responses require string schemas.\nSchema/type names must be ASCII Blood identifiers, apart from `-` and `.`, which\nbecome `_` (`Artifact-2` is generated as `Artifact_2`); field and enum wire names are\nsanitized for Blood, with collisions rejected. Validation interprets\nthe embedded schema at runtime; performance under real load has not been tested.\n\nFixture tests use synthetic handlers and loopback HTTP only—**they do not\ncontact Trek or PAPI endpoints**. See `testdata/papi/README.md` for the source\n`oneOf` ambiguity that exact validation intentionally preserves.\nThe specs are internal material: do not publish them without approval.\nBlood is pre-alpha; no production credentials or data.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

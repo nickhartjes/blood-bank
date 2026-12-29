@@ -1,0 +1,120 @@
+{
+  "key": "igbanam/vein/pkg/vein/job",
+  "owner": "igbanam",
+  "repo": "vein",
+  "path": "pkg/vein/job",
+  "repo_id": 1511389727,
+  "first_party": false,
+  "name": "vein.job",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Process"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "schedule",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Vein (a.k.a \"Blood on Rails\") is an opinionated web development framework. Speed, replicability and scalability are a few of its goals.",
+  "topics": [
+    "blood-lang",
+    "framework",
+    "web-development"
+  ],
+  "default_branch": "release",
+  "latest_sha": "8104303baa6cf40545c1fe4c1dbbe01970cf8da6",
+  "latest_commit": 1798569035,
+  "versions": [
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/vein/job/README.md",
+  "readme": "# vein.job\n\n## Purpose\n\nBackground jobs for Vein apps: queues with fenced claims, a worker, resumable steps, concurrency\nlimits, a failed set, recurring tasks and a transactional outbox, on the app's SQLite or\nPostgreSQL database. Contracts section 18 is the seam; design 9.10 the behaviour. This file states\nthe guarantees exactly.\n\n## Seams\n\n- The service `Queue` (`push`, `claim`, `complete`, `retry`, `discard`, `extend`, `checkpoint`,\n  `failed`, `revive`, `remove`, `trim_failed`) with the layers `Queue.Db` (needs `sql.Db`),\n  `Queue.Outbox` (push only, into the app's own database), `Queue.Memory` with\n  `Queue.MemoryControl`, and `Queue.Null`.\n- `enqueue(job, options)`; `Options { queue, priority, run_at, key, max_attempts = 5,\n  concurrency }`, `Concurrency { key, limit = 1 }`; `Envelope`, `Claim`, `Claimed`, `Failed`, `Id`\n  (`Id.parse`, `Id.to_i64`).\n- `work(config, run)` and `perform_next(queues, lease, run)`; `WorkerConfig { queues, lease = 300\n  s, poll = 1 s, shutdown = 25 s }`.\n- `Steps.run(name, body)`, `Cursor.position`, `Cursor.advance(position)`.\n- `schedule(tasks, config)`, `recurring_from_toml(text)`, `Recurring`, `ScheduleConfig { poll,\n  failed_retention = 30 days, runs_retention = 7 days }`.\n- `outbox_take(limit)`, `outbox_done(ids)`, `Outboxed`; `schema_sql(dialect)` (`vein_jobs`,\n  `vein_recurring_runs`, `vein_job_outbox`).\n- `Error`: `Database(sql.Error)`, `Encoding`, `LeaseLost`, `Timeout`, `Failed { message }`.\n\n## Guarantees\n\n### Delivery\n\n- **At least once.** A job runs at least once and may run more than once: a worker whose lease\n  runs out while its job is still running loses the job to another worker. Jobs must be\n  idempotent.\n- **One live claim.** A job runs under at most one valid claim at a time. Every write on a claim\n  names its fencing token; a holder whose job another worker has claimed gets `LeaseLost` and\n  changes nothing.\n- **Ordering.** Ready jobs on one queue are claimed by priority, then id. Nothing else is ordered.\n- **Transactions.** A job enqueued inside a transaction on the queue's own database is visible if\n  and only if that transaction commits, when the `Queue` layer is provided inside the transaction\n  (`provide { sql.InTx(t.id()), vein.job.Queue.Db }`): a layer uses the database of the place it\n  is provided.\n\nA stopping worker (`SIGTERM`, `SIGINT`) finishes the job in hand; there is no step-boundary stop\nin version 1, and `WorkerConfig.shutdown` is reserved. A killed worker's lease lapses and its job\nresumes from its saved cursor.\n\n### Concurrency limits\n\n`Options.concurrency = .Some(Concurrency { key, limit })` holds jobs back instead of dropping\nthem. A limit of 0 is stored as 1. On SQLite the claim is one statement under the database's\nwrite lock.\n\nOn PostgreSQL a claim is one READ COMMITTED transaction that never waits on another claim and\nholds at most one advisory lock. A job with a concurrency key is taken only while that key's live\nclaims (claimed, lease not run out by the database's clock) are below the job's limit, counted\nunder the key's lock, however jobs and keys appear meanwhile. Every later write on a claim is\nfenced by its token. `extend` refuses a lease that has run out (`LeaseLost`); an `extend`\nevaluated just before the lease runs out and committed after another claim's count can still\nleave both live.\n\nNot promised: that at most `limit` jobs of a key are executing (a worker that outlives its lease\nruns beside its successor); that a claimable job is claimed on the first poll, or that an empty\nclaim means an empty queue (workers contending for one key at a limit above 1 take it one claim\nat a time; a keyed job whose key's lock another worker holds is skipped for that poll); anything\nfor a `claim` called inside a caller's transaction (call it outside one); anything for limits\nthat differ between jobs of one key.\n\nMeasured on PostgreSQL 19.0 and 15.20 by `tools/vein-pg`: two workers, one key, limit 1, 200\njobs, never two live at once (`job.claim_two_workers`); the checks `job.claim_one_lock`,\n`job.claim_held_key`, `job.claim_full_key`, `job.claim_limit_two` and `job.extend_lapsed` also\npass. Every PostgreSQL time a job statement sets or compares is `clock_timestamp()`. The claim\nbefore wave 4 (ruling D45) could let two claims take a limit-1 key when the key's first job\nappeared between its lock statement and its claim, and locked every open key on every claim; that\nwas shown on both servers by replaying its two statements in two sessions, and the restructured\nclaim removes both by construction.\n\n### Resumable steps\n\n`Steps.run(name, body)` skips a step the job already finished and starts the step in progress at\nthe position `Cursor.advance` last saved. The cursor is JSON in the job's row (`{\"step\",\n\"position\", \"done\"}`, at most 64 KiB). `advance` saves, then extends the lease by the worker's\nlease. On a claim another worker has taken over it fails `LeaseLost` and saves nothing. On a lease\nthat ran out with no successor it saves the position first (the save is fenced by the token\nonly), then `extend` refuses (`LeaseLost`): the job's `run` fails, the worker retries the job\nafter its back-off, and it resumes from the saved position with one more attempt counted. A step\nwhose work between two `advance` calls outlasts the lease fails at each `advance` that way, keeps\nits progress, burns an attempt each time and can reach `max_attempts`. A step that fails is not\nmarked done and runs again.\n\n### The failed set\n\nA job that exhausts its attempts, or is discarded, stays in `vein_jobs` with state `failed` and\nits reason, and frees its de-duplication key. `Queue.failed` lists at most 100 per call in id\norder; `revive` makes one ready now with its attempts at 0 and keeps its saved cursor; `remove`\ndeletes one (never a ready or running job); `trim_failed` deletes those that failed longer ago\nthan a retention. `Queue.Memory` has no clock: its `failed_at` is the Unix epoch and its\n`trim_failed` removes every failed job for a retention of zero or less, none otherwise.\n\n### Recurring tasks\n\n`schedule(tasks)` (the app's `jobs schedule`) pushes each task's job when its cron time comes, in\nUTC. A fire time is recorded in `vein_recurring_runs (task, fire_at)` before the push, so any\nnumber of schedulers on one database push it **at most once**, with one exception: a push that\nfails after it committed (an unknown outcome) is treated as failed and pushed again, so that fire\ntime can run twice. A push (or run row) that fails is logged at `Warn` on `vein.job` (task and\nfire time, never the payload), the row is removed again, and the loop goes on: the same scheduler\nretries that fire time on its next poll while it is still the latest due one. A failed pass never\nends `schedule`; only `SIGTERM` or `SIGINT` does. A scheduler that stops between the row and the\npush loses that one fire time. Fire times missed while no scheduler ran are not back-filled.\n\n`recurring_from_toml` reads `config/recurring.toml`: `[[task]]` tables with `name`, `cron`, `job`,\n`args` (an inline table), `queue` and `priority`; at most 1,000 tasks and 64 KiB.\n\n### The outbox\n\nWhen the queue lives in another database than the app's records, provide `Queue.Outbox` inside\nthe app's transaction: `push` writes the job to `vein_job_outbox` in the app's database, so it is\nkept if and only if the transaction commits. The relay (`jobs relay`) reads rows with\n`outbox_take`, pushes each into the queue's database, then deletes them with `outbox_done`. The\nrelay keeps the job's own de-duplication key when it has one, else uses `vein.outbox:<id>`.\nDelivery through the outbox is **at least once**: a relay that stops between the push and\n`outbox_done` pushes those jobs again when it restarts; the key drops the copy while the first is\nstill queued or running, but once the first has finished the job runs one more time.\n`outbox_take` reads a stored `max_attempts` and limit clamped to `i32::MAX`.\n\n## Limits\n\n- Run one relay per outbox: two take the same rows.\n- `enqueue` refuses a payload over one mebibyte (`Encoding`).\n- A job that outlives its lease without `Cursor.advance` can run twice (at least once).\n- `claim` inside a caller's transaction is outside every guarantee above.\n- Apps made by Vein 0.1.0 to 0.3.0 run the statements for the two concurrency columns and the\n  two tables once, by hand, against their existing databases before starting the new worker (the\n  0.4.0 release notes give them); it is not a migration the app ships.\n- `blood build` (0.0.25) refuses an app's `work_jobs` with `UseUninit` once the app has more\n  app-lifetime services than mailer, authentication and mailbox; generated apps call it through\n  `work_beside` (`plans/upstream.md`).\n\n## Personal data\n\nA job's payload is the app's job value as JSON (a queued mail holds its addresses and body).\n\n| Store | Setting (default) | Deletion path |\n|---|---|---|\n| a finished job | none | `complete` deletes its row |\n| failed jobs | `jobs.failed_retention_days` (30, 1–3,650) | `jobs schedule` trims on its first pass and hourly after (`ScheduleConfig.failed_retention`); `jobs discard ID` or `all` at once |\n| recurring run rows (task and fire time only) | `jobs.runs_retention_days` (7, 1–3,650) | `jobs schedule`, with the same trim (`ScheduleConfig.runs_retention`) |\n| the outbox | none | `outbox_done` after the relay's push |\n\nNothing is trimmed while no `jobs schedule` runs. A ready job waiting for its `run_at` stays\nuntil it runs. Database backups keep rows until the\nbackups expire.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "igbanam/vein/examples/blog",
+    "igbanam/vein/pkg/vein/mailbox",
+    "igbanam/vein/pkg/vein/testing",
+    "igbanam/vein/tools/vein-pg"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

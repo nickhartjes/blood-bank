@@ -1,0 +1,76 @@
+{
+  "key": "magimetal/magi-code-blood/packages/codex",
+  "owner": "magimetal",
+  "repo": "magi-code-blood",
+  "path": "packages/codex",
+  "repo_id": 1510791346,
+  "first_party": false,
+  "name": "codex",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A coding agent written in Blood for the terminal and desktop. Runs JavaScript as its only tool, streams Codex replies and simulates dripping blood while it works.",
+  "topics": [
+    "blood-lang",
+    "codex",
+    "coding-agent",
+    "desktop-app",
+    "developer-tools",
+    "javascript",
+    "terminal"
+  ],
+  "default_branch": "main",
+  "latest_sha": "fbbd7cb79c6149e32d54e55f503396d5de70a860",
+  "latest_commit": 1798569167,
+  "versions": [],
+  "license": "AGPL-3.0",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/codex/README.md",
+  "readme": "# codex\n\nSign in with a ChatGPT subscription, list models, and stream Codex replies from Blood. The caller owns the conversation, supplies the HTTP services, and chooses where to store tokens. This package uses the ChatGPT Codex backend, not the public OpenAI API-key client.\n\n> Experimental. OpenSSL verifies live TLS and computes PKCE. Integration and Blood dependencies are unaudited. Do not use for production. No fallback to Blood TLS.\n\n## Install\n\nUse Blood 0.0.26. For a standalone demo, save this as `package.blood`. Replace `FULL_COMMIT_SHA` with the full SHA of a commit that contains this README, then run `blood pkg lock`. For an existing project, copy the dependency and grants into its configuration. In a workspace, put the grants in `workspace.blood`.\n\n```blood\nPackage {\n    name: \"demo\"\n    entry: \"demo.main\"\n    toolchain: \"0.0.26\"\n    deps: [Dep { name: \"codex\", source: .Git {\n        url: \"https://github.com/magimetal/magi-code-blood.git\"\n        rev: \"FULL_COMMIT_SHA\"\n        path: \"packages/codex\"\n    }, allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]\n    grants: [\n        Grant { via: [\"codex\", \"http\"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Grant { via: [\"codex\", \"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"codex\", \"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"codex\", \"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nThe grants cover Blood's first-party HTTP stack. Only Blood's HTTP manifest requires `.Process`. Codex starts no process. The native `codex_ssl_*` bindings use OpenSSL and DNS-SD. System trust uses /etc/ssl/cert.pem, not personal Keychain certificates.\n\nOn Apple silicon macOS install Apple command line tools and run `brew install openssl`. Set `export BLOOD_CC=\"/absolute/path/to/trusted/checkout/scripts/openssl-cc\"` before building the consumer. Use the executable script from the same commit. It gets the installation prefix from Homebrew at build time. Use OpenSSL 3 or 4. Without configuration, local builds use an unavailable stub and this example exits 2.\n\nUse an installed SDK for Git dependencies. Blood checks native header locations for external packages. It rejected OpenSSL headers copied under a temporary directory even though they worked for local workspace builds.\n\n## Example\n\nSave as `main.blood` and run `blood run`. This builds a request locally. It needs no sign-in and makes no network calls.\n\n```blood\nnamespace demo\n\npub fn main() -> u8 {\n    provide { std.sys.Host, std.tasks.PoolTasks, codex.Secure, codex.Verified(codex.SYSTEM_CA) } {\n        if !codex.live_ready() { return 2 }\n        let request = codex.Request {\n            model: \"gpt-5.4\"\n            tier: codex.resolve_tier(.Fast, \"gpt-5.4\", [])\n            instructions: \"Answer briefly.\"\n            thread: \"example-thread\"\n            items: [.User { text: \"Hello\" }]\n        }\n        if !request.body().contains(\"priority\") { return 1 }\n        request.tier = .None\n        if request.body().contains(\"service_tier\") { 1 } else { 0 }\n    }\n}\n```\n\n## Request a speed\n\nOmit `Request.tier` for Standard. The offline example exercises the Fast compatibility rule for missing metadata. For a real request, read `client.identity()` first, require a bound login, then pass that identity to `client.models(cancel, identity)` and `Request.identity`. Use `codex.resolve_tier(speed, model, models)` with that catalog. Keep the original model on the request. Discard offers and reports when the login changes.\n\nFast uses the advertised ID or legacy `priority`. Only absent tier metadata allows the GPT 5.4+ fallback. Ultrafast requires the exact `ultrafast` ID. Both can cost more. The validated tier sets the Responses body and routing hint together. Read `Answer.reported` only after success. Missing, `default` and `auto` do not confirm a requested tier. No report guarantees faster service.\n\n## Sign in and stream\n\n1. Create a `codex.Client` with `store` set to a dedicated token file in a private directory. Create that directory first. Keep the file out of logs and version control.\n2. Call `client.start_login()` and open the returned `Login.url` in a browser. Call `client.finish_login(move login, cancel)` to wait for the browser callback on port 1455, or pass the full redirect URL to `client.finish_pasted(move login, url, cancel)` when the browser is on another machine. Treat the redirect URL as a secret. Consume unused challenges with `codex.Login.discard(move login)`.\n3. Get an available model with `client.models(cancel)`. Set `Request.model` from that list and keep `Request.thread` stable for the conversation.\n4. Call `client.respond(request, cancel, on_update)`. Use the callback for streaming display. On `.Restart`, discard the partial display from the interrupted attempt. Append the final `Answer.items` to the conversation, including opaque `.Raw` items needed for the next request.\n\nOnly a completed answer authorizes a tool call. The client retries the current request on explicit server, rate-limit and interrupted stream signals within the existing four-attempt budget. Each attempt starts with an empty answer. Do not rerun earlier tools or send an extra continuation on `.Restart`.\n\nMatch `Failure.Stream { kind }` for a stream failure and use `Failure.text()` for display. The fixed `StreamFault` variants distinguish output limits, filtering, unfinished or invalid tool calls, malformed events, inconsistent completion and unclassified failures. Quota and full context retain their own errors. Never display or persist raw provider error fields.\n\nUse the same providers as the example for network calls. Keep default service URLs, client ID, version and trust path. The fixture's allow_loopback setting is not a live option. Do not pass untrusted URLs, root files or environment overrides. A failed backend check means live requests are unavailable. Local state still works. See [transport decision](../../docs/secure-transport.md).\n\nThe package refreshes tokens when needed. Call `client.sign_out()` to remove its local token file. Login holds a nonblocking exclusive credential lock until completion or discard. Refresh waits up to 60 seconds for that lock. If sign-out reports storage busy, wait for the writer and check the current login before retrying. For deferred logout, capture the original identity and call `client.sign_out_if(identity)` instead. The client compares both account and login stamp under the removal lock. A replacement stays signed in. A matching stranded marker can be removed.\n\nLicense: [Apache-2.0](LICENSE).\n\nUse one private local store and the same client version across processes. Each call pins its original account and login before any refresh wait. Treat `.AccountChanged` and `.Reauthenticate` as terminal. Review the account before explicitly sending a new request; never automatically resubmit prior input after login.\n\nWhen you queue work, keep the original opaque identity. Call `client.confirm(identity, cancel)` before a later effect and pass the same identity to discovery and Responses. Confirmation waits for a Pending writer without starting a renewal. It doesn't reserve a login. Missing evidence never authorizes reuse. A legacy account without a stamp can use Standard, but cannot establish which explicit login created old history.\n\nFor a status display or deadline monitor use `client.observe()`. It returns an identity and state from one observation without waiting for another writer. Refreshing means a writer holds the lock. Check again later. Pending means the marker remained after acquiring the lock. Missing means signed out. Unavailable means the store or lock could not be verified. Neither a matching Pending identity nor a busy writer grants authority.\n\nUse a trusted private directory (0700). New locks start at 0600. A regular, empty, single-link 0644 lock from the old release is narrowed to 0600 under exclusive lock on the same descriptor. Other unsafe modes and linked files fail closed.\n\nThe client retains Ready until it has verified the TLS connection and checked cancellation. It then atomically replaces credentials with a private pending record before handing that stream to HTTP. Concurrent callers wait for the writer. If no complete same-account replacement appears, start a new login. `client.sign_in_state()` distinguishes pending from missing. `client.is_signed_in()` returns false for both. Pending can also mean another process is still refreshing. Login replaces this record and sign-out removes it. Never restore an older file to retry refresh.\n\nAn unreadable or corrupt record reports Unavailable. Storage failures identify the failed operation without printing a path. If a directory sync fails, the replacement or removal may already be visible. Check current state after fixing storage. Only failures before Pending publication preserve the old record by construction. See [recovery outcomes](../../docs/secure-transport.md#credential-continuity-and-recovery).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "magimetal/magi-code-blood/packages/app",
+    "magimetal/magi-code-blood/packages/desktop_main",
+    "magimetal/magi-code-blood/packages/tui_main",
+    "magimetal/magi-code-blood/tests/interactive",
+    "magimetal/magi-code-blood/tests/native",
+    "magimetal/view-image"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

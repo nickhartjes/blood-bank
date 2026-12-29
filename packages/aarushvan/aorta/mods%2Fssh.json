@@ -1,0 +1,54 @@
+{
+  "key": "aarushvan/aorta/mods/ssh",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/ssh",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.ssh",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/ssh/README.md",
+  "readme": "# aorta.ssh\n\nRemote SSH support: parse and validate OpenSSH client configuration, resolve host aliases, and\nbuild a safe, explicitly user-triggered launch request. The package never opens a connection,\nnever spawns `ssh`, and never reads or writes the user's real `~/.ssh/config` by itself.\n\n## What works\n\n- **Parsing** (`parse(text)`, `load(path)`): `Host` blocks and the global section before the first\n  `Host`; case-insensitive directives; `Key value` and `Key=value` syntax; blank lines and `#`\n  comments (including comments after values); double-quoted values with `\\\"`/`\\\\` escapes and\n  single-quoted values; `#` inside quotes is kept. Handles `HostName`, `User`, `Port`,\n  `IdentityFile` (accumulates), `HostName`, `User`, `Port` (first obtained value wins), and every\n  other `key value` directive as a pass-through option (`ServerAliveInterval`, `ProxyJump`,\n  `IdentitiesOnly`, `ForwardAgent`, ...).\n- **Host matching**: OpenSSH first-match ordering over `Host` patterns, including `*`, `?`,\n  `[...]` classes with ranges and `[!...]`/`[^...]` negation, and leading `!` negated patterns.\n  `Host *` and other wildcard blocks apply in order; a negated pattern alone never makes a block\n  apply. `aliases(cfg)` returns concrete, usable aliases in order without duplicates.\n- **Resolution and validation** (`resolve(cfg, alias)`, `validate(r)`): first value wins across\n  matching blocks; `IdentityFile` and pass-through options accumulate. Unknown aliases resolve to\n  themselves as direct host names. Validation refuses empty/unsafe aliases (whitespace, control\n  characters, non-ASCII, wildcards, leading `-`, `@ / \\ = #` and quotes), ports outside\n  1..65535 or non-numeric, empty or unsafe host names/users, empty/control-character identity\n  paths, and malformed or control-character option keys/values. Every failure carries a\n  user-readable `Problem.text()`.\n- **Launch construction** (`request(cfg, alias, explicit, program, dry_run)`, `args(r)`,\n  `argv(req)`, `preview(req)`, `Request.command_line()`, `shell_quote(s)`): `request` fails\n  `.NotRequested` unless `explicit` is true. `args` is the OpenSSH argument vector *after* the\n  program name, with every value as its own element (no shell), `-F none` so ssh does not\n  re-read config, then `-l`, `-p`, `-i` per identity, `-o key=value` per option, and the resolved\n  destination host as the last element. `argv(req)` puts the program first. `command_line()` /\n  `preview(req)` produce a shell-quoted **display only** string; `preview(req)` returns `.Some`\n  only for `dry_run` requests. A dry-run request is never to be started.\n- **Explicit boundary**: there is no `start`/spawn call in this package. The app starts `ssh`\n  (or the user's terminal) itself after a real user action, through its existing terminal/host\n  boundary, passing `req.program` and `req.args` as separate values.\n\n## App wiring (no app files were changed)\n\nAdd `Dep { name: \"aorta.ssh\" }` to the app's package deps (the app already has `.Env`/`.Fs`\ncaps; this package needs only those). Then:\n\n- **On startup** (or when the SSH panel opens): load config text without failing startup:\n  ```blood\n  let cfg: Option<aorta.ssh.Config> = try {\n      .Some(aorta.ssh.load(config_path)?)\n  } catch { _ => .None }\n  ```\n  Show `aorta.ssh.Problem.text(p)` on a parse/validation error; `aliases(cfg)` feeds the host\n  list. `load` is normally given `$HOME/.ssh/config`; tests use a `TempDir` file.\n- **On input — user clicks Connect / presses the connect key**: pass `explicit: true` only from\n  that handler. Build the request, then hand it to the terminal/host:\n  ```blood\n  let req = aorta.ssh.request(cfg, alias, true, \"ssh\", false)   // catch Problem -> show text\n  // Host/terminal boundary (existing terminal or host launcher):\n  //   start(req.program, req.args, cwd = project_folder)   // each arg separate; never a shell string\n  ```\n  For a preview (no start), build `aorta.ssh.request(cfg, alias, true, \"ssh\", true)` and show\n  `aorta.ssh.preview(req)`. If the app uses `mods/term`, this is the same place it starts a\n  local terminal with `program = req.program`, `args = req.args`; nothing in `aorta.ssh` spawns.\n- **Each frame**: no call. Nothing to poll; the package holds no handles, tasks or channels.\n- **On exit**: no call. No state to flush and no processes owned by this package.\n\nIf the app wants to keep parsed config/selection in the `S` type of `ui.app.Runner.next`, it can:\n`Config`, `Block`, `Setting`, `Resolved` and `Request` are plain owned data (strings, `Vec`,\n`Option`) with no linear handles, so they satisfy `std.Storable` as ordinary app state. The\npackage adds no hidden global state.\n\n## Test command and output\n\nFrom `Aorta`:\n\n```\npowershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane ssh check mods/ssh\nok: check\n\npowershell -NoProfile -ExecutionPolicy Bypass -File tools\\hb.ps1 -Lane ssh test mods/ssh --engine native\nok listed=0 picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0\n```\n\nTests are pure except one `load` test, which writes a throwaway config inside\n`std.r#test.TempDir` and removes it. No test starts `ssh`, opens a socket, or touches real user\nsettings.\n\n## Known gaps\n\n- `Include` and `Match` are refused with `.Unsupported`, not expanded; included files and\n  conditional blocks are not read.\n- No `HostName`/`ProxyJump` token expansion (`%h`, `%p`, `%r`, ...); values are passed through\n  literally.\n- `IdentityFile` paths are passed to ssh unchanged (`~` expansion is left to OpenSSH); the\n  package does not check that the file exists or its permissions.\n- Direct host names and IP literals work as aliases, but there is no DNS resolution or\n  reachability check.\n- No UI, host-key prompt, known_hosts editing, or config writing/editing; the app supplies those.\n- No in-package process launcher: real sessions are started by the app's terminal/host boundary\n  so an SSH connection can never be opened by a frame update, parse, or test.\n\n## Public API (namespace `aorta.ssh`)\n\nTypes: `Problem`, `Setting { key, value }`, `Block`, `Config`, `Resolved { alias, hostname, user,\nport, identity_files, options }`, `Request { program, args, destination, alias, dry_run }`.\n\n- `parse(text: str) -> Config fails { Problem }`\n- `load(path: str) -> Config needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Problem }`\n- `aliases(cfg: Config) -> Vec<str>`\n- `valid_alias(alias: str) -> bool`\n- `glob_match(pat: str, text: str) -> bool`\n- `resolve(cfg: Config, alias: str) -> Resolved fails { Problem }`\n- `validate(r: Resolved) fails { Problem }`\n- `args(r: Resolved) -> Vec<str>` — OpenSSH arguments after `program`\n- `request(cfg: Config, alias: str, explicit: bool, program: str = \"ssh\", dry_run: bool = false) -> Request fails { Problem }`\n- `argv(req: Request) -> Vec<str>` — `program` followed by `args`\n- `Request.command_line(req: Request) -> str`, `shell_quote(s: str) -> str` — display only\n- `preview(req: Request) -> Option<str>` — `.Some` only when `dry_run`\n- `Problem.text(p: Problem) -> str`\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

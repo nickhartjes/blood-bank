@@ -1,0 +1,51 @@
+{
+  "key": "aarushvan/aorta/mods/bookmarks",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/bookmarks",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.bookmarks",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/bookmarks/README.md",
+  "readme": "# aorta.bookmarks\n\nPer-document line bookmarks for Aorta: toggle at a caret position, query a line, list\nbookmarks in order, jump to the next/previous bookmark with wrap-around, remap after line edits,\nclamp after external changes, and clear one document or all. Pure state and functions; the app\ndraws gutter markers and moves the caret.\n\n## What works\n\n- **Toggle**: `toggle(b, doc, line, col)` adds a bookmark on `line` at caret column `col`, or\n  removes the line's bookmark if it already has one (the new column is ignored on removal).\n  Returns `true` when added. Bookmark identity is `(doc, line)`; `col` is only a caret hint.\n- **Query**: `is_bookmarked`, `bookmark_at`, `list` (ascending by line), `doc_len`, `len`, `docs`\n  (document ids with marks, ascending).\n- **Order and independence**: bookmarks are always kept sorted by `(doc, line)`; documents are\n  fully independent and a document with no marks leaves no entry behind.\n- **Jumps with wrap-around**: `next(b, doc, from_line)` returns the first bookmark with\n  `line > from_line`, wrapping to the first; `prev` returns the last with `line < from_line`,\n  wrapping to the last. Empty document gives `.None`; one bookmark returns itself. A bookmark on\n  the caret line is skipped by `next`/`prev`, so repeated jumps cycle through every bookmark.\n- **Edits**: `remap(b, doc, Edit { first_line, removed, added })` after `removed` lines at\n  `first_line` were replaced by `added` lines: bookmarks before `first_line` stay; bookmarks on a\n  replaced line are dropped (invalidated) and counted in the return value; bookmarks at or after\n  `first_line + removed` shift by `added - removed`. `insert_lines(at_line, count)` and\n  `delete_lines(first_line, count)` are conveniences over `remap`.\n- **Clamp / frame**: `clamp_lines(b, doc, line_count)` drops bookmarks at or past `line_count`\n  (`0` clears the document); `frame` is the per-frame form. It catches reloads or edits the app\n  did not describe with `remap`.\n- **Clear**: `clear_doc` removes one document's bookmarks (returns whether any existed);\n  `clear_all` removes everything.\n- **Input hook**: `on_input(b, doc, key, caret_line, caret_col)` handles `.Toggle`, `.Next`,\n  `.Prev`, `.Clear` and returns an `Outcome`.\n- **Storable**: `Bookmarks` is one `Vec` of plain numeric records (doc, line, col). `Bookmark`,\n  `Edit` and `Outcome` are `Copy` values. `Bookmarks` works inside the `S` type of\n  `ui.app.Runner.next` (`std.Storable`); tests verify the bound at compile time. Nothing is\n  linear and nothing needs to live outside `S` (no handles, views, closures, OS resources or\n  files are held). All functions are deterministic; no files, network, clock or globals.\n\n## Test command and output\n\n```\nAorta\\tools\\hb.ps1 -Lane bookmarks test mods/bookmarks --engine native\nok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0\n```\n\n`Aorta\\tools\\hb.ps1 -Lane bookmarks check mods/bookmarks` prints `ok: check`.\n\nTests cover: `std.Storable` bound; toggling on/off and column handling; document independence and\ndocument ordering; sorted listing regardless of toggle order; next/prev including both\nwrap-around directions, gaps, single bookmark and empty document; insert, delete, range replace\nand no-op edits; clamp and empty documents; clear one/all; `on_input` for every key; `frame`; and\na toggle/edit/jump sequence.\n\n## API (`namespace aorta.bookmarks`)\n\nTypes:\n\n- `@derive(Copy, Eq) pub struct Bookmark { pub line: u64, pub col: u64 }`\n- `pub struct Bookmarks` — flat table, ascending by document id then line; fields private.\n  Create with `Bookmarks.new()`.\n- `@derive(Copy, Eq) pub struct Edit { pub first_line: u64, pub removed: u64, pub added: u64 }`\n- `@derive(Copy, Eq) pub enum Key { Toggle, Next, Prev, Clear }`\n- `@derive(Copy, Eq) pub struct Outcome { pub handled: bool, pub changed: bool, pub target: Option<Bookmark> }`\n\n| Call | Returns | Meaning |\n|---|---|---|\n| `Bookmarks.new()` | `Bookmarks` | Empty set. |\n| `toggle(mut b, doc, line, col)` | `bool` | Add at `(line, col)` -> true; remove line's bookmark -> false. |\n| `is_bookmarked(b, doc, line)` | `bool` | Whether the line is bookmarked. |\n| `bookmark_at(b, doc, line)` | `Option<Bookmark>` | Bookmark on the line, if any. |\n| `list(b, doc)` | `Vec<Bookmark>` | All bookmarks of `doc`, ascending by line. |\n| `doc_len(b, doc)` | `u64` | Bookmarks in one document. |\n| `len(b)` | `u64` | Bookmarks in all documents. |\n| `docs(b)` | `Vec<u64>` | Document ids with at least one bookmark, ascending. |\n| `next(b, doc, from_line)` | `Option<Bookmark>` | Next bookmark with wrap-around. |\n| `prev(b, doc, from_line)` | `Option<Bookmark>` | Previous bookmark with wrap-around. |\n| `remap(mut b, doc, e: Edit)` | `u64` | Apply a line edit; returns how many were dropped. |\n| `insert_lines(mut b, doc, at_line, count)` | `u64` | `remap` for `count` lines inserted before `at_line`. |\n| `delete_lines(mut b, doc, first_line, count)` | `u64` | `remap` for `count` lines deleted at `first_line`. |\n| `clamp_lines(mut b, doc, line_count)` | `u64` | Drop bookmarks with `line >= line_count`; returns dropped count. |\n| `clear_doc(mut b, doc)` | `bool` | Remove one document's bookmarks; true if any existed. |\n| `clear_all(mut b)` | `()` | Remove every bookmark. |\n| `frame(mut b, doc, line_count)` | `u64` | Per-frame clamp of `doc`; returns dropped count. |\n| `on_input(mut b, doc, key, caret_line, caret_col)` | `Outcome` | Handle one bookmark key at the caret. |\n\n## App integration calls\n\nPut `bookmarks: aorta.bookmarks.Bookmarks` in the app's `S` (`std.Storable`), created once with\n`Bookmarks.new()`. `doc` is any stable per-buffer number, for example `Buffer.id` or the buffer's\nindex; `line` and `col` are 0-based, matching `Buffer.row_of` and byte offsets. Nothing must live\noutside `S`.\n\n- **On input** (after mapping a key/chord, e.g. Ctrl+F2 toggle, F2 next, Shift+F2 prev):\n  ```blood\n  let out = aorta.bookmarks.on_input(mut s.bookmarks, doc_id, .Toggle, caret_row, caret_col)\n  // out.handled: key was consumed. out.changed: redraw gutter marks.\n  // For .Next/.Prev, if out.target is .Some(m), move the caret to row m.line (and column\n  // m.col clamped to that row's length) and scroll it into view.\n  ```\n  Invalidate `s.bookmarks` whenever a document closes: `clear_doc(mut s.bookmarks, doc_id)`.\n- **Each frame** (or after any change to a buffer's text):\n  ```blood\n  let dropped = aorta.bookmarks.frame(mut s.bookmarks, doc_id, buffer.rows())\n  // dropped > 0 means some marks were removed; redraw gutter marks.\n  ```\n  After a text edit the app knows precisely, call `remap(mut s.bookmarks, doc_id, Edit {\n  first_line, removed, added })` (or `insert_lines` / `delete_lines`) instead of relying on\n  `frame`; `frame` with `buffer.rows()` remains a safe backstop.\n- **Rendering**: for a visible row `row`, call\n  `aorta.bookmarks.is_bookmarked(s.bookmarks, doc_id, row)` and draw the gutter marker. For a\n  bookmark list panel, call `aorta.bookmarks.list(s.bookmarks, doc_id)`.\n- **On exit**: nothing to release; `Bookmarks` is ordinary owned data. Optionally call\n  `clear_all(mut s.bookmarks)`.\n\n## Known gaps\n\n- No persistence across restarts and no named/colored bookmark groups; bookmarks are numbered\n  implicitly by line order (`list` order).\n- Bookmarks are line-granular: only one per line, and the column is a hint (it is not remapped\n  when text changes within a line and not clamped to line length).\n- A bookmark on a line touched by a replace is dropped rather than clamped to the replacement;\n  multi-line insertions at `first_line` are treated as inserted before the old line\n  `first_line`, so a bookmark on that line shifts down.\n- No UI view or keybinding is included and the module is not wired into `app/`; the app must add\n  a key mapping, a gutter marker draw call and the three integration calls above. If a bookmark\n  sidebar or marker view is wanted, it belongs in this module or `app/` and is not implemented\n  here.\n- `clamp_lines` needs the caller to pass the current line count; the module never reads buffer\n  text itself.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

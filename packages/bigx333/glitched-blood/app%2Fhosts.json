@@ -1,0 +1,174 @@
+{
+  "key": "bigx333/glitched-blood/app/hosts",
+  "owner": "bigx333",
+  "repo": "glitched-blood",
+  "path": "app/hosts",
+  "repo_id": 1512455474,
+  "first_party": false,
+  "name": "nova.hosts",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "nova.client",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "nova.git",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "nova.lifecycle",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "nova.protocol",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "nova.rpc",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "nova.store",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "nova.store.sqlite",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Glitched Nova, a Mac app and daemon for running coding agents side by side, ported from Go to Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "6fb968d6bee7e7ef9379a7f621cd56b1d6d1ef62",
+  "latest_commit": 1798377112,
+  "versions": [],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "app/hosts/README.md",
+  "readme": "# nova.hosts\n\nThe other machines and sandboxes this daemon works with, a port of `internal/daemon/hosts`.\n\n```blood\nprovide {\n    Tunnels.Live(TunnelOptions { env, dir: data_dir }), MySecrets, MyHooks,\n    Hosts.Live(HostsConfig { local_id: host_id, hostname, version, build_id, env }),\n} {\n    scope {\n        let peers = fork { Hosts.serve() }     // runs the connections; once, before anything connects\n        let h = Hosts.connect(\"box\")?          // wakes a sandbox, opens a tunnel, checks who answers\n        let json = Hosts.relay(\"box\", \"thread.list\", \"{}\")?\n        Hosts.stop()\n        peers.join_ok()\n    }\n}\n```\n\n- `Hosts`: `list`, `get`, `add`, `update`, `remove`, `try_host` (`host.test`), `probe`, `redeem`, `discover_tailscale`, `connect`, `disconnect`, `peer`, `connected_peer`, `relay`, `relay_stream`. `is_local(id)` says whether a call is this daemon's own; `relay` fails `LocalHost` then.\n- `with_host_lock(id) { .. }` and `disconnect_and_run(id) { .. }` keep others from connecting meanwhile. Inside them use only `Hosts.disconnect_held`; anything else that connects would wait for itself.\n- `HostHooks` is what the daemon does on events, for a stopped sandbox, on relayed calls and beside each connection; `HostSecrets` keeps the tokens. Both have defaults that do nothing.\n- `move_thread(params)` is `thread.moveHost`. `Error.to_rpc()` is the answer a client gets.\n- `peer` and `connected_peer` give a handle to release.\n\nThe function that provides `Hosts.Live` has to hold `std.os.Libc`, as the daemon's does through `nova.ptyhost.System`.\n\n## How it works\n\nEach connected host has one task that runs its `nova.rpc.Client`, one that passes its events on and one for `HostHooks.peer_session`. Workers of `Hosts.serve` run them, since a task has to end before the scope that started it. A connect is published only once the session is ready, so whoever asks for a peer meanwhile waits for the host's lock and gets one that works. The token comes after the check: `/healthz` has to name the saved host before any credentials are sent.\n\n## Differences from the original\n\n- A cancelled connect is recorded as `context canceled`, without what was being done.\n- `daemon.info` may take 15 s at most while connecting. The original waits as long as the caller does.\n- Finding hosts on Tailscale takes 2.2 s for the probes; the original takes less if its caller has less time.\n- `ssh` runs in a process group of its own, so Ctrl-C in the daemon's terminal reaches it through the daemon.\n- What an unreachable host's error says after `GET /healthz` or `dial` is worded differently.\n\n## Checks\n\n`*_tests.blood` ports the original's tests, with a peer in the same process, a stand-in for `ssh` that really forwards, and one for `tailscale`. `parity/compare.py` runs the port and the original through the same steps, each against an original daemon, and compares answers, moved files and stored rows.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "bigx333/glitched-blood/app/hosts/parity",
+    "bigx333/glitched-blood/app/nova/hub",
+    "bigx333/glitched-blood/app/server"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

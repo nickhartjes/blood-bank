@@ -1,0 +1,112 @@
+{
+  "key": "samueltorres/kube-blood",
+  "owner": "samueltorres",
+  "repo": "kube-blood",
+  "path": "",
+  "repo_id": 1508505339,
+  "first_party": false,
+  "name": "kube",
+  "version": "0.1.3",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http.tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "yaml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Kubernetes client library for the Blood programming language (kube-rs inspired)",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "64ba4bc6b24d68fdeb8e4c20571202a0ff33b9f0",
+  "latest_commit": 1798037377,
+  "versions": [
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"assets/logo.svg\" alt=\"kube-blood logo\" width=\"160\" height=\"160\">\n</p>\n\n<h1 align=\"center\">kube-blood</h1>\n\n<p align=\"center\">\n  A typed, effect-safe Kubernetes client and informer runtime for <a href=\"https://github.com/anomalyco/blood\">Blood</a>, modeled after <a href=\"https://kube.rs\"><code>kube-rs</code></a>.\n</p>\n\n<p align=\"center\">\n  <a href=\"https://github.com/samueltorres/kube-blood/actions/workflows/ci.yml\">\n    <img src=\"https://github.com/samueltorres/kube-blood/actions/workflows/ci.yml/badge.svg\" alt=\"CI\">\n  </a>\n</p>\n\n> **Status:** `v0.1.3` targeting Blood `v0.0.19`. Because Blood is pre-alpha, APIs and underlying `http`/`tls` dependencies are not yet recommended for production security-critical workloads.\n\n---\n\n## Highlights\n\n- **Typed & dynamic API client (`Api<K>`)** — `get`, `get_opt`, `list`, `create`, `replace`, `patch` (Server-Side Apply, Merge, Strategic, JSON), `delete`, `delete_collection`, status/scale/generic subresources, and `SelfSubjectAccessReview` (`Client.can_i`). Works identically with built-in structs and unstructured `DynamicObject` CRDs.\n- **Linear streaming handles** — `WatchStream<K>` and `LogStream` are `linear struct`s so open HTTP/NDJSON streams cannot be silently leaked.\n- **Informer runtime (`kube.runtime`)** — `Watcher<K>` handles paginated initial lists, `resourceVersion` resumption, silent `BOOKMARK` tracking, automatic `410 Gone` relists, and exponential backoff. `Cache<K>` / `Store<K>` perform atomic swaps on `InitDone` and expose a monotonic `generation()` counter for zero-flicker UIs.\n- **Kubeconfig, auth & guardrails** — `Config.infer()` (kubeconfig or in-cluster ServiceAccount), multi-file `$KUBECONFIG` merge (first-wins precedence), custom CA PEM roots (`KubeTlsRoots`), `exec` credential plugins with token expiry caching, impersonation headers, timeouts, and a `read_only` mode that rejects mutating verbs before hitting the network.\n- **Discovery & WebSockets** — `/api`, `/apis`, and `/version` discovery with short-name resolution (`po`, `deploy`, `svc`, ...), plus Kubernetes `v5.channel.k8s.io` (`exec`/`attach`) and `v4.channel.k8s.io` (`portforward`) WebSocket framing.\n- **Deterministic testing** — all I/O runs through Blood effect services (`http.Client`, `std.sys.Fs`, `std.sys.Env`, `std.sys.Clock`, `std.sys.Process`), so CRUD, chunked watches, relists, backoff, and `$KUBECONFIG` merging are tested completely offline.\n\n---\n\n## Installation\n\nAdd `kube-blood` to your Blood package (Blood pins it in `package.lock` by git tag, commit, and BLAKE3 hash):\n\n```sh\nblood pkg add github:samueltorres/kube-blood@v0.1.3\n```\n\nRequired Blood version: **`v0.0.19`** (see [package.lock](package.lock)).\n\n---\n\n## Quickstart\n\n### List and inspect Pods\n\n```blood\nlet client = Client.try_default()?\nlet pods = Api.default_namespaced<kube.core.v1.Pod>(client)\n\n// List with a label selector\nlet list = pods.list(ListParams.default().labels(\"app=web\"))?\nfor i in 0u64..list.items.len() {\n    let name = list.items[i].metadata.name ?? \"\"\n    std.sys.Stdio.write_out(\"$name\\n\")?\n}\n\n// Fetch one resource, returning .None on 404 Not Found\nlet maybe_pod = pods.get_opt(\"web-0\")?\n```\n\n### Watch a stream (linear handle)\n\n`WatchStream<K>` is linear, so it must be explicitly closed:\n\n```blood\nlet stream = pods.watch(WatchParams.default().labels(\"app=web\"))?\ndefer { WatchStream.close(move stream) }\n\nwhile stream.next()? is .Some(event) {\n    match event {\n        WatchEvent.Added { object } => {}\n        WatchEvent.Modified { object } => {}\n        WatchEvent.Deleted { object } => {}\n        WatchEvent.Bookmark { resource_version } => {}\n        WatchEvent.Error { status } => {}\n    }\n}\n```\n\n### Informer `Watcher<K>` + `Cache<K>`\n\n`Watcher<K>` manages paginated initial lists, `BOOKMARK` tracking, `410 Gone` relists, and backoff. `Cache<K>` stages relist pages and swaps atomically on `InitDone`:\n\n```blood\nlet watcher = kube.runtime.Watcher.new(\n    pods,\n    kube.runtime.WatcherConfig.default().labels(\"app=web\"),\n)\ndefer { kube.runtime.Watcher.close(move watcher) }\n\nlet cache = kube.runtime.Cache.new<kube.core.v1.Pod>()\nwhile watcher.next()? is .Some(ev) {\n    cache.apply_event(move ev)\n    // cache.generation() increments only on real state changes\n}\n```\n\n### API discovery & CRDs (`DynamicObject`)\n\n```blood\nlet discovery = kube.Discovery.run(client)?\nif discovery.resolve(\"deploy\") is .Some(res) {\n    let api = Api.namespaced_with<kube.DynamicObject>(client, \"default\", res.api_resource)\n    let items = api.list()?\n}\n```\n\n### Pod logs, scaling & RBAC checks\n\n```blood\n// Buffered or line-by-line streaming logs\nlet text = pods.logs(\"web-0\", LogParams.default().with_container(\"nginx\").with_tail_lines(100))?\nlet log_stream = pods.log_stream(\"web-0\", LogParams.default().with_follow(true))?\ndefer { LogStream.close(move log_stream) }\n\n// Read-only safety guardrail & RBAC check\nlet ro_client = Client.new(Config.new(\"https://k8s.local:6443\").with_bearer(\"token\").with_read_only(true))\nlet allowed = ro_client.can_i(ResourceAttributes {\n    verb: .Some(\"delete\"),\n    resource: .Some(\"pods\"),\n    r#namespace: .Some(\"default\"),\n})?\n```\n\n---\n\n## Built-in Resource Types\n\n| Group / Version | Types |\n|---|---|\n| `kube.core.v1` | `Namespace`, `Pod`, `ConfigMap`, `Secret`, `Service`, `Event`, `Node`, `PersistentVolume`, `PersistentVolumeClaim`, `ServiceAccount` |\n| `kube.apps.v1` | `Deployment`, `ReplicaSet`, `StatefulSet`, `DaemonSet` |\n| `kube.batch.v1` | `Job`, `CronJob` |\n| `kube.networking.v1` | `Ingress` |\n\nFor CRDs or resources not listed above, use `kube.DynamicObject` with `Api.namespaced_with` / `Api.all_with`, or generate structs from your cluster's OpenAPI v2 schema:\n\n```sh\nkubectl get --raw /openapi/v2 > swagger.json\npython3 tools/openapi_gen.py swagger.json \\\n  --namespace kube.core.v1 \\\n  --prefix io.k8s.api.core.v1. \\\n  --out generated_core_v1.blood\n```\n\n---\n\n## Development\n\n```sh\nblood check    # type, ownership, and effect checks\nblood test     # 37 unit and in-process mock-server tests\nblood lint     # advisory lints\n```\n\n### Package Layout\n\n| File(s) | Purpose |\n|---|---|\n| `api.blood`, `client.blood`, `resource.blood`, `dynamic.blood` | `Client`, `Api<K>`, `Resource` trait, `DynamicObject`, `WatchStream<K>` |\n| `config.blood`, `kubeconfig.blood` | `Config`, `Kubeconfig` loading/merging, in-cluster auth, `exec` plugins, `KubeTlsRoots` |\n| `meta.blood`, `params.blood`, `error.blood` | `ObjectMeta`, `Status`, `Error`, query/patch/delete/watch params |\n| `runtime_watcher.blood`, `runtime_store.blood` | `kube.runtime` informer `Watcher<K>`, `Cache<K>`, `Store<K>`, `Reflector` |\n| `discovery.blood`, `logs.blood`, `subresources.blood`, `ws_exec.blood` | Discovery, `LogStream`, `Scale` / `can_i`, WebSocket `exec` & `portforward` |\n| `core_v1.blood`, `apps_v1.blood`, `batch_v1.blood`, `networking_v1.blood` | Built-in Kubernetes resource types |\n| `*_tests.blood` | Unit, mock-server, runtime, discovery, streaming, and WS tests |\n| `tools/openapi_gen.py` | OpenAPI v2 → Blood struct & `Resource` generator |\n\n---\n\n## Releases\n\nLibrary versions are tracked in [package.blood](package.blood) (`version`) and [lib.blood](lib.blood) (`VERSION`). Pushing a `vX.Y.Z` tag triggers [.github/workflows/release.yml](.github/workflows/release.yml), which verifies the tag matches both files, runs `blood check` and `blood test`, and creates a GitHub Release with generated notes.\n\nSee [PLAN.md](PLAN.md) for architecture notes and completed milestones.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "samueltorres/bloody-k8s"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

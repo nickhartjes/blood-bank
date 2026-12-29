@@ -1,0 +1,65 @@
+{
+  "key": "kubukoz/flake-syncer",
+  "owner": "kubukoz",
+  "repo": "flake-syncer",
+  "path": "",
+  "repo_id": 1336341194,
+  "first_party": false,
+  "name": "flake-syncer",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "flake_syncer.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "batatui",
+      "source": "git",
+      "url": "https://github.com/orhun/batatui.git",
+      "tag": "v0.1.0",
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Process",
+        "Stdio",
+        "Tty"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "dabcee9fdfaccfd06e6a0caaf54fe68cbcf4b91d",
+  "latest_commit": 1798128099,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# flake-syncer\n\nA TUI for finding Nix flake inputs that are declared identically across your\nprojects but pinned to different revisions — and converging them.\n\n```\n./build.sh                            # builds ./flake-syncer\n./flake-syncer                        # interactive TUI\n./flake-syncer --report               # non-interactive summary\n./flake-syncer --roots                # what holds each rooted store path\n./flake-syncer --all-projects         # include projects with no GC root\n```\n\nWritten in [Blood](https://github.com/anomalyco/blood) 0.0.19, with\n[batatui](https://github.com/orhun/batatui) for the interface.\n\n## Where the disk space actually is\n\nThis is the thing worth knowing before trusting any number the tool prints.\n\nEditing a `flake.lock` frees **nothing** on its own. The bytes are held by GC\nroots — in practice `direnv`'s `.direnv/flake-inputs/<store-path>` symlinks,\nwhich pin every input of every project so the garbage collector cannot touch\nthem. A source path is only reclaimable once *every* root pointing at it is\ngone.\n\nThe root set comes from `nix-store --gc --print-roots`, which is authoritative:\nit includes profiles, `result` symlinks and paths held open by running\nprocesses (reported as `{lsof}`), none of which live under\n`/nix/var/nix/gcroots/auto`. A path pinned by any non-direnv root is excluded\nfrom the savings figure entirely — dropping direnv's link cannot free it.\n\nNote that `--print-roots` is not a pure read: scanning roots makes Nix prune\n`gcroots/auto` symlinks that already point at deleted paths, and it logs each\none. Only dangling pointers go, and no repository file is touched — but the\nscan every startup performs does write to GC state.\n\nTwo consequences follow, and both are deliberate defaults:\n\n- A project holding **no GC root at all** is skipped. Converging its lockfile\n  would free nothing, so it is churn on a file you may not want touched. Press\n  `g` in the TUI, or pass `--all-projects`, to include them.\n- Only **direct** inputs are considered — see below.\n\nSo the tool claims savings for a store path only when the projects retaining it\nare all projects you are migrating away from that version. If some project you\nare not touching also roots that path, the path stays, and counting it would be\na lie. `reclaimable` implements exactly that subset check, and the tests\nin `src/store_tests.blood` pin the behaviour down.\n\nTwo caveats on the figure, both deliberate:\n\n- It is an **upper bound**. Sizes are a plain byte sum; Nix hardlinks identical\n  files between store paths when store optimisation is on, so some of those\n  bytes are shared and would not come back.\n- Nothing is freed until you run `nix store gc`. The tool only removes the GC\n  root symlinks; it never touches `/nix/store` itself.\n\n## The roots view\n\n`nix-store --gc --print-roots` lists roots and leaves you to work out what each\none holds. The roots view inverts that: press `r` in the TUI, or run\n`--roots`, and every rooted store path is listed largest first with the roots\nholding it — split into direnv projects (droppable by this tool), durable\nexternal roots (profiles, `result` symlinks, channels), and running processes.\n\n`·` marks a path droppable by dropping direnv roots alone; `×` marks one\nsomething else pins.\n\n**Process roots are hidden by default.** A path a process merely has open says\nnothing about whether it is durably pinned, and on a working machine `{lsof}`\nentries swamp the list — on the author's store they were most of 1048 rows.\nPress `p`, or pass `--with-process-roots`, to see them. Paths *only* a process\nholds disappear entirely with the filter on, since with their sole retainer\nhidden they would list with nothing explaining why.\n\nThis is presentation only. `reclaimable` still treats a process root as\nblocking, so the savings figure never counts space a live process is holding —\nhiding a root must never turn into claiming its bytes.\n\n## Identity grouping\n\nInputs group by their `original` flakeref, normalized:\n\n- GitHub owner/repo fold to lowercase, so `NixOS/nixpkgs` and `nixos/nixpkgs`\n  are one identity (GitHub treats them as the same repo).\n- Distinct `ref`s stay separate — `nixpkgs-unstable` and `nixos-unstable` are\n  genuinely different branches, and converging them silently would change which\n  branch a project follows. Merging them is possible, but opt-in: see below.\n- `path` and `indirect` inputs are skipped; they are local or registry-relative\n  and not shared artifacts.\n\nNode names are not attribute names. When two nodes would collide, Nix suffixes\none (`nixpkgs_2`), so a flake that declares `nixpkgs` can have its own direct\ninput stored under `nixpkgs_2`. The declared name is recovered by inverting the\nroot node's `inputs` map, and it — not the node name — is what gets written to\n`flake.nix` and passed to `--override-input`.\n\n## Merging refs\n\nOne repo is often declared under several refs across projects: `nixos/nixpkgs`,\n`@nixos-unstable`, `@nixpkgs-unstable`, `@nixos-24.11`. Each is its own identity,\nso none of them looks divergent, and no amount of revision syncing will bring\nthem together — they are pinned to different branches by declaration.\n\n`m` marks a group, `M` merges every marked group onto the highlighted one. The\nmerged group then behaves as a single input: one version list, one target, one\nplan. `m` on a merged group unmerges it. Nothing is merged by default and a merge\nis never persisted — it lasts for the session, and unmerging restores exactly\nwhat was there.\n\nUnlike revision syncing, this **edits `flake.nix`**, because that is where the\nref is declared. For each project whose declared ref is not the canonical one:\n\n```\nedit  flake.nix: inputs.<name>.url = \"github:owner/repo/<canonical-ref>\"\nthen  nix flake update <name> --override-input <name> github:owner/repo/<rev>\n```\n\nA pin on a non-canonical ref is included in the plan even when its revision\nalready matches the target — the declaration is still wrong, and leaving it would\ndrift straight back on the next `nix flake update`.\n\n### How flake.nix is edited\n\nTextually, and only the URL string literal — every other byte is left alone,\nincluding comments and formatting. Four layouts are recognized:\n\n```nix\ninputs = { nixpkgs.url = \"...\"; };        # attr inside an inputs block\ninputs.nixpkgs.url = \"...\";               # top-level dotted path\ninputs = { nixpkgs = { url = \"...\"; }; }; # nested attrset\ninputs = { nixpkgs = {                    # nested attrset, multi-line\n  url = \"...\";\n  inputs.foo.follows = \"bar\";\n}; };\n```\n\nAnything else is **refused, not guessed at**. The confirm screen lists the\nprojects it will not rewrite before you approve the plan, and `e` opens one in\nyour editor. Cases that are correctly refused include an input declared only as\n`nixpkgs.follows = \"typelevel-nix/nixpkgs\"` (there is no url to change) and a url\nbuilt by interpolation (substring replacement cannot reason about it).\n\nBefore writing, a `.nix.bak` is saved next to the original. After writing, the\nresult is checked with `nix flake metadata`; if it no longer evaluates the\noriginal is restored byte for byte and the failure is reported. Backups are kept\nrather than cleaned up, so there is always something to diff against.\n\n## Seeing what happens\n\nEvery `flake.nix` edit is shown as a real diff — computed from the actual file\ncontents, not described — on the confirm screen *before* anything is written, and\nagain in the results afterwards showing what actually landed. Diffs are piped\nthrough a configurable command (`delta` by default); if it is missing or fails,\nplain unified output is used, so a missing pretty-printer never means an edit\ngoes unreviewed.\n\n## Sync mechanism\n\nLockfiles are never hand-edited. Rewriting `rev` in place would leave `narHash`\nand `lastModified` inconsistent with it, producing a lockfile Nix rejects or\nsilently mistrusts. Instead each action shells out to:\n\n```\nnix flake update <input> --override-input <input> github:owner/repo/<rev>\n```\n\nOnly inputs named directly in a project's own lockfile can be overridden this\nway. Transitive inputs (`nixpkgs_2` and friends) belong to a dependency's\nlockfile, so they are excluded from divergence counts and from the plan\naltogether: a divergence only they exhibit is not one this tool can resolve, and\ncounting it would promise a fix `--override-input` cannot deliver. Directness is\nread from the lockfile's root node `inputs` map, which names exactly the inputs\nthe flake declares. The details pane reports how many were held back.\n\nAfter a project's updates all succeed, its `.direnv/flake-inputs` roots are\ndropped. A project with any failed update keeps its roots — it still needs the\ninputs it has.\n\n## Keys\n\n| key | action |\n| --- | --- |\n| `↑`/`↓`, `k`/`j` | move, or scroll when the details pane has focus |\n| `Tab` | cycle pane (inputs → versions → details) |\n| `Enter` | set highlighted version as this group's target |\n| `x` | exclude group from the plan |\n| `A` / `N` | select all groups at their suggested version / clear all |\n| `m` | mark group for merging, or unmerge a merged group |\n| `M` | merge marked groups onto the highlighted one |\n| `e` | open a `flake.nix` in your editor |\n| `a` | toggle divergent-only / all |\n| `g` | toggle rooted-only / include projects with no GC root |\n| `r` | open the roots view (read-only) |\n| `s` | stage plan (shows every command and every diff) |\n| `Enter` (staged) | execute |\n| `Esc` | cancel |\n| `q` | quit |\n\nIn the roots view: `↑`/`↓` move, `f` filters to droppable paths only, `p`\ntoggles process-held paths, `Esc` returns. Nothing there stages or applies\nanything.\n\n**Nothing is selected on startup.** Each group's suggested version — the\n**newest revision already in use**, marked `·` — needs no network and is usually\nalready in the store, so converging on it tends to free space rather than\ndownload more. `Enter` accepts it for one group, `A` for all of them. Staging\nevery divergent group by default would make a destructive plan the path of least\nresistance, so it is opt-in.\n\nThe details pane at the bottom shows the highlighted version's full project\npaths, the input name each was pinned under, and counts of anything held back\n(transitive pins, unrooted projects).\n\n## Config\n\nWritten on first run to\n`~/Library/Application Support/flake-syncer/config.toml` (macOS):\n\n```toml\nroots = [\"/Users/you/dev\", \"/Users/you/projects\", \"/Users/you/.nixpkgs\"]\nmax_depth = 4\n\n# Projects to skip entirely. Absolute entries match the path or any ancestor;\n# relative entries match the tail, on component boundaries — so `talks` ignores\n# `talks/` and everything under it, but not `talks-archive`.\nignore = [\"talks\", \"/Users/you/projects/scratch\"]\n\n# Renders diffs of flake.nix edits; receives a unified diff on stdin.\n# Anything that reads a diff from stdin works. Set to [] for plain output.\ndiffer = [\"delta\", \"--paging=never\", \"--color-only\"]\n\n# Opens a flake.nix for manual editing, with the path appended.\n# Left at the default, $VISUAL / $EDITOR take precedence if set.\neditor = [\"nvim\"]\n```\n\n`.git`, `.direnv` and `result` are skipped while scanning — `.direnv` in\nparticular contains materialized copies of inputs whose lockfiles are not\nprojects you maintain and would skew the counts.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "key": "stevepryde/sgl-blood/pkg/host",
+  "owner": "stevepryde",
+  "repo": "sgl-blood",
+  "path": "pkg/host",
+  "repo_id": 1509966234,
+  "first_party": false,
+  "name": "sgl.host",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "sgl.gpu",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Steve's Game Library, written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a38c04b0e96df8f502699572b9b2033435643180",
+  "latest_commit": 1798572755,
+  "versions": [],
+  "license": null,
+  "stars": 9,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/host/README.md",
+  "readme": "# sgl.host\n\nPull-based native GPU and window host for Blood games\non macOS (Metal + AppKit), Linux (Vulkan 1.3 + X11), and Windows (Direct3D 12 or Vulkan 1.3 + Win32).\n\n`sgl.host` lets **Blood's `pub fn main()` own the application loop directly**,\navoiding per-game Objective-C/C host boilerplate, `--emit staticlib`,\n`std.hot.box_*` handles, and Blood 0.0.26's static-archive framework workaround\nfor `sgl.audio` and `sgl.input`.\n\n> Native Windows Blood uses [Direct3D 12](#windows-x64-with-direct3d-12).\n> The `scripts/sgl-cc` shell wrapper defaults to [Metal 3](../../tools/metal/)\n> on macOS and [Vulkan 1.3](../../tools/vulkan/) on Linux. It also supports\n> Direct3D 12 and `SGL_BACKEND=vulkan` with MinGW on Windows. All backends\n> implement the same `sgl_*` / `sgl_host_*` C ABI.\n\n## Quickstart (Pure Blood `main`)\n\n```blood\nnamespace my_game\n\npub fn main() -> u8 needs { sgl.host.Native, sgl.gpu.Driver } {\n    provide { sgl.host.Native, sgl.gpu.Driver } {\n        let win = sgl.host.Window.open(sgl.host.WindowConfig {\n            title: \"My Game\", width: 1280, height: 720\n        }) ?? return 1\n        defer { sgl.host.Window.release(move win) }\n\n        let events: Vec<sgl.host.Event> = []\n        let running = true\n        while running {\n            events.clear()\n            win.poll_events(mut events, 0.0)\n            for ev in events {\n                if ev is .CloseRequested { running = false }\n            }\n            match win.begin_frame() ?? break {\n                .None => {}\n                .Some(frame) => {\n                    // Record sgl.r3d / sgl.r2d / sgl.velox into frame.encoder & frame.target_view\n                    let res = win.end_frame(move frame, true)\n                    // Settle renderer with res.was_submitted()\n                    if !res.is_ok() { running = false }\n                }\n            }\n        }\n        0\n    }\n}\n```\n\n## Relative mouse input\n\nCall `win.set_cursor_locked(true)` while focused. Use `PointerMove.dx` and\n`dy` for relative motion while the cursor is hidden. Check\n`win.is_cursor_locked()` for the actual state. An unavailable X11 grab or\na request while unfocused leaves the window unlocked. Each transition queues\n`Event.PointerLockChanged { locked }`. Release with `win.set_cursor_locked(false)`.\nFocus loss and close also restore the cursor. Regaining focus requires a new request.\n\n## Headless / Offscreen GPU\n\nUse `sgl.host.Gpu.open_headless()` for offline captures, benchmarks, and CI\nrenders without opening a window:\n\n- Query device limits for optional features such as hardware ray tracing.\n- Check `Gpu.has_error()` for errors reported by the backend.\n- `encoder_submit` reports whether submission took place independently\n  of post-submit GPU health errors so `sgl.r3d` frame settlement stays exact.\n- Includes a 4-slot async `TimingRing` (`init_timings`, `poll_timings`,\n  `acquire_timing`, `submit_timing`, `read_timing`) for GPU pass timings\n  when the adapter supports timestamps.\n\n## Building native binaries\n\nAdd `Dep { name: \"sgl.host\", allow_ffi: true }` to your app's `package.blood`.\nFor [Git-pinned games](../../docs/getting-started.md#shader-packs-for-pinned-games),\nrun `sgl build my_game.main --release` from the game directory. It selects the\nlocked build tools from your local SGL checkout and uses its installed SDK.\nThe commands below also work directly from a matching checkout.\nThe host library embeds the selected shader pack, so the\nexecutable needs no shader directory. Native games load the Slang compiler when they\ncreate pipelines from Slang. Set `SGL_SLANG_LIB` to the compiler library's\nabsolute path if it is installed outside the default search locations.\n\n### Windows x64 with Direct3D 12\n\nUse the native Windows Blood release, PowerShell 7.4+, Visual Studio C++\nBuild Tools with a Windows 11 SDK, LLVM on `PATH`, Slang and SPIRV-Cross.\nRun these commands from the SGL checkout\nin the same PowerShell session.\n\n```powershell\n.\\tools\\d3d12\\build.ps1\nblood build host_smoke.main --release -o out\\host_smoke.exe\n.\\out\\host_smoke.exe\n```\n\n[`build.ps1`](../../tools/d3d12/build.ps1) loads the x64 developer environment,\nbuilds Direct3D 12 and SPIRV-Cross into `sgl_native.lib`, adds it to `LIB`,\nand puts the Slang and DXC libraries on `PATH`. For a game in\nanother checkout, run the script by path, then build your game's entry point\nwith `blood build`. Leave `BLOOD_CC` unset. When distributing the executable,\ninclude the matching x64 `slang-compiler.dll`, `dxcompiler.dll` and `dxil.dll` beside it.\nSet `SGL_D3D12_WARP=1` to request Microsoft's software adapter directly.\nSet `SGL_D3D12_VALIDATION=1` to require the debug layer supplied by\nWindows Graphics Tools. Both switches are read when the host opens.\n\n### macOS and Linux with `scripts/sgl-cc`\n\nCompile directly with [`scripts/sgl-cc`](../../scripts/sgl-cc).\nLinux defaults to Vulkan 1.3. Set `SGL_VK_VALIDATION=1` to require\nthe Khronos validation layer and report validation errors through the host.\n\n```sh\nBLOOD_CC=\"$SGL_BLOOD/scripts/sgl-cc\" blood build my_game.main --release -o out/my_game\n```\n\nOn macOS, `scripts/sgl-cc` defaults to Direct Metal (`libsgl_metal.a`).\nBoth backends build with the Slang SDK in `$SGL_BLOOD/.local/slang`\nor `$SGL_SLANG_ROOT`.\n\nRun the event tests with `BLOOD_CC=\"$PWD/scripts/sgl-cc\" blood test sgl.host`\nfrom the repository root to link the selected native backend.\n\nBecause `blood build` produces a normal executable (not `--emit staticlib`),\n`sgl.audio` and `sgl.input` link their macOS frameworks natively with no\nmanifest staging hacks.\n\nKeep `sgl.host` in your executable/app package only — library packages continue\nto link [`sgl.gpu_mock`](../gpu_mock/README.md) in `test_deps` for zero-GPU\n`blood test` runs.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "stevepryde/sgl-blood/examples/dynamic_gi",
+    "stevepryde/sgl-blood/examples/feature_lab_native",
+    "stevepryde/sgl-blood/examples/gpu_scenarios",
+    "stevepryde/sgl-blood/examples/host_smoke",
+    "stevepryde/sgl-blood/examples/lighting",
+    "stevepryde/mycelium-blood/pkg/host",
+    "stevepryde/mycelium-blood/pkg/host_dev"
+  ],
+  "score": 25,
+  "missing": [
+    "license",
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

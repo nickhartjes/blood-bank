@@ -1,0 +1,53 @@
+{
+  "key": "umpire-tools/umpire-blood",
+  "owner": "umpire-tools",
+  "repo": "umpire-blood",
+  "path": "",
+  "repo_id": 1509601035,
+  "first_party": false,
+  "name": "umpire",
+  "version": "0.0.3",
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "🩸 umpire-spec runtime in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1c3153f4ed74cfe7d929150357198446c4a6a362",
+  "latest_commit": 1798139755,
+  "versions": [
+    "v0.0.3",
+    "v0.0.2",
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# umpire-blood\n\nBlood-native Umpire semantics: a live runtime evaluator for Umpire availability\nschemas. Rules stay data, so a binary can load a schema it has never seen without\na rebuild.\n\nIt mirrors the `umpire-go` and TypeScript `@umpire/core` + `@umpire/json`\nsemantics, matching the\n[`umpire-spec`](https://github.com/umpire-tools/umpire-spec) conformance suite\n(version `v1.2.0`).\n\n## Status\n\nConforming: the full pinned `umpire-spec` conformance suite passes — all 13\navailability fixtures (45 cases), the schema round-trip of each fixture, and all\n39 validate/evaluate failure cases.\n\n## Quick Start\n\n### From a JSON schema (the live path)\n\n```blood\n// Needs `std.sys.Random` (`provide { std.sys.Host }` in an app, `std.sys.Random.Fixed` in tests); `std.SecureMap.new` fails `std.sys.IoError`.\nlet checkoutSchema = \"{\\\"version\\\":1,\\\"fields\\\":{\\\"email\\\":{\\\"isEmpty\\\":\\\"string\\\"},\\\"plan\\\":{\\\"default\\\":\\\"basic\\\",\\\"isEmpty\\\":\\\"string\\\"},\\\"company\\\":{\\\"isEmpty\\\":\\\"string\\\"}},\\\"rules\\\":[{\\\"type\\\":\\\"requires\\\",\\\"field\\\":\\\"company\\\",\\\"dependency\\\":\\\"plan\\\"},{\\\"type\\\":\\\"check\\\",\\\"field\\\":\\\"email\\\",\\\"op\\\":\\\"email\\\"}],\\\"validators\\\":{\\\"email\\\":{\\\"op\\\":\\\"email\\\",\\\"error\\\":\\\"Enter a valid email address\\\"}}}\"\n\nlet schema = parse_schema(checkoutSchema)?\nlet engine = Engine.from_schema(schema)?\nlet values = std.SecureMap.new<str, std.json.Value>()?\nvalues.insert(\"email\", .Str { value: \"nope\" })\nvalues.insert(\"plan\", .Str { value: \"business\" })\nlet availability = engine.check(values, std.SecureMap.new()?, .None)?\n```\n\n`availability` holds a `FieldAvailability` per field with the contract's\n`enabled`, `satisfied`, `fair`, `required`, `reason`, `reasons`, and conditional\n`valid`/`error` members. Use `FieldAvailability.to_value` to emit the exact JSON\nshape. `std.SecureMap.new()` fails `std.sys.IoError`, so the enclosing function\nlists it in its `fails` row or catches it.\n\n### From programmatic rules\n\n```blood\nlet engine = Engine.new(\n    [\n        FieldEntry { name: \"email\", def: FieldDef.new() },\n        FieldEntry { name: \"company\", def: FieldDef.new() },\n    ],\n    [\n        requires_dependency(\"company\", \"email\", \"\"),\n        enabled_when(\n            \"company\",\n            Expr.Eq { field: \"plan\", value: .Str { value: \"business\" } },\n            \"Business accounts only\",\n        ),\n    ],\n    std.SecureMap.new()?,\n)?\n```\n\n`Engine.new` also needs `std.sys.Random` (see above), and the `std.SecureMap.new()` argument fails `std.sys.IoError`.\n\n## API Overview\n\n| Symbol | Purpose |\n|--------|---------|\n| `parse_schema` / `schema_from_value` / `validate_schema` | Validate + hydrate a JSON schema (strict, closed-member) |\n| `Schema.to_value` | Serialize a hydrated schema back to JSON, carrying `excluded` metadata |\n| `Engine.new` / `Engine.from_schema` | Build an engine |\n| `Engine.check(values, conditions, prev)` | Evaluate all rules → per-field availability |\n| `Engine.play(before, after, values)` | Foul recommendations for a before → after transition |\n| `Engine.init(overrides)` | Starting values from field defaults |\n| `enabled_when` / `fair_when` / `requires_dependency` / `requires_predicate` / `disables_field` / `disables_when` / `one_of` / `any_of` / `either_of` / `check_rule` | Rule constructors |\n| `email` / `url` / `matches` / `min_length` / `max_length` / `min` / `max` / `range` / `integer` | Portable check constructors |\n\nSemantic notes:\n\n- Schema and runtime maps are `std.SecureMap` (SipHash-keyed) so untrusted\n  field, condition, and validator keys cannot drive hash-flooding. Building a\n  schema or engine, and seeding a new `SecureMap`, need `std.sys.Random`\n  (`provide { std.sys.Host }` in an app, `std.sys.Random.Fixed` in tests).\n  Insertion order is preserved, but `SecureMap.remove` moves the last key into\n  the gap; avoid removing from a hydrated `Schema` map when declaration order\n  matters.\n- `prev` assists `oneOf` branch resolution (newly-satisfied branch wins over the\n  ambiguous first-satisfied fallback), matching the TS core.\n- Satisfaction is computed from the values you pass — defaults are **not**\n  seeded into `Check`.\n- Expression predicates fail on missing runtime conditions; `Engine.check`\n  surfaces those as errors.\n- Schema validation is closed-member: unexpected keys fail at parse time with\n  the same messages as `@umpire/json`.\n- Runtime values are JSON-decoded `std.json.Value`s: a `List` counts as an\n  array and a `Number` as a number. A missing field is absent, not an inserted\n  `null`: `eq(null)` and `in([null])` are false for an absent field, while\n  `neq(null)` and `notIn([null])` are true (V1-07).\n- String length checks (`minLength`, `maxLength`) measure UTF-8 byte length,\n  matching Go's `len` semantics; `\"é\"` is 2 bytes and `\"😀\"` is 4 bytes.\n- Blood has no closures in struct fields, so rules and checks are algebraic ASTs\n  (`Expr`, `Rule`, `CheckOp`) evaluated by pattern matching.\n\n## Conformance\n\n```bash\nmake test        # syncs pinned spec fixtures, then blood test\n```\n\nFixtures sync from the pinned `umpire-spec` tag (SHA-verified in the\n`Makefile`). Point `UMPIRE_SPEC_CONFORMANCE_DIR` at a local checkout for spec\ndevelopment.\n\n## Project Layout\n\n| File | Purpose |\n|------|---------|\n| `error.blood` | The public `Error` type |\n| `values.blood` | JSON equality, numeric parsing/formatting, emptiness strategies |\n| `field.blood` | Field definitions, status, and foul recommendation types |\n| `checkops.blood` | Named portable check validators (`regex` + `std.url`) |\n| `expr.blood` | Expression DSL AST, evaluator, and serializer |\n| `rule.blood` | Rule AST, constructors, and `oneOf`/`anyOf`/`eitherOf` evaluation |\n| `graph.blood` | Dependency graph, cycle detection, topological sort |\n| `schema.blood` | Schema types and JSON round-trip |\n| `schema_validate.blood` | Strict closed-member validation and hydration |\n| `evaluator.blood` | Two-phase (gate/fair) topological evaluation |\n| `umpire.blood` | Engine: `new`, `from_schema`, `check`, `play`, `init` |\n| `conformance_tests.blood` | Spec conformance harness (positive + failure fixtures) |\n| `umpire_tests.blood` | Unit tests for programmatic rules, `Play`, `Init`, round-trip |\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "sdougbrown/cli-contract/blood"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

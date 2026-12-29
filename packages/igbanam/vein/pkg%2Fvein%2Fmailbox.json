@@ -1,0 +1,177 @@
+{
+  "key": "igbanam/vein/pkg/vein/mailbox",
+  "owner": "igbanam",
+  "repo": "vein",
+  "path": "pkg/vein/mailbox",
+  "repo_id": 1511389727,
+  "first_party": false,
+  "name": "vein.mailbox",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "vein.mail",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Clock",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "vein.mime",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "vein.storage",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "vein.job",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Process"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "vein.crypto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random",
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Vein (a.k.a \"Blood on Rails\") is an opinionated web development framework. Speed, replicability and scalability are a few of its goals.",
+  "topics": [
+    "blood-lang",
+    "framework",
+    "web-development"
+  ],
+  "default_branch": "release",
+  "latest_sha": "8104303baa6cf40545c1fe4c1dbbe01970cf8da6",
+  "latest_commit": 1798569035,
+  "versions": [
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/vein/mailbox/README.md",
+  "readme": "# vein.mailbox\n\n## Purpose\n\nInbound mail for Vein apps. A mail relay (Postfix, a provider's webhook bridge) posts each raw\nmessage to the app; the package checks the relay's password, stores the message once, reads its\nheaders and body, matches recipient patterns, settles it, and deletes it after its retention. It\ngives functions, one table and a log target; the app owns the route, the job and the routing\n(`vein generate mailbox <Name> <pattern>` writes them). The contract is section 28 of\n`docs/design/2026-12-24-vein-contracts.md`; design 9.11.\n\n## Seams\n\n- `RELAY_PATH` (`/vein/mailbox/relay`), `authorized(authorization, config) -> bool`,\n  `note_refused()`, `refusal(error) -> http.Response`.\n- `Config { ingress_password: std.Redacted<str> = \"\", max_bytes = 25 MiB, limits = { max_bytes\n  25 MiB, max_parts 256, max_depth 8, max_header_bytes 256 KiB }, retention = 30 days }`.\n- `schema_sql(dialect)`: the table `vein_inbound_messages` (`UNIQUE (message_id, checksum)`).\n- `accept(raw, config) -> Accepted` and `accept_then(raw, config, then)`; `Accepted { New(Inbound),\n  Known(Inbound) }`.\n- `State` (`Pending`, `Delivered`, `Unrouted`, `Failed`), `Inbound { id, message_id, state,\n  received_at }`, `load(id)`, `Inbound.entity`, `Inbound.raw`, `settle(id, state) -> bool`.\n- Readers over a parsed entity: `sender`, `recipients`, `envelope_recipient`,\n  `routing_recipients`, `subject`, `text_body`; `is_for(recipients, pattern)`.\n- `sweep(config) -> u64`, `expire_pending(config) -> u64`.\n- `Error`: `Malformed(vein.mime.Error)`, `Storage(vein.storage.Error)`, `Database(sql.Error)`,\n  `Unrouted`, `Unauthorized`, `TooLarge`, `NotFound`. No variant carries anything from a message.\n\n## Guarantees\n\n- **The password.** The relay sends `Authorization: Basic` with the user `relay` and\n  `Config.ingress_password`. `authorized` compares the user and the password as SHA-256 digests\n  through `vein.crypto.secure_eq`, both always, so neither the place of a wrong byte nor the\n  password's length shows in the time taken. It is false for no header, another scheme or user,\n  bad base64, a header over 1,024 bytes, and always when the configured password is empty. It is\n  pure; the generated root calls `note_refused()`, one `Warn` with `op=refused` and nothing else.\n- **The answers** (the generated root's order): 401 (`WWW-Authenticate: Basic\n  realm=\"vein.mailbox\"`) for a refused password, judged before the body is read; 413 over\n  `max_bytes`; 415 for another type than `message/rfc822`; 503 with `Retry-After: 1` when two\n  bodies are already being taken in; 422 for a header block that does not parse; 500 for a storage\n  or database failure; 204 for a message stored now or before. A 4xx tells a relay to bounce, a\n  5xx to try again.\n- **Taken in once.** A message is its `Message-ID` (1 to 998 bytes, no control byte; else its\n  checksum) and the SHA-256 of its bytes. A redelivery of the same bytes answers `Known` and the\n  spare copy is purged: three deliveries are one row and, with `accept_then`, one routing job.\n- **Kept together.** `accept_then` runs `then(tx, inbound)` (the app's enqueue, through\n  `provide { sql.InTx(tx) }`) inside the write transaction that inserts the row and its\n  attachment: the row, the attachment and what `then` wrote are all kept or none is; no stored\n  bytes outlive a call that is known to have kept nothing; and bytes a committed row may name are\n  never removed (a failed commit is followed by a read of the row).\n- Only the header block is judged at intake; a body `vein.mime` refuses is stored (204) and fails\n  `Malformed` in the job.\n- **Routing** reads `routing_recipients`: when the message has any `X-Original-To` header, the\n  first address of the first one alone (an empty list when it gives none); `To` and `Cc` only when\n  there is no `X-Original-To` at all. `is_for` is `local@domain`, ASCII case-insensitive, `*`\n  matching any run within its side; more than two `*`, over 320 bytes or not exactly one `@`\n  matches nothing. No regular expressions; linear.\n- The address splitter handles quoted strings, nested comments (8 deep), domain literals and\n  groups; an encoded word is decoded only after the address is split, so it cannot add an address.\n  Every parser of what a message carries has limits, a `fuzz:` test and a large-input test; no\n  trap is reachable from a received message.\n- `settle` answers whether the row was written; a `delivered` message stays `delivered` (a retried\n  job does nothing, and can tell).\n- **Log** (target `vein.mailbox`): `op` (`accept`, `known`, `too_large`, `malformed`, `undone`,\n  `unknown`, `purge`, `refused`), `id`, `state`, `bytes`; nothing from the message: no address,\n  subject or message id.\n\n## Limits\n\n- **An address is a name, not a credential.** Every header is the sender's unless the relay sets\n  `X-Original-To` itself, before every other header, and removes any that arrived. With a relay\n  that does not stamp it, a sender-written `X-Original-To` is the only routing recipient, so the\n  message routes on the sender's choice, or nowhere when that header gives no address. A relay\n  that writes a malformed `X-Original-To` routes nothing (the message settles `unrouted`).\n  `sender` is forgeable.\n- The relay's retries must be byte-stable: the same `Message-ID` on different bytes is a second\n  message.\n- **No rate limit of its own.** Let only the relay reach `RELAY_PATH`; put size and rate limits on\n  the relay. The password is a long random secret (the generator makes 32 random bytes).\n- A configured password over 756 bytes refuses every request (its header passes 1,024 bytes).\n- **A message costs about three times its size in memory.** While the generated root takes a body\n  in, the process holds up to about three times `max_bytes` for it at the peak, and it takes in at\n  most two at once: about 150 MiB with the default 25 MiB, about 600 MiB at the 100 MiB most\n  (ruling L-fw-relay-memory).\n- In a generated app the relay cannot see a request's peer: with `web.force_tls` on, a relay\n  request that did not arrive as HTTPS is refused 403, even from the same machine; with it off,\n  plain HTTP is taken in. Give the relay an `https://` address.\n- Never call `accept_then` or `sweep` inside a transaction. `accept` inside a caller's transaction\n  that later fails leaves bytes no row names, which no sweep finds: use `accept_then`.\n- On PostgreSQL, under REPEATABLE READ a second delivery of one message at the same moment is a 500\n  the relay retries (`accept_then` runs READ COMMITTED).\n- Messages settled `unrouted` stay in `vein_inbound_messages` (state `unrouted`) with their bytes\n  until the sweep; an operator finds them there and reads one with `load` and `Inbound.raw`.\n- A message whose job died stays `pending` until `expire_pending` settles it `failed`.\n- The SQLite write lock is held while a swept message's bytes are removed (see `vein.storage`).\n\n## Personal data\n\nA stored message is personal data: its bytes are a blob (`vein.storage`), its row names the blob.\n\n| Store | Setting (default) | Deletion path |\n|---|---|---|\n| inbound mail, settled | `mailbox.retention_days` (30, at least 1; `Config.retention`) | the nightly `MailboxSweep`: `vein.mailbox.sweep`, at most 500 a call, the row and its attachment in one transaction, then the blob through `purge_if_unattached` |\n| inbound mail, never processed | the same | `expire_pending` settles it `failed` after the retention, then `sweep` a retention later: kept at most twice the retention (60 days by default) |\n\nA retention below one day is read as one day. A blob the app attached to a record of its own (a\ncopied attachment) stays with that record. A blob left unattached by a failure is removed by\n`vein.storage.sweep_unattached`. The relay's request record (`vein.web.request`) holds the\nfiltered query string and no header. Database and storage backups keep messages until the backups\nexpire.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "igbanam/vein/examples/blog",
+    "igbanam/vein/tools/vein-pg"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

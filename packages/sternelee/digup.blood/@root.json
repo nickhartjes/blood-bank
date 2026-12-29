@@ -1,0 +1,58 @@
+{
+  "key": "sternelee/digup.blood",
+  "owner": "sternelee",
+  "repo": "digup.blood",
+  "path": "",
+  "repo_id": 1516457698,
+  "first_party": false,
+  "name": "digup",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Env",
+    "Stdio",
+    "Clock",
+    "Scheduler"
+  ],
+  "entry": "digup.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0bb1f95aa8e9330d68257a79cf0c63a1abf9cd4d",
+  "latest_commit": 1798541738,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# digup.blood\n\nA rewrite of [DigUp](../DigUp) in [Blood](https://github.com/anomalyco/blood) 0.0.26,\nbuilt for a smaller binary and faster local multimodal search. macOS Apple Silicon first.\n\n## Status (milestone 1 in progress)\n\nCore engine CLI with text embeddings and hybrid search:\n\n- `digup index <folder>... [--db PATH] [--code] [--include-datasets] [--model PATH] [--no-embed]` —\n  crawl (DigUp's rules, project markers, datasets), extract text (txt/md/typ, html, rtf,\n  docx/odt, xlsx/ods, pptx/odp), chunk, write SQLite. Chunks with prose get an\n  EmbeddingGemma 2 vector stored as f16 in `segments.vec` (`document` prompt with the file\n  stem as title).\n- `digup search <query...> [--db PATH] [-n N] [--model PATH] [--no-embed]` — hybrid search:\n  semantic z-score (zGate 2.0) + keyword coverage, lookup/kind boosts, per DigUp's `Searcher`\n  (wordWeight 2.0, code 1.0). Falls back to FTS5 keywords only (`--no-embed` or no model).\n  The model defaults to `$DIGUP_MODELS/embeddinggemma-2-Q8_0.gguf` then\n  `~/Library/Application Support/DigUp/Models/embeddinggemma-2-Q8_0.gguf`.\n- Store schema follows DigUp's `IndexStore` v5 tables (`meta`, `files`, `segments`, `fts`).\n  `bsqlite` is Pure Blood SQLite (FTS5 without `UNINDEXED` columns).\n\n### EmbeddingGemma 2 text model (ported, verified)\n\n`src/embed_gguf.blood`, `src/embed_tokenizer.blood`, `src/embed_gemma.blood`,\n`src/embed_cache.blood` implement the `gemma-embedding2` text model in pure Blood: GGUF\nmetadata/tensors, gemma4 BPE tokenizer (token-for-token equal to a llama.cpp-style reference),\nQ8_0/BF16 weights cached once as f32, NEOX RoPE, non-causal attention with symmetric 1024\nsliding window every 6th layer, GEGLU FFN, per-layer embeddings, 512 -> 768 output projection,\nmean pooling and L2 normalization. Matrix multiplies and attention run in parallel over tokens\non `std.tasks.PoolTasks` threads.\n\n`gemmatool check` compares vectors with llama.cpp b11461 reference vectors\n(`DigUp/Tests/LlamaRuntimeTests/Reference/vectors.json`); all five pass at cosine >= 0.999:\n\n| text | tokens | cosine |\n|---|---:|---:|\n| query | 12 | 0.99999982 |\n| query-bn | 13 | 0.99999976 |\n| query-ar | 15 | 1.00000036 |\n| document | 38 | 0.99999946 |\n| document-long | 2039 | 0.99999964 |\n\n### Performance (Apple Silicon, CPU SIMD + PoolTasks)\n\n- Forward pass: query 12 tokens 0.35 s (was 3.29 s), document 38 tokens 1.04 s (was 7.33 s),\n  document-long 2039 tokens 66.6 s (was 467.5 s, ~7x faster).\n- CLI: indexing the 3-file sample takes 6.5 s (was 20 s); a hybrid search 2.6 s\n  (includes loading the 310 MB GGUF and building the f32 weight cache each run).\n- Next step: keep the model/cache resident (search helper process) and Metal GPU kernels.\n\nDocument extractors (ported): `src/office.blood` reads Office Open XML / OpenDocument\narchives with a minimal built-in ZIP reader (stored + raw deflate) and an XML event scanner:\ndocx/odt paragraphs, xlsx/ods sheets (name + rows, shared strings), pptx/odp slides with\nnotes; RTF strips control words with Windows-1252 escapes. Encrypted OLE documents fail as\npassword-protected.\n\nNot yet ported:\n1. Vision and audio encoders (`mmproj-embeddinggemma-2-Q8_0.gguf`) and the multimodal input pipeline.\n2. Code-search specifics (definition-line `focus`, `codePlace`).\n3. PDF (text + page render), images (HEIC), audio/video extractors.\n4. Native UI via `pkg/ui`.\n\n## Build and test\n\nBlood 0.0.26 lives in `.tools/blood-0.0.26/blood` (downloaded release, gitignored).\nThe environment this repo was created in only allows atomic renames inside the\nprimary checkout, so the compiler cache/store are redirected there:\n\n```sh\nexport BLOOD_CACHE_DIR=/Users/sternelee/www/github/blood/.digup-cache\nB=$PWD/.tools/blood-0.0.26/blood\nS=/Users/sternelee/www/github/blood/.digup-store\n$B --db $S check\n$B --db $S test\n$B --db $S build --dev -o /Users/sternelee/www/github/blood/.digup-digup-bin\n$B --db $S build --dev -o /Users/sternelee/www/github/blood/.digup-gemmatool gemmatool.main\n```\n\nOutside that sandbox, plain `blood check` / `blood test` / `blood build` work in this checkout.\n`bsqlite` is pinned in `package.lock` (fetched at tag v0.0.26).\n\n## Layout\n\n```\npackage.blood   package manifest (deps: bsqlite; caps include Scheduler for PoolTasks)\nsrc/\n  model.blood          FileKind, SegmentKind, Modality, IndexOptions, prompts\n  rules.blood          classification, secrets, screenshots, project markers, skip rules\n  search_text.blood    normalization, has_words/has_prose, snippet\n  chunk.blood          clean_text, chunks(1800/200), excerpt\n  crawler.blood        folder walk, project roots, dataset detection\n  store.blood          SQLite schema, files/segments/vectors/FTS5\n  extract.blood        text + HTML extraction, dispatch to office/rtf\n  office.blood         ZIP reader, XML scanner, docx/odt/xlsx/ods/pptx/odp + RTF text\n  indexer.blood        crawl -> extract -> chunk -> embed -> store\n  hybrid.blood         hybrid ranking (z-score + coverage + boosts)\n  embed_gguf.blood     GGUF v3 reader, f16/bf16, vector f16 encode/decode\n  embed_tokenizer.blood gemma4 BPE tokenizer\n  embed_cache.blood    dequantized f32 weight cache\n  embed_gemma.blood    gemma-embedding2 forward (parallel matmul/attention)\n  gemmatool.blood      tok / embed / check dev tool\n  main.blood           CLI\nexamples/sample/       smoke-test documents\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

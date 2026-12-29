@@ -1,0 +1,136 @@
+{
+  "key": "wes/blotel",
+  "owner": "wes",
+  "repo": "blotel",
+  "path": "",
+  "repo_id": 1515593585,
+  "first_party": false,
+  "name": "blotel",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blotel.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "proto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "otel",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "schedule",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Open-source, OpenTelemetry-native observability in one binary on SQLite. Written in Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "14d5ecf6cc8a69bc3b5b2f0aacac8fb9bbc88355",
+  "latest_commit": 1798487153,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Blotel\n\n**Blood + OTel.** Self-hosted, multi-tenant observability in one binary,\nwritten in [Blood](https://github.com/anomalyco/blood). A Maple-style\nservice monitor that ingests standard OpenTelemetry (OTLP) and stores\neverything in SQLite, so it deploys to a single machine with nothing else\nto run. Apache-2.0 licensed — the open-source one.\n\n- **Traces** — OTLP/HTTP protobuf ingest, trace search, waterfall view.\n- **Service monitoring** — per-service RED metrics (rate, errors, duration\n  p50/p95/p99), operations breakdown, volume sparklines, all derived from spans.\n- **Logs** — OTLP logs ingest, severity/service/text search, per-trace log\n  correlation, volume histogram.\n- **Metrics** — OTLP gauges, sums and histograms, with a metric browser and charts.\n- **Log archives** — logs past retention are exported to gzipped NDJSON files\n  on disk (query them with `jq`, DuckDB, anything that reads JSON lines),\n  then pruned from the hot store; spans and metrics past retention are pruned.\n- **Uptime monitors** — HTTP checks on an interval with a consecutive-failure\n  threshold, latency history, and up/down state.\n- **Multi-tenant** — organizations with members, sessions, per-org ingest keys,\n  per-org retention; every row and every query is org-scoped.\n\n## Run it\n\n### Local dev (no Docker)\n\nNeeds the [Blood toolchain](https://github.com/anomalyco/blood#get-started).\n\n```sh\nblood run            # serves on http://localhost:4318, data in ./data\n```\n\nOpen http://localhost:4318, create the first admin + org on the setup page,\nthen mint an ingest key under **Settings**.\n\n### Docker\n\n```sh\ndocker compose up --build\n```\n\nOne container, one port (4318: dashboard **and** OTLP ingest), one volume\n(`/data`: the SQLite database plus log archives).\n\n### Configuration\n\n| Env var | Default | Meaning |\n|---|---|---|\n| `BLOTEL_PORT` | `4318` | HTTP port for dashboard + ingest |\n| `BLOTEL_DATA_DIR` | `./data` | SQLite file and archive directory |\n\nLog retention (days, per org) is set in the dashboard under Settings.\n\n## Point your OpenTelemetry SDK at it\n\nBlotel speaks OTLP/HTTP protobuf (the default of every official OTel SDK),\noptionally gzip-compressed, on the standard paths `/v1/traces`, `/v1/logs`\nand `/v1/metrics`. Auth is an org ingest key, sent as a bearer token or an\n`x-blotel-ingest-key` header:\n\n```sh\nexport OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318\nexport OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf\nexport OTEL_EXPORTER_OTLP_HEADERS=\"x-blotel-ingest-key=blotel_ik_...\"\nexport OTEL_SERVICE_NAME=my-service\n```\n\nThat is the whole integration: any library that exports OTLP over HTTP works\n(Node, Python, Go, Java, Rust, .NET, Ruby, PHP, the Collector, …). To route\nan existing pipeline, add an `otlphttp` exporter to your OpenTelemetry\nCollector pointing at the same endpoint. OTLP/gRPC is not served; configure\n`http/protobuf` (SDK default) instead.\n\n## Architecture\n\n```\n┌────────────────────────── one process ──────────────────────────┐\n│  HTTP :4318                                                     │\n│  ├─ /v1/{traces,logs,metrics}   OTLP protobuf ingest (gzip ok)  │\n│  ├─ /app/*                      server-rendered dashboard       │\n│  ├─ /health                     liveness                        │\n│  background tasks                                               │\n│  ├─ monitor prober   every 10s, due HTTP checks                 │\n│  └─ retention job    every 10min, archive + prune               │\n│  storage: SQLite (WAL) + gzipped NDJSON archives in /data       │\n└─────────────────────────────────────────────────────────────────┘\n```\n\n- `otlp.blood` decodes OTLP logs/metrics requests over `pkg/proto`\n  (`pkg/otel` supplies the trace request decoder).\n- `store.blood` / `query.blood` are the write and read sides over `pkg/sql`\n  with `sql.sqlite` (WAL, one writer, pooled readers).\n- `monitors.blood` probes with the `pkg/http` client (private IPs and plain\n  HTTP are allowed on purpose: it is a self-hosted internal monitor).\n- `archive.blood` exports expired logs to `/data/archives/org_<id>/*.ndjson.gz`.\n- `web.blood` + `pages.blood` + `ui.blood` render the dashboard with\n  `pkg/html` (no JS framework; the only client-side anything is CSS).\n\n## Tests\n\n```sh\nblood test     # 17 tests: decoders, auth, storage, monitors, archives,\n               # plus end-to-end loopback HTTP (ingest with auth, login, pages)\nblood check && blood lint\n```\n\n## Honest limitations (v0)\n\n- Blood is pre-alpha; its TLS/crypto are unaudited. Run Blotel on plain HTTP\n  behind your own TLS-terminating proxy (Caddy, nginx, Traefik).\n- Passwords are salted iterated BLAKE3, not argon2; sessions are random\n  tokens stored hashed. Fine for a small self-hosted team tool, not an IdP.\n- OTLP/JSON and OTLP/gRPC ingest are not implemented (protobuf over HTTP is\n  the SDK default everywhere).\n- Alerting/notification channels, SLOs and status pages are not built yet;\n  monitor state lives in the dashboard.\n- Histogram metrics store count/sum/avg (no bucket-level percentiles).\n- SQLite on one machine: comfortable for small-team telemetry volumes, not a\n  ClickHouse replacement.\n\n## License\n\nBlotel is [Apache-2.0](LICENSE): genuinely open source, self-host everything\nfree forever — all features, no caps, no feature gates. A hosted cloud is\nplanned at [blotel.dev](https://blotel.dev); its marketing site and control\nplane live in a separate repository, not in this one.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

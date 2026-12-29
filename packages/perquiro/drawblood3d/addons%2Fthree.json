@@ -1,0 +1,71 @@
+{
+  "key": "perquiro/drawblood3d/addons/three",
+  "owner": "Perquiro",
+  "repo": "drawblood3d",
+  "path": "addons/three",
+  "repo_id": 1515816851,
+  "first_party": false,
+  "name": "b3d_three",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "b3d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Real-time 3D graphics in Blood for the web and desktop, with an in-browser benchmark against stock and instanced Three.js.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f69c5477db0cfe4fc41566e6a0a4784915742dbd",
+  "latest_commit": 1798528099,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "addons/three/README.md",
+  "readme": "# b3d_three\n\nConvert a Three.js scene to a GLB in Blood. Give it the JSON text of `scene.toJSON()` or a project saved by the Three.js editor, and open the result with DrawBlood 3D or any glTF viewer. The converter only reads data. It never runs scripts, opens files or follows URLs, needs no host capabilities and builds for `wasm32-unknown-unknown` with no imports.\n\nAdd `Dep { name: \"b3d_three\" }` and `Dep { name: \"b3d\" }` to a workspace member.\n\n```blood\nlet c = b3d_three.convert(bytes)?\nfor warning in c.warnings { std.sys.Stdio.eprintln(warning) }\nlet live = b3d.GltfAnimation.decode(c.glb)?\n```\n\n`convert(bytes: [u8]) -> Conversion fails { Error }` returns `glb` and `warnings`. Show the warnings. A scene can convert and still look different, for example because its ambient light has no place in a GLB.\n\n| Error | Meaning |\n| --- | --- |\n| `Invalid(str)` | The JSON is damaged, incomplete or contradicts itself. |\n| `Unsupported(str)` | The scene is fine, but a GLB would show something else. The message names the object and a way forward. |\n| `Limit` | The input or what it expands to is too large. |\n\n## Get the JSON\n\n```js\nscene.updateMatrixWorld(); // only needed if the scene was never rendered\nconst text = JSON.stringify(scene.toJSON());\n```\n\nWait until textures have loaded. In the Three.js editor, use **File > Save** for the whole project, or export the scene as JSON. A project also contains the editor's own viewpoint, which becomes an extra camera. Any `Object3D.toJSON()` result works too.\n\nThe converter follows three@0.188.0 and accepts JSON format 4. Older files that `THREE.ObjectLoader` can open may work, but the tests use r188.\n\nWhen distributing this converter, include the [Three.js MIT notice](../../native/NOTICES.txt) for the routines ported to Blood. The browser build copies it automatically.\n\n## What carries over\n\n- **Objects**: hierarchy, names, transforms, `Group`, `Mesh`, `SkinnedMesh`, `InstancedMesh` with colors, `Line`, `LineLoop`, `LineSegments`, `Points` and the line helpers. Hidden objects are not drawn, but keep their node. `LOD` keeps its nearest level.\n- **Buffer geometry**: indices, normals, tangents, two UV sets, vertex colors, normalized integers, interleaved buffers, material groups, skins and morph targets.\n- **Built-in geometry**: every Three class, including `ShapeGeometry`, `ExtrudeGeometry` with bevels, `TextGeometry`, `LatheGeometry`, `TubeGeometry`, `EdgesGeometry` and `WireframeGeometry`. Vertices match Three's order, so material arrays and textures line up. Shape caps are triangulated differently.\n- **Materials**: `MeshStandardMaterial`, `MeshPhysicalMaterial`, `MeshBasicMaterial` and `MeshLambertMaterial`, line and point colors, opacity, cutouts, all three sides, flat shading and wireframes. `MeshPhongMaterial` becomes a close standard material, with a warning.\n- **Textures**: PNG, JPEG and other formats DrawBlood 3D decodes from data URLs, and 8-bit, half float or float `DataTexture`. Includes `flipY`, color space, wrap, filters, repeat, offset and rotation. Separate roughness, metalness and alpha maps are packed the way GLB expects.\n- **Animation**: position, rotation, scale and morph tracks, found by name or UUID as `AnimationMixer` does. Supports linear, stepped and smooth keys, single components such as `.rotation[y]`, and pauses at the end of a clip.\n- **Cameras and lights**: perspective and orthographic cameras, directional, point and spot lights. A light aimed at a target gets a child node that faces it.\n\n## What does not\n\nThese stop the conversion, because the object would look wrong:\n\n- `ShaderMaterial`, `RawShaderMaterial`, node, toon, normal, depth, matcap and shadow materials\n- additive and custom blending, displacement maps, object-space normal maps\n- sprites, `BatchedMesh`, instanced buffer geometry and custom object types with a mesh\n- textures that point to a file or URL, cube textures on a material, and rotated textures that also repeat unevenly\n- sheared matrices, extrusion along a path and curves with a custom class\n- shapes that cross or touch themselves or have over 512 points\n\nSet `visible = false` on such an object to convert the rest, or replace its material. If a scene depends on any of this, `GLTFExporter` in Three.js may write a usable `.glb` that DrawBlood 3D opens directly.\n\nThese only give a warning:\n\n- ambient, hemisphere, area and probe lights, environment maps, backgrounds and fog\n- shadow settings, layers, render order, clipping planes and custom depth or stencil state\n- light maps, bump maps, specular maps, and ambient occlusion on unlit materials\n- point sizes and textures, dashes and line widths, which GLB does not have\n- material, visibility, Bezier and additive animation, and editor scripts\n\nThree leaves some things out of its JSON, so nothing can be reported for them: `onBeforeCompile` changes, draw ranges, vertex edits to built-in geometry, event handlers and code that moves objects each frame. A rotation order other than XYZ is also missing, which only matters for `.rotation` tracks. User data and material names are not written to the GLB.\n\n## Limits\n\nThe default JSON input limit is 128 MiB. The browser converter opts in to\nup to 256 MiB with `b3d_three.convert(bytes, b3d.WEB_TEXT_BYTES)?`.\nBoth paths allow 12 million values, 256 nested objects, 60,000 objects or\ninstances, 1 million vertices, 4 million indices, 32 million texels and\n1,024 clips. The limits of `b3d.GltfAsset.decode` also apply.\n\n## Verify\n\n```sh\nblood --frozen check addons/three\nblood --frozen lint addons/three\nblood --frozen test addons/three\nblood --frozen test addons/three --release --guard\nblood --frozen test addons/three --asan\n```\n\n[`fixtures_tests.blood`](fixtures_tests.blood) holds unmodified output of three@0.188.0. Expected positions, areas and counts in the tests were computed by Three.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "perquiro/drawblood3d/native/port"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

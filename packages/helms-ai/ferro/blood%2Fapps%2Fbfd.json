@@ -1,0 +1,79 @@
+{
+  "key": "helms-ai/ferro/blood/apps/bfd",
+  "owner": "Helms-AI",
+  "repo": "ferro",
+  "path": "blood/apps/bfd",
+  "repo_id": 1514602675,
+  "first_party": false,
+  "name": "bfd",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "bfd.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "walk",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "git",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Ferro — Helms AI systems programming language (downstream of Helms-AI/blood).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0d3cb2ea1b163eb1d0f1ce29e275783731a2e974",
+  "latest_commit": 1798571681,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/apps/bfd/README.md",
+  "readme": "# bfd\n\n`bfd` is a fast, `fd`-compatible file finder written in Blood.\n\n## Build\n\n```sh\nblood build bfd.main -o bfd\n```\n\n## Usage\n\n```sh\nbfd                       # every path under .\nbfd 'fn main' compiler    # literal pattern, one root\nbfd -e blood -t f         # files with a .blood extension\nbfd -p 'std/sys/' -d 3    # path pattern, three levels down\nbfd -H -I -t f | sort     # hidden files, no ignore files\nbfd -S +1m -t f           # files of at least 1 MB\nbfd --changed-within 2h -e rs\nbfd -e rs -x rustfmt {}   # run a command per result\nbfd -e rs -X rustfmt {}   # run one command for all results\n```\n\n## Flags\n\n- `[PATTERN] [PATH...]`: smart case (insensitive unless the pattern has uppercase ASCII); default pattern matches all, default path `.`.\n- `-e, --extension EXT` (repeatable), `-t, --type TYPE` (`f`, `d`, `l`, `x`, `e`, `s`, `p`, `b`, `c`, repeatable), `-d, --max-depth N`, `--min-depth N`, `--exact-depth N`.\n- `-H, --hidden`, `-I, --no-ignore`, `--no-ignore-vcs` / `--ignore-vcs`, `--no-ignore-parent` / `--ignore-parent`, `--no-require-git` / `--require-git`, `--ignore-file FILE` (repeatable), `--ignore-contain NAME` (repeatable), `-u, --unrestricted`.\n- `-E, --exclude GLOB`, `--and PATTERN` (repeatable), `-C, --base-directory DIR`, `--search-path DIR`, `--tracked`, `--show-errors`.\n- `-S, --size SPEC` (`[+|-]N[b|k|m|g|t|ki|mi|gi|ti]`, repeatable), `--changed-within WHEN` (aliases `--change-newer-than`, `--newer`, `--changed-after`), `--changed-before WHEN` (aliases `--change-older-than`, `--older`).\n- `-o, --owner USER:GROUP` (POSIX only; leading `!` excludes).\n- `-x, --exec CMD...`, `-X, --exec-batch CMD...`, `--batch-size N`, `-l, --list-details`, `-1`, `--max-results N`, `-j, --threads N`, `--prune`, `--one-file-system`, `-L, --follow` / `--no-follow`.\n- `-F, --fixed-strings` (alias `--literal`), `-g, --glob`, `--exact`, `--regex`, `-p, --full-path`, `-i, --ignore-case` / `-s, --case-sensitive`.\n- `-0, --print0`, `-a, --absolute-path` / `--relative-path`, `--path-separator SEP`, `--format TEMPLATE` (placeholders `{}`, `{/}`, `{//}`, `{.}`, `{/.}`), `--strip-cwd-prefix[=auto|always|never]`, `-c, --color never|always|auto`, `--hyperlink[=auto|always|never]`.\n- `-q, --quiet`, `--has-results`, `-h, --help`, `-V, --version`.\n\n## Traversal and performance\n\nTraversal runs on `pkg/walk` with work-stealing workers (auto: `min(cpus, 32)`, `min(cpus, 8)` on macOS; `-j 1` is serial depth-first). Each directory is listed once, taking entry kinds from the kernel when `d_type` is populated and `-L` is off; ignore files come from that same listing. Results stream into 64 KiB per-worker buffers, taking one writer lock only on flush. A literal pattern stays a SWAR substring pass and `-g` uses a linear glob matcher; only regex patterns reach `pkg/regex`. Cheap filters run before metadata probes (`-S`, `-o`, `-t x`, `-t e`, `--changed-*`). `--tracked` reads `.git/index` via [pkg/git](../../pkg/git) (`git.index`) instead of walking the tree.\n\n## Caps and FFI\n\n`package.blood` declares dependencies on `regex`, `walk` with `allow_ffi: true`, and `git`. FFI symbols are `mkfifo` and `mknod`, declared for tests that create special-file kinds only. No C sources are compiled and the app uses no `unsafe`.\n\n## Differences and limits\n\n- `--color` highlights the matched span; `fd` colours the path via `LS_COLORS`.\n- `--format` prints the template only.\n- Matching is byte-oriented; `-i` folds full Unicode case for literal patterns, ASCII-only for `-g` and regex.\n- `-x`/`-X` run after the walk, capture child output byte-for-byte, and forward results in order; refusal pairs match `fd` (`-q`, `--max-results`, `-1`).\n- Paths deeper than `walk.MAX_DEPTH` (4096) are not listed.\n- Exit codes: `0` after a search that ran; `1` for `-q`/`--has-results` with no match, a leaf-only pattern containing `/`, no searchable root, `--tracked` outside a repository, or a failed `-x`/`-X` child; `2` on a bad command line.\n\nConformance check: `tools/bconform/check --suite all bfd`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

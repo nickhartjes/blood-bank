@@ -1,0 +1,43 @@
+{
+  "key": "vasilvestre/hemogram",
+  "owner": "vasilvestre",
+  "repo": "hemogram",
+  "path": "",
+  "repo_id": 1512616454,
+  "first_party": false,
+  "name": "hemogram",
+  "version": null,
+  "toolchain": "0.0.25",
+  "caps": null,
+  "entry": "app.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A complete count of your repositories, for your coding agents. Written in Blood.",
+  "topics": [
+    "blood-so"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d4e88184506c88afb8d7937b7ee03a2c2e3a10af",
+  "latest_commit": 1798533866,
+  "versions": [
+    "v0.5.0",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# hemogram\n\nA complete count of your repositories, for your coding agents. Written in [Blood](https://github.com/anomalyco/blood).\n\nAn agent knows the repository it is in and nothing about the others. hemogram keeps one line per repository:\nlanguages, stack, versions, test commands, last commit, remote origin. The agent reads the line instead of opening every folder.\n\n```console\n$ hemogram sylius\n# path | last commit | languages | stack | tests | origin | note from the user. Read from the manifests at the last scan.\nwork/acme/shop | 2026-12-08 | PHP, Twig, JavaScript | PHP ^8.3, Sylius 2.3.4, Symfony 7.4.24 | make test, phpunit | github.com/acme/shop | live, two sites\n```\n\nThe origin is the host and repository of `origin`, for example `github.com/acme/shop`. It is empty when there is no origin.\n\nIt reads your repositories and never writes in them. A scan does not use the network. `hemogram review` asks each origin whether it still answers; a private repository you cannot access fails that check too. `hemogram update` downloads the latest release.\n\n## Install\n\nYou need Linux and git. The [releases](https://github.com/vasilvestre/hemogram/releases) have a static binary for x64 and arm64:\n\n```sh\ncurl -fsSL https://github.com/vasilvestre/hemogram/releases/latest/download/hemogram-linux-x64.tar.gz | tar -xz hemogram\n```\n\nOr build it with Blood 0.0.25: clone this repository, then `blood build --release -o hemogram`.\n\nPut `hemogram` in your `PATH`, then run `hemogram scan ~/projects`. Run it again when you like, or every day from a timer.\nEach scan replaces the index, so name all your folders in one command.\n\nTo install a newer release, run `hemogram update`. It downloads the latest release for your machine, checks its SHA-256, and replaces the binary.\n\n## Use\n\n| Command | What it does |\n| --- | --- |\n| `hemogram scan ROOT..` | Rebuild the index from the repositories under these folders |\n| `hemogram [DIR] [WORDS..]` | List the projects visible from `DIR` that match every word |\n| `hemogram missing [DIR]` | List the visible projects that have no note |\n| `hemogram review [DIR]` | For you: every scope under `DIR`, projects without a note, clones of one repository, no origin, origins that do not answer, gone folders |\n| `hemogram note DIR TEXT` | Add or replace the note of a project |\n| `hemogram update` | Replace the binary with the latest release |\n\n`DIR` is `.`, `..` or anything with a `/`.\n\nThe data is in `~/.config/hemogram`, or in `$HEMOGRAM_DIR`: `index.tsv` for the facts, `notes.tsv` for your notes.\nA scan never touches the notes. Keep this folder out of public repositories: it lists your projects.\n\n## Scopes\n\nIf you work for several clients, an agent working for one should not hear about the others.\nWrite `~/.config/hemogram/scopes`, one pattern and one scope per line. The first match wins, and `*` also matches `/`.\n\n```\n# from your home       scope\nwork/acme*             work/acme\nwork/globex*           work/globex\nwork/*                 work\n```\n\nFrom `work/acme`, you see `work/acme`, `work`, and the projects without a scope. You do not see `work/globex`.\nThe output says how many projects were left out. This cuts noise; it does not protect anything, since any program can read the file.\n\n## Tell your agents\n\nThe repository is also a plugin, for Claude Code and for OpenCode v2. Nothing to add to `CLAUDE.md` or `AGENTS.md`.\nBoth need the `hemogram` command in the `PATH`.\n\nClaude Code:\n\n```\n/plugin install hemogram --marketplace vasilvestre/hemogram\n```\n\nOpenCode:\n\n```sh\nopencode plugin add github:vasilvestre/hemogram\n```\n\nBoth add the same [skill](skills/hemogram/SKILL.md). It tells the agent when to use the command, and to ask you for a note\nat most once. The OpenCode plugin also adds one line to the instructions, because some models see a skill and do not open it.\n\n## What it recognizes\n\nMore than 900 file extensions, and more than 1,500 dependencies: npm, Composer, Python, Cargo, Go, Bundler, NuGet, and the images of\ncompose files. This comes from two tables:\n\n- [src/rules.blood](src/rules.blood) is ours, written by hand. It always wins.\n- [src/data.blood](src/data.blood) is generated from [Linguist](https://github.com/github-linguist/linguist), the list GitHub uses\n  for languages, and from [Specfy](https://github.com/specfy/stack-analyser) for technologies.\n\nTo refresh the generated one, run `node update/sources.mjs`, read the diff and run the tests. hemogram itself never uses the network.\n\n### Add a framework or a tool\n\nAdd one line to `src/rules.blood`. The top of the file says what each kind means.\n\n```\nnpm  astro      Astro\nfile fly.toml   Fly.io\n```\n\nSomething shows up and should not? Give it the label `-`.\n\n### Add a language\n\nLinguist knows most languages, so there is often nothing to do. If yours is missing, or if two languages share its extension,\nadd it to `src/rules.blood`, with the files that give it away and its usual test command. For Kotlin, that would be:\n\n```\nlang .kt                   Kotlin\nfile settings.gradle.kts   Kotlin\ntest gradlew               ./gradlew test\n```\n\nTo also show its frameworks and their versions, hemogram has to read its manifest. In [src/app.blood](src/app.blood):\n\n1. In `ecosystem()`, link the manifest to a new kind: `\"libs.versions.toml=kt\"`.\n2. In `dependencies()`, add a branch for this kind that returns the names and versions.\n3. Add the kind to the test \"every rule can be used\", and a sample manifest to \"read the manifests of the other languages\".\n\nYour rules can now start with `kt`.\n\nThen check it, on the tests and on your own repositories, without touching your index:\n\n```sh\nblood test\nnpm test\nblood build --release -o hemogram\nsh .github/smoke.sh ./hemogram\nHEMOGRAM_DIR=$(mktemp -d) sh -c './hemogram scan ~/projects && ./hemogram kotlin'\n```\n\nPull requests are welcome.\n\n## Limits\n\n- Repositories up to four folders below a root. Worktrees and submodules are left out.\n- Manifests at the top of a repository or up to two folders down, as in `packages/web/package.json`.\n- PHP packages show the installed version, from `composer.lock`. The others show the version asked for.\n- Code in `vendor`, `node_modules`, `tests/fixtures` and the like does not count in the languages. Neither do CSS, HTML and Makefiles.\n- A label only says that a manifest names the package or the image, not that the code uses it.\n\n## Release\n\nChange `VERSION` in `src/app.blood` and the version in `package.json` and `.claude-plugin/plugin.json`, commit, then push the tag `vX.Y.Z`. The workflow builds, tests and publishes the archives.\n\n## License\n\nMIT. The data from Linguist and Specfy is under the MIT license too, see [LICENSE-DATA](LICENSE-DATA).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "key": "zainw/mrow/apps/blood/ask",
+  "owner": "ZainW",
+  "repo": "mrow",
+  "path": "apps/blood/ask",
+  "repo_id": 1443131513,
+  "first_party": false,
+  "name": "ask",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Env",
+    "Process",
+    "Clock",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "data",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Env",
+        "Process",
+        "Clock",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "The pull and merge requests waiting on your review, in a calm native Mac app. GitLab + GitHub.",
+  "topics": [
+    "code-review",
+    "github",
+    "gitlab",
+    "macos",
+    "swiftui"
+  ],
+  "default_branch": "main",
+  "latest_sha": "ed8a9efa1e47e93b710f1629d1c6dc6783a80e40",
+  "latest_commit": 1798545393,
+  "versions": [],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "apps/blood/ask/README.md",
+  "readme": "# ask\n\n`ask` is the Ask chat: the store on the window thread, jobs for checkouts and agent launches, the\nrunner that talks to coding agents, and the context, citations and review proposals. The Rust source\nis `apps/desktop/src/data/ask`; `app/ask.blood` and `app/ask/` draw the pane.\n\n## Store and workers\n\nKeep one `ask.AskStore` on the window thread: `AskStore.new(prefs, home, offline)`, with `offline =\ntrue` for scenes. Times are fractional Unix seconds: `ask.unix_seconds(now)` from a `data.Date`.\n\n`ask.with_workers { workers => ... }` forks `Workers.prepare` (`work` in `jobs.blood`) and\n`Workers.serve` (`Runner.serve`), providing `std.tasks.Tasks`, `Runner`, `Wake`, `std.sys.Fs`,\n`std.sys.Env`, `std.sys.Process` and `std.sys.Random`. The app in `app/run.blood` starts\n`chat.prepare()` and `chat.serve()` when Ask first has work, with `ask.Live` and `ask.Exits`.\n\n- `work` runs each job on a fork with an environment snapshot and a mutex-protected `Discovery`. Jobs\n  find or check out a workspace, prepare an agent launch, or attach to a shared process.\n- `ask.Live` (`runner.blood`) waits with one `std.sys.Poll` poller for every session: pipes for\n  stdin, stdout and stderr, plus a pidfd on Linux (`pidfd_open`; Linux 5.3+ and glibc 2.36+) or a\n  kqueue on macOS. `ask.Exits` declares those calls. Cursor and opencode share one process per\n  agent; Claude and pi have one process per session. The runner kills each remaining process group\n  (`kill(-pid, 9)`) and reaps the child when a session ends or the loop shuts down. Each Git command\n  has a one-minute timeout. `Wake.notify()` wakes the window without waiting for it.\n\n`Workers.drain` takes up to 128 results from each channel and returns whether there is more.\n`Workers.dispatch` sends queued requests and jobs; `false` means a channel closed.\n\n## A turn in the app\n\n1. `chat.drain(mut app.ask, ask.unix_seconds(app.wall))` takes answers and events; if it returns\n   `true`, wake the window for another turn.\n2. `app.ask.settings(app.store.prefs)` runs every poll, even when Ask is hidden. Turning editing off\n   revokes retained permissions and resets editing chats; a changed command applies to the next\n   launch.\n3. `app.ask.prepare(item, mine)` runs when opening a review or when ownership changes. Read\n   `app.ask.chat(id)` and `app.ask.chat_mut(id) { mut c => ... }` for the draft and attachment.\n   `ask`, `steer`, `stop`, `retry` and `new_chat` act on the request id.\n4. `app.ask.take_detail_requests()` names reviews whose details a pending question needs; the review\n   store loads them. Call `app.ask.poll(id, item, files, threads, settled, now)` for every pending\n   chat, including those off screen. Pass the borrowed request in `Some` or `None` and the loaded\n   lists (empty on a failed load, with `settled` true); schedule the earliest deadline it returns.\n   The first question waits up to 20 seconds for details.\n5. `app.ask.notices` holds messages for the window's store. `chat.dispatch(mut app.ask)` runs after\n   every turn. `app.ask.save(mut app.store.prefs)?` returns whether preferences changed; mark them\n   with `store.settings_changed()`.\n\nUse `choose_agent`, `choose_model` and `choose_effort` to change selections. `load_models` refreshes\nthe catalog after a day or on demand. Read `roster(agent)` for choices and `catalog(agent)` for\nloading and errors. `declined(agent)` counts refused permission requests.\n\n## Context, citations and proposals\n\n`ask.context.build` supplies the description, diff and threads, leaves system and pending notes out,\nand says how many are pending. For **Check my review**, set `Chat.attachment` from\n`ask.review.attachment` and put `ask.review.CHECK_REVIEW` in `Chat.draft`. `ask.proposals.split`\nreturns text and comment drafts; only the review UI submits a draft.\n\nCreate `ask.citations.Cache.new()` once per reader. The pane calls `cache.expand(text, checkout)` on\nthe window thread, so a slow read can block the window. A relative path needs a checkout; absolute\npaths work without one. Reads follow links and can leave the checkout. The cache keeps contents and\nfailed reads by full path. Each citation shows up to 400 lines from a file reporting fewer than\n2,000,000 bytes; the metadata check lets a pipe or device return more.\n\n## Drawing the pane\n\n`mrow.ask.settle` prepares visible answers and copy actions before drawing; `mrow.ask.laid` measures\nafter layout and keeps the last line in view until the reader scrolls away. The clone button pushes a\n`desktop.Pick`; the chosen folder goes to `mrow.ask.folder_chosen`, which calls `ask.choose_folder`\nand starts a new chat. The pane lives in `app/ask.blood` and `app/ask/`: `rows.blood` owns the\n`kit.Rows` list, `walk.blood` continues Tab traversal past built rows, `answers.blood` prepares\nMarkdown and Copy/Comment actions, `composer.blood` sends menu choices, and `bench.blood` replays a\nfictional chat without an agent.\n\n## Permissions and read-only\n\nAgent launches point `gh` and `glab` at a signed-out config directory and override their token\nvariables. Ask has no posting API. In normal mode agents inherit Git and SSH settings, including\n`SSH_AUTH_SOCK`; an editing agent can run shell commands as the desktop user, so enable editing only\nfor trusted agents and checkouts. With `MROW_READ_ONLY=1` or `--read-only`, only Claude and pi can\nlaunch: Ask limits them to reading, removes SSH agent access and disables Git transports. Cursor and\nopencode can run tools outside Mrow's control, so the menu omits them and the launcher refuses them.\n\nLeave `MROW_ACP_LOG` unset unless you need the raw protocol: it includes private prompts and replies.\nChoose a path in a private directory. The first launch truncates the file, new files use mode `0666`\nsubject to the umask, and all agents write to the same trace.\n\n## Differences from Rust\n\n- Blood routes updates by client and chat generation; Rust indexes session IDs globally. Blood\n  serializes initial model and effort settings through the window loop, so concurrent picker changes\n  and refreshes can interleave differently.\n- `data.paths` uses `mrow-blood` for storage. The caller owns the citation cache and saves changed\n  preferences; the app supplies the wake callback, review data and timestamps.\n- `std.sys.Command` environment values are UTF-8 strings, so invalid UTF-8 entries cannot be\n  forwarded, and OS error text can differ. A failed UUID request reports an error where Rust falls\n  back to the clock and process id.\n- Wording differs in a few failures: a missing process ends a pending turn with Try Again; a change\n  to an ended private session says the choice applies to the next chat; a missing session during\n  configuration says the agent isn't running; unknown setting IDs name the agent and setting; a\n  malformed pi model asks for `provider/model`; a rejected setting carries the agent's reason, in a\n  chat note while a question waits and as a window message otherwise.\n\n## Test\n\n```sh\ntools/test.sh ask\ntools/test.sh app/ask\n```\n\n`workers_tests.blood` drives the window loop with a scripted `Runner` and with `Live`;\n`runner_tests.blood` runs local shell scripts. Git tests use temporary clones and bare local\nremotes. `lifecycle_tests.blood` checks protocol transitions with a two-slot FIFO and weak fairness\nfor delivery and exit. `shared_tests.blood` runs two sessions through `ask.Client`, including a\nstale exit after restart.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "zainw/mrow/apps/blood/app"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

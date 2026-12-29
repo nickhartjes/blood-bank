@@ -1,0 +1,122 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/pruning-utxo-import",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/pruning-utxo-import",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_pruning_utxo_import",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_utxo_key_codec",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_value_codec",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_state",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_commitment",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_persistence",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_peer_header_transport",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/pruning-utxo-import/README.md",
+  "readme": "# Pruning-point UTXO import (bounded Blood offline prototype)\n\nActual pinned Kaspa pruning-point UTXO chunk syntax, incremental MuHash\nverification against an independently supplied header claim, and a fail-closed\nnew-file snapshot artifact. No live peer, pruning proof authentication,\nreal node DB, consensus state activation, signing, or funds.\n\n## Exact pinned upstream sources\n\nPaths relative to Rusty Kaspa v2.3.0 checkout:\n\n- `protocol/p2p/proto/p2p.proto`: PruningPointUtxoSetChunkMessage,\n  OutpointAndUtxoEntryPair, Outpoint, UtxoEntry, ScriptPublicKey, Hash,\n  TransactionId, RequestPruningPointUTXOSetMessage, and\n  DonePruningPointUtxoSetChunksMessage. The outer KaspadMessage envelope\n  payload field for chunks is 25, Done is 34, as defined in\n  `protocol/p2p/proto/messages.proto`. This package receives the\n  **nested chunk and Done bodies**, not wrapping KaspadMessage or gRPC.\n- `protocol/p2p/src/convert/messages.rs`, `convert/tx.rs`,\n  `convert/utxo.rs`: exact protocol-to-consensus row conversions;\n  required outpoint/entry/hash/script nesting, u32 index, u16 script\n  version, optional covenant Hash and all other field widths.\n- `protocol/flows/src/v10/request_pruning_point_utxo_set.rs`:\n  sender queries chunks of up to 1000 outpoints, verifies session\n  pruning point and emits explicit Done.\n- `protocol/flows/src/ibd/streams.rs`, `ibd/flow.rs`:\n  stream detects explicit Done or UnexpectedPruningPoint and combines\n  downloaded UTXO chunk commitments.\n- `consensus/src/consensus/mod.rs`,\n  `append_imported_pruning_point_utxos`: writes pruning UTXO rows and\n  combines per-entry MuHash.\n- `consensus/src/pipeline/virtual_processor/processor.rs`,\n  `import_pruning_point_utxo_set`: checks current expected pruning\n  point and finalized MuHash against that header's UTXO commitment\n  before setting position and proceeding to virtual copy. The real\n  upstream procedure also validates pruning point transactions,\n  updates actual status/multiset stores and calculates virtual state;\n  those later steps are not implemented here.\n\nUses previous actual Blood `storage-codec`, `storage-value`,\n`utxo-state`, `utxo-commitment`, `utxo-persistence` and\n`peer-header-transport` sources without prior edits.\n\n## Codec and staging\n\n`decode_chunk` / `encode_chunk` implement the actual nested protobuf\nfields, including empty ScriptPublicKey (still required as a nested\nmessage), zero/default scalars, wide output index, u64 amount and\nDAA, u16 script version, canonical Boolean and optional 32-byte\ncovenant ID. Encoder emits canonical proto3 order/default omission,\nchecked byte-for-byte against actual libprotoc 3.13.0. Decoder is a\nstrict bounded subset: refuses duplicate singulars, unknown fields,\nnonminimal/truncated/overflowing varints, wrong wire types, nonboolean\nvalues, absent required messages and bad widths. Prost may accept more\nwire representations; this stricter behavior is intentional, not a\nclaim of complete arbitrary protobuf acceptance. The codec does not\ncheck monetary policy or transaction/script validity.\n\n`Pin` includes exact header wire bytes, **independently supplied\nexpected pruning-point hash and commitment**, and a caller's explicit\n`externally_authenticated` declaration. Actual prior peer-header parser\nreconstructs canonical hash and header UTXO commitment and compares\nboth to the pin. The declaration is **not cryptographic proof**. No\nproof chain/selection/finality/authentication is derived by this package.\nIf proof is absent/untrusted, mark false: inspection is allowed, durable\npublication is refused. Reopening requires the independently supplied\npin again; a stored artifact cannot assert its own trust.\n\n`begin` creates immutable empty state and MuHash. `append` requires the\nsame locally requested pruning hash and next local chunk ordinal, stage\nbounds, valid chunk bytes and actual logical duplicate-free UTXO diff.\nIncremental MuHash is produced by the existing actual UTXO state/commitment\nmodule. Duplicates in a chunk or across chunks refuse, instead of silently\noverwriting. Chunk ordinal and pruning hash are *local session bookkeeping*:\nupstream nested chunk does not encode them. No network transport is claimed.\n\n`finish` requires at least one observed chunk, exact observed count, same\npin and explicit empty nested Done payload. The actual staged root must\nmatch the independently pinned header commitment. Independently rebuilds\nthe entire state and root as a second check. Sorts outpoint rows by actual\ncanonical compressed storage keys, builds the previous actual revision-zero\nsnapshot with current storage-value codec, encodes canonical whole chunk.\nRepartitioning or reordering input gives an identical canonical artifact.\nThis lab accepts smaller artificial partitions; it does not model real\n1000-entry flow-control or prove a peer sent a complete stream independently\nof matching the authenticated commitment.\n\n## Atomic local artifact (not Kaspa's DB format)\n\nPrivate `Verified` can only be created after those checks. It carries\ncanonical row witness, snapshot image and header matching commitment.\n`artifact` encodes:\n\n- magic KBPPRN01, version 1, three LE u32 byte counts (header, canonical\n  chunk, embedded snapshot),\n- original exact pinned header wire,\n- sorted canonical full UTXO chunk witness,\n- actual previous KBP10DB! canonical snapshot (prefix-27 logical UTXO\n  rows only; no invented real pruning-store prefix or virtual-state marker),\n- LE CRC32 footer.\n\n`inspect_artifact` / `reopen` check outer CRC, bounds, exact pinned\nheader wire, actual prior nested snapshot decoder, parse all UTXOs and\nrecalculate their complete MuHash. Rebuild exact snapshot and whole\nartifact bytes; refuse changes even if outer checksum was recomputed.\nBoth CRCs are for accidental corruption, not proof authentication.\n\n`publish` requires a caller-authenticated private Verified and creates\nonly a **new** artifact path in a private, serialized single-writer\ndirectory. Uses actual Blood `Fs.write_durable(..., Stable)` and\nno-follow bounded reads, verifies entire artifact after reopening.\nExact identical existing file is idempotent; any other existing,\ncorrupt or unreadable path refuses, no overwrite. Uncertain write or\nfailed readback returns CommitUnknown. This is a one-file atomic import\nartifact with stable rename/sync, not a real RocksDB or virtual-state\ntransaction, no multi-process lock/race or ancestor-path alias protection.\n\n## Reproducible evidence\n\n```sh\nmkdir -p /path/to/workspace-scratch/pruning-import-tests\nexport TMPDIR=/path/to/workspace-scratch/pruning-import-tests\npython generate_fixtures.py   # libprotoc 3.13.0 or installed proto3 protoc\npython run_tests.py /path/to/blood vm\n# Configure verified LLVM 19 native toolchain / BLOOD_CC if required.\npython run_tests.py /path/to/blood native\n```\n\nThe generator uses libprotoc against the original pinned p2p.proto,\nprevious independent public-parameter Python MuHash oracle's synthetic\nrow preimages/root, independent Python canonical header hashing and\nsnapshot/artifact serialization (byte-for-byte), and one pinned static\npublic TN10 genesis specimen (empty UTXO set, deliberately unauthenticated\nreview-only). 25 exact fixture byte vectors include zero/default, max\nstructural widths, long script + covenant, missing nested required\nfields, malformed widths, exact artifact, and self-consistent\nCRC-correct missing-row artifact whose pinned root does not match.\nFixtures are deterministic; no live source or keys.\n\nFinal **11/11 pure VM, 14/14 native tests passed, check and lint clean**.\nTests cover codec parity and malformed cases, multiple chunks, reordered\nor repartitioned input, duplicate/nonsequential chunks, wrong point,\nmismatched header/commitment, incomplete Done, explicit final empty\nchunk, stage cap, independent exact snapshot+artifact bytes, corrupted\nartifact and checksum-valid forged omission, unauthenticated refusal.\nNative TempDir actual stable publish/readback/idempotent retry and foreign\nfile refusal, actual simulated storage exhaustion, and **176 integrated\ncrash state checks across 5 cut edges**: target artifact absent or exact\nfull committed rows and pinned root, never a partially valid image.\nSimulator evidence is model-specific, not hardware assurance.\n\n## Limits\n\n- Parser <=1000 entries / 2 MiB chunk; aggregate state <=256 rows,\n  <=64 chunks, <=1 MiB actual embedded snapshot, <=4 MiB artifact,\n  <=256 KiB header. Intentional laboratory limits, not real network\n  pruning-set scale. No partial on-disk chunk staging/restart; accumulation\n  is in memory, publication only after complete verified root.\n- Caller must independently prove actual pruning-point selection,\n  authenticity of candidate header and chain/finality, actual stream\n  context and authorization; no independent proof authentication occurs\n  even when external attestation true. No pruning-point body transaction\n  validation, KIP-21 SMT synchronization, real consensus status/virtual\n  state updates, database migration or live sync. A validated artifact\n  is not proof of mainnet safety or permission to import into a real node.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-authenticated-pruning-transition",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-official-order-ibd-preparation",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-p602-ordinary-replay/common",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-p602-proof-state-loopback/common",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-pruning-bundle-loopback/common",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-pruning-checkpoint-lifecycle",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-pruning-ibd-end-to-end/app",
+    "mrzeku2000xttt/blood-kaspa/blood-port/peer-pruning-wire-sync/core",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-point-ibd-coordinator",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-snapshot-advance",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-snapshot-evidence",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-trusted-staging",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-utxo-stream-state",
+    "mrzeku2000xttt/blood-kaspa/blood-port/tn10-current-checkpoint-import-gate"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "key": "yannouuuu/hemo/packages/hemo-moodle",
+  "owner": "yannouuuu",
+  "repo": "Hemo",
+  "path": "packages/hemo-moodle",
+  "repo_id": 1513186944,
+  "first_party": false,
+  "name": "hemo-moodle",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "hemo-core",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../hemo-core",
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Fast, composable student API toolkit in Blood. Unified CAS auth and algebraic effects for ScoDoc, Moodle, and more.",
+  "topics": [
+    "api",
+    "blood",
+    "ent",
+    "moodle",
+    "university",
+    "wrapper"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b7d48b4c5d9db011300bacace0add76eb0638102c8dad718f5f5e0158231fc5a",
+  "latest_commit": 1798558233,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/hemo-moodle/README.md",
+  "readme": "<p><strong>English</strong> | <a href=\"README.fr.md\">Français</a></p>\n\n# `hemo-moodle`\n\nErgonomic, effect-driven wrapper around Moodle's Web Services REST API (`webservice/rest/server.php?wsfunction=...`) and authenticated AJAX Web Services (`lib/ajax/service.php?sesskey=...`), written in **100% Blood**.\n\n`hemo-moodle` declares `caps: []` and depends **only** on `hemo-core`, so the exact same code runs live over Blood's TLS 1.3 + CookieJar + CAS stack (`hemo-live`) and offline against deterministic mock layers (`hemo-core`).\n\n## What It Hides\n\n- **Indexed form-urlencoded parameters:** `QueryBuilder` encodes `wsfunction`, `moodlewsrestformat=json`, indexed arrays (`courseids[0]=101&courseids[1]=102`), and `criteria[0][key]=...&criteria[0][value]=...` with RFC 3986 percent-encoding.\n- **Dual REST & CAS/AJAX transport:** Supports both `TransportMode.Rest` (`webservice/rest/server.php`) and `TransportMode.Ajax` (`lib/ajax/service.php` batch JSON-RPC for CAS university portals where `enablemobilewebservice == 0`).\n- **HTTP-200 error payloads:** Translates Moodle's `{\"exception\": \"...\", \"errorcode\": \"...\"}` and AJAX batch exceptions into typed `hemo.core.Error` values backed by EN/FR `hemo.core.I18n` keys:\n  - `invalidtoken` / `expiredtoken` / `requireloginerror` / `servicerequireslogin` → `ErrorKind.AuthExpired`\n  - `accessexception` / `nopermissions` → `ErrorKind.AccessDenied`\n  - `invalidparameter` / `missingparam` → `ErrorKind.InvalidInput`\n  - `dml_missing_record_exception` / `invalidrecord` → `ErrorKind.HttpStatus` (404)\n- **Inconsistent wire shapes:** Numeric booleans (`0`/`1`), `duedate: 0` sentinels, nullable `progress`, `hidden` vs. `visible`, and deeply nested `sections[].modules[].contents[]` / `courses[].assignments[]` payloads are normalized into strict `@derive(Eq, Show, std.Json)` structs.\n\n## Normalized Types & Operations\n\n| Type | Description |\n|---|---|\n| `PublicConfig` | Public site capabilities and CAS provider URL (`site_name`, `wwwroot`, `lang`, `enable_webservices`, `enable_mobile_webservice`, `cas_login_url`) |\n| `MoodleUser` | Profile and site metadata (`id`, `username`, `full_name`, `site_name`, `site_url`, `lang`, `moodle_release`) |\n| `Course` | Enrolled course (`id`, `short_name`, `full_name`, `category`, `summary`, timestamps, `progress_percent`, `visible`) |\n| `CourseSection` | Ordered section containing `items: Vec<ModuleItem>` |\n| `ModuleItem` | Activity/resource (`Resource`, `Url`, `Folder`, `Assignment`, `Quiz`, `Forum`, `Other`) with `files: Vec<FileAttachment>` |\n| `FileAttachment` | File/link attachment (`name`, `mime_type`, `size_bytes`, `path`, `url`) |\n| `Assignment` | Deadline (`Option<u64>`), `max_grade`, `SubmissionState`, and `is_late` flag |\n| `Announcement` | Forum discussion (`id`, `course_id`, `title`, `author_alias`, `posted_timestamp`, `excerpt`) |\n\n| Operation | Underlying Moodle Endpoint |\n|---|---|\n| `get_public_config(config)` | `POST /lib/ajax/service.php?info=tool_mobile_get_public_config` (unauthenticated) |\n| `get_site_info(config)` | `core_webservice_get_site_info` |\n| `get_courses(config)` | `core_enrol_get_users_courses` (REST) or `core_course_get_enrolled_courses_by_timeline_classification` (AJAX) |\n| `get_course_contents(config, course_id)` | `core_course_get_contents` |\n| `get_assignments(config, course_ids)` | `mod_assign_get_assignments` (`[]` for all courses; `[101, 102]` encodes `courseids[0]=101&courseids[1]=102`) |\n| `get_announcements(config)` / `get_course_announcements(config, course_id)` | `mod_forum_get_forum_discussions` |\n\n## Usage Example (Swappable Effect Layers)\n\n```blood\nlet config = hemo.moodle.Config {\n    base_url: \"https://moodle.example.edu\"\n}\n\n// Swap `hemo.core.Http.Mock(...)` for `hemo.live.Http.Live` to go live over Blood TLS 1.3.\nprovide {\n    hemo.core.Http.Mock(move table),\n    hemo.core.Auth.Memory(move auth),\n    hemo.core.Clock.Fixed(1_765_000_000_000),\n    hemo.core.Cache.Memory(),\n    hemo.core.Retry.Immediate(hemo.core.RetryPolicy {}),\n    hemo.core.Logger.Memory(),\n    hemo.core.I18n.Catalog(.En),\n} {\n    let pub_cfg = hemo.moodle.get_public_config(config)?\n    let user = hemo.moodle.get_site_info(config)?\n    let courses = hemo.moodle.get_courses(config)?\n    let sections = hemo.moodle.get_course_contents(config, 101)?\n    let deadlines = hemo.moodle.get_assignments(config, [101])?\n    let news = hemo.moodle.get_announcements(config)?\n}\n```\n\n## CLI Commands (Live & Mock)\n\n```sh\n# Live over Blood HTTPS/TLS 1.3\nblood run hemo.cli.main -- moodle public-config --live --url https://moodle.example.edu --lang fr --logs\nHEMO_MOODLE_URL=\"https://moodle.example.edu\" HEMO_CAS_USER=\"...\" HEMO_CAS_PASS=\"...\" \\\n  blood run hemo.cli.main -- moodle courses --live --lang fr\n\n# Offline mock fixtures\nblood run hemo.cli.main -- moodle site-info\nblood run hemo.cli.main -- moodle courses --lang fr\nblood run hemo.cli.main -- moodle contents --course 101\nblood run hemo.cli.main -- moodle assignments --course 101 --lang fr --logs\nblood run hemo.cli.main -- moodle announcements\n```\n\n## Testing\n\n```sh\nblood check\nblood lint\nblood test packages/hemo-moodle\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "yannouuuu/hemo/packages/hemo-cli",
+    "yannouuuu/hemo/packages/hemo-discover"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

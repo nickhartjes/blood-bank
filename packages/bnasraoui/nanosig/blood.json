@@ -1,0 +1,42 @@
+{
+  "key": "bnasraoui/nanosig/blood",
+  "owner": "BNasraoui",
+  "repo": "nanosig",
+  "path": "blood",
+  "repo_id": 1497435447,
+  "first_party": false,
+  "name": "nanosig",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "nano.encode",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "NanoSig is a lightweight library for stylometry, the statistical study of writing style. It compares patterns across collections of text entirely on your device.",
+  "topics": [
+    "stylometry"
+  ],
+  "default_branch": "main",
+  "latest_sha": "32c3de9d066ef24f8ee5df9865139e8bff1ce4d3",
+  "latest_commit": 1797994704,
+  "versions": [
+    "v0.10.0",
+    "v0.9.0",
+    "v0.8.0",
+    "v0.7.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/README.md",
+  "readme": "# NanoSig-841K in Blood (experimental)\n\n`dist/blood.wasm` implements the existing `extension/tiny.ts` interface:\n`memory`, `width`, `reserve`, `embed`, `embed_post`, and zero host imports. Pass its bytes\ndirectly to `createEncoder`. The default extension build still uses Rust.\n\nInference, feature extraction and weight decoding are in Blood. `abi.c` holds\nthe embedded data and persistent buffers and adapts Blood's slice arguments to\nthe extension's synchronous interface. The input uses the free tail of Wasm\nmemory, so keep the Blood code allocation-free. `build.py` pins the checkpoint\nand packs the categories from `src/lexicon.rs` into a single lookup table.\n\nFor the controlled comparison, see [Blood vs matched Rust](COMPARISON.md).\nThe Rust column below is the original extension encoder, before applying the\nsame algorithm and memory-layout changes to Rust.\n\nThe historical encoder timings below and in `COMPARISON.md` predate the\n`embed_post` export. Blood runtime [notices](BLOOD-NOTICES.txt) accompany the preview.\n\n## Selected build\n\nThe default combines SIMD across attention heads with reusable scratch buffers\n(`fixed-heads-scratch`). In the final paired run it saved 1.3–4.3% of warm\nlatency relative to the previous `split` build for 2,642 additional bytes.\nThe small differences are specific to this machine and runtime.\n\n| Input | Rust SIMD | Previous Blood | Selected Blood | Speedup vs Rust |\n|---|---:|---:|---:|---:|\n| Short multilingual post | 0.0813 ms | 0.0683 ms | 0.0667 ms | 1.22× |\n| 512 bytes | 0.3382 ms | 0.2741 ms | 0.2624 ms | 1.29× |\n| 4 KiB repeated prose | 1.7379 ms | 1.2264 ms | 1.1960 ms | 1.45× |\n| 4 KiB source code | 1.8104 ms | 1.2960 ms | 1.2796 ms | 1.41× |\n| 20 mixed-length posts | 4.2122 ms | 3.1960 ms | 3.1473 ms | 1.34× |\n\n| Module | Raw bytes | gzip -9 | Warm linear memory |\n|---|---:|---:|---:|\n| Rust `tiny.wasm` | 975,928 | 852,361 | 4,194,304 |\n| Blood `blood.wasm` (O3) | 910,222 | 833,070 | 2,949,120 |\n| Blood `blood-s.wasm` (Os) | 893,237 | 828,438 | 2,949,120 |\n| Blood `blood-z.wasm` (Oz) | 894,583 | 828,871 | 2,949,120 |\n\nAll three profiles exactly matched `split` on 831 collections. This port\ntiles dense weights in 32-output blocks, processes convolution branches\nseparately and skips query/key projections for single-chunk inputs. The\nmeasurements compare implementations, not just compilers.\n\n## Reproduce\n\nFrom the NanoSig repository root, with [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19),\nClang and wasm-ld 19.1.1, Python 3, and Binaryen 132 (`wasm-metadce`) on PATH:\n\n```sh\npython3 blood/build.py\npython3 blood/build.py --opt s\n./extension/build.sh --blood  # also requires the extension's npm dependencies\n```\n\nFor the comparison, use Node 22 and the Rust SIMD build from `./extension/build.sh`\n(see the [extension instructions](../extension/README.md)). That build supplies\n`dist/tiny.wasm` and `dist/extension/tiny.js`.\n\n```sh\nnode blood/compare.mjs --stress --bench\nnode blood/compare.mjs s --bench\n```\n\nOmit `--bench` to run parity checks only. `--stress` expands the 63 standard\ncomparisons to 831, exercising all chunk counts, repeated calls and long/short\ninput transitions. To compare several saved artifacts, pass the suffixes\nof `dist/blood-*.wasm` in order (`3` selects `dist/blood.wasm`):\n\n```sh\nnode blood/compare.mjs split heads shapes fixed-scratch math --stress --bench\n```\n\n`--opt z` and `compare.mjs z` also work. Wasm target and linker integration follow\n[first-blood](https://github.com/southpolesteve/first-blood)'s `cdylib` example.\nThe linker hook adds the ABI shim, then `wasm-metadce` drops unused exports.\n\n## Optimization trials\n\nLocal Linux x86-64, i7-7700K, Node 22.22.0 / V8 12.4, NanoSig `ca26430`.\nWarm milliseconds per collection, including UTF-8 conversion and copies,\nexcluding instantiation and weight decoding. Median of 21 timed batches after\nwarmup, rotating run order. Each variant below starts from the O3 `split`\nbaseline (`@inline(never)` on `chunks`, `style` and `bag`).\n\n| Variant | Bytes | Short | 512 B | 4 KiB | 4 KiB source | 20 posts |\n|---|---:|---:|---:|---:|---:|---:|\n| Rust SIMD | 975,928 | 0.0840 | 0.3399 | 1.6544 | 1.8534 | 4.3396 |\n| split | 907,580 | 0.0707 | 0.2621 | 1.1877 | 1.3099 | 3.2565 |\n| heads | 908,668 | 0.0701 | 0.2611 | 1.1701 | 1.2915 | 3.2579 |\n| shapes | 907,399 | 0.0737 | 0.2740 | 1.2521 | 1.3714 | 3.3995 |\n| fixed-scratch | 910,117 | 0.0687 | 0.2594 | 1.1877 | 1.3071 | 3.2268 |\n| math | 907,856 | 0.0710 | 0.2618 | 1.1788 | 1.3003 | 3.2644 |\n| conv | 912,233 | 0.0740 | 0.2802 | 1.2765 | 1.3978 | 3.4542 |\n| fixed-heads-scratch-math | 912,381 | 0.0695 | 0.2605 | 1.1837 | 1.3012 | 3.2269 |\n\n- `heads`: interleave query and key weights by channel at decode time. One\n  `f32x4` accumulator computes all four dot products in the original order.\n- `shapes`: compile seven fixed-shape projection functions from one inlined\n  kernel. Smaller by 181 bytes but slower on every workload. `conv` instead\n  reads five strided groups directly, avoiding the tap copy; also slower.\n- `fixed-scratch`: reuse per-instance storage for word keys, bucket visit order,\n  and a shared chunk-state / bucket-accumulator buffer. Initialize only live\n  entries. Linear memory stayed at 45 Wasm pages.\n- `math`: SIMD GELU and softmax with a range-reduced degree-seven exponential\n  for nonpositive arguments. Too little benefit to justify custom math.\n\nAll these builds matched `split` on the 831 test collections (maximum component\ndelta zero, worst deviation from Rust `1.05e-7` or less). This is empirical,\nnot a guarantee for arbitrary inputs. A separate all-four run took 3.3830 ms\nversus 3.2437 ms for `split` on 20 posts. Small differences can vary by run.\n\nEvery variant embeds the same 863,954-byte `model.bin` and has zero imports.\nThe suite also checks invalid input, UTF-8, chunk and sampling boundaries,\nthe lexicon, a full word table, memory growth and collections up to 100 posts.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

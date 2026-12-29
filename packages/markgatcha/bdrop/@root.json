@@ -1,0 +1,65 @@
+{
+  "key": "markgatcha/bdrop",
+  "owner": "Markgatcha",
+  "repo": "bdrop",
+  "path": "",
+  "repo_id": 1512102855,
+  "first_party": false,
+  "name": "bdrop",
+  "version": "0.1.0",
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": "bdrop.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Hyper-fast cross-platform file & image transfer in Blood: BLAKE3 chunked transfers, resume, dedup, JSON API, web UI",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "c84dee12d6dcbf574b3d58e63bf86c4a07d0831c",
+  "latest_commit": 1798504257,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bdrop\n\nHyper-fast cross-platform file & image transfer in [Blood](https://github.com/anomalyco/blood): one-click send from a phone or any browser to your laptop and back, and between devices on the same network. Small native binary, BLAKE3-verified chunked transfers with resume and dedup, a JSON API, and a zero-build web UI served by the daemon.\n\n> **Status: v0.1.0 in progress (S1 transport landed).** The repo layout, the wire contract ([docs/PROTOCOL.md](docs/PROTOCOL.md)), the BLAKE3 chunking/Merkle code, the HTTP JSON API, the CLI (`serve`, `send`, `info`) and a working web UI are in place and tested on loopback. **TLS 1.3 is on by default** (self-signed local CA, fingerprint in `/api/info` and at startup), `/api/events` streams SSE, and downloads honour `Range`. Parallel streams, zstd/JPEG XL, mDNS discovery and `receive`/`discover` land in the remaining seams (see [Roadmap](#roadmap)).\n\n## Quick start\n\nRequires the Blood 0.0.22 toolchain (`blood` on `PATH`).\n\n```sh\nblood build bdrop.main --release --lto full -o bdrop.exe\n./bdrop.exe --help\n```\n\nStart the daemon (listens on `0.0.0.0` so a phone on the same Wi-Fi can reach\nit; `--host 127.0.0.1` for loopback only, `--no-tls` for plain HTTP debugging):\n\n```sh\n$ ./bdrop.exe serve\nbdrop 0.1.0 (protocol 1) - Blood file drop\n  listening:     https://0.0.0.0:7717\n  receive dir:   C:\\Users\\marki\\.bdrop\\received\n  state dir:     C:\\Users\\marki\\.bdrop\n  web UI:        web\n  device:        Marks-laptop\n  pairing PIN:   644730\n  pairing token: 5893d3a66c332734d4c79ef31d3bc6ae\n  auto-accept:   on\n  TLS:           on (TLS 1.3, self-signed CA in C:\\Users\\marki\\.bdrop\\tls)\n  fingerprint:   234a81f1b446d13441249dbcc564f9b935132bd5120e88b684372f1c01c4b4b1\n  local URL:     https://localhost:7717\n  LAN URL:       https://192.168.1.153:7717\n  pairing URL:   https://192.168.1.153:7717/?t=5893d3a66c332734d4c79ef31d3bc6ae\n```\n\nThe first start mints a local CA and two P-256 leaves in `<state>/tls/` (one\nfor the primary LAN IP, one for `localhost`) and prints the leaf's BLAKE3\nfingerprint. Browsers show the usual self-signed warning on first visit; the\nCLI verifies the chain against the local CA.\n\nSend a file from another terminal (on the daemon machine `bdrop send` picks up\nthe pairing token from `~/.bdrop/pairing.json`; elsewhere pass `--token` or set\n`BDROP_TOKEN`):\n\n```sh\n$ ./bdrop.exe send C:/Users/marki/.capy/work/bdrop-test/rand10.bin 127.0.0.1:7717\nsent rand10.bin (10485883 bytes, 3 chunks) to https://localhost:7717 in 253 ms\n  id:     e6042ae295357b52\n  blake3: af96a62c64d6dd4738c4ede40843376db08bb82b7c4d49e5dbbed67d19b2f3dc\n```\n\nThe file lands in the receive directory with the same BLAKE3 digest as the\nsource. Sending it again is a dedup hit:\n\n```sh\n$ ./bdrop.exe send C:/Users/marki/.capy/work/bdrop-test/rand10.bin 127.0.0.1:7717\nsent rand10.bin (10485883 bytes, 3 chunks) to https://localhost:7717 in 34 ms [dedup: already on server]\n```\n\nInterrupt a transfer and send again: the offer response lists the chunks the\nserver already holds, and the sender uploads only the rest:\n\n```sh\nsent resume.bin (10486537 bytes, 3 chunks) to https://localhost:7717 in 335 ms [resumed: 2 chunks already present]\n```\n\n## CLI\n\n```\nbdrop serve [--port 7717] [--host 0.0.0.0] [--dir <receive dir>] [--state <state dir>]\n            [--web <web dir>] [--device <name>] [--manual-accept] [--no-tls]\nbdrop send <file> <host:port> [--token <pairing token>] [--name <display name>] [--sender <device name>] [--state <dir>]\nbdrop info [host:port] [--state <dir>]\nbdrop receive [host:port]      (stub in the skeleton; S6)\nbdrop discover                 (stub in the skeleton; S4)\nbdrop --version\nbdrop --help\n```\n\n- `serve` — starts the daemon over TLS 1.3. State (pairing token, transfer\n  table, partial files, `tls/` certificates) lives in `~/.bdrop` (`--state`\n  overrides); received files go to `~/.bdrop/received` (`--dir` overrides).\n  `--manual-accept` makes incoming offers wait for `POST /api/accept/{id}` (or\n  the web UI's Accept button). `--no-tls` serves plain HTTP for local\n  debugging.\n- `send` — builds the manifest (4 MiB chunks, BLAKE3 per chunk, BLAKE3 Merkle\n  root, whole-file BLAKE3), offers it, uploads the missing chunks and prints\n  the transfer id and digest. It probes `https://` first and falls back to\n  `http://` when the daemon runs with `--no-tls`; over TLS it trusts\n  `<state>/tls/ca.pem` (pass `--state` when the daemon uses a custom state\n  dir) and dials `127.0.0.1` as `localhost` so the certificate matches.\n- `info` — prints the local pairing/state summary, or `GET /api/info` JSON\n  for a remote daemon.\n- Exit codes: `0` success, `1` transfer/IO error, `2` usage error.\n\n## Web UI\n\nThe daemon serves a single-page app at `/` (`web/index.html`, `web/app.js`,\n`web/style.css` — vanilla HTML/CSS/JS, no build step):\n\n- Pair with the 6-digit PIN (or open the QR link carrying `?t=<token>`).\n- Drop or pick files: the browser computes the BLAKE3 manifest itself\n  (embedded pure-JS BLAKE3, verified against the official vectors and\n  Blood's `std.hash.blake3`), offers the file and uploads the chunks with a\n  progress bar.\n- Transfers list with status, chunk progress, Accept/Reject for pending\n  offers and a Download button for completed files.\n- Live event log from `/api/events` (SSE when the server offers it, JSON polling otherwise).\n\n## Protocol\n\nThe full wire contract is in [docs/PROTOCOL.md](docs/PROTOCOL.md). Summary:\n\n| Endpoint | Auth | Purpose |\n|---|---|---|\n| `GET /api/info` | — | Server identity, chunk size, pairing/TLS flags. |\n| `POST /api/offer` | pairing token | Register a manifest; returns transfer id, missing chunks (resume), dedup flag, download token. |\n| `POST /api/upload/{id}?chunk=<i>` | pairing token | Upload one chunk (raw bytes); verified against its BLAKE3 leaf; idempotent. |\n| `GET /api/download/{id}?token=<t>` | download token | Download a completed file. |\n| `GET /api/events?since=<seq>` | pairing token | Progress events (`transfer.offered/accepted/progress/completed/failed/rejected`). |\n| `GET /api/transfers`, `GET /api/transfers/{id}` | pairing token | Transfer list / status (resume state). |\n| `POST /api/accept/{id}`, `POST /api/reject/{id}` | pairing token | Manual accept/reject for pending offers (optional `Accept` JSON body). |\n| `GET /`, `/app.js`, `/style.css` | — | Web UI. |\n\n- **Chunks:** 4 MiB. **Hashes:** BLAKE3, 64-char lowercase hex.\n- **Merkle tree:** leaves are `BLAKE3(chunk_i)`; `tree_root` is\n  `BLAKE3(concat(raw leaf digests))`; `hash` is `BLAKE3(file)` (same as\n  `b3sum`).\n- **Auth:** uploads/control use the pairing PIN or QR token as\n  `Authorization: Bearer <token>`; downloads use the per-transfer\n  `download_token`.\n- **Errors:** JSON `{ \"protocol\": 1, \"error\": \"<code>\", \"message\": \"…\", \"status\": <http> }`.\n\n## Repository layout\n\n```\nbdrop/\n  package.blood, package.lock\n  lib.blood            public API facade (VERSION, Error, now_ms, send_file_to, serve)\n  protocol.blood       wire types + validation: Manifest, ChunkHeader, Offer, Accept,\n                       OfferResponse, ChunkAck, TransferInfo, InfoResponse, ErrorBody,\n                       Event, error codes\n  transport.blood      HTTP app layer, JSON API, events, static web files (S1 seam)\n  transfer.blood       sender/receiver state machines, resume, finalize (S2 seam)\n  chunk.blood          chunking, BLAKE3 Merkle tree, verify, streaming file hash\n  compress.blood       zstd chunks + JPEG XL lossless JPEG recompression (S3)\n  discovery.blood      LAN address pick, http QR pairing URL, mDNS announce/browse (S4)\n  pairing.blood        pairing PIN/token generation, persistence, rotation, constant-time check (S4)\n  qr.blood             pure-Blood QR encoder (byte mode, ECC M, v1-10) + SVG/PNG/terminal renderers\n  store.blood          transfer table + resume state snapshot (S6 seam)\n  main.blood           CLI entry: serve / send / info / receive / discover\n  web/                 index.html, app.js (embedded BLAKE3), style.css\n  bench/               benchmark harness + results.json (S7)\n  tests/               protocol, chunk, server tests (blood test)\n  docs/PROTOCOL.md     protocol spec\n```\n\n## Tests\n\n```sh\nblood check\nblood test\n```\n\n21 tests cover the BLAKE3 vectors and streaming file hash, chunking and\nMerkle verification, manifest validation, name sanitization, JSON round trips\n(including `ChunkHeader` and `Accept`), pairing tokens, the HTTP API\n(offer/upload/download/events/dedup/accept/reject, optional `Accept` body\nvalidation and every error path) on an in-memory filesystem, and a\nreal-filesystem `write_at` + finalize round trip.\n\n## Build notes\n\n- Blood `0.0.22` (`toolchain: \"0.0.22\"` pinned in `package.blood`).\n- Dependency: `http` from the Blood package registry (`package.lock` pins the\n  `v0.0.22` commit and hash).\n- Release build: `blood build bdrop.main --release --lto full -o bdrop.exe`\n  (~2.5 MB native binary).\n- No binaries, ROMs or large data files are committed (`.gitignore` excludes\n  `*.exe`, `.blood/`, `*.part`).\n\n## Roadmap\n\n| Seam | Scope |\n|---|---|\n| **S1 Transport & server** | **Landed:** TLS 1.3 by default (self-signed CA + leaves, fingerprint in `/api/info`), SSE `/api/events`, `Range` downloads, `pairing_url`. HTTP/2 is not served: Blood 0.0.22's TLS reactor is HTTP/1.1-only. |\n| **S2 Transfer engine** | Parallel chunk streams, pipelining, backpressure, 1 GB loopback ≥ 100 MB/s. |\n| **S3 Compression & images** | zstd per-chunk frames; JPEG XL lossless recompression (bit-exact round trip); thumbnails. zstd + JXL implemented in `compress.blood` (via `cjxl`/`djxl`); manifest validation + receive wiring pending. |\n| **S4 Discovery & pairing** | **Landed:** mDNS/DNS-SD `_bdrop._tcp.local` announce/browse, QR encoder + renderers, `http://` pairing URL, PIN rotation/expiry. |\n| **S5 Web UI** | Polished responsive UI, QR pairing, history. |\n| **S6 CLI & daemon** | `bdrop receive`, `bdrop discover`, journaled store. |\n| **S7 Benchmarks & tests** | Benchmark harness + `bench/results.json`, integration tests. |\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

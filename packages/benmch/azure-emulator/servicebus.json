@@ -1,0 +1,37 @@
+{
+  "key": "benmch/azure-emulator/servicebus",
+  "owner": "BenMcH",
+  "repo": "azure-emulator",
+  "path": "servicebus",
+  "repo_id": 1514023656,
+  "first_party": false,
+  "name": "servicebus",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "servicebus.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "In-memory Azure emulator for integration tests. Nine services in one Blood executable.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "ca11c4756bdbc5a39d298601b2213a5cf56d73e0",
+  "latest_commit": 1798493069,
+  "versions": [],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "servicebus/README.md",
+  "readme": "# Azure Service Bus emulator (Blood)\n\nA small, fast, in-memory Azure Service Bus emulator implemented in\n[Blood](https://blood-lang.org), speaking real AMQP 1.0 over TCP to the\nofficial `azure-servicebus` Python SDK.\n\n## Run\n\n```bash\n./run.sh            # listens on port 5672\n./run.sh 15672      # or choose another port\nSERVICEBUS_PORT=15672 ./run.sh\n```\n\n`run.sh` builds `build/azure-servicebus` with the Blood compiler when needed\nand then `exec`s it. The binary has no native dependencies beyond libc; the\nAMQP codec, broker and event loop are all Blood.\n\nConnect with the Azure Service Bus SDK using a development connection string\n(the emulator accepts any SharedAccessKeyName/Key value):\n\n```python\nfrom azure.servicebus import ServiceBusClient, ServiceBusMessage\n\nCONN = (\n    \"Endpoint=sb://localhost:5672;\"\n    \"SharedAccessKeyName=RootManageSharedAccessKey;\"\n    \"SharedAccessKey=SAS_KEY_VALUE;\"\n    \"UseDevelopmentEmulator=true;\"\n)\n\nwith ServiceBusClient.from_connection_string(CONN) as client:\n    with client.get_queue_sender(\"orders\") as sender:\n        sender.send_messages(ServiceBusMessage(\"hello\"))\n\n    with client.get_queue_receiver(\"orders\", max_wait_time=5) as receiver:\n        for msg in receiver.receive_messages(max_wait_time=5):\n            print(msg)\n            receiver.complete_message(msg)\n```\n\n## Supported behavior\n\n- **AMQP 1.0 transport**: SASL `ANONYMOUS`, AMQP connection/session/link\n  lifecycle, CBS `$cbs` `put-token` authentication, `$management` request /\n  response links, accept/reject/release/modified dispositions.\n- **Queues**: send/receive, peek-lock with complete, abandon, dead-letter and\n  lock renewal; receive-and-delete mode; peek without removing messages.\n  Delivery counts are exposed on the message header and incremented on\n  redelivery.\n- **Peek-lock expiry**: locked messages expire after the lock duration and are\n  redelivered with an incremented delivery count. `renew_message_lock` extends\n  an active lock; settling or renewing an expired/lost lock returns the\n  `com.microsoft:message-lock-lost` condition, which the SDK surfaces as\n  `MessageLockLostError`.\n- **Messages**: bodies, properties (`message_id`, `subject`, `correlation_id`,\n  `content_type`, `session_id`/group id, etc.), application properties, and\n  SDK message batches (batch transfers are unbundled into individual\n  deliveries). Broker metadata (`x-opt-sequence-number`,\n  `x-opt-enqueued-time`, `x-opt-locked-until`) is added to delivered messages.\n- **Message TTL**: the AMQP message header TTL (and absolute expiry when no TTL\n  header is present) is honored. Expired messages are removed instead of\n  delivered, including messages already in flight.\n- **Dead letter**: rejected/dead-lettered messages go to the entity's\n  `/$DeadLetterQueue` sub-queue with `DeadLetterReason` and\n  `DeadLetterErrorDescription`; receive them with\n  `ServiceBusSubQueue.DEAD_LETTER`.\n- **Topics and subscriptions**: auto-created when a subscription receiver\n  attaches (`topic/Subscriptions/sub`). Sending to the topic fans a copy out\n  to every subscription. Messages sent to a topic before its first\n  subscription exists are parked and migrated to the first subscription.\n- **Scheduling**: `schedule_messages` and `cancel_scheduled_messages` using\n  the message's `x-opt-scheduled-enqueue-time` annotation.\n- **Sessions**: receivers with a `session_id` (or next-available session\n  filter, which picks the first unlocked session with pending messages) only\n  receive messages whose session/group id matches. A session is exclusively\n  locked by one receiver at a time; competing receivers get\n  `com.microsoft:session-cannot-be-locked` (`SessionCannotBeLockedError`).\n  Session locks can be renewed with `session.renew_lock`, expire back to the\n  queue for redelivery, and are released when the receiver closes or its\n  connection drops. Expired sessions surface `com.microsoft:session-lock-lost`\n  (`SessionLockLostError`).\n- **Auto-provisioning**: queues, topics and subscriptions are created on first\n  use; there is no separate admin/config service.\n\n## Limits\n\n- Everything is in-memory and single-process; restarting clears all entities\n  and messages.\n- Plain TCP AMQP only (no TLS, WebSockets, or AMQP-over-HTTP).\n- Lock, session-lock and TTL expiry are driven by the event loop's wall-clock\n  checks (next pump, or when the next frame arrives while a connection is\n  idle). Default lock/session-lock durations are 30 seconds; override with\n  `SERVICEBUS_LOCK_MS` and `SERVICEBUS_SESSION_LOCK_MS` (session defaults to\n  the lock value when unset).\n- Queue/subscription defaults are not configurable: there is no queue-level\n  TTL, dead-letter-on-expiry setting, max delivery count, or admin service.\n  Expired messages are dropped rather than dead-lettered, and there is no\n  duplicate detection, filtering/SQL rules, or partitioning.\n- Sessions are tracked in memory per entity and session id (no persisted\n  session state, state get/set, or session browser); `NEXT_AVAILABLE_SESSION`\n  selects a queued unlocked session at attach or on first delivery.\n- Peeked/deferred/management metadata is intentionally minimal; defer/abandon\n  requeue at the back, and management `update-disposition` is supported only\n  for tokens currently held by the caller's connection.\n\n## Layout\n\n| File | Purpose |\n| --- | --- |\n| `codec.blood` | AMQP 1.0 value/frame encoder, decoder, message sections, annotation helpers |\n| `broker.blood` | In-memory queues, topic fan-out, scheduled messages and stored message records |\n| `delivery.blood` | Delivery state transitions: settlement, TTL expiry, message locks and session leases |\n| `server.blood` | Nonblocking poll event loop, AMQP sessions/links, CBS/management handlers, frame encoding |\n| `main.blood` | CLI/env port handling and startup |\n| `run.sh` | Standalone build-and-launch script |\n| `tests/` | `azure-servicebus` pytest integration tests |\n\n## Tests\n\nThe integration tests drive the compiled emulator through the real Python SDK\nand start it on an ephemeral port automatically.\n\nFrom the repository root, the test target runs the real `azure-servicebus`\n7.15 SDK integration suite from the shared `.venv`:\n\n```bash\nmake test-servicebus\n```\n\nOr run directly:\n\n```bash\npython3 -m pip install -r requirements-dev.txt\npython3 -m pytest -q servicebus/tests\n# Blood unit tests for the broker:\ncd servicebus && blood test\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "benmch/azure-emulator/emulator"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "key": "nicosuave/iceblood/apps/bench",
+  "owner": "nicosuave",
+  "repo": "iceblood",
+  "path": "apps/bench",
+  "repo_id": 1508156987,
+  "first_party": false,
+  "name": "bench_app",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "bench_app.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bench",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../../pkg/bench",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "lake",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../../pkg/lake",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "s3sim",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../../pkg/s3sim",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "An Iceberg native OLAP engine compatible with DuckDB SQL dialect written in Blood",
+  "topics": [
+    "duckdb",
+    "iceberg",
+    "olap",
+    "blood",
+    "query-engine",
+    "bm25",
+    "fts",
+    "ivf",
+    "adbc",
+    "data-lake",
+    "ducklake"
+  ],
+  "default_branch": "main",
+  "latest_sha": "62b052dbee2426d2b1c0fa7c02eeb54f7b9c7773",
+  "latest_commit": 1798573857,
+  "versions": [
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.2",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1"
+  ],
+  "license": "MIT",
+  "stars": 36,
+  "archived": false,
+  "fork": false,
+  "readme_path": "apps/bench/README.md",
+  "readme": "# bench\n\nRuns TPC-H and TPC-DS on iceblood, DuckDB and ClickHouse over the same Iceberg tables and verifies every result set.\n\n```sh\nblood build bench_app.main --release -o bench && blood build s3sim_app.main --release -o s3sim\nblood build iceblood.main --release -o iceblood\n./bench make --sf 1 --root s3root plain dated deletes\n./s3sim s3root &\n./bench run --sf 1 --queries all plain dated deletes\n./bench run --sf 1 --queries all --latency-us 50000 --conn-mbps 25 --total-mbps 100 plain\n```\n\n`make` requires DuckDB 2.0 with the `iceberg`, `avro`, `httpfs` and `tpch` or `tpcds` extensions. DuckDB generates the Parquet data files; `pkg/lake` writes the Iceberg metadata.\n\n## Metrics\n\nAll engines execute identical SQL text. iceblood's latency includes parsing and planning.\n\n| Metric | Definition |\n|---|---|\n| **Cold** | First execution in a new process, with data files in the store's OS page cache. Excludes **Opening** |\n| **Opening** | `CREATE VIEW`/`CREATE TABLE` per table in DuckDB and ClickHouse, which already fetches table metadata. Excluding it favors both; iceblood resolves all metadata during the query. Inlining the scans would cost DuckDB about 20 ms per table |\n| **Warm** | Re-execution in the same process |\n| **Process** | Wall time of a cold process, including startup, extension loading and output |\n| **Requests, MB** | Counted by the store, identically for each engine |\n\n- **Versions**: printed above each table and written to `--out` as rows of the kind `version`. Published results keep that line and link to the [methodology](../../docs/benchmarks/methodology.md).\n- **Exit status**: 1 if iceblood fails a query, returns an incorrect result, or reads over 10% more bytes cold than DuckDB (`--read-limit`).\n- **Store bypass**: the run aborts if a lake's Iceberg metadata has manifest or data file paths outside `s3://`, which engines would read from local disk. A query also fails if iceblood reads less than a third of DuckDB's bytes from the store.\n- **Reference results** come from DuckDB native tables. Comparison tolerates rounding in the last printed digit and a relative error of 10^-9.\n- Engine order is randomized per round.\n\n## Engine configuration\n\n- **Threads**: `--threads` for iceblood (one per core) and `--other-threads` for DuckDB and ClickHouse (about four per core). Their threads block on I/O, and both are mostly faster oversubscribed.\n- **Data cache**: `--cache-mb` for iceblood and ClickHouse. DuckDB has no separate limit and keeps its default `memory_limit` (80% of RAM), shared with query execution.\n- **Memory**: `--memory-mb` gives each engine the same limit, cache included: iceblood's `--memory`, DuckDB's `memory_limit`, ClickHouse's `max_server_memory_usage`. By default each keeps its own.\n- **`-nocache` variants** cache file metadata between runs but not data. Compare them with each other when warm.\n- **ClickHouse** runs without the query condition cache and with settings for standard outer join, rollup, `UNION` and NULL cast semantics. `clickhouse-local` gets the server's default page cache size. All else is default. It rejects TPC-DS Q36, Q47, Q49, Q57, Q66 and Q75, and differs on TPC-H Q8, where decimal division is limited to scale 4.\n- **CPU isolation**: pin engines with `--cpus` and run `s3sim` on a separate core with `taskset`; otherwise the store competes with the engine for CPU.\n\n## TLS\n\nPublish numbers measured over TLS: object stores require it, and decryption is a significant share of scan CPU. `s3sim` serves plain HTTP, so terminate TLS in nginx on the store's core, with `proxy_buffering off` and TLS 1.3 with AES-128-GCM (as S3 negotiates), and pass `--tls localhost:9443 --ca ca.pem`. All three engines verify the certificate.\n\n## Limitations\n\n- Connection setup has no simulated latency. Over a real network it costs two to three round trips with TLS, which penalizes engines that open more connections.\n- TTFB is constant unless `--jitter-us` is set, and requests never fail.\n- iceblood is developed against this simulator; the other engines were not tuned for it.\n- Queries that iceblood rejects are reported as failures and must not be silently dropped from totals.\n\n## Layouts\n\n| Name | Layout |\n|---|---|\n| `plain` | Generator's order, files of about 128 MB, row groups of a million rows, page indexes |\n| `weak` | `plain` without page indexes or column bounds in the manifests |\n| `dated` | Lineitem and orders partitioned by month and sorted by date |\n| `deletes` | `dated` with position deletes for 1% of lineitem and equality deletes for a few orders |\n| `small` | One row group of 60,000 rows in each file |\n| `snappy` | `plain` compressed with Snappy |\n| `fallback` | `plain` rewritten by [fallback.py](../../tests/benchmark/fallback.py): columns start with dictionary codes and go on with plain values once the dictionary is full |\n| `skewed` | `plain` with 4 in 10 orders from ten customers and 4 in 10 lineitems of ten parts (TPC-H only) |\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

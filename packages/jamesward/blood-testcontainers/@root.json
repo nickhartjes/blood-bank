@@ -1,0 +1,65 @@
+{
+  "key": "jamesward/blood-testcontainers",
+  "owner": "jamesward",
+  "repo": "blood-testcontainers",
+  "path": "",
+  "repo_id": 1507868871,
+  "first_party": false,
+  "name": "testcontainers",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tar",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Blood library for Testcontainers",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a70ceda1af046ce29e5d7d3d9cf672ba2ec3f780",
+  "latest_commit": 1798547916,
+  "versions": [],
+  "license": "MIT",
+  "stars": 6,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-testcontainers\n\n[![test](https://github.com/jamesward/blood-testcontainers/actions/workflows/test.yml/badge.svg)](https://github.com/jamesward/blood-testcontainers/actions/workflows/test.yml)\n\nDocker containers for [Blood](https://github.com/anomalyco/blood) tests. A test starts a\ncontainer, waits until it's ready, uses it, and the library removes it afterwards. It all runs\ninside `blood test`.\n\n> Blood is pre-alpha, and so is this library.\n\nThe library talks to the Docker Engine API over the daemon's Unix socket. It doesn't need the\n`docker` CLI.\n\n## Add it\n\nAdd the package as a test dependency, with the capabilities it uses. Blood gives a package\nnothing it isn't granted, so the root manifest (your `package.blood`, or `workspace.blood` in a\nworkspace) also grants what its `http` dependency needs:\n\n```blood\nPackage {\n    name: \"app\"\n    test_deps: [\n        Dep {\n            name: \"testcontainers\",\n            source: .Git { url: \"https://github.com/jamesward/blood-testcontainers\", branch: \"main\" },\n            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler],\n        }\n    ]\n    grants: [\n        Grant { via: [\"testcontainers\", \"http\"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Grant { via: [\"testcontainers\", \"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"testcontainers\", \"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"testcontainers\", \"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nThen run `blood pkg lock`. Tests reach the daemon through `std.sys.Host`, so each one\nprovides `std.sys.Host` and `testcontainers.Engine.Live`.\n\nThe library needs Blood (the version `package.blood` pins) and a Docker Engine (or a Podman socket) on the same machine.\n\n## Run a container\n\n```blood\ntest \"a container's output and exit code\" {\n    provide { std.sys.Host, testcontainers.Engine.Live } {\n        if !testcontainers.should_run()? { return }\n        let spec = testcontainers.Spec { image: \"alpine:3.20\", cmd: [\"sh\", \"-c\", \"echo out; echo err >&2; exit 3\"] }\n        let (code, logs) = testcontainers.with_container(spec) { c => (c.wait(60_000)?, c.logs()?) }?\n        assert code == 3\n        assert logs == testcontainers.Logs { stdout: \"out\\n\", stderr: \"err\\n\" }\n    }\n}\n```\n\n`with_container` removes the container when the body returns or fails. To manage the container\nyourself, call `testcontainers.start(spec)` and later `testcontainers.remove(move c)`.\n\n`testcontainers.should_run()` is `false` when no daemon answers, so returning early on it keeps\n`blood test` green on machines without Docker. `blood test` counts a test that returns early as\npassed, though, so where the Docker tests must run, such as in CI, set `TESTCONTAINERS_REQUIRED=1`:\n`should_run()` then fails with `Unavailable` instead. `testcontainers.available()` only answers\nwhether a daemon is there.\n\n## Spec\n\n| Field | Default | Meaning |\n|---|---|---|\n| `image` | required | The image. A name without a tag gets `:latest`. |\n| `cmd` | `[]` | Replaces the image's `CMD`. |\n| `env` | `[]` | `NAME=value` entries. |\n| `ports` | `[]` | Container TCP ports to publish on `127.0.0.1` at random host ports. |\n| `network` | `.Bridge` | `.Host` joins the host's network namespace (Linux). |\n| `wait` | `.Started` | When `start` returns; see below. |\n| `pull` | `.IfMissing` | `.Always` or `.Never` (for images you built). |\n\n## Wait until it's ready\n\n- `.Started`: as soon as Docker has started it.\n- `.Log { text, timeout_ms }`: when `text` appears in stdout or stderr.\n- `.Port { port, timeout_ms }`: when the port accepts a TCP connection from the host.\n\nEach wait fails `Error.Exited { code }` if the container stops first, or `Error.Timeout` if it\nruns out of time. Both default to 60 seconds. Docker's bridge proxy can accept a connection on a\npublished port before the program inside listens. When the program prints a ready line, prefer\n`.Log`.\n\n```blood\ntest \"a published port\" {\n    provide { std.sys.Host, testcontainers.Engine.Live } {\n        if !testcontainers.should_run()? { return }\n        let script = \"echo ready; exec nc -lk -p 8080 -e printf hello\"\n        let spec = testcontainers.Spec { image: \"alpine:3.20\", cmd: [\"sh\", \"-c\", script], ports: [8080], wait: .Log { text: \"ready\" } }\n        let got = testcontainers.with_container(spec) { c => read_port(c.host_port(8080)?)? }?\n        assert got == \"hello\"\n    }\n}\n```\n\n## Use a running container\n\n| Call | Result |\n|---|---|\n| `c.host_port(port)` | The host port for a published container port. On `.Host`, the port itself. |\n| `c.host()` | `\"127.0.0.1\"` |\n| `c.logs()` | `Logs { stdout, stderr }` so far |\n| `c.wait(timeout_ms)` | Waits for the container to stop and returns its exit code (`0` waits forever). |\n| `c.exec(cmd)` | `ExecResult { code, stdout, stderr }` |\n| `c.stop(timeout_s)` | Stops it. Docker kills it after `timeout_s` seconds. |\n\n## Build an image\n\n`build` takes the build context as files in memory, one of them a `Dockerfile`. It returns the\nimage id.\n\n```blood\nlet id = testcontainers.build(\"my-test-image:latest\", [\n    testcontainers.File { path: \"Dockerfile\", text: \"FROM alpine:3.20\\nCOPY greeting.txt /greeting.txt\\nCMD [\\\"cat\\\", \\\"/greeting.txt\\\"]\\n\" },\n    testcontainers.File { path: \"greeting.txt\", text: \"built\\n\" },\n])?\nlet spec = testcontainers.Spec { image: \"my-test-image:latest\", pull: .Never }\n```\n\nA failed build fails `Error.Protocol`. Its `detail` holds the failing step's message and the build\noutput before it.\n\n## Cleanup\n\nEvery container carries the labels `org.testcontainers=true` and\n`org.testcontainers.blood.pid=<pid of the test process>`. Before each `start`, the library\nremoves labelled containers whose process no longer runs. This covers containers left behind by a\ntest that trapped (Blood skips `defer` on a trap) or by a killed run. Containers from test\nprocesses that are still running are left alone.\n\n## The daemon\n\n`testcontainers.Engine.Live` connects to `DOCKER_HOST` when it's a `unix://` URL, and to\n`/var/run/docker.sock` otherwise. Other `DOCKER_HOST` schemes (`tcp://`, `ssh://`) fail\n`Error.Unavailable`. Rootless Docker and Podman work when `DOCKER_HOST` points at their socket.\n\n`testcontainers.Engine` is a service with one operation, `call(Call) -> Reply`. A test can\nprovide its own layer in place of `Engine.Live` to script the daemon's answers;\n`container_tests.blood` does this.\n\n## Errors\n\n`testcontainers.Error`:\n\n- `Unavailable { detail }`: the daemon can't be reached.\n- `Api { status, message }`: Docker answered with an error.\n- `Protocol { detail }`: an answer didn't parse, or a pull or build failed.\n- `Timeout { what }`: a wait or a request ran out of time.\n- `Exited { code }`: the container stopped before it was ready.\n- `NoPort { port }`: the container doesn't publish that port.\n\n## Develop\n\n```sh\nblood pkg fetch       # once, after cloning\nblood test            # unit tests, plus live tests when Docker answers\nblood check && blood lint\n```\n\nThe live tests (`live_tests.blood`) pull `alpine:3.20`, and build two images tagged\n`blood-testcontainers-test` and `blood-testcontainers-broken`. CI\n(`.github/workflows/test.yml`) installs the Blood that `package.blood` pins and runs all\nof them against the runner's Docker daemon.\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

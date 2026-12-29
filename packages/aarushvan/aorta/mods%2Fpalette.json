@@ -1,0 +1,85 @@
+{
+  "key": "aarushvan/aorta/mods/palette",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/palette",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.palette",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "aorta.palette.demo.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aorta",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "ui.app",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/palette/README.md",
+  "readme": "# aorta.palette\n\nQuick pickers: Quick Open, command palette, symbols, go to line, help, the generic picker and\nthe Color Theme picker. Translated from RSCode v1.151.0.5 (Apache-2.0) `workbench/quick_access.rs`,\n`quick_open.rs`, `anything_quick_access.rs`, `quick_input.rs`, `workbench/quick_input_view.rs`,\n`workbench/themes.rs` and VS Code 1.151.0 `commandsQuickAccess.ts` / `anythingQuickAccess.ts` /\n`fuzzyScorer.ts`; upstream fuzzy-scorer tests are ported in `score_tests.blood`.\n\nEverything is plain owned data (`str`, `Vec`, numbers, enums) except `FastScore` (fixed arrays) —\nno handles, threads or windows — so all of it lives inside the app's `S` (`std.Storable`).\n\n## Files\n\n| File | Contents |\n| --- | --- |\n| `palette.blood` | `Palette` (modes, ranking, hits, selection), `Action`/`Outcome`, `Msg`, `row_spans` |\n| `score.blood` | VS Code `scoreFuzzy` / `scoreItemFuzzy` / `compareItemScores` / `prepareQuery` + allocation-free `fast_tier` for 100k file lists |\n| `match.blood` | Earlier highlight helper (`match_spans`, `path_spans`, `letter_mask`); kept for existing callers |\n| `picker.blood` | Generic `Picker`: title, steps, multi-select, validation severity, busy, separators, filtering |\n| `quick_input_view.blood` | `picker_view` drawing (600 px widget, 6 px from top, 35 px title bar, 22 px rows, rounded key caps) |\n| `theme_picker.blood` | `ThemePicker`: preview after 200 ms rest, apply on Enter, restore on Escape; `theme_picker_view` |\n| `view.blood` | `palette_view`, `shortcuts_view` drawing and `Look` colours (VS Code Dark Modern defaults) |\n| `shortcuts.blood` | Keyboard shortcuts overlay (unchanged) |\n| `demo.blood` | Window demo and `--bench` (100,000 paths) |\n\n## Quick picker modes (`Palette.show(prefix)`)\n\n| Query | `Mode` | What Enter reports through `Palette.apply` | Through old `Palette.update` |\n| --- | --- | --- | --- |\n| `\"\"` or text | `.Files` | `OpenFile`, or `OpenFileAt { path, line, column }` for `file:line:col` | `OpenFile { path }` |\n| `>text` | `.Commands` | `Run { id }` | `Run { id }` |\n| `@text` | `.Symbols` | `GoToSymbol { index, line }` | `GoToSymbol` |\n| `@:text`, `#text` | `.WorkspaceSymbols` | `GoToWorkspaceSymbol { index, path, line, column }` | `.None` |\n| `:line[:col]` | `.Line` | `GoTo { line, column }` | `GoTo` |\n| `?text` | `.Help` | `Help { prefix, command }` | `.Run { id }` when the entry has a command, else `.None` |\n\n- **Ranking (VS Code):** files are ranked by `scoreItemFuzzy` on file name / folder / path: label\n  matches above folder-only matches, prefix matches above inner matches, shorter prefix labels\n  first, compact matches and camel-case / separator bonuses, ASCII case only. `file:line:col`\n  strips the suffix (`file_line_target`) and keeps the target for `OpenFileAt`.\n- **Recently used first:** files open their matching recently opened list first (MRU order,\n  matched on the label alone unless the query has a `/`), then the other results; the view puts a\n  `recently opened` heading above them. Commands list enabled commands by recency (most recent\n  first) and disabled commands last. `Palette.used_file`, `used_command`, `forget_file`.\n- **Command labels** read `Category: Command` (`command_label`); matched letters come from\n  `Palette.row_spans(r)` (also for files and symbols).\n- **Highlights** are computed only for visible rows via `row_spans`, so typing over 100,000\n  files stays allocation-free (`fast_tier` + letter masks + prefix narrowing).\n- **`?` help** lists `default_help()` entries filtered by prefix or description.\n- **Old API:** `Msg`, `Outcome`, `Palette.new/show/close/search/set_files/set_commands/set_symbols/update/note/file/file_count`\n  and all `Shortcuts` calls keep their signatures and messages. `update` maps new outcomes back\n  to the old ones (see table).\n\n## Generic picker (`Picker`)\n\n```blood\np.show(title, placeholder, items)          // open, empty value, first pickable row focused\np.set_items(items)                         // keeps focus on the same id when still listed\np.set_step(step, total_steps)              // title_text(): \"Title (2/3)\", \"Title (2)\", \"2/3\"\np.title_text(); p.message(); p.set_validation(text, .Error | .Warning | .Info | .Ignore)\np.prompt = \"...\"                           // message shown when there is no validation message\np.set_busy(true, now_ms)                   // showing_busy(now) becomes true after 800 ms\np.can_select_many = true; p.match_on_description = true; p.sort_by_label = true\np.update(.Query { text } | .Step { by, rows } | .Page { by, rows } | .Wheel { dy, rows }\n         | .Toggle | .ToggleAll | .Pick { row } | .Accept | .Close) -> PickOutcome\n   // .None | .Changed | .Invalid (error validation blocks Enter) | .Closed | .Accepted { ids }\np.active_id(); p.checked_ids(); p.visible; p.row_spans(r)\n```\n\n`PickItem { id, label, description, detail, picked, pickable, always_show, separator, shortcut, file_path }`.\nSeparator rows are drawn as headings and skipped by Up/Down. `picker_view(v, p, look, now_ms, send)`\ndraws it; `picker_field_id(parent)` is the field id to focus after opening.\n\n## Color Theme picker (`ThemePicker`)\n\n```blood\nlet themes = group_themes(choices, \"dark-modern\")      // light, dark, high contrast; default pinned\ntp.open_on(current_id, themes)                         // remembers `original`\ntp.update(.Query { text } | .Step { by, rows } | .Page { by, rows } | .Wheel { dy, rows }\n          | .Tick { now_ms } | .Pick { row } | .Accept | .Close) -> ThemeOutcome\n   // .None | .Changed | .Preview { id } | .Apply { id } | .Restore { id } | .Closed\ntheme_picker_view(v, tp, look, now_ms, send); theme_field_id(parent)\n```\n\n- Moving the selection (or filtering) makes it *dirty*; the next `Tick` records the time, and a\n  later `Tick` at least 200 ms after that returns `.Preview { id }` once. Preview does **not**\n  save the theme.\n- Enter / `.Pick` returns `.Apply { id }` and closes. Escape / `.Close` returns `.Restore { id }`\n  with the theme that was active when the picker opened (if anything else was previewed), so the\n  app puts that theme back. `Palette`/`Picker` never touch a document; the picker only exists\n  while `open` is true.\n- **App wiring needed for the focus bug:** run `workbench.action.selectTheme` through this picker\n  instead of cycling the theme: open it, `cmds.focus(theme_field_id(ui.key(\"root\")))`, route key\n  input to the picker while `tp.open`, on `.Preview` apply the theme without saving, on `.Apply`\n  save it and focus the editor, on `.Restore`/`.Closed` restore and focus the editor. Send\n  `.Tick { now_ms }` each frame while open (only then is there a redraw). The test\n  `typing in the theme picker never changes the document` (scene, headless window) proves typed\n  text never reaches the document.\n\n## Drawing changes in `palette_view` (from `reference/DIFFERENCES.md` 09, 10, 36)\n\n- widget anchored at the top: `PANEL_TOP = 6.0`, width 600 (`quickInput.css`), not below the breadcrumbs;\n- command shortcuts drawn as rounded key caps (`put_caps`: 18 px high, radius 3, 11 px text, 5 px side padding, min 24, 2 px gaps), right-aligned;\n- command rows read `Category: Command`; the raw count badge is gone (`tally` returns \"\");\n- Quick Open rows: file name left with matched letters, folder right-aligned in muted text, 22 px\n  leading gutter for the app's Seti icon (`Look.file_icons`, `FILE_ICON_W`), `recently opened`\n  heading above recent rows;\n- the stray `Find` label over the placeholder is gone (field label is empty; the placeholder text\n  names the control); each mode has VS Code's placeholder wording;\n- `Look` defaults now use VS Code Dark Modern colours (quick input #222222, border #313131,\n  selection #04395E, highlight #2AAAFF, keybinding #313131 / #CCCCCC, error #F85149, warning #CCA700).\n\n## App integration summary\n\n- Keep `s.palette` and `s.file_index` in `S`. Feed files with `set_files(index.paths.clone(), listing)`.\n- Replace `match s.palette.update(m)` with `match s.palette.apply(m)` to get `OpenFileAt`,\n  `GoToWorkspaceSymbol` and `Help`; `set_help(default_help())` on start; `set_workspace_symbols`\n  from the language servers for `#` / `@:`.\n- Route `?` help `Help { prefix, command }`: open `Palette.show(prefix)` (focus field) when the\n  prefix is non-empty, else run `command`.\n- Theme picker as above; generic picker for file create/rename prompts, etc.\n\n## Tests and timings\n\n```powershell\ntools\\hb.ps1 -Lane palette check mods/palette\ntools\\hb.ps1 -Lane palette test mods/palette --engine native\ntools\\hb.ps1 -Lane fileindex test mods/fileindex --engine native\n```\n\nResults and `--bench` numbers are in the final hand-off report (they are re-runnable from the\ncommands above; `palette.exe --bench` times 100,000 synthetic paths per keystroke).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

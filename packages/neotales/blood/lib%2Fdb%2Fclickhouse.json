@@ -1,0 +1,86 @@
+{
+  "key": "neotales/blood/lib/db/clickhouse",
+  "owner": "neotales",
+  "repo": "blood",
+  "path": "lib/db/clickhouse",
+  "repo_id": 1507911215,
+  "first_party": false,
+  "name": "neotales.db.clickhouse",
+  "version": "0.0.5",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "neotales.db",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "neotales.clickhouse",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "neotales.test_containers_lite",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Process",
+        "Scheduler",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Neotales Blood monorepo (lib/* libraries)",
+  "topics": [],
+  "default_branch": "dev",
+  "latest_sha": "f6bd46b7e717f299fb57e5582e511b393961ac62",
+  "latest_commit": 1798569932,
+  "versions": [
+    "v0.0.5",
+    "v0.0.4",
+    "v0.0.3",
+    "v0.0.2",
+    "v0.0.1",
+    "v0.0.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "lib/db/clickhouse/README.md",
+  "readme": "# neotales.db.clickhouse\n\nClickHouse support for the unified `neotales.db.Db` service, with value conversion, schema DDL, and migration helpers.\n\n[![Neotales](https://github.com/neotales/brand/raw/main/assets/logo.png)](https://github.com/neotales/blood)\n\n[![CI](https://github.com/neotales/blood/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/neotales/blood/actions/workflows/ci.yml)\n\n## Install\n\n```sh\nblood pkg add github:neotales/blood@v0.0.3 --path lib/db/clickhouse --name neotales.db.clickhouse\n```\n\n`ClickhouseDb` uses plaintext HTTP. Connect only to loopback or a trusted network: a `tls == true` config fails closed with a connection error instead of downgrading.\n\n## What you can do\n\n**Provide ClickHouse as the `Db` service.** 🖱️ `ClickhouseDb` needs `std.sys.Net` (plus `std.sys.Host` at the call site in these examples). Schema builder statements use the ClickHouse dialect: `?` placeholders and backtick quoting. The client rewrites each `?` to a typed `{pN:Type}` parameter at bind time, so integer, float, boolean, and string values bind cleanly.\n\n```blood\nlet cfg = neotales.clickhouse.ClickhouseConfig.new()\n    .with_host(\"127.0.0.1\")\n    .with_port(8123u64)\nprovide { std.sys.Host, neotales.db.clickhouse.ClickhouseDb(cfg) } {\n    assert neotales.db.Db.dialect() == .Clickhouse\n\n    let plan = neotales.db.SchemaBuilder.new()\n        .create_table(neotales.db.TableBuilder.new(\"items\").id().string(\"name\"))\n        .build()\n    for stmt in plan.statements(.Clickhouse)? {\n        neotales.db.Db.execute(stmt, [])?\n    }\n\n    let ins = neotales.db.clickhouse.insert_into(\"items\", [\"id\", \"name\"])\n        .row([neotales.db.Value.int(1i64), neotales.db.Value.text(\"widget\")])\n        .build()?\n    neotales.db.execute_compiled(ins)?\n}\n```\n\n**Query with compiled statements.** 🔎 The adapter builder aliases (`select`, `insert_into`, `delete_from`) fix the dialect to ClickHouse, so call sites do not repeat `.Clickhouse`.\n\n```blood\nlet cfg = neotales.clickhouse.ClickhouseConfig.new()\n    .with_host(\"127.0.0.1\")\n    .with_port(8123u64)\nprovide { std.sys.Host, neotales.db.clickhouse.ClickhouseDb(cfg) } {\n    let found = neotales.db.query_compiled(\n        neotales.db.clickhouse.select(\"items\").where_eq(\"id\", neotales.db.Value.int(1i64)).build()?)?\n    assert found.rows[0u64].clone().get_str(\"name\")? == \"widget\"\n}\n```\n\n**Parse a URL into a config.** 🔗 `config_from_url` converts a ClickHouse URL through `ClickhouseUrl.parse(...).to_config()` and maps failures onto `DbError`. A TLS URL parses, and the plaintext layer then fails closed on it.\n\n```blood\nlet cfg = neotales.db.clickhouse.config_from_url(\"http://default:bloodpass@127.0.0.1:8123/blooddb\")?\n```\n\n**Apply and roll back migrations.** 🧭 `migration_runner()` returns a `MigrationRunner` fixed to the ClickHouse dialect. ClickHouse DDL in migration SQL is explicit, including the engine clause.\n\n```blood\nlet cfg = neotales.clickhouse.ClickhouseConfig.new()\n    .with_host(\"127.0.0.1\")\n    .with_port(8123u64)\nlet migration = neotales.db.Migration.new(neotales.db.MigrationParts {\n    version: \"0001\",\n    name: \"create_items\",\n    up_sql: \"CREATE TABLE items (id Int64, name String) ENGINE = MergeTree() ORDER BY id;\",\n    down_sql: \"DROP TABLE items;\",\n})\nprovide { std.sys.Host, neotales.db.clickhouse.ClickhouseDb(cfg) } {\n    let runner = neotales.db.clickhouse.migration_runner()\n    runner.ensure_table()?\n    runner.apply_all([migration])?\n    runner.rollback([migration], 1u64)?\n}\n```\n\n**Convert values explicitly when you need the client types.** 🔄 `to_clickhouse_value` and `from_clickhouse_value` convert between `neotales.db.Value` and `neotales.clickhouse.ClickhouseValue` (with owned `into_clickhouse_value` and `into_db_value` twins), and `from_clickhouse_error` maps client errors onto `DbError`.\n\n```blood\nlet sent = neotales.db.clickhouse.to_clickhouse_value(neotales.db.Value.text(\"widget\"))\nlet back = neotales.db.clickhouse.from_clickhouse_value(sent)?\n```\n\nSee the [recipes](docs/recipes.md) and the [reference](docs/reference.md) for error handling, type mapping, and the supported vs not yet supported table.\n\n## Licence\n\n[MIT](../../../LICENSE.md)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

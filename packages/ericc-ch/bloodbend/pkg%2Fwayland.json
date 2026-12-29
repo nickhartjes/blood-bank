@@ -1,0 +1,81 @@
+{
+  "key": "ericc-ch/bloodbend/pkg/wayland",
+  "owner": "ericc-ch",
+  "repo": "bloodbend",
+  "path": "pkg/wayland",
+  "repo_id": 1511284333,
+  "first_party": false,
+  "name": "wayland",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "fds",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "CLI wayland desktop computer use for agents. Written in BLOOD.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "eeac6e1b73c820a84ab3840ed2cc40f2b2dde9b1",
+  "latest_commit": 1798514020,
+  "versions": [
+    "v0.0.17",
+    "v0.0.16",
+    "v0.0.15",
+    "v0.0.14",
+    "v0.0.13",
+    "v0.0.12",
+    "v0.0.11",
+    "v0.0.10",
+    "v0.0.9",
+    "v0.0.8",
+    "v0.0.7"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/wayland/README.md",
+  "readme": "# wayland\n\nA Wayland client for wlroots-style compositors such as sway and niri: take a screenshot\n(`zwlr_screencopy_manager_v1` version 3) and act with a virtual pointer (`zwlr_virtual_pointer_manager_v1`)\nand keyboard (`zwp_virtual_keyboard_manager_v1`), and commits text as an input method. It needs `std`, the official `image` package and `fds`,\nwhich calls C to pass file descriptors.\n\n## Screenshot\n\nThe example saves the first output as `shot.png`.\n\n```blood\nnamespace wayland_check.example_screenshot\n\npriv fn shoot(mut c: wayland.Connection) -> image.Image needs { fds.Fds, std.sys.Fs, std.sys.Net } fails { wayland.Error } {\n    c.load_globals()?\n    let screencopy = wayland.Screencopy.bind(mut c)?\n    if screencopy.outputs.is_empty() { fail wayland.Error.NoSuchOutput { name: \"\" } }\n    screencopy.capture(mut c, screencopy.outputs[0].clone(), .None, .Hidden)?\n}\n\npub fn main() -> u8 {\n    provide { std.sys.Host, fds.Sys, fds.Fds.Live } {\n        try {\n            let c = wayland.Connection.new(wayland.connect_env()?)\n            defer c.close()\n            std.sys.Fs.write(\"shot.png\", image.png_encode(shoot(mut c)?)?)?\n            0\n        } catch {\n            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln(\"$path: $kind\"); 1 }\n            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => { std.sys.Stdio.eprintln(\"the picture can't be encoded\"); 1 }\n            e => { std.sys.Stdio.eprintln(e.message()); 1 }\n        }\n    }\n}\n```\n\n`capture_toplevel` takes the picture of one window, also of a hidden one, by its identifier in `ext_foreign_toplevel_list_v1`. It\nneeds `ext_image_copy_capture_manager_v1` and `ext_foreign_toplevel_image_capture_source_manager_v1`, as in sway 1.12.\n\n## Input\n\nThe example clicks the middle of the screen, then presses the A key.\n\n```blood\nnamespace wayland_check.example_input\n\nconst KEYMAP: str = \"\"\"\n    xkb_keymap {\n    xkb_keycodes { include \"evdev+aliases(qwerty)\" };\n    xkb_types { include \"complete\" };\n    xkb_compatibility { include \"complete\" };\n    xkb_symbols { include \"pc+us+inet(evdev)\" };\n    };\n    \"\"\"\n\nconst KEY_A: u32 = 30\n\npriv fn act(mut c: wayland.Connection) needs { fds.Fds, std.sys.Clock, std.sys.Fs, std.sys.Net } fails { wayland.Error } {\n    c.load_globals()?\n    let pointer = wayland.VirtualPointer.create(mut c)?\n    let keyboard = wayland.VirtualKeyboard.create(mut c)?\n    keyboard.set_keymap(c, KEYMAP)?\n    let _ = c.sync()?\n    std.sys.Clock.sleep(std.time.millis(200))\n\n    let out = wayland.Requests.new()\n    pointer.motion_absolute(mut out, 0, 1, 1, 2, 2)\n    pointer.frame(mut out)\n    pointer.button(mut out, 0, .Left, .Pressed)\n    pointer.frame(mut out)\n    pointer.button(mut out, 0, .Left, .Released)\n    pointer.frame(mut out)\n    pointer.wheel(mut out, 0, .Vertical, 15, 1)\n    pointer.frame(mut out)\n    keyboard.modifiers(mut out, 0, 0, 0, 0)\n    keyboard.key(mut out, 0, KEY_A, .Pressed)\n    keyboard.key(mut out, 0, KEY_A, .Released)\n    pointer.destroy(mut out)\n    keyboard.destroy(mut out)\n    c.send(out.bytes)?\n    let _ = c.sync()?\n}\n\npub fn main() -> u8 {\n    provide { std.sys.Host, fds.Sys, fds.Fds.Live } {\n        try {\n            let c = wayland.Connection.new(wayland.connect_env()?)\n            defer c.close()\n            act(mut c)?\n            0\n        } catch { e => { std.sys.Stdio.eprintln(e.message()); 1 } }\n    }\n}\n```\n\n## Input method\n\n`InputMethod` commits text into the focused text field over `zwp_input_method_manager_v2`, without key events.\n`create` is `.None` when the compositor has no such manager. `activation` waits up to the time you give for a\nfocused app that takes text input, and is `.None` when none does or another input method holds the seat.\n`commit` adds the text to your `Requests`: send them and `sync`.\n\n## Connect\n\n- `connect(path)` connects to a socket. `socket_path()` follows libwayland: `WAYLAND_DISPLAY`, or `wayland-0`;\n  an absolute name as it is, any other under `XDG_RUNTIME_DIR`.\n- `Connection.new` takes the descriptor over, and `close` closes it.\n- `connect_env()` takes the descriptor in `WAYLAND_SOCKET` if there is one, and otherwise connects to\n  `socket_path()`. Unlike libwayland, it doesn't mark that descriptor close-on-exec or remove the variable,\n  because `std` can do neither.\n\n## Limits\n\n- `sync` waits for the compositor, not for the focused app. An app that is hung or slow can be disconnected\n  by the compositor if thousands of events pile up for it. Pace long input yourself.\n- A process killed between a button press and its release can leave the button held: niri does, sway\n  releases it.\n- Nothing has a deadline of its own. Wrap a call in `with_timeout` when the compositor may not answer.\n- On a seat with no other keyboard or pointer, apps learn of a virtual device only when it appears. Events\n  sent right away can be lost, which is why the input example waits.\n- Screenshots are in the output's physical pixels, turned upright. `Region` is in logical coordinates.\n- Only the 32-bit RGB shared-memory formats are read: ARGB, XRGB, ABGR and XBGR.\n- `outputs` is as it was at `Screencopy.bind`. Bind again on a new connection after outputs change.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ericc-ch/bloodbend/app",
+    "ericc-ch/bloodbend/pkg/wayland-desktop"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

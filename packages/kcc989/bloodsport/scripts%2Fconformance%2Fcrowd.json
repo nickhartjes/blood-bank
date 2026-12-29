@@ -1,0 +1,97 @@
+{
+  "key": "kcc989/bloodsport/scripts/conformance/crowd",
+  "owner": "kcc989",
+  "repo": "bloodsport",
+  "path": "scripts/conformance/crowd",
+  "repo_id": 1514544344,
+  "first_party": false,
+  "name": "rig_view",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "bloodshot",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "assets",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "animation",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "gfx",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "physics",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "fda4ff86fd1679eca49d992a53cebfa96f85b9c9",
+  "latest_commit": 1798515855,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "scripts/conformance/crowd/README.md",
+  "readme": "# Crossing\n\nCrossing defaults to **50 animated characters and 50 dynamic bodies in the same\nframe**. The [200-body comparison](#compare-200-bodies) keeps physics\nfixed while varying visible work and animation detail. The application owns\na 60 Hz clock, runner storage, gravity, lane speeds and a tracking camera.\nThe host kit supplies `physics`, `bbox3d`, `assets`, `animation`, `gfx`, the\nshared Bloodshot core and the lit WebGPU adapter. The build checks this\nexact dependency set and audits the installation. There is no world,\nscheduler or entity package in the project.\n\n## One-command comparison\n\nOn Linux, use the [prerequisites below](#reproduce-on-linux) with Blood\non PATH. For a short software check, run from the repository root.\n\n```sh\npython3 scripts/conformance/crowd/suite.py ../crossing-preview\n```\n\nOn Apple Silicon, follow the [hardware setup](#apple-silicon-hardware-run)\nand run `scripts/conformance/crowd/apple.sh ../crossing-apple reference`.\nBoth commands need a new output directory. The Linux run uses 12 measured\nframes per mode at 720p on SwiftShader to check the workflow. The Apple\npath requests 600 per mode at 1440p on a non-fallback Apple WebGPU adapter.\n\nOpen `summary.md` in the output directory. The script checks that the\nisolated CPU and browser runs use the same compiled artifacts. It compares\nthe final solver bytes, the exact data sent to the GPU and both captures\nacross the two read strategies.\nUse **Browser simulation** for the 4 ms target and **Synchronized** to\ninspect total measured latency. This includes waiting for timestamp\nreadback and cannot establish display FPS. **GPU passes** takes the p95\nafter adding skin, shadow and color times within each frame. CPU submission\ncan overlap GPU execution. Do not add these columns. Inspect\n`measurement/bulk/report.json` for per-frame allocations and WASM growth.\n\n## Reproduce on Linux\n\nUse Debian x86-64 with Blood 0.0.25, Node 22+, Chromium at\n`/usr/bin/chromium`, Python 3.12, NumPy 2.3.5, Pillow 13.0.0 and Playwright\n1.62.0. Use the [Blood and LLVM prerequisites](../../../README.md).\nNo native GPU SDK is needed. Start in the repository root.\n\n```sh\nscripts/bootstrap.sh\nexport PATH=\"$PWD/.tools/blood:$PATH\"\nexport VK_ICD_FILENAMES=/usr/lib/chromium/vk_swiftshader_icd.json\nwork=$(mktemp -d)\ndemo=scripts/conformance/crowd\npython3 \"$demo/build.py\" \"$work/project\"\nnode \"$demo/verify.mjs\" \"$work/project\"\npython3 \"$demo/repeat.py\" \"$work/project\" \"$work/cpu.json\"\npython3 \"$demo/run.py\" \"$work/project\" \"$work/results\" --frames 30 --mode compare --quality reference\n```\n\nUse a new destination for each build or measurement. The SDK comes from\ncommitted HEAD. The application sources and instrumentation come from the\nworking tree. The build hashes all web artifacts and stores the SDK revision\nand archive digest in `build.json`. The runner verifies these inputs, starts\na loopback server, requires the requested backend and saves `report.json`,\n`state.bin`, `start.png` and `end.png` per mode. Compare runs scalar and bulk.\nIt requires identical saves, GPU inputs and decoded pixels at each\nendpoint before writing `comparison.json`. Apple GPUs get a small\n[pixel allowance](#pixel-differences-on-apple-gpus). Use `--mode scalar` (default)\nor `--mode bulk` for a single run. Frame counts from 3 to 1,100 are supported with a\nten-minute browser limit. A short run checks functionality only.\n\nThe [existing importer](../../../examples/rig-view/knight.py) downloads the\n[CC0 KayKit Knight](../../../examples/rig-view/CHARACTER.md) at upstream\nrevision `672074b73ba276876a19e8816ecdc5241817ab47` and verifies its digest.\nIt caches the original under `target/`. No character is bundled in the kit.\nThe [rig-view application](../../../examples/rig-view/main.blood) supplies\nits existing loader and pose batch. Each of 50 instances uses 3,716 vertices,\n4,148 triangles, a 41-joint palette and the same 1024² atlas. The 0.8-second\nRunning_A loop uses 120 cached poses with staggered phases. The benchmark\nincludes palette assembly and compute skinning. Clip decoding and baking\nhappen at startup.\n\n## Compare 200 bodies\n\nUse the build from the Linux instructions above. Run this separately from\nother GPU work. Each of three fresh Chromium sessions renders 12 warmup\nframes, the measured frames and a final untimed capture. Use a new output\ndirectory. The default software path can take several minutes.\n\n```sh\nnode \"$demo/select.mjs\" \"$work/project\"\npython3 \"$demo/run.py\" \"$work/project\" \"$work/selection\" --mode bulk --selection --quality reference --frames 60\npython3 \"$demo/test_report.py\"\n```\n\nFor a short correctness check choose `--quality preview --frames 3`.\nFor a local Apple GPU use the [hardware prerequisites](#apple-silicon-hardware-run)\nand add `--apple` to the Python command. The three scenes share one\napplication build, a 200-instance GPU capacity and one textured mesh.\nThey use **one physics world per run**, with a single floor, 200 dynamic\nballs and 200 contact checks per tick. One call reads\nall positions of a tick. All runners\nmove even when invisible. The only collisions in this test are floor\ncontacts. It does not stress crowd collisions or avoidance.\n\nThe first group occupies the original ten lanes with five rows. Three\nadditional groups start 100, 200 and 300 simulation units to the side.\nThe source order interleaves groups. The camera follows the first group.\nThis deliberately sparse setup measures the effect of discarding work.\nIt cannot predict the cost of rendering 200 on-screen characters.\n\n| Policy | Visibility and pose work per frame | Render input |\n| --- | --- | --- |\n| `all` | Sample and submit all 200 palettes | 393,776 bytes |\n| `compact` | `gfx.compact_visible` retains 50 IDs in stable order, considering camera and shadow bounds. Sample those 50 at full rate. | 98,576 bytes |\n| `tiered` | Same 50 IDs. The two far rows use every fourth palette sample, interpolating at 60 Hz. The nearer 30 use full rate. | 98,576 bytes |\n\n[Application code](selection.blood) bakes a 0.8 s loop once with\n`animation.bake_palettes`. At runtime `animation.palette_at` selects from\n48 intervals and the application folds the current solver position into\neach result. These are visual transforms only. The lower-rate policy\nreduces temporal detail and still writes every joint. It can incur extra\ninterpolation work. It never retimes the solver or changes its data.\n\nThe [Node check](select.mjs) compares all retained palettes against their\noriginal rows over two loops. It also uses the rig viewer's CPU skinning\npath to check the spatial bound and measure vertex error at every phase\nfor one far-row runner. Errors use rendered world units after the 0.21\nscale. The bound applies to this fixed mesh and clip only.\n\nEach run writes its report, two PNGs and solver save. The parent\n`selection.json` is written only after identical solver saves across all\nthree policies, and exact matches between `all` and `compact` for decoded\nRGB and for the GPU data of the visible characters at both endpoints. On\nApple GPUs the pixels have an [allowance](#pixel-differences-on-apple-gpus).\nThe GPU data and pixels of `tiered` must differ. The file records how many\npixels changed.\nThe report separates step, body reads, visibility, pose, command submission,\nthree timestamped WebGPU passes and synchronized wall time. The simulation\ntimer includes animation preparation. Only the endpoint frames are captured.\nQuantiles refer to individual stages and cannot be added together.\n\n### Measurements for 200 bodies\n\nThe [browser report](selection.json) and [CPU skinning check](palette-error.json)\nare from 28 December 2026 on a shared x86-64 cloud host with Blood 0.0.25,\nChromium 159 and SwiftShader software WebGPU. The 2560 × 1440 profile\nused 1024² shadows. Each column is one run of 60 measured frames after warmup.\n\n| Stage, p95 ms | All 200 | Compact to 50 | Compact, far rows at 15 Hz |\n| --- | ---: | ---: | ---: |\n| Physics step | 0.705 | 0.665 | 0.720 |\n| Contacts and body reads | 0.490 | 0.440 | 0.405 |\n| Select runners | 0.005 | 0.010 | 0.015 |\n| Assemble palettes | 0.160 | 0.065 | 0.080 |\n| Simulation including pose work | 1.255 | 1.205 | 1.210 |\n| CPU encode and submit | 0.525 | 0.430 | 0.400 |\n| WebGPU compute skinning | 79.674 | 23.932 | 23.944 |\n| WebGPU shadows | 136.287 | 61.193 | 62.097 |\n| WebGPU color | 466.930 | 378.698 | 405.263 |\n| Synchronized wall time | 689.380 | 486.860 | 498.735 |\n\nAll final saves matched exactly. There were no Blood heap allocations, new\nGPU buffers or textures, or WASM memory growth in the measured frames.\n\nCompaction saved 295,200 upload bytes per frame. Both endpoint captures\nmatched the baseline exactly. Each of 4,800 retained palettes matched the\noriginal source index over 96 ticks. The largest vertex radius sampled\nacross 48 phases was 0.498 rendered units or less, inside the 0.945 bound.\n\nFor the lower-rate policy, 1,440 far-row poses changed. Over 178,368\nvertex comparisons the RMS difference was 0.001468 rendered units and\nthe peak was 0.013657. The two endpoint images differed from the baseline\nat 27,014 and 26,995 pixels. These errors describe this clip and scale.\nThey do not measure planted-foot drift or attachment accuracy.\n\nThe lower-rate interpolation did not improve the frame time. One run cannot\nestablish a stable speedup. All runs missed 16.67 ms on the software backend.\n\n## Fixed quality\n\n| Preset | Color | Shadow map |\n| --- | --- | --- |\n| preview | 1280 × 720 | 512² |\n| standard | 1920 × 1080 | 1024² |\n| reference (default) | 2560 × 1440 | 1024² |\n| fine | 2560 × 1440 | 2048² |\n\n[Profiles](profiles.json) change only render dimensions and shadow resolution.\nMesh, pose cache, materials and simulation tick stay fixed. Compare timing\nwithin one preset. Only the two 1440p configurations exercise the target size.\n\n## Apple Silicon hardware run\n\nUse a clean native arm64\nshell on an Apple Silicon Mac, local Google Chrome with WebGPU timestamp\nqueries, Git, Node 22+, Xcode command line tools and Python 3.12. Set up the Python environment once, then run from the root.\n\n```sh\npython3 -m venv .tools/crowd-venv\nsource .tools/crowd-venv/bin/activate\npython3 -m pip install numpy==2.3.5 Pillow==13.0.0 playwright==1.62.0\nscripts/conformance/crowd/apple.sh \"$PWD/target/crowd-apple\" reference\n```\n\nThe script bootstraps the pinned Blood release, records the chip and\ntoolchain in `environment.txt`, and launches a visible Chrome window with\na fresh browser context. Keep it in the foreground. It records five Node runs in\n`cpu.json`, collects 600 frames per mode\nunder `measurement/` and rejects non-Apple and fallback adapters. It never\nsets SwiftShader flags. Check the chip name before comparing with the M4 Pro\ntarget. Browser WebGPU timing precision may be reduced. This measures a\nsynchronized Chrome workload. Native Metal and display cadence require\nseparate tests. Results stay local.\n\n### Pixel differences on Apple GPUs\n\nThe flat shading takes each normal from the screen derivatives of the\nworld position. On an M4 Pro these derivatives are not exactly repeatable\nwhere triangles meet inside a character. A probe sent identical data to 16\nfresh devices. Vertices and shadow maps always matched, but the first color\nimage differed at no more than a few hundred of 3,686,400 pixels, and a few\nlater images differed too. With a fixed normal in place of the derivatives every image\nmatched. A warm-up frame does not prevent this.\n\nThe runner therefore hashes the camera, vertices and joint matrices sent to\nthe GPU for both captures. These hashes must match exactly in all modes, on\nevery host. Captures must also match exactly on SwiftShader. On Apple GPUs\nat most one pixel in 1,000 can differ from the scalar capture.\n`comparison.json` records the counts in `pixels_from_scalar`.\n\nThe 200-body comparison hashes the camera and the visible characters only,\nso `all` and `compact` must match exactly. Their captures differ by a steady\n8,600 pixels at 1440p on the M4 Pro, and by none with a fixed normal. The\nlimit there is one pixel in 100. It catches gross errors only. Run the\ncomparison on SwiftShader for an exact pixel check.\n\n## What is timed\n\n* One physics step advances 50 frictionless balls against one static\n  floor. Every tick checks all 50 contacts and all forward distances. The\n  application applies each body's displacement relative to nominal camera\n  travel to all 41 joint translations. The separate Node test checks 1,200\n  steps, 2,460,000 joint translations, invalid lengths and stale handles.\n  There are no body-to-body collisions or ragdolls in this fixture.\n* Browser wall time covers the step, the reads, pose assembly and command\n  encoding in separate intervals. Simulation spans the first three. The scalar\n  path reads each body with `World.state`. The bulk path reads all positions\n  with one call. Setup and counter reads are separate.\n* A timestamp query pair brackets each WebGPU pass. The runner resolves\n  and maps six timestamps per frame before proceeding. Synchronized time\n  includes submission, scheduling and readback. It cannot measure presented\n  FPS. Percentiles use nearest rank. Column percentiles need not add up.\n* Blood's heap counter is checked against allocations during loading. WASM\n  page growth is measured separately. WebGPU counts cover explicit buffer and\n  texture creation. JS objects, driver allocations and memory residency remain\n  unmeasured.\n\nRun `python3 scripts/conformance/crowd/test_report.py` to recompute the\nrecorded percentiles and check rejection of missing data and a software\nadapter in the Apple profile. This offline check requires the Python\ndependencies above and no GPU.\n\n## Measurements for 50 bodies\n\n[Raw measurements](swiftshader.json) and the [comparison of both reads](reads.json)\nuse the same host and build as above. The runner discarded 12 warmup frames\nand recorded 60 frames per mode at 2560 × 1440 with 1024² shadows.\n\n| Interval, p95 ms | Scalar | Bulk |\n| --- | ---: | ---: |\n| Physics step | 0.410 | 2.145 |\n| Contacts and positions | 0.170 | 0.175 |\n| Pose assembly and tracking | 0.105 | 0.110 |\n| Simulation combined | 0.655 | 2.295 |\n| Encode and submit | 0.360 | 0.970 |\n| Compute skinning | 22.038 | 25.137 |\n| Shadow map | 64.989 | 64.917 |\n| Color | 381.998 | 399.169 |\n| Synchronized frame | 501.435 | 515.430 |\n\nBoth modes gave identical GPU inputs, pixels and 83,446-byte saves. The step is\nthe same code in both, so its spread is from the shared host. Medians were\n0.265 and 0.275 ms. Each measured frame wrote 98,576 bytes to the GPU, with no\nnew buffers, textures, Blood allocations or WASM growth.\n\nThe [CPU comparison](paired.mjs) steps two worlds in turn, verifies all 1,200\nrunner and palette updates byte for byte, and checks that the first and last\nsaves are the same. It excludes 120 warmup ticks. The [repeat runner](repeat.py)\nlaunches five fresh Node processes. [Its result](cpu.json) with Node 22:\n\n| Median of five p95 values, µs | Scalar | Bulk |\n| --- | ---: | ---: |\n| Step | 106.9 | 105.5 |\n| Contacts and positions | 107.1 | 81.6 |\n| Pose and placement | 30.5 | 29.8 |\n| Combined | 221.2 | 194.7 |\n\nThese numbers say nothing about a physical GPU, native code or display timing.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

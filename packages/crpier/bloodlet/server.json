@@ -1,0 +1,56 @@
+{
+  "key": "crpier/bloodlet/server",
+  "owner": "crpier",
+  "repo": "bloodlet",
+  "path": "server",
+  "repo_id": 1510277658,
+  "first_party": false,
+  "name": "bloodlet",
+  "version": "0.1.0",
+  "toolchain": "0.0.23",
+  "caps": null,
+  "entry": "bloodlet.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Internet radio in Blood, with a server, a web player, native Linux and Android clients, and the Bloodlet radio protocol.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "e7ad8cd4aa8accae78d674e9ad4a080d6c1c93d2",
+  "latest_commit": 1798375096,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "server/README.md",
+  "readme": "# Bloodlet server and web player\n\nInternet radio written in Blood for Cloudflare Workers. Each station has\none timeline shared by MP3 listeners, the web player, recent plays and\nnow-playing updates. The local demo runs **After Hours** and **Daybreak**\non five original instrumental loops. Both include experimental recorded\n[BRP/1](../brp/lab/BRP-1.md) alongside MP3.\n\nStations can be public, available to signed-in listeners, or restricted\nto specific accounts and groups. See the [operator guide](OPERATIONS.md)\nfor configuration, Cloudflare deployment and recovery.\n\n## Where the code runs\n\n1. **Operator machine.** The [native publisher](publisher.blood) validates\n   `radio()` and [resolves each source once](imports.blood) across stations\n   and fallbacks. Blood indexes MPEG frames, [reads ffprobe tags](tags.blood)\n   and selects covers. For BRP, [FFmpeg](companion.blood) decodes indexed\n   frames for the 144-bin waveform and encodes aligned Opus packets.\n   Blood generates salts, [derives Argon2id verifiers and assembles catalogs](assembly.blood).\n   The [operator](operator.blood) hashes objects, transfers them via Blood HTTP and\n   manages activation, status, rollback, backup and restore. See the\n   [standalone build](OPERATIONS.md#build-and-publish).\n2. **Worker.** The publisher and `station.wasm` share [catalog checks](catalog.blood).\n   Blood checks [request policy](gateway.blood), the [release and saved accounts](activation.blood)\n   and the [object inventory](inventory.blood). It compiles\n   [station programs](program.blood), drives [MP3 and ICY delivery](pump.blood),\n   plans [MP3 retries](continuous.blood) and\n   [BRP reads](channel.blood), and [checks delivery](delivery.blood)\n   after storage I/O. The [Durable Object](worker/index.ts)\n   checks private R2 objects, switches revisions in SQLite, and owns sockets,\n   session tokens and cancellation. Each coordinator has its own [Blood ledger](ledger.blood).\n   It holds compiled stations, active streams and counters. [Site policy](serving.blood)\n   resolves [grants](policy.blood), routes requests and rechecks listeners\n   after account or station changes. The same ledger handles [stream admission\n   and ticket expiry](sessions.blood), [account edits](management.blood),\n   [health](health.blood) and [traffic reports](accounting.blood).\n3. **Listeners.** The browser, Linux and Android compile the same\n   [metadata parser](metadata.blood), [BRP message parser](wire.blood),\n   [recovery rules](client.blood) and [listener engine](engine.blood).\n   The same event handler processes previews, tuning, media keys and\n   pauses. Blood compares the displayed and audible stations with the open\n   subscriptions. Linux and Android also use the resulting directory of\n   authorized stations to restore the saved choice. Both use the same\n   [cover download queue](../native/cache.blood), [BRP decoder](../native/attempt.blood),\n   [WebSocket client](../brp/network.blood) and\n   [HTTP and SSE reader](../brp/exchange.blood). Native builds copy regular source files from\n   this checkout into their own Blood packages. Make shared edits in\n   `server/` and rebuild all affected clients.\n\n## Web player\n\nThe browser runs [listener state](listener.blood), [BRP timing and buffering](receiver.blood)\nand [waveform and drop geometry](visuals.blood) in Blood compiled to Wasm.\n[Blood renders separate listener and administration pages](pages.blood)\nfrom [shared fragments](player.blood). [ui.web](interface/view.blood)\nprojects the accessible controls. [browser.blood](browser.blood) builds\nnavigation targets, chooses playback from browser capabilities, validates\nWebCodecs output and generates the drop's SVG updates. It decides when to\nupdate the deck, media session and waveform. [Document state](document.blood)\nreads the authorized directory, checks direct links and coordinates subscriptions.\n[The grid](grid.blood) schedules station refreshes. [Deck updates](dom.blood)\ndescribe DOM changes and audio commands. The waveform reads the displayed\nstation's schedule directly in Wasm and reuses the same drawing buffer.\n[WebRadio](radio.blood) owns grants, block reservations and reconnect decisions.\n[player.js](web/player.js) connects the\nplayer to the DOM, navigation, storage and media keys. [brp.js](web/brp.js)\nhandles network I/O, WebCodecs and Web Audio. [console.blood](console.blood)\nprepares dashboard rows. [The editor](editor.blood) coordinates refreshes\nand validates login edits using the same\n[login rules](identity.blood) as the Worker. [print.blood](print.blood)\nselects cover colors and generates the demo artwork geometry and grain.\nJavaScript binds forms and rasterizes the drawing commands with Canvas.\n\n[The build](tools/build.mjs) stages an explicit list of browser modules\nfor `player.bin`, served as `/player.wasm`. The Worker keeps `station.wasm`\nprivate. `directory.bin` is the separate `ui.web` build. The initial HTML\nincludes the Blood layout and [station cards](directory.blood), so the page\ncan display them while Wasm loads. Keep older receiver exports available\nwhen updating assets: an open tab can fetch a newer module.\n\n## Run locally\n\nRequires Blood 0.0.23, Node 22.19+ with npm, `wasm-ld` (or Rust's bundled\nlinker), ffprobe and FFmpeg with libmp3lame, libopus and libsoxr. From the\n`server/` directory:\n\n```sh\nnpm ci --ignore-scripts\nnpm run dev\n```\n\n1. [Choose a station](http://127.0.0.1:8787/) to start listening.\n   While listening, open another station to preview its schedule. Press\n   the drop to switch. Keyboard Pause disconnects; Play rejoins live.\n   The browser remembers the volume and mute setting across reloads.\n   The player automatically chooses BRP/1 (160 kbps stereo Opus) when\n   available and falls back to native MP3 when needed.\n2. Open `http://127.0.0.1:8787/after-hours.mp3` in VLC or download the\n   [playlist](http://127.0.0.1:8787/after-hours.mp3.m3u).\n3. Inspect [now playing](http://127.0.0.1:8787/api/stations/after-hours/now),\n   [history](http://127.0.0.1:8787/api/stations/after-hours/history?limit=5)\n   or the SSE feed at `/api/stations/after-hours/events`.\n\nThe runner binds to loopback and uses the native publisher against local\nworkerd and disposable Miniflare R2. It needs no Cloudflare account.\nStop with Ctrl+C. Set `PORT` to\nchoose another local port. Builds and generated music stay in `.local/`.\nSet `BLOODLET_STATE` to a private directory to retain R2 and SQLite between\nruns. Set `BLOODLET_ADMIN_PASSWORD` to enable the `admin` account at\n[/admin](http://127.0.0.1:8787/admin) locally. This account can monitor\nand disconnect sessions. It has no automatic listening permission.\nThe [operator guide](OPERATIONS.md) covers publication, API access, recovery\nand the separate staging and production bindings. Deployment is manual.\n\n## Try your own MP3s\n\nIn a private working copy, replace the demo entries in [station.blood](station.blood) with the\n[private station example](OPERATIONS.md#configuration). Choose one of\n`files`, `directory` or `playlist` per station. The defaults are restricted,\nlisted and sequential. Set password variables outside the project. During\nlocal development, `BLOODLET_PASSWORD` provisions a temporary `listener`\nwhen no ordinary users are configured, and makes all stations restricted.\nRestart `npm run dev` after editing Blood configuration, or publish a\nrevision to a running instance as described in the operator guide.\n\nImport accepts MPEG-1 Layer III CBR and VBR at 32, 44.1 or 48 kHz. Use\none sample rate and channel count per station. The publisher validates\nframe structure, removes file tags and seek headers from the stream,\nextracts common metadata and supported embedded covers, and leaves source\nfiles untouched. MP3 import alone does not decode every frame. Set\n`brp: true` to prepare aligned Opus copies offline using FFmpeg with\nlibopus and libsoxr. Live DJ takeover\nremains in the [research lab](../brp/lab/README.md).\n\n## Project notes\n\n1. [Workers implementation plan](PLAN.md)\n2. [Initial scope](DESIGN.md#v1-scope) and [first prototype](DESIGN.md#first-prototype)\n3. [Future priorities](DESIGN.md#post-v1-priorities)\n4. [Design decisions and open questions](DESIGN.md)\n5. [Radio terminology](GLOSSARY.md)\n\n## Development\n\nUse the latest [official Blood release](https://github.com/anomalyco/blood/releases/latest).\nBefore starting development, compare `blood -V` in the project directory\nwith the published version. After a toolchain upgrade, run:\n\n```sh\nblood check\nblood test\nblood test --release\n```\n\n`npm test` checks the TypeScript adapter, builds native Blood and Wasm,\nand exercises local Worker, R2, MP3, metadata, access and BRP behavior.\n`npm run test:browser` uses Chromium (`CHROMIUM` or `/usr/bin/chromium`)\nto compare BRP samples with an uninterrupted decode, render the scheduled\nblocks, check live recovery after a delayed first read, switch protected\nstations and exercise the admin console.\nOn Linux, `node --test tests/media-keys.mjs` also checks Chromium's Play,\nPause, Play/Pause, Previous and Next actions with `dbus-daemon` and `busctl` on a private bus.\n`npm run package:worker` makes two Wrangler dry-run builds using the\n[example bindings](wrangler.example.jsonc). Run build\ncommands sequentially because Blood shares a compiler store.\nThe separate `interface` package uses `blood test --engine vm` for the\npure UI state test. Blood's native test compiler rejects inline\nassembly in the upstream Linux shell; the actual `ui.web` surface runs\nin Wasm in both Node and Chromium tests.\nTests create separate short recordings and ignore the operator's playlist.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

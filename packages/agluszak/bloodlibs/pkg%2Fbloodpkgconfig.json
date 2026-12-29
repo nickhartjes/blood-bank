@@ -1,0 +1,39 @@
+{
+  "key": "agluszak/bloodlibs/pkg/bloodpkgconfig",
+  "owner": "agluszak",
+  "repo": "bloodlibs",
+  "path": "pkg/bloodpkgconfig",
+  "repo_id": 1510212800,
+  "first_party": false,
+  "name": "bloodpkgconfig",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f633e1dc486a6e31cae871d49f464da236bab541",
+  "latest_commit": 1798141546,
+  "versions": [
+    "bloodpkgconfig-v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/bloodpkgconfig/README.md",
+  "readme": "# bloodpkgconfig\n\nRead pkg-config `.pc` files and resolve modules to compiler and linker flags.\nBuilt with Blood 0.0.22. The library takes text and returns typed values. It\nuses only the standard library and needs no host capabilities, so the caller\nfinds and reads the files.\n\n```blood\nnamespace example\n\ntest \"resolve a library\" {\n    let environment = bloodpkgconfig.Environment {}\n    let modules = bloodpkgconfig.Modules.new()\n    let app = r#\"\nprefix=/opt/app\nName: App\nDescription: Example application library\nVersion: 2.1\nRequires: codec >= 1.4\nCflags: -I${prefix}/include\nLibs: -L${prefix}/lib -lapp\n\"#\n    let codec = \"Name: Codec\\nDescription: Example\\nVersion: 1.10\\nLibs: -lcodec\\nLibs.private: -lm\\n\"\n    assert modules.add(bloodpkgconfig.parse(\"app\", \"/opt/app/lib/pkgconfig\", app, environment)?)\n    assert modules.add(bloodpkgconfig.parse(\"codec\", \"/usr/lib/pkgconfig\", codec, environment)?)\n\n    let shared = modules.resolve(\"app >= 2\", bloodpkgconfig.Options {})?\n    assert bloodpkgconfig.render(shared.cflags) == \"-I/opt/app/include\"\n    assert shared.libs[0].kind() == .LibraryDir && shared.libs[0].value() == \"/opt/app/lib\"\n    assert bloodpkgconfig.render(shared.libs) == \"-L/opt/app/lib -lapp -lcodec\"\n\n    let options = bloodpkgconfig.Options { linking: .Static }\n    assert bloodpkgconfig.render(modules.resolve(\"app\", options)?.libs) == \"-L/opt/app/lib -lapp -lcodec -lm\"\n}\n```\n\n## Modules\n\n`parse(name, dir, text, environment)` reads one file. `name` is the file name\nwithout `.pc`, and `dir` becomes `pcfiledir`. `Environment` holds a sysroot,\nliteral variable overrides and the value of `pc_top_builddir`. A `ParseError`\nhas a problem and the line where the failing statement starts. The line is zero\nif the whole module is at fault, for example without a `Version`.\n\nA `Module` has its version, dependency lists and flag lists as typed fields.\n`field` returns other descriptive text, such as `URL` or `License`, and\n`variable` expands one variable.\n\n```blood\nnamespace example\n\ntest \"read one module\" {\n    let environment = bloodpkgconfig.Environment { sysroot: \"/target\" }\n    environment.variables.insert(\"prefix\", \"/usr\")\n    let text = r#\"\nprefix=/opt\nincludedir=${prefix}/include\nName: Z\nDescription: Example compression library\nVersion: 1.3\nLicense: Zlib\nRequires.private: m, atomic >= 2\nCflags: -I${includedir} -DNAME='a b'\n\"#\n    let module = bloodpkgconfig.parse(\"z\", \"/target/usr/lib/pkgconfig\", text, environment)?\n    assert module.field(\"License\") == .Some(\"Zlib\")\n    assert module.variable(\"includedir\")? == .Some(\"/target/usr/include\")\n    assert module.required_private[1].comparison == .AtLeast\n    assert module.cflags[1].words() == [\"-DNAME=a b\"]\n    assert bloodpkgconfig.render(module.cflags) == \"-I/target/usr/include -DNAME=a\\\\ b\"\n}\n```\n\n## Flags\n\n`parse_flags` splits shell-quoted text into fragments. `kind` is an include\ndirectory, system include directory, definition, library directory, library or\nother flag. `value` is the unescaped argument and `words` gives the arguments\nfor a process. A flag such as `-framework` keeps its argument, and a\n`-Wl,--start-group` run stays in one piece.\n\n`render` escapes a list as pkgconf prints it. It leaves `$`, `(` and `)` bare so\nthat make variables work. Pass `words` to a process instead of giving this text\nto a shell.\n\n## Resolution\n\n`Modules.add` keeps the first module of each name, so add files in search order.\n`resolve` takes a query such as `gtk4 >= 4.10, zlib`. It follows `Requires`,\n`Requires.private`, `Requires.internal` and `Requires.shared`, and it applies\n`Conflicts` and versioned `Provides`. The solution lists the chosen modules, with\ndependents first, and the merged flags. `Options` selects shared or static\nlinking and names the system directories to drop from `-I` and `-L`.\n\n`compare_versions`, `parse_dependencies` and `is_module_name` are also public.\n\n## Differences from pkgconf\n\nThe behaviour follows pkgconf 3.0.11 with these exceptions:\n\n- Unbalanced quotes, variable cycles, oversized expansions, an operator without\n  a version and a dependency without a name are errors. pkgconf drops the field\n  or entry, sometimes with a warning.\n- A relative directory gets no sysroot. pkgconf turns `-Iinclude` into\n  `-I/sysrootinclude`.\n- A bare `-I`, `-L`, `-l`, `-D` or `-F` always takes the next word, as in a\n  compiler. After several blanks pkgconf keeps the two apart, so `-I  /a` is an\n  empty `-I` and a separate `/a`. An empty variable between them has the same\n  effect.\n- When equal flags remain more than once, the last copy moves. pkgconf picks one\n  by binary search, so its choice depends on the C library.\n- Static linking always needs the modules in `Requires.internal`. pkgconf\n  ignores a missing one if only compiler flags are requested.\n- A dependency chain of more than 255 modules is an error. pkgconf stops there\n  and returns a partial result.\n- An unknown operator such as `==` in a query is an error. In a file it means\n  any version, as in pkgconf.\n- `render` escapes a quote or other special character right after a dash.\n\n## Not supported\n\n- Search paths, environment variables and reading files.\n- `-uninstalled` modules, relocation by `--define-prefix`, and the built-in\n  `pkg-config` and `pkgconf` modules.\n- Queries for a file path instead of a module name.\n- License expressions and `Link.ABI`, which are available only as text.\n- MSVC flag syntax.\n\n## Verification\n\nRun `blood test`, `blood check` and `blood lint pkg/bloodpkgconfig/src tests/compare_pkgconfig`.\n\n`blood run compare_pkgconfig.main` downloads the pkgconf 3.0.11 source, verifies its\nSHA-256 digest, builds it in a temporary directory and compares 37345 results.\nThis needs `curl`, `tar` with xz support, `make` and a C compiler. To reuse a\ndownload, run `blood run compare_pkgconfig.main -- --archive pkgconf-3.0.11.tar.xz`.\n\nThe cases cover the module files and plain queries of the upstream tests, and\ngenerated versions, dependency lists, variables, flags and dependency graphs.\nFor a generated file with stray quotes, the driver finds the reported line,\nremoves what pkgconf drops and compares the rest. Lines that the binary search\naffects are compared without order, and there must be exactly 73 of them. That\nnumber assumes glibc. The generator avoids most of the other differences. The\ndriver skips seven upstream modules or queries that need an unsupported feature\nor that the library rejects.\n\n## License\n\n[MIT](../../LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "agluszak/bloodlibs/tests/compare_pkgconfig"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

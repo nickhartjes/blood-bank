@@ -1,0 +1,106 @@
+{
+  "key": "veritaswiki/blood/pkg/log/otlp",
+  "owner": "veritaswiki",
+  "repo": "blood",
+  "path": "pkg/log/otlp",
+  "repo_id": 1511910966,
+  "first_party": false,
+  "name": "log.otlp",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "log",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "proto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "schedule",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "lectio-v0.0.22",
+  "latest_sha": "aa28c69952ee6ce1a86a4f5e5a807d8204e72d40",
+  "latest_commit": 1798207928,
+  "versions": [
+    "v0.0.23",
+    "v0.0.22"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/log/otlp/README.md",
+  "readme": "# log.otlp\n\nAsync-batched OTLP/HTTP Protobuf exporter layer for `std.Log`. It encodes log events and\ncomplete spans (not streaming start/end marks) into OTLP v1 requests and never opens sockets\nitself: callers provide `http.Client`, `std.sys.Clock`, and `std.tasks.Tasks`.\n\n## Capabilities\n\n`package.blood` declares `caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`.\nThe package itself only uses `.Clock`, `.Env` and `.Scheduler` (for `std.tasks.Tasks`); the others are\nfor `http` and `log`, which it depends on.\n\n## Config\n\n`Config` holds endpoint, service name, gzip, minimum level, queue/batch/flush/shutdown sizes,\nretry count, and `headers: Vec<Header>` whose values are `std.Redacted<str>` (safe `Show`,\nnever leaked in errors). `Config.from_env` reads `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`,\n`OTEL_EXPORTER_OTLP_COMPRESSION`, and `OTEL_EXPORTER_OTLP_HEADERS` overrides (header values\nare percent-decoded, `%XX`, keeping `+` literal); `Config.validate` rejects bad endpoints,\nqueue/batch sizes, and invalid header names/values.\n\n`client_fetch_config(endpoint)` returns an `http.ClientFetchConfig` that opts into cleartext\nHTTP and private IPs only for the IPv4 loopback literal `127.0.0.1` (with a valid non-zero port\nwhen specified, without userinfo, query, or fragment), e.g. a local Motel collector at\n`http://127.0.0.1:27686`. Every other endpoint keeps the fail-closed default policy; `[::1]`\nstays on that default until `http` supports IPv6 dialing. The returned `ClientFetchConfig`\nwidens `allow_http` / `allow_private_ips` **scope-wide** for that `ClientFetch` layer, not as\na per-host allowlist, so keep it dedicated to OTLP or shadow it with `http.Client.Live` inside\n`body` for outbound application calls.\n\n`Content-Type` and `Content-Encoding` are managed by the exporter; custom `headers` entries\nwith those names are ignored. Steady-state HTTP requests use a 5,000 ms timeout, separate\nfrom `shutdown_ms`, which bounds the single shared shutdown drain deadline across the worker\nand owner (remaining records are marked failed on expiry). An already-in-flight steady-state\nrequest may take up to 5,000 ms past `shutdown_ms` (and an active backoff sleep slice up to\n50 ms), while response-body reads and subsequent retries/batches obey the shared deadline.\nOTLP/HTTP retries apply to `429`, `502`, `503`, `504`, and retryable transport/timeout\nerrors; HTTP 200 `partial_success` rejections increment `failed()` without retrying, server\n`error_message` text is not copied into `Queue.last_error()` (so redacted headers cannot be\nechoed back), and responses over 64 KiB are recorded as truncated without retrying. Locally\nminted trace and span IDs are process-seeded with the high bit set (disjoint from monotonic\n`log.Ring` IDs and reducing restart collisions); downstream `SpanOpen` IDs are adopted\nunchanged.\n\n## Queue and exporter\n\n`Queue.new(capacity)` creates a bounded, refcounted `Channel<Item>` plus mutex-protected\ncounters; `Queue.close` consumes the handle and drains its channel. `Queue.dropped()`,\n`Queue.failed()`, and `Queue.last_error()` report enqueue drops, failed exports, and the\nlast concise failure message (never header values). `Queue.shutdown()` closes without\nconsuming so counters remain readable.\n\n`Exporter(queue, min_level)` is a self-wrapping `std.Log` layer that queues events and spans\nwhile forwarding every operation downstream. `drain_once` pops and exports one batch;\n`run_worker` loops on the queue with flush/shutdown deadlines; `with_worker` forks a\nworker, then shuts down, joins, and drains remaining items on the owner thread. Because\n`provide` is lexical, install `Exporter` inside `body`:\n\n```blood\nprovide { std.sys.Host, std.Log.Null, http.DnsLookup, http.ClientFetch(log.otlp.client_fetch_config(config.endpoint)), std.tasks.PoolTasks } {\n    log.otlp.with_worker<u64>(queue, config, || -> u64 {\n        provide { log.otlp.Exporter(queue, config.min_level) } {\n            std.Log.info(\"hello\")\n            0u64\n        }\n    })\n}\n```\n\n`http.Client.Live` uses the default HTTPS-only policy for remote collectors; providing\n`http.ClientFetch(log.otlp.client_fetch_config(config.endpoint))` allows cleartext loopback\n(and nothing else).\n\n## Safety guards\n\n- Re-entrancy: Blood's `provide` is lexically scoped, and inside a single `provide { ... }`\n  distinct-service layers are topologically sorted (so a logging `http.Client` and `Exporter`\n  in the *same* `provide { ... }` would wire the client to `Exporter` and recurse). Always put\n  `std.Log.Null` and `http.Client` in an **enclosing outer** `provide { ... }` block, and\n  `Exporter` in a **nested inner** `provide { Exporter(q, .Info) } { ... }` inside the\n  `with_worker` body, NOT as siblings inside the same `provide { ... }`. In addition, each\n  export batch runs under `provide { std.Log.Null }` inside `drain_once` / `run_worker`.\n- `run_worker` takes `owner_tid` and returns immediately when an inline child `fork` runs on\n  the owner thread, letting the owner drain after shutdown instead of blocking.\n- Active spans are tracked per thread; spans that cross `fork` under `PoolTasks` need an\n  explicit `std.Log.span_at` parent because thread-local tracking does not follow the child.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

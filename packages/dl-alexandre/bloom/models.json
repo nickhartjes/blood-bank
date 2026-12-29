@@ -1,0 +1,61 @@
+{
+  "key": "dl-alexandre/bloom/models",
+  "owner": "dl-alexandre",
+  "repo": "bloom",
+  "path": "models",
+  "repo_id": 1511541004,
+  "first_party": false,
+  "name": "models",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "actor",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "An actor runtime and an engine for BEAM modules, written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "5e14f75a75041a300c8217be2ac94239e4e13e5a",
+  "latest_commit": 1798572739,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 21,
+  "archived": false,
+  "fork": false,
+  "readme_path": "models/README.md",
+  "readme": "# Models\n\nFour finite models of the runtime's design, the real runtime driven through them, and long random runs of\nthe real runtime against a slow and simple oracle. Nothing depends on this package.\n\n```\nscripts/blood test models                              # everything below except the OTP script\nscripts/blood test models --engine native --release    # the same, optimised\nescript models/otp_intensity.escript                   # needs OTP 28 or 29; prints the numbers a test expects\n```\n\n30 tests. With the 26 of `runtime/` they took 17 s on 8 cores with `BLOOD_NO_VERDICT_CACHE=1`. The longest\ntakes about 13 s of the runner's 30 s limit per test. On a slow or busy machine raise the limit with\n`BLOOD_TEST_TIMEOUT_MS`.\n\nEvery state count below is in a test. A model that quietly loses behaviour fails.\n\n## Three kinds of evidence\n\n- **Proven in the model.** `verify` visited every state the model can reach, and the property held in each.\n  This is about the design, at the size given.\n- **Compared.** Every step of a model was also made by the real runtime, from a fresh start each time. It had to\n  give the same answers and reach the same state. \"Every step\" means all steps of the coarse model, where a\n  whole turn is one step, because a turn cannot be watched from outside.\n- **Tested.** Random runs. They show that no difference was found, nothing more.\n\n## Models\n\n| Model | Size | States | Steps | Compared with the runtime |\n|---|---|---|---|---|\n| `mailbox`: who owns a payload. 2 senders with 2 payloads each, 1 receiver that can end at any point | room for 1 | 3,053 | 17,820 | all |\n| | room for 2 | 3,413 | 18,824 | all |\n| | room for 4 | 2,805 | 14,728 | all |\n| | room for 3, 2 in the whole runtime | 3,413 | 18,824 | all |\n| `sched`: life cycle, run queue, slots. 3 alive at once, 2 lives per slot, budget 2, 1 message each | 4 lives | 8,474 | 57,652 | coarse: 1,084 states, 289,846 steps |\n| | 5 lives | 31,082 | 235,984 | no |\n| | 5 lives, 2 messages each | 81,110 | 608,539 | no |\n| | 5 lives, budget 3 | 46,318 | 370,270 | no |\n| | 5 lives, 1 life per slot | 9,471 | 69,953 | no |\n| `edges`: monitors, ownership, exits that cause exits. The host counts as a life | 3 lives, 3 edges | 310,023 | 1,602,751 | no |\n| | the same, endings mixed | 558,247 | 5,422,303 | cannot be |\n| | chain of owners: 4 lives, 3 edges | 63,146 | 270,273 | coarse, 2 edges active at once: 23,611 states, 478,418 steps |\n| | the same, endings mixed | 227,604 | 1,859,381 | cannot be |\n| | 4 lives, 1 of them born later, 2 edges | 32,505 | 149,071 | coarse: 14,403 states, 461,599 steps |\n| | the same, endings mixed | 94,725 | 842,235 | cannot be |\n| `intensity`: `max` 0 to 3 with `window` 0 to 4, clock 0 to 9, 20 cases together | | 2,027,482 | 2,027,462 | clock 0 to 6: 42,096 states, 42,076 steps |\n\n\"Endings mixed\" lets live actors act between any two steps of reclaiming a dead one. The runtime never does\nthat. The invariants hold there too, so they do not depend on it.\n\n`sched` was also compared with 3 lives: 2 at once (90 states, 12,660 steps), 3 at once (232, 38,082), one\nlife per slot (61, 8,687) and 2 messages each (148, 23,463).\n\n`verify`'s liveness checker proved two things \"in the end\": in `sched`, that every runnable actor and every\nactor with mail gets a turn (4 lives and 5 lives), and in `edges`, that what began to end is gone (4 lives, 2\nedges, endings mixed). Both assume only that the runtime goes on taking its own steps.\n\n## Invariants\n\n| | Proven in the model | Compared or tested on the runtime |\n|---|---|---|\n| I1 no actor runs twice at once, or is queued twice | `sched` | compared, random |\n| I2 the dead never run | `sched`, `edges` | compared, random |\n| I3 a stale address reaches nobody | `sched`, with slots reused and retired | compared, random (dead and made-up addresses) |\n| I4 one owner per payload | `mailbox` | compared, random with `linear` payloads that are counted |\n| I5 a refused payload returns | `mailbox` | compared, random (all three refusals) |\n| I6 no message doubled | `mailbox` | compared, random |\n| I7 order per sender | `mailbox` | compared, random (the whole order of events) |\n| I8 a suspended actor uses no budget | `sched`: it is never in the queue | compared, random (reductions of every turn) |\n| I9 nobody waits for ever or overruns | `sched`: at most the turns ahead of it when it joined; never beyond the budget | compared, random |\n| I10 an ending reclaims everything | `mailbox`, `sched`, `edges` | compared, random, and after `shutdown` |\n| I11 a monitor fires once | `edges`: mutual monitors, dead targets, cancelling against ending | compared, random |\n| I12 restart intensity | `intensity` | compared, and against OTP's own code |\n| I13 same inputs, same trace | not modelled | random only |\n\nA budget is a promise about `Context.spend`. `Context.charge` may exceed it by design and says so in the\ncounters. The models leave `charge` out, the random runs use it. The same goes for `pass_turn` and `prefer`.\n\n## Restart intensity and OTP\n\nThe model runs a transcription of `add_restart` and `can_restart` beside the runtime's rule: they decide the same\nin every state, also when OTP's shortcut for few restarts is set to 1 or 2 instead of 1000 (4,054,964 states).\nA transcription can be wrong, so `otp_intensity.escript` cuts the functions out of the installed\n`supervisor.erl` and runs them over all 12,672 cases of five failures at times 0 to 7, `max` 0 to 3 and `window` 1\nto 4. The real supervisor gives up at the same failure in each:\n\n```\nOTP 28: 12672 sequences, gave up in 11024, digest 339212866\n```\n\nA restart exactly `window` ago counts in both. Differences that remain:\n\n- OTP refuses a period of 0. `Intensity.window` accepts it: only restarts at the same moment count.\n- OTP treats `shutdown` as a normal end for a transient child. Here only `Exit.Normal` is.\n- OTP retries a child that fails to start during a restart, and counts that. Here the supervisor fails.\n\n## Random runs\n\nThe following counts and seed rule were recorded with Blood 0.0.22.\nFor the current `verify` inputs and the comparison on identical tapes, see\n[the upgrade notes](../docs/blood_upgrade_0_0_26.md).\n\nThree campaigns of 4,000 cases with 80 host operations each: 960,000 operations, 186,880 turns, 66,436 endings and\n1,200,727 trace entries, each compared with the oracle. Seeds 1,000,000, 2,000,000 and 3,000,000. `verify` runs\ncase `i` on seed + `i`, so seeds closer together than 4,000 would repeat the same cases.\n\nOperations are spawn, send, post, monitor, demonitor, kill, receive, clock and run. Messages carry up to\nfour orders of the same kinds for the actor that gets them, and may tell it to stop, fail or keep working.\nLimits are small and drawn per case: budget 1 to 5, mailbox 1 to 3, actors 2 to 5, messages 2 to 6, monitors\n1 to 5, and 1, 2, 3 or the default 4,294,967,295 lives per slot. A test insists that every limit and rare path came up at least\n100 times per campaign.\n\nAfter every operation these must agree with the oracle: the new trace entries, all counters, `is_alive` for\nevery address ever given, what each actor holds and saw, and how often each payload was disposed of. `audit()`\nmust be empty, and messages must balance:\n\n```\nsent = delivered + reclaimed + queued\n```\n\nEach case runs on three runtimes. The second gets the same calls and must write the same trace. The third\ngets one long `run` where the others get up to four short ones, and must write the same trace too. After\n`shutdown` every payload made was disposed of exactly once in all three.\n\nA failure prints the shortest case found and a token to replay it.\n\n## Can these checks fail?\n\n- Each model has broken designs the checker must refuse, with the reason it must give: 8 for `mailbox`, 10\n  for `sched` (2 of them also by the liveness checker), 7 for `edges`, 4 rules for `intensity`. One of those\n  rules is the runtime's own earlier one, which forgot restarts at the edge of the window once the clock had\n  passed it.\n- Comparing the runtime with a wrong model fails too: 4, 7, 6 and 4 of them.\n- The random runs fail for 11 wrong oracles, and for two runtimes given different inputs.\n\n## What is assumed, and what this does not show\n\n- That the Blood compiler, its standard library and `verify` are correct.\n- One thread. No trap: a trap ends the whole program and nothing here models it.\n- Nothing beyond the sizes in the table. A fault that needs six actors, five edges, a third generation or a\n  mailbox of five is outside the models. That small sizes find most faults is experience, not proof.\n- `Raised`, `Exited` and `Fault` do not differ from a normal end in the models, and the random runs reach only\n  `Raised`. Reasons and codes are compared only there.\n- The state of a comparison is what the public interface, the trace and `audit()` show. A fault they all hide\n  stays hidden. `audit()` runs once for each distinct sequence of calls, which relies on I13.\n- The supervisor's list of recent restarts is private. Its decisions are compared, not the list.\n- Memory use, speed and the engines in `guest/` and `beam/` are not touched.\n\n## Files\n\n- `*_model_tests.blood`: the models. `*_real_tests.blood` and `*_tests.blood`: the runtime driven through them,\n  and the tests. `verify` is a dependency of tests only, hence the names.\n- `stage.blood`, `house.blood`: an engine that carries out a written plan, and the runtime around it.\n- `ward.blood`: a supervisor with two children.\n- `crew.blood`, `oracle.blood`: the actors of the random runs, and what the runtime should do with them.\n- `seq.blood`, `report_tests.blood`: a list in one word, and the reading of verdicts.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

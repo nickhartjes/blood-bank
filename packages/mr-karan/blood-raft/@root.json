@@ -1,0 +1,125 @@
+{
+  "key": "mr-karan/blood-raft",
+  "owner": "mr-karan",
+  "repo": "blood-raft",
+  "path": "",
+  "repo_id": 1516411686,
+  "first_party": false,
+  "name": "raft",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "msgpack",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kv",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "pool",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "metrics",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "log",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Experimental Sans-I/O Raft consensus library in Blood, wire-compatible with hashicorp/raft v3, verified with pkg/verify",
+  "topics": [
+    "blood-lang",
+    "consensus",
+    "distributed-systems",
+    "formal-verification",
+    "hashicorp-raft",
+    "raft"
+  ],
+  "default_branch": "main",
+  "latest_sha": "2ebd37c3a7c22bfdc697762f6628e528e5bc6944",
+  "latest_commit": 1798538065,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-raft\n\nAn experimental Sans-I/O Raft consensus library written in [Blood](https://blood-lang.org/) (`0.0.26`), wire-compatible with [hashicorp/raft](https://github.com/hashicorp/raft) ProtocolVersion 3 and its `FileSnapshotStore` disk layout.\n\n`blood-raft` uses zero `unsafe` blocks and zero C FFI. All persistence, networking, timers, and snapshots sit outside the deterministic consensus state machine.\n\n## Architecture\n\n`RaftCore` in `src/core.blood` is a pure state machine. It accepts a typed `Event` and returns a list of `Action` values to execute. `RaftNode` in `src/node.blood` runs the single consensus actor thread, persistent TCP peer workers, an isolated state machine worker, and storage engines.\n\n```mermaid\nflowchart LR\n    Client[\"Client calls (apply, read_index, promote_voter)\"] --> Mailbox[\"Actor mailbox (src/mailbox.blood)\"]\n    Peers[\"TCP or Inmem peers (src/transport.blood)\"] --> Codec[\"MsgPack v3 codec (src/codec.blood)\"]\n    Codec --> Mailbox\n    Mailbox --> Core[\"Pure RaftCore.step (src/core.blood)\"]\n    Core --> Actions[\"Typed Actions (Persist, SendRpc, ApplyCommitted, TakeSnapshot)\"]\n    Actions --> Store[\"InmemStore or KvStore (src/storage.blood)\"]\n    Actions --> NetOut[\"Pipelined peer senders (src/node.blood)\"]\n    Actions --> Fsm[\"FSM worker and FileSnapshotStore (src/fsm.blood, src/snapshot.blood)\"]\n```\n\n## Why Blood fits Raft\n\nSeveral Blood language choices shaped the implementation directly.\n\n- **Pure consensus core enforced by effects.** `RaftCore.step` declares no `needs { ... }` effects. The compiler rejects any accidental clock read, random draw, file write, or socket call inside consensus logic.\n- **Explicit capability boundaries.** I/O functions carry exact capabilities (`needs { std.sys.Fs }`, `needs { std.sys.Net, std.sys.Poll }`, `needs { std.sys.Clock }`). Swapping `std.sys.Host` for deterministic simulators (`SimFs`, `InmemNetwork`) tests crash recovery and partitions without changing production code.\n- **Linear resource cleanup.** `FileSnapshotSink`, `RpcEnvelope`, `TcpConn`, `TcpPipeline`, `RaftHandle`, and `RaftNode` are `linear` types. Every snapshot sink must close or cancel, every RPC envelope must answer or discard, and every socket must close on every exit path.\n- **Built-in formal verification.** `src/verify_tests.blood` uses Blood's `verify` package in the normal test suite for symmetry-folded model checking, temporal liveness, mutant killing, seeded reachability, live cluster linearizability, and `@budget(max_heap_allocs: 0)` allocation checks.\n- **Zero-GC native codegen.** Compiling with `BLOOD_CPU=native --opt 3 --lto thin` pairs a zero-allocation quorum recalculation path (`Commitment.r#match`) and 3-stream parallel CRC64-ECMA with predictable tail latency.\n\n## Consensus behavior\n\nThe core implements the Raft protocol and bakes in five edge cases commonly worked around outside `hashicorp/raft`.\n\n- **Pre-Vote and CheckQuorum.** Partitioned followers probe peers with `RequestPreVote` before incrementing their term, and leaders step down when voter contact lapses.\n- **Round-tagged, voter-only `read_index`.** Each `read_index` call tracks probes sent after the request arrived, counts only current voters, resets on membership changes, and waits behind `ApplyCommitted` on the FSM queue without writing a log entry.\n- **Fail-stop persistence.** A `StoreLogs` failure exits the consensus actor before acknowledging clients or advancing `commit_index`.\n- **Atomic `InstallSnapshot` recovery.** Snapshots write to a temporary directory, fsync data and metadata, atomically rename, and fsync the parent directory. `recover_cluster` reconciles conflicting durable log suffixes if a crash occurs between snapshot publication and suffix truncation.\n- **Safe learner promotion and leadership transfer.** `promote_voter` requires the learner to be within a bounded acknowledged log lag and recently contacted before admitting `AddVoter`. `leadership_transfer` blocks new client proposals and sends `TimeoutNow` to the target peer.\n\n## Benchmarks\n\nBenchmarks compare `blood-raft v0.1.0` (`Blood 0.0.26`, `BLOOD_CPU=native --opt 3 --lto thin`) against `hashicorp/raft v1.8.0` (`go1.27.5`, `GOAMD64=v3`, reused MsgPack encoders and decoders, `BatchApplyCh`, `NoLegacyTelemetry`, null logger). Both sides run the same operation counts, warmups, timeouts (`100 ms` heartbeat and election, `50 ms` leader lease, `5 ms` commit), counting FSM work, and real `ext4` disk directory (`/var/tmp`).\n\nResults below come from 7 alternating rounds (`./bench/run_benchmarks.sh`) on a 16-core Linux host (load average 3.02 to 3.86), measured before the off-path snapshot backlog and heartbeat liveness fixes (which do not change the fast-path consensus, codec, or snapshot loops). Every run reported 0 errors and matching `verified_fsm_commits`.\n\n| Workload | Go ops/s median (min to max) | Blood ops/s median (min to max) | Ratio (B/G) | Go p50 / p99 | Blood p50 / p99 | Rounds won |\n|---|---:|---:|---:|---:|---:|---:|\n| `codec_append_16`\\* | 78,312 (76,032 to 88,550) | 520,378 (426,218 to 591,216) | 6.64x | 11.7 us / 24.5 us | 1.9 us / 2.6 us | 7/7 |\n| `commit_inmem_1c_64b` | 56,912 (50,962 to 65,838) | 183,152 (152,747 to 206,212) | 3.22x | 14.5 us / 71.4 us | 4.9 us / 12.3 us | 7/7 |\n| `commit_tcp_durable_16c_64b`\\*\\* | 1,045 (189.3 to 1,095) | 2,989 (2,772 to 3,331) | 2.86x | 14.97 ms / 24.68 ms | 5.13 ms / 10.19 ms | 7/7 |\n| `commit_inmem_16c_64b` | 243,870 (229,121 to 258,139) | 428,205 (357,270 to 517,569) | 1.76x | 61.4 us / 231.6 us | 33.7 us / 67.0 us | 7/7 |\n| `commit_tcp_16c_64b` | 192,950 (154,055 to 197,195) | 316,247 (273,910 to 349,708) | 1.64x | 74.8 us / 277.1 us | 47.8 us / 92.7 us | 7/7 |\n| `commit_tcp_16c_4kb` | 133,601 (119,462 to 141,026) | 182,485 (168,558 to 230,871) | 1.37x | 108.9 us / 398.8 us | 81.1 us / 160.0 us | 7/7 |\n| `election_failover` | 5.0 (4.5 to 5.5) | 6.3 (6.1 to 7.3) | 1.25x | 207.99 ms / 248.95 ms | 158.55 ms / 186.34 ms | 7/7 |\n| `snapshot_16mb`\\*\\*\\* | 20.4 (17.2 to 21.1) | 23.9 (1.4 to 28.0) | 1.17x | 48.38 ms / 53.21 ms | 41.42 ms / 43.43 ms | 6/7 |\n\nA final-tree 7-round re-run after the liveness fixes occurred under heavy concurrent host saturation (load average 13.85 to 18.98 on 16 logical CPUs). It completed all 112 runs with 0 errors, 46/56 round wins, 8/8 median p50 latency wins, and 6/8 median throughputs (`commit_inmem_1c_64b` 3.75x, `commit_tcp_durable_16c_64b` 3.26x, `codec_append_16` 6.84x, `snapshot_16mb` 1.46x, `election_failover` 1.45x, and `commit_tcp_16c_64b` 1.21x). On `commit_inmem_16c_64b` (0.89x median) and `commit_tcp_16c_4kb` (0.92x median), Blood still won 4/7 rounds each but trailed Go's median because 1:1 OS threads hit scheduler preemption spikes when external processes saturated all cores.\n\nBenchmark notes and measured `strace -c` limiters:\n\n- \\* `codec_append_16` encodes and decodes 1,800 bytes per op in Blood vs 2,229 bytes in Go because Go's `TimeNotBuiltin` serializes sixteen zero `AppendedAt` timestamps (432 extra bytes). On a per-byte basis, Blood is 5.37x faster (893 MB/s vs 166 MB/s).\n- \\*\\* `commit_tcp_durable_16c_64b` compares different storage engines, Blood's `kv` WAL vs Go's `raft-boltdb/v2`. In a separate 500-op `strace -c` trace, Blood's group-commit coalescing and pipelined sends issued 312 `fsync` calls (34.7 ms), while Go issued 1,123 `fdatasync` and 12 `fsync` calls (131.2 ms).\n- \\*\\*\\* `snapshot_16mb` measures local `FileSnapshotStore` create, CRC64-ECMA verification, and reopen on `/var/tmp`, not network replication. Round 4 saw a host disk stall that lowered both Blood's snapshot run (1.4 ops/s) and Go's durable run (189 ops/s).\n- Non-durable TCP workloads are bound by loopback socket syscalls and client wakeups (for 2,000 ops on `commit_tcp_16c_64b`: 3,622 `sendto`, 3,407 `recvfrom`, 9,584 `futex` in Blood; 3,358 `write`, 3,812 `epoll_pwait`, 4,772 `futex` in Go).\n- Benchmarks run on a single 16-core machine over loopback. Real multi-host WAN latency and NVMe contention behave differently.\n\n## Verification\n\nEvery test, formal check, sanitizer run, and Go interop check passes on `main`.\n\n| Gate | Command | Result |\n|---|---|---|\n| Typecheck and lint | `./scripts/blood check && ./scripts/blood lint` | Exit 0, 0 findings |\n| Uncached and scrubbed tests | `BLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1 BLOOD_NO_VERDICT_CACHE=1 ./scripts/blood test` | 111/111 passed |\n| AddressSanitizer | `BLOOD_JOBS=3 BLOOD_NO_VERDICT_CACHE=1 ./scripts/blood test --asan` | 111/111 passed |\n| ThreadSanitizer | `BLOOD_JOBS=3 BLOOD_NO_VERDICT_CACHE=1 ./scripts/blood test --tsan` | 111/111 passed, 0 race warnings |\n| Go benchmark and oracle tests | `(cd bench/go-raft && go test -count=1 ./...)` | Pass |\n| ProtocolVersion 3 interop | `./scripts/verify-interop.sh` | 4/4 directions passed |\n\nFormal checks inside `src/verify_tests.blood` cover bounded models and live cluster histories:\n\n- **Safety and symmetry folding.** Four Raft invariants hold over 27,625 exact states (72,033 edges) and 5,121 symmetry-folded representatives in a 3-node bounded model (2 terms, 2 log slots).\n- **Figure 8 mutation gate.** Exploring 4,583 folded states across three subsequent terms confirms `leader_completeness`. All three broken mutants (`DoubleVote`, `OldTermCommit`, `StaleVote`) fail with `.Violated`.\n- **Temporal liveness.** Eventual election and commitment hold over 230 states (572 edges) under fairness assumptions, and removing any assumption produces a counterexample.\n- **Core conformance and refinement.** `RaftCore` matches the abstract model across 27 states (79 legal edges, 14 client refusals) and 166 accepted multi-step transitions with Pre-Vote disabled.\n- **Fault reachability.** 128 seeded fault trials hit all 8 declared protocol sites (conflict truncation, Pre-Vote disruption block, snapshot install, transfer, lease stepdown, and safety checks).\n- **Live cluster linearizability.** Both `barrier()` and `read_index()` pass linearizability checks over 27 concurrent register operations across leader isolation, failover, and healing.\n- **Allocation budgets.** `@budget(max_heap_allocs: 0)` enforces zero heap allocations on CRC64, reused MsgPack frame encoding, empty cache hits, and `Commitment.r#match`.\n\n## Quickstart\n\nInstall [Blood](https://blood-lang.org/) `0.0.26` (and Go 1.24+ if you want to run the `hashicorp/raft` interop oracle and benchmarks).\n\nRun checks and tests:\n\n```bash\n./scripts/blood check\n./scripts/blood lint\n./scripts/blood test\n```\n\nRun 4-way Go and Blood ProtocolVersion 3 wire interop (canonical vectors, stdin decode, Blood client to Go server, Go client to Blood server with a 4 KiB snapshot):\n\n```bash\n./scripts/verify-interop.sh\n```\n\nRun the 7-round interleaved Go vs Blood benchmark suite (uses `/var/tmp` so durable writes hit real disk rather than `tmpfs`):\n\n```bash\n./bench/run_benchmarks.sh\n```\n\nMinimal cluster usage in Blood:\n\n```blood\nlet cfg = raft.Config.default(\"node-1\", \"127.0.0.1:7001\")\nlet storage = raft.NodeStorage.durable(\"/var/lib/raft/node-1\", cfg)?\nlet initial = raft.Configuration {\n\tservers: [raft.Server { id: \"node-1\", address: \"127.0.0.1:7001\" }],\n}\nraft.bootstrap_cluster(mut storage, initial)?\n\nlet transport = raft.TcpTransport.listen(\"127.0.0.1:7001\", raft.TcpOptions {})?\nlet node = raft.RaftNode.start(cfg, move storage, .Tcp(move transport), raft.KvFsm {})?\n\nlet applied = node.handle.apply(std.bytes.of_str(\"SET k=v\"), 5000)\nlet read_at = node.handle.read_index(5000)?\nlet _ = node.shutdown()\n```\n\n## Repository layout\n\n- `src/types.blood`. Frozen domain types, errors, RPC frames, and snapshot metadata.\n- `src/core.blood`, `src/configuration.blood`, `src/commitment.blood`. Pure Sans-I/O Raft consensus core.\n- `src/codec.blood`, `src/transport.blood`. `hashicorp/raft` ProtocolVersion 3 MsgPack codec, `InmemTransport`, and pipelined `TcpTransport`.\n- `src/storage.blood`, `src/snapshot.blood`, `src/crc64.blood`. `InmemStore`, `LogCache`, durable `KvStore`, `FileSnapshotStore`, and 3-stream CRC64-ECMA.\n- `src/node.blood`, `src/mailbox.blood`, `src/gather.blood`, `src/fsm.blood`. Actor shell, lock-free wakeup mailbox, durable batch gathering, and reference FSMs.\n- `src/verify_tests.blood`, `src/sim_tests.blood`, `src/*_tests.blood`. Formal verification, simulation, storage, transport, and core tests.\n- `bench/go-raft/`, `bench/run_benchmarks.sh`, `scripts/verify-interop.sh`. Go `hashicorp/raft v1.8.0` benchmark suite and live wire-interop oracle.\n\n## Current limitations\n\n`blood-raft` is experimental (`v0.1.0`) and not yet ready for unsupervised production deployment.\n\n- **Pre-1.0 toolchain.** Built and pinned against Blood `0.0.26`. The upstream compiler and standard library are pre-alpha.\n- **Plaintext TCP transport.** Peer connections are unauthenticated and trust peer IDs from the RPC header. Run only on trusted networks or behind WireGuard, Envoy, or an mTLS sidecar.\n- **In-memory snapshots.** Snapshots buffer fully in memory and default to a 64 MiB cap (`TcpOptions.max_snapshot_bytes`). Snapshots above the configured limit fail and leave the log uncompacted.\n- **Snapshot apply pause and listener retries.** Taking a snapshot pauses FSM applies and `read_index` completions on that node while the snapshot runs, though the consensus actor coalesces incoming commits into a non-blocking backlog and keeps answering heartbeats. A permanently broken TCP listener logs and retries every 10 ms.\n- **Membership workflow.** Add new peers with `add_nonvoter` followed by `promote_voter`, rather than promoting cold nodes directly with `add_voter`.\n- **Verification scope.** Formal models are small and bounded rather than full-implementation proofs. Interop covers ProtocolVersion 3 RPC exchanges and the snapshot disk format, not a multi-day mixed Go and Blood failover soak.\n- **Fail-stop persistence.** Any storage write failure shuts down the node immediately, so a supervisor must monitor and restart crashed peers.\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

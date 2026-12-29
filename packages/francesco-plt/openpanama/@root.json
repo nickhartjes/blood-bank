@@ -1,0 +1,47 @@
+{
+  "key": "francesco-plt/openpanama",
+  "owner": "francesco-plt",
+  "repo": "openpanama",
+  "path": "",
+  "repo_id": 1516707622,
+  "first_party": false,
+  "name": "openpanama",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "openpanama.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Config-driven ebook search in Blood with mirror fallbacks and live progress",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "789235f03ffe162c77a24bb3d20c6d232deb5004",
+  "latest_commit": 1798547545,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# openpanama\n\nA tiny, config-driven ebook search client written in [Blood](https://blood-lang.org/).\nIt queries shadow-library catalogues and torrent indexes **in parallel**, tries every\nmirror/proxy for each source, and reports per-source failures without stopping the rest.\n\n> **Disclaimer** — openpanama hosts no files. It only asks public search pages for\n> links and prints titles, URLs and magnet links. It is not affiliated with, or\n> endorsed by, any site it queries. All trademarks belong to their owners. What you\n> download and how you use it is your responsibility.\n\n## Why this design\n\n- **Sources are data, not code.** `sources.json` holds mirrors, search paths and\n  result regexes. When a mirror dies or a site changes HTML, edit JSON — no rebuild.\n- **No network in tests.** `Fetcher` is a Blood service; production provides\n  `Fetcher.Curl`, tests provide `Fetcher.Stub` with canned responses.\n- **One broken source never blocks the others.** Sources are searched with\n  `std.tasks.par_map`; each returns an `Outcome` that carries either hits or a\n  human-readable note explaining every mirror that was tried and how it failed.\n- **Bypasses Italian DNS blocks by default.** curl resolves through Cloudflare DoH\n  (`--doh-url`), so AGCOM DNS hijacking stops returning its \"Sito Illegale\" page;\n  `--no-doh` restores the system resolver. The tool still detects AGCOM pages,\n  parked domains and anti-bot challenges and names them in the failure note.\n- **Fallbacks for gated sites.** If direct curl gets a Cloudflare/CAPTCHA page or a\n  transport error, the fetcher retries through the public `r.jina.ai` reader\n  (`X-Return-Format: html`) and, for blocked HTTP responses, through the user's running\n  Ardia browser (`ardia browse script`). This is what makes Z-Library, LibGen.li and\n  1337x return results from an Italian connection. Disable with `--no-reader` /\n  `--no-browser`. Ardia is optional: if it is not installed the original error is shown.\n- **Clean titles.** Numeric/named HTML entities (`&#8220;`, `&amp;`, …) are decoded and\n  common UTF-8/Latin-1 mojibake (`Ã³`, `â€™`, …) is repaired before printing.\n- **Live progress.** On a TTY, stderr shows a spinner (`⠋ searching 10 sources — 3/10 done`)\n  plus a green `✓ name — N hit(s)` / red `✗ name — failed` line as each source finishes.\n  When stderr is redirected the spinner is skipped so logs stay clean; `--no-progress`\n  forces it off, `--json` never shows it.\n- **No hits is not a failure.** A mirror whose result page explicitly says \"No hits\"\n  is reported as `[OK] ... — no results for this query` instead of failing.\n- **No bundled content.** No magnets, no cached HTML, no cover images are committed.\n\n## Install & build\n\nRequires [Blood](https://github.com/anomalyco/blood) (tested with 0.0.25) and `curl`.\n\n```sh\nblood check\nblood test\nblood build -o openpanama\n./openpanama dante -h\n```\n\nOr run directly from the repo root (where `sources.json` lives):\n\n```sh\nblood run -- dante\n```\n\n## Usage\n\n```text\nopenpanama [options] <query>\n\n  --config <path>   sources file (default: $OPENPANAMA_CONFIG or ./sources.json)\n  --timeout <sec>   per-mirror curl budget (default: 10)\n  --lang <code>     language substituted in {lang} templates (default: it)\n  --limit <n>       override max_results for every source\n  --insecure        pass -k to curl (ignore self-signed certificates)\n  --no-doh          use the system resolver instead of Cloudflare DoH\n  --no-reader       do not fall back to r.jina.ai reader on blocked pages\n  --no-browser      do not fall back to the Ardia browser on blocked pages\n  --no-color        plain output without ANSI colors (also honours $NO_COLOR)\n  --no-progress     hide the live spinner and per-source progress lines\n  --json            machine-readable output\n  -h, --help        show help\n```\n\nExamples (`--no-color` or `NO_COLOR=1` for plain logs):\n\n```sh\nopenpanama \"divina commedia\"\nopenpanama -t 5 \"calvino\" --lang it\nOPENPANAMA_PROXY=http://127.0.0.1:8080 openpanama \"pirandello\"\n```\n\nOutput is grouped per source, with ANSI colors by default: bold red `[FAIL]` titles,\nbold green `[OK]` titles, bold summary, dim \"open manually\" links. Use `--no-color` or\n`NO_COLOR=1` for plain logs.\n\n```text\nopenpanama · \"dante\" · 3/9 sources answered · 15 hits\n\n[OK] The Pirate Bay  (https://thepiratebay10.xyz)\n  1. Dante - The Divine Comedy (5 versions) (epub, mobi)\n     https://thepiratebay10.xyz/torrent/8920266/...\n     magnet:?xt=urn:btih:EDBB...\n\n[FAIL] LibGen\n  tried: https://libgen.is: curl: (7) ...; https://libgen.rs: HTTP 404; ...\n  open manually: https://libgen.is/search.php?req=dante...\n```\n\nExit status is `0` when at least one source answered, `1` when every source failed,\n`2` for usage/config errors. A `[FAIL]` block always says *why* and gives the search\nURL to open manually.\n\n## `sources.json`\n\n```json\n{\n  \"sources\": [\n    {\n      \"name\": \"The Pirate Bay\",\n      \"mirrors\": [\"https://thepiratebay10.xyz\", \"https://thepiratebay.xyz\"],\n      \"search\": \"/search/{q}/1/99/601\",\n      \"item_regex\": \"(?s)<a href=\\\"([^\\\"]*/torrent/[0-9]+/[^\\\"]+)\\\" title=\\\"Details for [^\\\"]*\\\">([^<]+)</a>.{0,400}?<a href=\\\"(magnet:\\\\?xt=urn:btih:[^\\\"]+)\\\"\",\n      \"link_group\": 1,\n      \"title_group\": 2,\n      \"magnet_regex\": \"magnet:\\\\?xt=urn:btih:[^\\\"&]+\",\n      \"max_results\": 5\n    }\n  ]\n}\n```\n\n| Field | Meaning |\n|---|---|\n| `name` | Display name. |\n| `mirrors` | Base URLs tried in order; the first one returning parsed hits wins. |\n| `search` | Path template joined to a mirror. `{q}` = URL-encoded query, `{lang}` = language code. |\n| `item_regex` | Pattern run on the whole response; each match is one result. |\n| `link_group` | Capture group (1-based) holding the result link. |\n| `title_group` | Capture group holding the title. |\n| `magnet_regex` | Optional pattern run on each match to extract a magnet link. |\n| `link_prefix` | Empty/`@mirror`: join relative links to the working mirror. Otherwise a literal prefix (e.g. `https://archive.org/details/`). |\n| `lang_code` | Optional per-source override of `--lang` (Archive.org uses `ita`). |\n| `max_results` | Maximum hits kept per source (default 5). |\n\nAdding a catalogue or a proxy mirror is one JSON object. No code changes.\n\n### Current source notes (Dec 2026)\n\n- **Anna's Archive** shut down its official catalogue on 16 Dec 2026. Two replacements\n  are configured: **WeLib** (`welib.gl`/`welib.st`/`welib.org`), an independent fork\n  holding Anna's Archive's collection (currently behind a CAPTCHA), and the\n  **`annas-archive.is` mirror**, an unofficial copycat that still returns live search\n  results (never enter account keys or payment details there).\n- **LibGen / Z-Library / 1337x / MIRCREW** are frequently DNS-blocked in Italy (AGCOM)\n  and/or sit behind anti-bot checks. openpanama names the reason; use a VPN, custom\n  DNS, or a mirror.\n- **Archive.org**, **LiberLiber** and **The Pirate Bay** (via its proxies) are the most\n  reliably scriptable sources right now.\n\n## Tests\n\n```sh\nblood test\n```\n\nAll tests run against `Fetcher.Stub` and fixtures embedded in `search_tests.blood`;\nnone touch the network. Coverage includes URL encoding, mirror fallback, magnet\nextraction, all-mirrors-failed notes, AGCOM/anti-bot detection, bad regex handling,\nconfig parsing and `{lang}` overrides.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

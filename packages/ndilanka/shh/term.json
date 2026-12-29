@@ -1,0 +1,83 @@
+{
+  "key": "ndilanka/shh/term",
+  "owner": "NDilanka",
+  "repo": "shh",
+  "path": "term",
+  "repo_id": 1516228067,
+  "first_party": false,
+  "name": "term",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Net",
+    "Env",
+    "Stdio",
+    "Random",
+    "Process",
+    "Fs",
+    "Scheduler",
+    "Clock"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "link",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Net"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "vt",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "pty",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "SSH, rearranged. Your agents stay quiet until they need you.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "e7382e1b303f14974bdb8a1543816b7c93e9e3ba",
+  "latest_commit": 1798541220,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "term/README.md",
+  "readme": "# Linux terminal (experiment)\n\n**Not reviewed for security. Use only in private test environments.** The standalone local fixture has no network listener, encryption or authentication. The connection layer owns all three.\n\n## Integration\n\nWith Blood 0.0.26 at the repository root:\n\n```sh\nblood pkg fetch\nblood test --engine native term/\nblood check term/\nblood lint term/\nblood build term.worker.main -o build/shh-term-worker\nblood build term.local.main -o build/term-local\n```\n\nInstall `shh-term-worker` beside `shhd`. Wire `term.Sys` at both roots, `term.Tty` on the client and the standard host services. The terminal package uses `pty` and `vt`. Its Linux binding covers local IPC, tty control, readiness and operating system account/process queries.\n\n- Client: `let c = term.Client.start(.Create, \"\")?` and `defer c.close()`. Existing sessions take `.Attach`, `.View` or `.History` and the machine-assigned ID. Send `c.opener()`'s kind and params, wait for accept, then call `term.run(mut c, mut stream)`. On `.Resume` keep **this same client**, reauthenticate, open exactly that continuation, wait for accept and call `run` again. `.Unknown` is not a request to retry. `c.session()` returns the ID once received. History is raw terminal output, including escape sequences; save to a private file.\n- Host: reject invalid openers with `term.valid_params(request)`. For creation follow the registration steps below. For `attach` look up `term.worker_id(request)` instead. Pass `.Some(access)` to `term.serve(mut stream, request, access)?` with current owner and share grants. Close live streams on removal. Use `term.describe(worker)` to show authorized sessions on connect, when listing, and before ending one or removing its owner. `term.revoke(worker, removal)` distinguishes stopping owned work, detaching a guest and unconfirmed cleanup. Retry unresolved removals before accepting connections. Keep unresolved jobs revoked and pending.\n- A new authorized writer replaces the previous one and sets the size. Its input, including Ctrl-C, goes to the PTY; no local predictive echo. A read-only viewer has no input or resize rights. One writer, viewer and history fetch may run together. Device/generation plus a fresh writer lease bind reconnects. A worker reports the exact PTY write offset, including short writes. Only the unaccepted suffix may resume. A receipt proves PTY acceptance, not program execution.\n- On reconnect the worker draws the current screen before live output. Slow readers get replacement screens instead of a growing display queue. A separate 128 MiB memory ring holds PTY bytes; a history request emits explicit missing ranges if it has wrapped.\n- No timer ends a known running, background or stopped job. The default detached idle limit is seven days. Set `SHH_IDLE_DAYS=never` or a positive day count up to 3650 on the daemon before creation. Expiry requires a shell prompt marker (OSC 133 B), no subsequent input/output, foreground shell and no other detected session processes. If uncertain, keep the terminal. Stop an unwanted terminal explicitly. A worker is independent of the connection and daemon process, not its service cgroup or the machine. A service manager that stops an entire cgroup needs a separate worker scope or service.\n\n## Linux worker registration\n\n1. Serialize registration and removal. Persist `link.Worker` with kind `terminal`, a fresh single-use ID (1–255 ASCII letters, numbers, `_` or `-`) and a unique absolute socket path under a persistent same-UID 0700 directory with no symlink components. Never restart a worker with that ID.\n2. `term.start(worker, request)?` returns a positive **child PID**. Reap only that PID, nonblocking. Other commands may run at the same time. `.Invalid` guarantees no launch attempt or new sidecars. Keep the registration on every other error: an attempted launch may already have created a job. The launcher reaps a failed child before returning an error.\n3. Use `term.stopped(worker)` for cleanup proof, never the PID, exit code, boot ID, socket state or a timeout. After a positive result, delete and sync the registry entry **before** `term.forget(worker)`. Both functions require only `std.os.Libc`. `term.revoke` also uses `term.Sys`.\n\nThe worker becomes a Linux child subreaper before PTY creation. It retains status and removal service for jobs that outlive the shell. Explicit removal may kill adopted children; a PID from `/proc` must be pinned with a pidfd and verified as a child first. Only the dedicated worker waits on all children, after closing the PTY. It needs kernel `ECHILD`, listener closure and socket unlink before publishing the stopped receipt and acknowledging removal. This covers descendants, not work handed off to an unrelated service.\n\nThe private `.launch` and `.stopped` files beside the socket bind the same worker identity, socket, boot ID and random launch nonce. Each is a single-link 0600 file published by exclusive temporary creation, file sync, rename and directory sync. Missing or damaged evidence means unknown, including after a worker crash or reboot. These records are accounting, not protection against the same account modifying its own files.\n\n## Protocol\n\nAfter the link opener, `params` is byte `1`, one byte of ID length, ID (empty for create), and one terminal record. Every record is a type byte, a big-endian u64 number, a big-endian u32 body length, and that many bytes. The opener is size (rows shifted left 16 plus columns), resume (same with a 16-byte lease), view or history. Type constants are in `wire.blood`. After acceptance, READY returns the next input byte offset, lease and session ID to a writer. INPUT numbers start at that offset; APPLIED and CONFIRMED carry exclusive offsets. PICTURE, OUTPUT and PAINTED carry exclusive PTY output offsets. GAP identifies the next retained offset. FINISHED carries the exit status. Records may cross stream reads. The local identity prefix and cleanup records are host-only IPC, never opener parameters.\n\n## Repeatable local checks\n\nRun as an ordinary user in a disposable Linux environment after building both binaries. The harnesses use Python 3, not part of the product. Put Bash, vim.tiny, less, htop and tmux on PATH. The optional flood needs space for a 100 MB transcript under `build/`.\n\n```sh\npython3 -B term/tests/terminal.py build/term-local --flood\npython3 -B term/tests/retirement.py build/term-local --faults\npython3 -B term/tests/compare.py\nunshare --user --map-current-user --keep-caps --mount --propagation private \\\n  --pid --fork --mount-proc python3 -B term/tests/managed.py build/term-local\n```\n\nThe first command runs local link pairs. It cuts the worker relay within input and acknowledgment records, holds a reconnect while typing, and checks the resulting file independently of the screen. It also checks applications, real PTY control, detached progress, distinct guest grants, revocation and terminal cleanup. The retirement suite checks descendants, exit/removal races and durable evidence. Its optional `--faults` uses `strace` syscall injection for interrupted writes and failed launches. The comparison runs a temporary loopback OpenSSH server with pinned throwaway keys, not a system service. It needs Debian-style OpenSSH paths and a checkout whose ancestors satisfy StrictModes.\n\nThe final command needs unprivileged user namespaces, `runsv` and `sv`. It overlays synthetic account files **only in the private mount namespace**, starts the installed worker via the local launcher and uses an isolated runit service. It checks shell identity and state across a managed stop/start of that launcher, not a stop of the whole cgroup or the real encrypted daemon. None of these commands measures network performance.\n\n## Encrypted loopback fixture\n\nThe test package `term/encrypted` supplies a fresh ephemeral QUIC connection through [the shared trial adapter](../link/trial/README.md) for each attempt. Do not ship it. The fixed logical identities are for tests only. No enrollment, persistent host authentication, roaming, shaping or production sign-in is exercised.\n\n```sh\nmake -j2 -f link/handshake/native.mk\nblood test --engine native link/trial/\nblood build term.encrypted.main -o build/term-encrypted\npython3 -B term/tests/terminal.py build/term-local --encrypted build/term-encrypted --flood\n```\n\nWorker launch, listing and revocation are local controls. Input, screen updates, resize, receipts and history cross encrypted streams. The byte-cut tests interrupt the local worker relay at known offsets, then reconnect over a new encrypted stream. They do not inject IP packet loss. Clean exits require a FIN in both directions. The timing printout measures the local fixture only and is not a speed comparison.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ndilanka/shh/cli",
+    "ndilanka/shh/term/local"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

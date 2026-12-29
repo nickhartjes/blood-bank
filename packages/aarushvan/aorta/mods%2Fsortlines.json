@@ -1,0 +1,51 @@
+{
+  "key": "aarushvan/aorta/mods/sortlines",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/sortlines",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.sortlines",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9f59bfdfbe15d949c35fdb67d143568ec1445c96",
+  "latest_commit": 1798518672,
+  "versions": [
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 60,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/sortlines/README.md",
+  "readme": "# aorta.sortlines\n\nNatural line sorting, dedupe and related line-range edits. Pure text logic over a selected line\nrange: it returns the new text and the changed range and never touches files, UI or processes.\n\n## What works\n\n- **Line model**: a line is its content plus its terminator (`\\n`, `\\r\\n`, `\\r`, or none at end\n  of text). Text ending in a terminator has no extra empty line, so `\"a\\nb\\n\"` has 2 lines;\n  `\"\"` has 0 lines and `\"\\n\"` has 1. A core `LineIndex` reports one more row for text ending in\n  a terminator; passing that row count as `end` clamps to the real line count.\n- **Natural compare** (`compare`, `natural_cmp`): runs of ASCII digits compare numerically\n  without parsing into an integer (significant length, then digits), so any size works.\n  Numerically equal runs order by fewer leading zeros first: `file1` < `file01` < `file001` <\n  `file2`, `0` < `00`. `numeric: false` compares digit bytes as text.\n- **Case**: `Case.Insensitive` (default) folds ASCII `A`..`Z` only; folded ties fall back to raw\n  byte order, so `A` precedes `a`. `Case.Sensitive` compares raw bytes. Non-ASCII bytes compare\n  raw in both modes. The comparator is a total order, and `Order.Descending` is its exact\n  reverse.\n- **Sort**: stable bottom-up merge sort of the selected lines, ascending or descending, with\n  `reverse` applied afterwards. Lines outside the range are copied byte for byte.\n- **Dedupe**: `Dedupe.Global` drops later duplicates in original (trimmed) order, so the first\n  occurrence survives, before sorting/shuffling. `Dedupe.Adjacent` runs after sorting/shuffling\n  and drops a line equal to the kept line just before it. Equality is byte-exact for\n  `Case.Sensitive` and ASCII case-folded for `Case.Insensitive`; digit runs are text here, so\n  `v1` and `v01` are distinct. `Apple`/`apple` are duplicates under the default case mode.\n- **Trim**: `trim: true` trims leading/trailing whitespace from each selected line before dedupe\n  and sorting.\n- **Shuffle**: `shuffle: true` replaces sorting with a deterministic Fisher-Yates shuffle driven\n  by SplitMix64 seeded with `seed` (same input order and seed give the same output; `order` is\n  ignored). `reverse` and `Adjacent` dedupe still apply after it.\n- **Line endings**: terminators stay with their slot. The last output line of the range takes\n  the terminator of the last originally selected line, so a missing final newline stays missing\n  and a present one stays present after reorder and dedupe. CRLF/CR/LF are never converted.\n  Mixed endings inside the range keep the first slots' endings and the last slot's ending; text\n  outside the range is untouched.\n- **Result**: `Outcome.text` is the new text; `start`/`end` is the selected line range in the\n  new text (`end` shrinks by the lines dedupe removed); `changed` says whether the bytes differ;\n  `span` is the shortest byte range in the new text that differs from the old (insertion point\n  with `lo == hi` for a pure deletion, `0..0` when unchanged), kept on UTF-8 boundaries.\n- **State**: `Options`, `Outcome`, `Span` and the enums are plain owned/`Copy` data and work as\n  fields inside the `S` type of `ui.app.Runner.next` (`std.Storable`, covered by a test). The\n  module is stateless; nothing linear exists here, so nothing needs to live outside `S`.\n\n## Test command and output\n\nFrom `Aorta`:\n\n```\ntools\\hb.ps1 -Lane sortlines check mods/sortlines\nok: check\n\ntools\\hb.ps1 -Lane sortlines test mods/sortlines --engine native\nok listed=0 picked=19 executed=19 passed=19 failed=0 skipped=0 refused=0\n```\n\nTests cover `file2`/`file10`, leading zeros, numbers wider than `u64`, mixed case under both\ncase modes, global first-preserving dedupe, adjacent dedupe, trim, ascending/descending,\nreverse, deterministic shuffle (pinned output and seed change), CRLF with and without final\nnewline, CR-only, mixed endings inside/outside the range, empty/blank texts, range clamping,\nempty/single-line/phantom-row ranges, exact changed spans, `std.Storable` state, and native perf\nregressions for large sorts (bounded allocation count and O(bytes) tables) and trim/dedupe.\n\n## Known gaps\n\n- No UI view, keybinding, command palette entry or app wiring; the app must supply a way to\n  choose the range and options and replace the buffer text.\n- No locale collation and no Unicode case folding: only ASCII `A`..`Z` fold and all non-ASCII\n  bytes compare raw. Digits are ASCII `0`..`9` only; signs, decimals and thousands separators are\n  ordinary text.\n- A natural sort is not the same as a dedupe key for numbers: `file1` and `file01` sort as\n  different lines and dedupe keeps both.\n- Shuffle uses modulo reduction of SplitMix64 (fine for deterministic line order, not for\n  cryptographic use); `order` is ignored when `shuffle` is set.\n- Only one dedupe mode per call; combining global and adjacent is not offered (global already\n  removes every repeated line).\n- Very large selections are handled in memory with line byte ranges into the source text; only\n  dedupe keys and the output text are copied, and there is no streaming path.\n\n## API\n\n```blood\nnamespace aorta.sortlines\n\npub enum Case { Sensitive, Insensitive }\npub enum Order { Ascending, Descending }\npub enum Dedupe { None, Global, Adjacent }\npub enum Term { Lf, CrLf, Cr, None }\n\npub struct Options {\n    pub order: Order = .Ascending\n    pub case: Case = .Insensitive\n    pub numeric: bool = true\n    pub trim: bool = false\n    pub dedupe: Dedupe = .None\n    pub reverse: bool = false\n    pub shuffle: bool = false\n    pub seed: u64 = 0\n}\n\npub struct Span { pub lo: u64, pub hi: u64 }\npub struct Outcome { pub text: str, pub start: u64, pub end: u64, pub changed: bool, pub span: Span }\n\npub fn compare(a: str, b: str, numeric: bool, case: Case) -> Ordering\npub fn natural_cmp(a: str, b: str) -> Ordering\npub fn same_line(a: str, b: str, case: Case) -> bool\npub fn count(text: str) -> u64\npub fn apply(text: str, start: u64, end: u64, o: Options) -> Outcome\n```\n\n### Calls the app makes\n\n- **Startup**: none.\n- **Each frame**: none; the module is stateless and runs only on a user action.\n- **On input** (one of the sort/dedupe actions): compute the selected line range\n  `start` (inclusive) and `end` (exclusive) from the editor selection, build `Options` (keep it\n  in `S` if the last-used options should persist), then\n  `let r = aorta.sortlines.apply(buffer_text, start, end, o)`. If `r.changed`, replace the\n  buffer text with `r.text` (one edit, or the changed slice `r.text[r.span.lo..r.span.hi]`) and\n  place the selection on lines `r.start..r.end`. `apply` returns an owned `str`, so the old\n  buffer text can be dropped afterwards.\n- **On exit**: none.\n\n### Wiring changes needed outside this folder (not made here)\n\n- Add `Dep { name: \"aorta.sortlines\" }` to `app/package.blood` (the package has no deps or\n  caps of its own). `workspace.blood` already includes `mods/*`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

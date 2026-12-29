@@ -1,0 +1,48 @@
+{
+  "key": "wixisse/kubejudge",
+  "owner": "wixisse",
+  "repo": "kubejudge",
+  "path": "",
+  "repo_id": 1516639732,
+  "first_party": false,
+  "name": "kubejudge",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "kubejudge.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "yaml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Kubernetes manifest security scanner in Blood: 37 rules, text/JSON/SARIF output, no cluster needed",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "caa1c1a62e5d5157e910118583f9c567ad215344",
+  "latest_commit": 1798550122,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# kubejudge\n\nKubernetes manifest security scanner written in [Blood](https://github.com/anomalyco/blood). It parses YAML/JSON Kubernetes\nobjects, evaluates 37 policy rules across Pod Security Standards, RBAC, NetworkPolicy, Secrets,\nand supply chain hygiene, then reports findings with a 0-100 risk score.\n\nPure Blood: the only dependency is Blood's own `yaml` package (pinned to the v0.0.26 toolchain).\n\n## Quick start\n\n```sh\nexport PATH=\"$HOME/.local/blood:$PATH\"     # Blood 0.0.26 or newer\nblood pkg fetch                            # first time only: fetch yaml\nblood build kubejudge.main -o bin/kubejudge\n\nbin/kubejudge scan examples/vulnerable.yaml\nbin/kubejudge scan examples/hardened.yaml\nbin/kubejudge scan examples/ --format json --fail-on critical\nbin/kubejudge scan examples/ --format sarif --fail-on none > kubejudge.sarif\nbin/kubejudge rules\nbin/kubejudge explain KJ-POD-004\n```\n\n`scan` accepts files, directories (walked recursively for `.yaml`, `.yml`, `.json`), or `-` for\nstandard input. Non-Kubernetes YAML documents are ignored. YAML parse failures are reported as\n`KJ-IN-001`. `List` and `*List` documents, such as `kubectl get -o yaml` output, are expanded\ninto their items.\n\nThe sample manifests: `examples/hardened.yaml` is clean (exit 0, score 100), while\n`examples/vulnerable.yaml` triggers 28 findings across the workload, supply-chain, RBAC,\nnetwork, and secrets checks.\n\n## CLI\n\n```text\nkubejudge scan <path>... [--format text|json|sarif] [--fail-on critical|high|medium|low|none]\nkubejudge rules\nkubejudge explain <rule-id>\nkubejudge version\nkubejudge help\n```\n\n| Option | Default | Meaning |\n| --- | --- | --- |\n| `--format text\\|json\\|sarif` (`-f`) | `text` | Report style. `json` is a single stable object; `sarif` is SARIF 2.1.0. |\n| `--fail-on LEVEL` | `high` | Exit 1 when any finding is at or above LEVEL. `none` disables the threshold. |\n\nExit codes: `0` clean under the threshold, `1` threshold met, `2` usage or I/O error.\n\n### JSON report\n\nThe first finding of a 28-finding scan of `examples/vulnerable.yaml` is shown below.\n\n```json\n{\n  \"tool\": \"kubejudge\",\n  \"version\": \"0.1.0\",\n  \"files\": 1,\n  \"resources\": 8,\n  \"score\": 0,\n  \"grade\": \"F\",\n  \"summary\": {\"critical\": 5, \"high\": 11, \"medium\": 10, \"low\": 2, \"info\": 0, \"total\": 28},\n  \"findings\": [\n    {\n      \"rule\": \"KJ-POD-005\",\n      \"title\": \"Host namespace shared\",\n      \"severity\": \"high\",\n      \"category\": \"workload\",\n      \"level\": \"baseline\",\n      \"file\": \"examples/vulnerable.yaml\",\n      \"kind\": \"Deployment\",\n      \"namespace\": \"prod\",\n      \"name\": \"storefront\",\n      \"message\": \"pod shares host namespaces: hostNetwork, hostPID\"\n    }\n  ]\n}\n```\n\n### SARIF report\n\n`--format sarif` emits SARIF 2.1.0 with every catalog rule declared in\n`runs[0].tool.driver.rules` and one result per finding. Critical and high findings map to\n`error`, medium to `warning`, low and info to `note`. Upload it to GitHub code scanning or any\nSARIF viewer.\n## Scoring\n\nEach finding deducts points by severity: critical 10, high 5, medium 2, low 1, info 0.\nThe score is `max(0, 100 - penalty)`; grades are A (>= 90), B (>= 80), C (>= 70), D (>= 60),\nand F below 60. A resource may report a finding above its catalog severity when the specific\nvalue is worse, for example `KJ-POD-004` (hostPath) becomes critical for `/`, `/etc`,\n`/proc`, `/sys`, `/dev`, container runtime sockets, `/var/log`, and `/var/lib/kubelet|docker`.\n\n## Rules\n\n| ID | Severity | PSS level | Category | Finding |\n| --- | --- | --- | --- | --- |\n| KJ-IN-001 | High | none | input | Unparseable manifest |\n| KJ-POD-001 | Critical | baseline | workload | Privileged container |\n| KJ-POD-002 | High | baseline | workload | Capability added beyond NET_BIND_SERVICE |\n| KJ-POD-003 | Medium | restricted | workload | Capabilities not dropped |\n| KJ-POD-004 | High | baseline | workload | hostPath volume |\n| KJ-POD-005 | High | baseline | workload | Host namespace shared (`hostNetwork`, `hostPID`, `hostIPC`) |\n| KJ-POD-006 | Medium | baseline | workload | hostPort used |\n| KJ-POD-007 | High | restricted | workload | Privilege escalation allowed |\n| KJ-POD-008 | High | restricted | workload | Runs as root |\n| KJ-POD-009 | Medium | restricted | workload | Writable root filesystem |\n| KJ-POD-010 | Medium | restricted | workload | Seccomp profile not hardened |\n| KJ-POD-011 | Medium | baseline | workload | Unsafe sysctl |\n| KJ-POD-012 | Critical | baseline | workload | Windows HostProcess container |\n| KJ-POD-013 | Medium | restricted | workload | Unmasked proc mount |\n| KJ-POD-014 | Medium | none | supply-chain | Mutable image reference |\n| KJ-POD-015 | Low | none | workload | Missing resource limits or requests |\n| KJ-POD-016 | Medium | none | workload | ServiceAccount token automounted |\n| KJ-POD-017 | High | none | secrets | Literal credential in environment |\n| KJ-RBAC-001 | High | none | rbac | Wildcard RBAC rule |\n| KJ-RBAC-002 | Critical | none | rbac | Privilege escalation verb (`escalate`, `bind`, `impersonate`) |\n| KJ-RBAC-003 | High | none | rbac | Secret read access |\n| KJ-RBAC-004 | High | none | rbac | Pod create or modify access |\n| KJ-RBAC-005 | High | none | rbac | Pod exec, attach, or portforward access |\n| KJ-RBAC-006 | High | none | rbac | ServiceAccount token creation |\n| KJ-RBAC-007 | High | none | rbac | RBAC write access |\n| KJ-RBAC-008 | Critical | none | rbac | cluster-admin binding |\n| KJ-RBAC-009 | Critical | none | rbac | Anonymous or system:masters subject |\n| KJ-RBAC-010 | High | none | rbac | All ServiceAccounts bound |\n| KJ-RBAC-011 | High | none | rbac | Admission webhook write access |\n| KJ-RBAC-012 | High | none | rbac | All authenticated users bound |\n| KJ-NET-001 | Medium | none | network | No NetworkPolicy selects workload |\n| KJ-NET-002 | High | none | network | NetworkPolicy allows all ingress |\n| KJ-NET-003 | Medium | none | network | NetworkPolicy allows all egress |\n| KJ-NET-004 | Low | none | network | Service exposed on a node port |\n| KJ-NET-005 | High | none | network | NetworkPolicy allows all IPs |\n| KJ-SEC-001 | High | none | secrets | Secret material committed in manifest |\n| KJ-SEC-002 | Medium | none | secrets | Sensitive key in ConfigMap |\n\n`kubejudge rules` prints the same catalog; `kubejudge explain <id>` prints the description and\nremediation for one rule.\n\n## What is analyzed\n\n- **Workloads:** `Pod`, `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`,\n  `ReplicationController`, `Job`, and `CronJob` (pod spec located per kind). Container rules\n  cover `containers`, `initContainers`, and `ephemeralContainers`; container `securityContext`\n  overrides pod-level values where Kubernetes does. Ephemeral containers are exempt from\n  the resource and hostPort checks, since Kubernetes does not allow those fields on them.\n- **RBAC:** `Role`/`ClusterRole` rules and `RoleBinding`/`ClusterRoleBinding` roleRef and\n  subjects.\n- **Network:** `NetworkPolicy` rules, `Service` type, and cross-resource coverage. For every\n  workload, the scanner checks whether a NetworkPolicy in the same namespace has a\n  `podSelector` (matchLabels and matchExpressions: In, NotIn, Exists, DoesNotExist) that\n  matches the workload's pod labels.\n- **Secrets and ConfigMaps:** embedded Secret data and sensitive ConfigMap keys.\n- **YAML safety:** aliases are resolved, multi-document files and `List`/`*List` wrappers\n  are expanded, each document is parsed once, and parse failures are findings rather than\n  aborts.\n\n## Development\n\n```sh\nblood test           # 35 tests: catalog, parsing, policies, scoring, JSON/SARIF/text reports, CLI\nblood check\nblood lint\nblood build kubejudge.main -o bin/kubejudge\n```\n\nLayout: `src/rules.blood` (catalog and severities), `src/k8s.blood` (YAML navigation,\nresources, selectors), `src/policies.blood` (checks), `src/scan.blood` (orchestration, scoring),\n`src/render.blood` (text/JSON/SARIF), `src/main.blood` (CLI), `src/kubejudge_tests.blood` (tests).\n\n## Limits\n\n- Static manifest analysis only: no cluster connection, admission webhook, Helm templating,\n  or kustomize rendering. Render charts first and scan the output.\n- `KJ-NET-001` only checks whether a NetworkPolicy selects the workload; it does not prove the\n  policy denies all unwanted traffic.\n- RBAC checks inspect rules and bindings directly; they do not follow aggregation labels or\n  resolve subject groups through the API server.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

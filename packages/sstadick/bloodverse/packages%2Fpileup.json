@@ -1,0 +1,68 @@
+{
+  "key": "sstadick/bloodverse/packages/pileup",
+  "owner": "sstadick",
+  "repo": "bloodverse",
+  "path": "packages/pileup",
+  "repo_id": 1509185610,
+  "first_party": false,
+  "name": "pileup",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Stdio",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "seqair",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../seqair",
+      "caps": [
+        "Fs",
+        "Stdio",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Standalone Blood packages for byte strings, streams, compression, intervals and genomic data. Includes runnable examples, binaries and benchmarks.",
+  "topics": [
+    "bam",
+    "bioinformatics",
+    "blood",
+    "bstr",
+    "cram",
+    "perbase",
+    "byte-strings",
+    "compression"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4481d9735b3005119abbff6d6dc71c6eca99105a",
+  "latest_commit": 1798058909,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/pileup/README.md",
+  "readme": "# pileup\n\nVisit columns of a coordinate-sorted series of alignments. The store\ntakes [`seqair.Record`](../seqair/README.md) values and retains the\nnames, CIGAR operations, packed sequences and raw qualities it needs.\nAuxiliary tags stay with the original reader.\n\nThis example takes a BAM on standard input, keeps mapped records from\nthe first reference and prints the number of covered positions.\n\n[API reference](https://sstadick.github.io/bloodverse/api.html#pileup) · [Manifest](package.blood) · [Download workspace](https://sstadick.github.io/bloodverse/downloads/pileup.zip)\n\n```blood\nnamespace example\n\npub fn main() -> u8 {\n    provide { std.sys.Host } {\n        let source = bgzf.Reader.new(io.Reader.stdin())\n        let r = seqair.Reader.new(move source) ?? return 1\n        defer r.close_quiet()\n        let s = pileup.Store.new(64000000)\n        while (r.next() ?? return 1) is .Some(record) {\n            if record.tid == 0 { let _ = s.push(record) ?? return 1 }\n        }\n        let scratch = pileup.Scratch.new()\n        let positions: u64 = 0\n        s.columns(0, std.u32.MAX, mut scratch) { pos, entries =>\n            assert entries.len() != 0\n            positions += 1\n        }\n        std.sys.Stdio.write_out(\"$positions\\n\") ?? return 1\n        0\n    }\n}\n```\n\n## Store and traverse\n\n- `Store.new(max_bytes)` limits logical record payload. Count one byte\n  per name character, four per CIGAR operation and two per query base\n  including its quality. The packed representation uses less space for\n  sequence. Account separately for metadata, scratch and spare capacity.\n  Set the optional second argument to `false` to omit qualities. Entries\n  then report 255 for every base and the logical payload limit is unchanged.\n- `push(record)?` returns false for unmapped or unplaced records. It\n  rejects a change of reference, decreasing start or payload overflow.\n  Zero-span alignments can participate in read admission but contribute\n  no columns. Read IDs are insertion indices. `clear()` invalidates IDs\n  and retains the allocated buffers for the next region.\n- `columns(begin, end, mut scratch, visit)` visits covered positions in\n  a zero-based, half-open interval. Each column borrows entries in input\n  order until the callback returns. A visitor can propagate failures.\n  Supply the same scratch buffer for successive regions.\n- Use `s.read(e.read.to_u64())` for the source flags and mapping quality.\n  Bases use the stored orientation. The original BAM quality of 255\n  denotes missing quality. `qpos` counts query positions from zero or\n  is -1 for a deletion, reference skip or absent sequence.\n- An insertion after a position has positive `indel`. A following\n  deletion has negative `indel`. Padding between insertions is skipped.\n  `Op.Deletion` and `Op.RefSkip` describe the current position separately.\n\n## Streaming counts\n\nUse `pileup.Counter` when the caller only needs position totals. It\nretains pending pages and alignment ends instead of the full set of\nnames and sequences. A long deletion, skip or failed record needs\nupdates only at its two endpoints. The callback receives position and\n`Summary` in increasing order, with no calls for uncovered positions.\n\n```blood\nlet c = pileup.Counter.new(100000, std.u32.MAX)\nc.reset(begin, end)\nwhile reader.next_in(mut cursor)? is .Some(rec) {\n    let passed = rec.mapq >= 20\n    let _ = c.push(rec, passed, 15, { pos, row => emit(pos, row.depth()) })?\n}\nc.finish() { pos, row => emit(pos, row.depth()) }\n```\n\nThe second threshold above is the minimum base quality. Input ambiguity\ncodes and low-quality bases count as N. The constructor sets the depth\nlimit and the same logical payload cap as `Store`. Reset the counter\nbetween regions and after an error. The [comparison tests](counter_tests.blood)\ncheck the streaming totals against column traversal.\n\n## Summing selected reads\n\nUse `store.summaries(begin, end, min_quality, mut counter, select, visit)?`\nto count a loaded range without building lists for each position.\n`select(index)` runs once per admitted overlapping read and returns a\n`Selection`. The default includes the entire read. Set `passed` to false\nto record failures, or set `mask_begin` and `mask_end` to exclude a\nhalf-open interval from its contribution. For example, mask just the\noverlap on the losing read in a pair and set `resolved` if the winner\npassed. `visit(position, summary)` still receives the raw number of\nadmitted reads at the position, including the masked ones.\n\nThe counter reuses its pages across calls. Admission comes from the store.\nUse [column traversal](columns.blood) when the winner can change from\none position to the next. [Tests](selection_tests.blood) compare the\nmasked sums with explicit per-position choices.\n\n## Bounded batches\n\n`Batches.new(limit, max_bytes, target)` accepts the same region-wide\nlimits as `Counter`. An optional fourth argument controls whether the\nstore retains qualities. It defaults to `true`. `target` sets the desired amount of new payload\nbefore a callback. Each callback receives a store and a disjoint\nhalf-open range to process. Read IDs are local to this call. Reads still\nactive at the next start are retained in input order. The next batch\nwaits for at least as much new data as was retained, so densely\noverlapping reads do not force a full copy on each new start.\n\nCall `reset(begin, end)`, then `push(record, visit)?` on each alignment,\nand `finish(visit)?` for the last range. See\n[the bounded-memory tests](batches_tests.blood) for a comparison to\na single store, including records crossing several boundaries.\n\n## Optional depth limit\n\nBy default all retained records participate. Call `s.admit(limit)` after\nloading a region to limit the number of overlapping reads retained for counting.\nAn alignment ending at the current start still occupies a slot. The first\nread at a new start can bypass the limit, except at the initial cursor\non reference zero at position zero. Consequently a column may contain\nmore entries than the limit. Applying a larger limit again can restore\npreviously excluded reads.\n\nThe [boundary tests](pileup_tests.blood) cover limits and ordering.\nThe [admission tests](admit_tests.blood) check equal starts, equal ends\nand reuse after a dense region.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "sstadick/bloodverse/bench/stages",
+    "sstadick/bloodverse/bins/perbase"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

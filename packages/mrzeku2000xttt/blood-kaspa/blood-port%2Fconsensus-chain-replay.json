@@ -1,0 +1,85 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/consensus-chain-replay",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/consensus-chain-replay",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_consensus_chain_replay",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_consensus_replay_driver",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_commitment",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_state",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "kaspa_consensus_replay_orchestrator",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/consensus-chain-replay/README.md",
+  "readme": "# Ordered bounded accepted-past checkpoint chain replay (v0.10)\n\nA pure offline sequence driver around the real Blood\n`kaspa.replay_driver.replay`. It links each authenticated expected\nprestate root to the **actual prior checked receipt's root and rows**,\nperforms real contextual standard-transaction and before/after MuHash\nchecks in every step, and returns one local aggregate replay/checkpoint\nreceipt only if every step succeeds. This is not a synchronized chain,\nfull Kaspa admission, selected-chain qualification, consensus root or\ndurable virtual state.\n\n## Authority and correct state scope\n\nCaller independently supplies trusted initial predecessor checkpoint\nidentity and UTXO MuHash, independently authenticated checkpoint path and\nsource roster, and each step's authenticated acceptance/source contexts,\nauthoritative UTXO state, independent successor root, and resolved source/\ncoinbase gates required by the previous driver. The API's explicit\nglobal and per-step authority fields are **assertions of external trust**,\nnot cryptographic proof of a real chain. Missing authority is never\ndefaulted to true or derived from a valid signature.\n\nThis is a replay of *accepted-past non-coinbase standard subranges*.\nA Kaspa candidate header's UTXO root commits accepted historical state\nfrom its selected-parent-to-candidate context, not execution of its own\nbody. Neither candidate body replay to its own header root nor full\naccepted mergeset identification is implied. Actual source block\nmembership, coinbase rewards/output transitions, sequence commitments,\npruning/finality/chain qualification and authenticated state must have\nbeen separately established. Prior driver supports native v0 single-input\nstandard P2PK/P2PK-ECDSA subranges, not all general scripts, multiple\ninputs or covenants.\n\n## API and chaining\n\n- `Step` contains independently expected predecessor checkpoint ID,\n  successor checkpoint ID, before/after MuHash roots, common POV DAA,\n  that step's ordered source contexts, exact separately authenticated\n  accepted references and actual structural wire packets, plus\n  prior-driver authority.\n- `SourceLink` is a separate globally ordered authenticated reference\n  binding each checkpoint to each source hash. `check_plan` matches\n  the flattened actual source roster exactly, in order; rejects extra\n  or missing source rows, reordering, duplicate source hash across\n  steps, and duplicate accepted transaction ID across steps. This is\n  a conservative bounded model forbidding reuse of one source across\n  subranges; it does not derive real merge order from arbitrary hashes.\n  The actual driver also checks each step's source membership assertion\n  scope, non-coinbase slot order, actual wire decode/ID/full hash\n  against independent accepted references before contextual validation.\n- `replay(rows,initial_checkpoint,initial_root,steps,expected_sources,\n  authority)` first checks independent initial authority and plan bounds.\n  It constructs actual UTXO state and exact full MuHash with\n  `kaspa.utxocommitment.from_rows` from the supplied initial prestate,\n  rejects independent root mismatch, and holds an immutable private\n  preview state.\n- For each step, compare claimed predecessor checkpoint with the actual\n  previous checkpoint, and separately claimed before root with the\n  actual previous verified root. Require new nonsentinel checkpoint ID,\n  no repeated checkpoint, and nondecreasing POV DAA within this\n  checkpoint slice (local conservative rule, not a real chain proof).\n  **Only the prior verified driver's actual after rows are given to\n  the next driver.** There is no replacement prestate field from the\n  caller on subsequent steps.\n- The actual previous driver checks before root again, standard script\n  signatures and contextual UTXO/fee/mass/finality, per-source context,\n  accepted-state replay, exact independent full successor MuHash,\n  and reversible state/net-diff. Require its returned before/after roots\n  and count to agree with this step. Check actual after-row\n  materialization against its own immutable state. Carry forward only\n  that state, root and exact receipt; aggregate actual fee/mass/count using\n  checked additions.\n- After all steps, independently compose the original-to-final\n  extensional net UTXO diff. Actual state apply/revert in both directions\n  must reproduce the final and initial state; temporary created/spent\n  outputs cancel. Only then create a private `Receipt` with complete\n  checkpoint summaries and exact underlying driver receipts. On any\n  failure no intermediate receipt or advanced state escapes. There is\n  no live store mutation, status creation, or partial-success return.\n- Read-only getters expose final root/checkpoint/state/rows, total fees\n  and masses, aggregate net diff, checkpoint count, each checkpoint\n  summary, exact per-driver receipt, and local chain receipt bytes/digest.\n\n## Reproducible local checkpoint format\n\n`receipt_bytes` has a local versioned deterministic layout (ten-byte\n`BRCCHAIN01` magic):\n- initial checkpoint/root and final checkpoint/root, each 32 bytes;\n- count of ordered source links, each exact checkpoint and source hash;\n- count of checkpoints, then for each: predecessor/current ID,\n  actual before/after MuHash, POV u64; ordered source count/hashes;\n  32-byte actual driver receipt digest; accepted count, fee and\n  storage/compute/transient totals as u64;\n- aggregate accepted count, fee and mass totals as u64.\n\nAll numeric format fields little endian. Digest is BLAKE2b-256 keyed with\nliteral local domain `BloodChainReplayV1`. Each driver receipt digest\nbinds its own precise state rows, roots, source contexts, actual\ntransaction IDs/full hashes and accounting in the prior local format.\nNeither local digest replaces actual MuHash, header hash, KIP-21\nsequence commitment, accepted ID commitment or network checkpoint proof.\n\nLab-only limits: at most 8 steps, 32 accepted transactions and 32 ordered\nsources total, 2 MiB total input wire bytes and 8 MiB total encoded\ndriver receipts, plus prior driver/state/transaction bounds. Each step\nhas at least one accepted standard transaction; unsupported/empty subrange\nrefuses rather than fake progress. No pruning, reorg, networking,\npersistent status or automated commitment.\n\n## Strong linked public verification\n\nTwo **distinct original published Schnorr signatures** are from pinned\nRusty Kaspa's Go-reference corpus\n`testing/integration/testdata/dags_for_json_tests/goref-1060-tx-265-blocks/blocks.json.gz`.\nThe independent generator reconstructs actual original complete previous-\noutput scripts/values and verifies original signatures using the already\nverified independent affine public oracle.\n\n- First source: fixed corpus row 207 transaction 1,\n  txid `34986fc977b74dc859c830e39decb0e8d7887eace20dc6d8981dc192bcab0bdf`,\n  consumes a real published fixture coinbase output from row 4, index 0\n  (44,000,000,000 sompi). Outputs 22,000,000,000 and 21,999,999,999, fee 1.\n- Second source: fixed corpus row 210 transaction 3,\n  txid `36125430781b1c4399edb08f43482929278c8e25114e757c003908c4b193c7d4`,\n  explicitly spends **first transaction output 0**, 22,000,000,000.\n  Outputs 11,000,000,000 and 10,999,999,999, fee 1.\n\nThe original legacy corpus committed storage mass zero. We independently\nderive and supplement current context mass commitments **68 and 135**.\nOriginal signature bytes and transaction IDs remain exact and validate\nin the synthetic later context; full transaction hashes change with the\nsupplemented mass. The manifest lists both original and supplemented full\nhashes and actual original archive source-header identities. **Synthetic\nsource/checkpoint IDs, later trusted DAA/POV 88,658,000 then 88,658,002,\nand synthetic initial state with unrelated untouched row are deliberate\nlab witnesses; this is not replay of the unchanged historical source\nbody or proof of current-chain acceptance.** No signing, private keys,\nlive data, real funds or new nonce generation occurs.\n\nPython uses the existing prior independent standard-library ChaCha20/\nMuHash arithmetic definitions read-only and independently packs both\ndriver and chain receipt formats. It derives all three complete MuHash\nroots and the exact chain receipt bytes and digests. Native actual\ntwo-step chain verifies both real original signatures in one API call,\nfeeds the first step's actual after-row witness to the second, passes\nall three independent roots, both driver receipt digests, both source\nand checkpoint ordering fields, and the independent 818-byte local\nchain receipt. Final aggregate fees 2, storage 203, compute 4,072,\ntransient 2,528; temporary first output 0 cancels from aggregate net\n(final remove count 1 and add count 3). Applying/reverting this net\ncompares exactly to independent final/initial state.\n\nDefault pinned VM resource caveat: the unmodified full VM run attempted\nthe actual two-signature chain and refused the sole combined positive\ntest at the 64 MiB byte-work cap. The individual original public\nsignatures each pass actual single-checkpoint VM replay from independent\ninitial or midpoint witness. The subsequent final VM lane runs all\nten `vm …` named declarations with no cap change. These include separate\none-step actual signed positive checks and **real combined later-source\ninvalidations**: after genuine first step succeeds, the independent\nsecond-source reference uses unchanged original signature with committed\nmass deliberately changed from 135 to 136; actual contextual mass check\nrejects, and no intermediate receipt escapes. A later wrong before\nroot, regressing POV and missing coinbase authority after first signature\nalso refuse whole chain. Checkpoint predecessor/root/source order,\nduplicate transaction/source/checkpoint, authority and initial root\nguards and an independent local multi-checkpoint format-only VM witness\nare exercised. The format-only witness constructs a private expected\nreceipt from independently verified step digests to check serialization;\nit is not a combined signed chain verification.\n\nNative dev and release execute all eleven tests, including actual\ncombined positive. No positive full authenticated current source\nchain/UTXO proof is claimed.\n\nRun with official verified Blood 0.0.22 and native Clang 19.1.7:\n```sh\npython3 generate.py --check\nexport TMPDIR=/absolute/private/workspace-temp\nbash test.sh\n```\nSource-only staging imports actual prior drivers/dependencies, checks\nbyte-identical duplicate helper copies and adjusts only temporary\ndependency manifest aliases. Older package source remains unchanged.\nThe default-VM filter is explicit in test.sh; both native lanes are\nfull suite. See VERIFICATION.md and fixture-manifest.json.\n\nPinned primary sources: Rusty Kaspa v2.3.0\n`2607c4629fe3eddad4e957247c6955358fc96e04`;\n`consensus/src/pipeline/virtual_processor/utxo_validation.rs`,\n`consensus/src/processes/transaction_validator/tx_validation_in_utxo_context.rs`,\n`consensus/core/src/utxo/utxo_diff.rs`,\n`consensus/core/src/muhash.rs`,\n`crypto/muhash/src/{lib,u3072}.rs`,\nand the exact pinned original public corpus named above.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/node-replay-coordinator",
+    "mrzeku2000xttt/blood-kaspa/blood-port/node-state-replay-service"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

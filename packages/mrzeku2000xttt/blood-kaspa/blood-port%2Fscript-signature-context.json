@@ -1,0 +1,67 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/script-signature-context",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/script-signature-context",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_script_signature_context",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_script_crypto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_signature_verification",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/script-signature-context/README.md",
+  "readme": "# Experimental canonical single-input transaction signature context\n\nComposes the existing Blood sighash and signature-verification modules. It does not sign, construct a wire transaction, access a wallet, retrieve UTXOs, broadcast or spend funds. Earlier modules remain unchanged.\n\n## Supported subset\n- Native transaction version 0, exactly one input, 1–128 outputs; no payload, gas or non-native subnetworks.\n- The previous output script version is exactly 0. Spent script must be either `20 <32-byte x-only key> ac` (P2PK Schnorr) or `21 <33-byte compressed key> ab` (P2PK-ECDSA). The one signature operation must be committed as `Sigops(1)`. No v1/budget/covenant/P2SH/multisig or noncanonical scripts.\n- Signature script is exactly `41 <64 raw signature bytes> <sighash type>`. No empty signature, trailing data, arbitrary script opcodes, non-minimal push, or unsupported mode. Supported modes are 01, 02, 04, 81, 82, 84 (ALL/NONE/SINGLE ± ANYONECANPAY).\n- Previous amount and each output amount must be positive and within published MAX_SOMPI; output sum cannot exceed supplied input amount. Outputs must be version 0 with no covenant binding and individually at most 10,000 script bytes (digest module's total lab bound also applies). Recipient script semantics are NOT evaluated.\n- `prepare_standard_spend` returns the exact transaction-dependent digest and associated raw operands from the canonical script(s). That result **does not mean the signature is valid**.\n- `verify_standard_spend` recomputes the digest itself using script-crypto, invokes the appropriate untouched pure-Blood crypto verifier and returns `VerifiedSignature` only when valid, recording the algorithm, digest, mode and used sigops of 1. A caller cannot pass a precomputed digest or a pre-approved Prepared to this API. Encoding, arithmetic, digest, shape and verification failures are hard rejects. It deliberately does not simulate full opcode/NULLFAIL/error precedence rules or activation/metering.\n\nThe UTXO amount, script and outpoint are **caller-supplied statements**, not independently authenticated network state. No coinbase maturity, UTXO availability, covenant activation, DAA/block context, lock-time or sequence validity, storage mass, fees, double-spend prevention, scripts beyond the selected template, real network validation or full-node acceptance claim. Experimental unaudited public-only verification, not a production crypto or transaction engine.\n\n## References and verification\n- Pinned Rusty Kaspa 2.3.0 `crypto/txscript/src/standard.rs` (`pay_to_pub_key`, `pay_to_pub_key_ecdsa`), `crypto/txscript/src/opcodes/mod.rs` (`OpCheckSig`/`OpCheckSigECDSA`), `consensus/core/src/hashing/sighash.rs` and `sighash_type.rs` (digest modes), and `consensus/core/src/constants.rs` MAX_SOMPI.\n- Test data **only** from pinned upstream Kaspa `crypto/txscript/test-data/script_tests.json` public synthetic rows 678 (Schnorr) and 679 (ECDSA), file SHA256 be49304b40f56e83240f73be088626aa8e441a0b319372239bb5fe4911dc99aa. Both signatures verify on their original upstream 32-byte messages. These are raw-digest positives, not transaction-context positives.\n- The two original witnesses are placed into deliberately synthetic contexts with fictional outpoints and amounts. All six known hash types for each algorithm produce exact independently computed digests and intentionally reject the mismatched existing signatures. Seven additional changes to the synthetic Schnorr input/output context produce new digests and still reject. No signature generation or private-key use to manufacture positive transaction fixtures.\n- Published upstream positive: pinned consensus/src/processes/transaction_validator/tx_validation_in_utxo_context.rs (SHA256 8e6f22b0f0280df9c3baad39654e3ce15c0b25cc5a97b720add1bbdc721e6786) check_signature_test contains an existing single-input v0 transaction signature, public outpoint, amount and outputs and explicitly expects signature checking to succeed. That independently sourced public Schnorr context verifies. Its check_incorrect_signature_test changes the previous output key and expects failure; the derived digest differs and the signature is rejected here. Seven additional mutations (outpoint ID/index, sequence, lock time, UTXO value, output value and script) invalidate the known-successful witness. No user archive fixture used.\n- `generate_vectors.py --check` independently reconstructs transaction digests with Python hashlib and uses the earlier independent affine public verification oracle. It confirms all 30 generated raw-digest/mode/mutation outcomes before producing frozen Blood tests (SHA256 11ed2fee85cd401661ad7fc7bc479d98f281bb3c35cd4c6bce23786cc06c264b). Nine direct Blood tests check malformed versions/commitments/keys/witness/scripts/sighash types and values.\n- The package contains no private user archive fixtures or identifiers, historical personal transaction records, or associated linked ledger data. A private validation checkpoint is not part of these sources or the public test counts. A reproducible public upstream transaction-context positive exists for Schnorr; **a signed ECDSA transaction-context positive remains outstanding**. Raw ECDSA KAT successes and negative context checks are not substitutes for positive end-to-end transaction consensus coverage.\n- Source-only workspace runner stages the new package plus **verbatim** `script-crypto/{package,hash_ops,sighash}.blood` and `signature-verification/{package,verify}.blood`. No copies are maintained in this package and no existing tests or source are modified. It exercises the composition, not fabricated results.\n\nRun with Blood 0.0.22 on PATH and a disk-backed TMPDIR. With the native compiler established, use `./test.sh --native`; otherwise `./test.sh` runs the fixture check, compiler check/lint and VM tests.\n\nVerified with pinned Blood 0.0.22: **39/39 VM and 39/39 native**, zero failed/skipped/refused tests, check passed, zero lint findings. The positive upstream transaction witness passed in both actual Blood engines. See verification.log. Public-only candidate was checked against the private checkpoint's identifiers and witness/controlling script data; no matches.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-continuous-pruning-advance",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-continuous-pruning-replay",
+    "mrzeku2000xttt/blood-kaspa/blood-port/historical-indexed-state-replay",
+    "mrzeku2000xttt/blood-kaspa/blood-port/historical-large-state-replay",
+    "mrzeku2000xttt/blood-kaspa/blood-port/historical-transaction-acceptance",
+    "mrzeku2000xttt/blood-kaspa/blood-port/p2sh-multisig-context",
+    "mrzeku2000xttt/blood-kaspa/blood-port/transaction-context-multiinput"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

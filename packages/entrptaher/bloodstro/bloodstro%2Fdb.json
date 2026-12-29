@@ -1,0 +1,74 @@
+{
+  "key": "entrptaher/bloodstro/bloodstro/db",
+  "owner": "entrptaher",
+  "repo": "bloodstro",
+  "path": "bloodstro/db",
+  "repo_id": 1509410988,
+  "first_party": false,
+  "name": "bloodstro.db",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Stdio",
+    "Env"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "48361ec6f2d3ba815a1cdb2c4cb25d8d9aab13db",
+  "latest_commit": 1798559360,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bloodstro/db/README.md",
+  "readme": "# bloodstro.db\n\nAstro DB for Bloodstro, on Blood's own `sql`, `bsqlite` (pure-Blood SQLite) and `pg` packages. Astro 7 removed `@astrojs/db`; this follows its last release, 0.21.3.\n\n## Project layout\n\n```\ndb/config.blood         namespace db.config; pub fn config() -> bloodstro.db.DbConfig\ndb/seed.blood           namespace db.seed;   pub fn seed() needs { sql.Db } fails { sql.Error }   (optional)\n.bloodstro/content.db   the local database (Astro: .astro/content.db), recreated from the schema on every dev start and build\n```\n\n```blood\nnamespace db.config\n\npub fn config() -> bloodstro.db.DbConfig {\n    bloodstro.db.define_db([\n        bloodstro.db.define_table(\"Comment\", [\n            bloodstro.db.text(\"author\"),\n            bloodstro.db.text(\"body\"),\n            bloodstro.db.boolean(\"flag\").default_bool(false),\n            bloodstro.db.number(\"score\").default_int(0),\n            bloodstro.db.date(\"at\").default_sql(\"CURRENT_TIMESTAMP\"),\n            bloodstro.db.json(\"meta\").optional(),\n            bloodstro.db.text(\"note\").optional().unique(),\n        ]).index([\"author\"], false),\n    ])\n}\n```\n\nColumns: `text number boolean date json`, then `.primary_key() .optional() .unique() .default_str/int/float/bool/date/json/sql(..) .references(table, column)`. Tables: `.index(on, unique)`, `.named_index(name, on, unique)`, `.foreign_key(columns, table, columns)`. A table without a primary key gets Astro's implicit `_id INTEGER PRIMARY KEY`. The DDL is byte for byte what `@astrojs/db` writes (`db_schema`). Dates are ISO 8601 text, json columns hold JSON text, booleans are 0/1.\n\n## Queries\n\nEvery value is a bound parameter; table and column names are checked identifiers. Rows decode into your own `@derive(sql.Row)` structs.\n\n```blood\n@derive(sql.Row)\npub struct Comment { pub _id: i64, pub author: str, pub body: str, pub flag: bool, pub score: i64, pub note: Option<str> }\n\nlet rows: Vec<Comment> = bloodstro.db.select(\"Comment\").filter(bloodstro.db.eq(\"author\", \"ada\")).order_by(bloodstro.db.desc(\"score\")).limit(10).all<Comment>()?\nlet n = bloodstro.db.select(\"Comment\").filter(bloodstro.db.gt(\"score\", 4i64)).count()?\nlet made: Comment = bloodstro.db.insert(\"Comment\").set(\"author\", \"cy\").set(\"body\", \"hi\").returning_one<Comment>()?\nlet changed = bloodstro.db.update(\"Comment\").set(\"score\", 100i64).filter(bloodstro.db.eq(\"author\", \"ada\")).exec()?\nlet gone = bloodstro.db.delete_from(\"Comment\").filter(bloodstro.db.eq(\"author\", \"bob\")).exec()?\n```\n\nPredicates: `eq ne gt gte lt lte like is_null is_not_null in_array not_in_array and or`; ordering `asc desc`. Integer literals need a type (`4i64`). `update` and `delete_from` without `.filter` fail with `Usage` unless you write `.all_rows()`. `bloodstro.db.now_iso()` is `new Date().toISOString()`.\n\nThese functions need `sql.Db`. Seed files, `db execute` files and tests already have it. A site gets this package (and\n`sql`, `sql.sqlite`) when one of its sources mentions `bloodstro.db`: `bloodstro/cli/src/gen.blood` copies `db` and `db/hrana`\ninto the generated project and adds them to its workspace. The generated main opens one pool per server process\n(`.bloodstro/content.db`, or `BLOODSTRO_DATABASE_FILE`) and every page, prerendered or on demand, runs inside it.\nPage frontmatter queries directly, and a failure answers 500:\n\n```\n---\nlet rows: Vec<site.lib.cm.Row> = bloodstro.db.select(\"Comment\").all<site.lib.cm.Row>()?\n---\n```\n\nEndpoints, actions and middleware are your own Blood files: give the handler `needs { sql.Db }` and it gets the same pool.\n\n```blood\npub fn post(ctx: bloodstro.rt.Ctx) -> http.Response needs { sql.Db } {\n    let r = try { bloodstro.db.insert(\"Comment\").set(\"author\", \"zed\").set(\"body\", ctx.body_text()).exec()? }\n    if r is .Ok(_) { http.Response.text(200, \"ok\") } else { http.Response.text(500, \"db error\") }\n}\n```\n\nTransactions (Astro: `db.transaction`): every write inside commits together, and a failure rolls all of them back. Use the `_in(mut tx)` forms (`all_in`, `count_in`, `exec_in`) inside `sql.tx_write`. A plain call inside the block would wait for the writer the transaction holds.\n\n```blood\nlet n = sql.tx_write(|mut tx: sql.Tx| -> i64 {\n    let _ = bloodstro.db.insert(\"Comment\").set(\"author\", \"a\").set(\"body\", \"1\").exec_in(mut tx)?\n    bloodstro.db.update(\"Comment\").set(\"score\", 2i64).filter(bloodstro.db.eq(\"author\", \"a\")).exec_in(mut tx)?\n})?\n```\n\n`bloodstro.db.batch([..])` runs built queries in one transaction. A page that runs outside the generated main (a\nstandalone Blood program, a test) opens the database itself: `bloodstro.db.page(try { provide { sql.sqlite.Open(bloodstro.db.db_file(), .{}) } { ... } })?`, where `page` logs a database failure and fails, which generated site code answers with a 500.\n\nTyped rows: `bsdb structs --root <project>` writes `.bloodstro/db/rows.blood` with one `@derive(sql.Row)` struct per table (`db.rows.Comment`).\n\n## The `bsdb` driver\n\n`bash bloodstro/db/scripts/build.sh` builds `bloodstro/db/out/bsdb`. `bsdb <command> --root <project>` generates a workspace for the project's `db/config.blood` and `db/seed.blood` under `<store>/dbtool/<framework key>/ws` (the store is `$BLOODSTRO_STORE`, else `~/.cache/bloodstro/store`), builds it with `blood` (the first build on a machine takes about 45 s, later ones a few seconds) and runs it. Commands: `prepare` (recreate the local database and seed it), `ddl` (print the recreate statements), `structs`, `push [--dry-run] [--force-reset]`, `verify [--json]`, `execute <file> [--remote]`, `shell --query <sql> [--remote]`. Remotes come from `BLOODSTRO_DB_REMOTE_URL` (or `DATABASE_URL`): a SQLite file (`file:x.db`), PostgreSQL (`postgres://user:password@host/db`), or libSQL over HTTP (`libsql://`, `https://`, `http://`, with the token in `BLOODSTRO_DB_APP_TOKEN`).\n\nPerformance (`bash bloodstro/db/bench/run.sh <dbbench binary> <astro-db dir>`: 10,000 rows, median of 5, compared with @astrojs/db's libSQL + drizzle on the same file, both in WAL mode): a point select takes 6.4 µs (vs 118 µs), a 100-row range 61 µs (vs 749 µs), an autocommit insert 17 µs (vs 99 µs), and peak RSS is 9.4 MB (vs 322 MB).\n\n## Pages on a remote database\n\nA built server reads its database provider when the process starts (generated main): `BLOODSTRO_DB_REMOTE_URL` (or `DATABASE_URL`) unset or `file:` uses the local SQLite file; `postgres://...` a PostgreSQL pool (`sql.pg`); `libsql://`, `https://`, `http://` libSQL over HTTP with `BLOODSTRO_DB_APP_TOKEN`. The same pages and endpoints run on all three. `bloodstro build` prerenders against the remote when the variable is set during the build. Push the schema first with `bloodstro db push` (same variable). An unreachable remote answers 500 and logs a database error; the server keeps running. Conformance area: `db_remote.py`.\n\n## Sessions in Redis\n\n`session: SessionConfig { enabled: true, driver: \"redis\" }` keeps each session in one Redis key (`bloodstro:session:<id>`, JSON value, expiry = `ttl_seconds`, renewed on every write). The URL comes from `BLOODSTRO_REDIS_URL`, else `REDIS_URL`, else `redis://127.0.0.1:6379/0` (`rediss://` for TLS). It needs no database in the site. If Redis is down, pages still answer and the failed read or write is logged. Package `db/rsession`; with `driver: \"redis\"` in the config, `bloodstro/cli/src/gen.blood` copies that package into the generated project, writes `site/redis_session.blood` (which calls `bloodstro.db.rsession`) and makes the generated server load a session before the gate and save it before the response is sealed. Conformance area: `db_redis.py`.\n\n## Tests\n\n```text\nTEST=1 bash bloodstro/db/scripts/build.sh                              # unit tests, from a private workspace copy\nONLY=db_schema,db_local,db_query bash bloodstro/conformance/run.sh     # black-box areas (conformance/areas/db_*.py)\n```\n\n`build.sh` also builds `bloodstro/db/out/bsdb`; the conformance areas diff against a real `@astrojs/db` 0.21.3\ninstall kept in `~/.cache/bs-db/astro-db`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "entrptaher/bloodstro/bloodstro/db/bench",
+    "entrptaher/bloodstro/bloodstro/db/runner"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

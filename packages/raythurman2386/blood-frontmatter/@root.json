@@ -1,0 +1,58 @@
+{
+  "key": "raythurman2386/blood-frontmatter",
+  "owner": "raythurman2386",
+  "repo": "blood-frontmatter",
+  "path": "",
+  "repo_id": 1508157234,
+  "first_party": false,
+  "name": "frontmatter",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Flat YAML-style frontmatter reader for Markdown, in pure Blood.",
+  "topics": [
+    "blood-lang",
+    "blood-package",
+    "frontmatter",
+    "markdown",
+    "muninn",
+    "parser"
+  ],
+  "default_branch": "main",
+  "latest_sha": "267bdb87230e5d64d81d8d48540e8bfcc2a1a533",
+  "latest_commit": 1798003179,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# frontmatter\n\nA minimal, read-only reader for a note's leading flat YAML-style frontmatter, written in pure\nBlood (`caps: []`, no FFI, no runtime dependencies).\n\nIt is a direct Blood port of Muninn's Rust `frontmatter` module: `key: value` scalars, single and\ndouble quoted values, `- item` lists under the previous key, `[a, b]` flow lists, comments, CRLF\nand a leading UTF-8 BOM. It keeps the byte offset where the block ends so a Markdown body scanner\ncan skip it. Nested indented maps are ignored and nothing is rewritten.\n\n## Fit in the Blood ecosystem\n\n- Complements [`wikilink`](https://github.com/raythurman2386/blood-wikilink) for a lightweight\n  Obsidian/Markdown vault toolkit without a full YAML dependency.\n- Mirrors Muninn's intentionally flat, conservative semantics: quoted scalars, comments, lists\n  and body offsets match the Rust reader; full YAML (anchors, nested maps, multi-line scalars)\n  belongs to a larger YAML package.\n- The package is named top-level `frontmatter` rather than `md.frontmatter`: Blood only lets\n  packages share a dotted prefix when they come from one repository, and fetched external\n  packages cannot nest under the official `md` package.\n\n## Install\n\n```sh\nblood pkg add github:raythurman2386/blood-frontmatter@v0.1.0 --name frontmatter\n```\n\nOr use a local checkout while developing:\n\n```sh\nblood pkg add ../blood-frontmatter --name frontmatter\n```\n\n## Public API\n\n```blood\nnamespace frontmatter\n\n@derive(std.Eq, std.Show)\npub enum FrontmatterValue {\n    Text(str)\n    List(Vec<str>)\n}\n\n@derive(std.Eq, std.Show)\npub struct Frontmatter { … }\n\npub fn parse(source: str) -> Frontmatter\npub fn Frontmatter.parse(source: str) -> Frontmatter\n\npub fn Frontmatter.body_start(f: Frontmatter) -> u64\npub fn Frontmatter.get(f: Frontmatter, key: str) -> Option<FrontmatterValue>\npub fn Frontmatter.entries(f: Frontmatter) -> Vec<(str, FrontmatterValue)>\npub fn Frontmatter.text(f: Frontmatter, key: str) -> Option<str>\npub fn Frontmatter.list(f: Frontmatter, key: str) -> Option<Vec<str>>\npub fn Frontmatter.len(f: Frontmatter) -> u64\npub fn Frontmatter.is_empty(f: Frontmatter) -> bool\n```\n\nBecause Blood has no lifetime parameters, getters return owned values (`Option<str>`,\n`Option<Vec<str>>`, cloned `FrontmatterValue`); `entries()` replaces Rust's borrowed `iter()`.\n\n### Example\n\n```blood\nlet source = \"---\\ntitle: Board\\nkanban-plugin: \\\"board\\\"\\ntags: [alpha, \\\"beta gamma\\\"]\\n---\\nbody\\n\"\nlet front = frontmatter.Frontmatter.parse(source)\nassert front.text(\"title\") == .Some(\"Board\")\nassert front.text(\"kanban-plugin\") == .Some(\"board\")\nassert front.list(\"tags\") is .Some(items) && items.len() == 2\nassert source[front.body_start()..source.len()] == \"body\\n\"\n```\n\n## Parsing rules\n\n- **Opening/closing:** optional UTF-8 BOM, then a line whose trimmed-end is `---`. The block closes\n  on a line whose trimmed-end is `---` or `...`. An unterminated block is ordinary body text\n  (`body_start` 0).\n- **Thematic break guard:** a leading `---` block is frontmatter only after at least one\n  parseable `key: value` line. Otherwise the whole file is body (a thematic break).\n- **Keys:** first `:` on a line; `foo:: bar` is skipped as an inline field; keys are trimmed and\n  must be non-empty with no Unicode whitespace. `key:` with no value creates no entry (but counts\n  toward the at-least-one-key guard), and list items following it attach to that key.\n- **Values:** scalars are trimmed, a trailing ` # comment` (at start or after whitespace, outside\n  quotes) is removed, and matching surrounding `'…'`/`\"…\"` quotes are unquoted. Single quotes\n  unescape `''` → `'`; double quotes drop backslashes (`\\\"` → `\"`, `\\\\` → `\\`, other escapes keep\n  the next character literally). `[...]` is a flow list split on commas outside quotes; empty\n  flow items are dropped.\n- **Lists:** a line whose leading-trimmed form starts with `-` attaches to the previous key.\n  `- item` and `-item` (no space) are rejected; a bare `-` adds an empty item. A scalar followed\n  by list items keeps its scalar value. Indented non-list lines (nested maps) are ignored.\n- **Duplicates:** `get(key)` returns the first entry with that key; `entries()` preserves every\n  entry in file order, including duplicate keys. Repeated keys and list/scalar conflicts follow\n  Muninn's flat-reader behavior exactly.\n- **Unicode whitespace:** trimming and whitespace checks use the Unicode White_Space property,\n  matching Rust `char::is_whitespace` (not just ASCII).\n- **Offsets:** `body_start()` is the byte offset immediately after the closing line (and includes\n  any BOM at the start of the file). It is 0 when there is no frontmatter.\n\n## Limitations\n\n- Read-only and flat by design: no nested maps, block scalars, anchors, tags, merge keys or\n  multi-document YAML. Use a full YAML package when that is needed.\n- Does not preserve comments/formatting or write frontmatter back.\n- No line-ending normalization: offsets and rules work on LF, CRLF and a final unterminated line.\n\n## Testing\n\n```sh\nblood check\nblood test .\nblood lint frontmatter\n```\n\nThe suite has 16 tests: 13 behavior/edge tests (including every Rust parity case) and 3\n`verify.property` shrinking properties (generated Markdown fragments, arbitrary valid UTF-8,\nand generated valid frontmatter round-trips).\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "raythurman2386/blood-vault/pkg/vault_core"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

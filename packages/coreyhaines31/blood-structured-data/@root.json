@@ -1,0 +1,76 @@
+{
+  "key": "coreyhaines31/blood-structured-data",
+  "owner": "coreyhaines31",
+  "repo": "blood-structured-data",
+  "path": "",
+  "repo_id": 1512913054,
+  "first_party": false,
+  "name": "sdcheck",
+  "version": "0.1.0",
+  "toolchain": "0.0.23",
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Env",
+    "Stdio"
+  ],
+  "entry": "sdcheck.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Open-source marketing primitive in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "030eea802160c215ffb32bd3e891ac0f72fe0705",
+  "latest_commit": 1798327554,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-structured-data\n\n`sdcheck` is a small command-line checker for the structured data on one web page. Give it a local HTML file or a URL and it finds the page's JSON-LD, checks it, and tells you what is broken or missing. It exits non-zero when structured data is missing or invalid, so it fits in a CI step or a pre-publish script.\n\nIt is written in [Blood](https://github.com/anomalyco/blood), Anomaly's systems language, and builds to one native binary. It has no accounts, no hosted service, no analytics and no telemetry. The only network request it makes is fetching the URL you give it.\n\n> [!WARNING]\n> **Blood is early pre-alpha.** It changes often and has no backward compatibility before 1.0, and its TLS code is unaudited. This project pins Blood 0.0.23. Treat `sdcheck` as a useful v1 tool, not production infrastructure.\n\n## What it checks\n\n`sdcheck` does not do full schema.org validation. It checks these things and nothing else:\n\n- **JSON-LD blocks.** Every `<script type=\"application/ld+json\">` on the page, including several blocks per page, a list of objects in one block, and `@graph`. Blocks inside HTML comments are ignored.\n- **Valid JSON.** A block that does not parse is an error, with the page line and column of the problem.\n- **`@context`.** Each top-level object needs a `@context` of `https://schema.org` (`http://`, a trailing slash, a list containing it, or an object with `\"@vocab\": \"https://schema.org\"` also pass). Missing or any other context is an error. Items in `@graph` inherit the container's context.\n- **`@type`.** Each top-level object and each `@graph` item needs a `@type`, as a string or list of strings. `https://schema.org/Product` and `schema:Product` count as `Product`.\n- **Common fields for eight types.** Missing required fields are errors and missing recommended fields are warnings. A field that is `null`, `\"\"`, `[]` or `{}` counts as missing. \"One of\" means any one of the listed fields is enough.\n\n| Type | Required | Recommended |\n|---|---|---|\n| Article, BlogPosting | `headline` | `image`, `author`, `datePublished`, `dateModified`, `publisher` |\n| Product | `name`; one of `offers`, `review`, `aggregateRating` | `image`, `description`, `brand`; one of `sku`, `gtin`, `gtin8`, `gtin12`, `gtin13`, `gtin14`, `mpn` |\n| Product `offers` (each) | one of `price`, `lowPrice`, `priceSpecification`; one of `priceCurrency`, `priceSpecification` | `availability` |\n| Organization | `name` | `url`, `logo`, `sameAs` |\n| WebSite | `name`, `url` | |\n| FAQPage | `mainEntity`; each item is a `Question` with `name` and an `acceptedAnswer` that has `text` | |\n| BreadcrumbList | `itemListElement`; each item has `position`, `name` (or `item.name`), and `item` (except the last item, the current page) | |\n| LocalBusiness | `name`, `address` | `telephone`, `url`, `image`, `geo`, one of `openingHoursSpecification`, `openingHours`, `priceRange` |\n\nThese lists follow the fields Google's structured data guides ask for most often, simplified. They are this tool's own choice of what to check, not an official list, and search engines may want more or less.\n\nOther types, such as `Person` or `Recipe`, pass the `@context` and `@type` checks and get an `info` note that their fields were not checked.\n\n**Extra context, not checks.** The report also lists the page's canonical links and Open Graph tags. It warns about more than one canonical link, and notes when there is no canonical link, no Open Graph, or no `og:title`, `og:type`, `og:image` or `og:url`. These notes never fail the run.\n\n## Build\n\nYou need Blood 0.0.23 and Clang 16 or newer. Blood supports macOS 15+ on Apple Silicon and Linux on x86-64 (Haswell or newer) or arm64.\n\n```sh\ncurl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\ngit clone https://github.com/coreyhaines31/blood-structured-data\ncd blood-structured-data\nblood build -o sdcheck\n```\n\n`package.blood` pins the toolchain with `toolchain: \"0.0.23\"`, and `package.lock` pins Blood's `html` and `http` packages to the v0.0.23 tag. The first build downloads those packages from GitHub.\n\n## Run\n\n```sh\n./sdcheck page.html\n./sdcheck https://example.com/blog/post\n./sdcheck --json https://example.com/ > report.json\n```\n\nA page with missing fields:\n\n```text\n$ ./sdcheck fixtures/missing-fields.html\nsdcheck: fixtures/missing-fields.html\n\nJSON-LD block 1 (line 5)\n  Product\n    warning  Product: missing recommended \"description\"\n    warning  Product: missing recommended \"brand\"\n    warning  Product: missing recommended one of \"sku\", \"gtin\", \"gtin8\", \"gtin12\", \"gtin13\", \"gtin14\", \"mpn\"\n    error    Product offers[0]: missing required one of \"priceCurrency\", \"priceSpecification\"\n    warning  Product offers[0]: missing recommended \"availability\"\n\nJSON-LD block 2 (line 14)\n  LocalBusiness\n    error    LocalBusiness: missing required \"address\"\n    warning  LocalBusiness: missing recommended \"url\"\n    warning  LocalBusiness: missing recommended \"image\"\n    warning  LocalBusiness: missing recommended \"geo\"\n    warning  LocalBusiness: missing recommended one of \"openingHoursSpecification\", \"openingHours\"\n    warning  LocalBusiness: missing recommended \"priceRange\"\n\nPage\n  info     no canonical link\n  info     no Open Graph tags\n\nFAIL: 2 JSON-LD blocks, 2 entities, 2 errors, 9 warnings\n```\n\n`--json` prints the same report as JSON: `ok`, `errors`, `warnings`, each block with its `line`, `valid_json`, `findings` and `entities` (each with `path`, `types` and `findings`), page-level `page` findings, `canonical` and `open_graph`. Each finding has a `level` (`error`, `warning` or `info`) and a `message`.\n\n| Exit status | Meaning |\n|---|---|\n| 0 | The page has JSON-LD and no errors. Warnings and notes are allowed. |\n| 1 | Structured data is missing or has at least one error. |\n| 2 | Bad arguments, or the file or URL could not be read. |\n\nURLs can be `http://` or `https://`. `sdcheck` follows up to 10 redirects, gives up after 30 seconds, and reads at most 10 MiB. It allows `localhost` and private addresses, so you can check a local dev server or a staging site.\n\n## Test\n\n```sh\nblood test        # 29 unit and fixture tests\ntests/e2e.sh      # 30 checks against the built binary and a local HTTP server\n```\n\nThe tests use only the HTML files in `fixtures/`, an in-memory HTTP stub, and a local Python HTTP server on `127.0.0.1` (`tests/serve.py`, which needs Python 3). They never reach the public internet.\n\n## Limits of v1\n\n- It checks one page per run. It does not crawl.\n- It reads only JSON-LD. Microdata and RDFa are not read.\n- It checks field presence, not values: it does not check that dates are dates, URLs resolve, images exist, or enumerations such as `availability` use schema.org values.\n- Subtypes are not mapped to their parents, so `NewsArticle` or `Restaurant` get only the `@context` and `@type` checks.\n- Only top-level objects, `@graph` items, Product offers, FAQ questions and breadcrumb items are checked. Other nested objects, such as an `author` or `publisher`, are not.\n- It reads the HTML the server sends. JSON-LD that JavaScript adds after the page loads is not seen.\n- It does not follow `<meta http-equiv=\"refresh\">`, does not send cookies, and treats the page as UTF-8.\n- HTTPS fetching uses Blood's unaudited TLS. The tests cover HTTP only, because they never use the public internet.\n\n## Other Blood primitives\n\nOther small open-source tools in the same set of Blood primitives:\n\n- [blood-analytics](https://github.com/coreyhaines31/blood-analytics): a small self-hosted collector for pageviews and custom events\n- [blood-seo-crawler](https://github.com/coreyhaines31/blood-seo-crawler): crawls a site and reports SEO problems\n- [blood-forms](https://github.com/coreyhaines31/blood-forms): a single-binary endpoint that stores HTML form submissions\n- [blood-links](https://github.com/coreyhaines31/blood-links): a short-link and UTM redirector with click reports\n- [blood-email-verifier](https://github.com/coreyhaines31/blood-email-verifier): checks whether an email address can receive mail\n- [blood-sitemap](https://github.com/coreyhaines31/blood-sitemap): checks sitemaps and robots.txt, and generates sitemaps\n- [blood-og-image](https://github.com/coreyhaines31/blood-og-image): writes 1200x630 Open Graph PNG images\n- [blood-link-preview](https://github.com/coreyhaines31/blood-link-preview): reads a page's title, description, and Open Graph and Twitter tags\n- [blood-uptime](https://github.com/coreyhaines31/blood-uptime): checks a site's status, response time, and TLS certificate expiry\n- [blood-webhooks](https://github.com/coreyhaines31/blood-webhooks): stores incoming webhooks and forwards them with retries\n- [blood-invoice](https://github.com/coreyhaines31/blood-invoice): renders an invoice PDF from JSON\n- [blood-email-auth](https://github.com/coreyhaines31/blood-email-auth): checks a domain's SPF, DMARC, and DKIM records\n- [blood-llms-txt](https://github.com/coreyhaines31/blood-llms-txt): checks that a site's llms.txt exists and has the usual shape\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n\n## Next step\n\nIf you want help fixing or writing structured data, [Marketing Skills](https://marketing-skills.com) by Corey Haines includes SEO and schema skills for AI agents.\n\n[Magister](https://magistermarketing.com/) is a marketing agent platform that gives AI agents marketing context and tools.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

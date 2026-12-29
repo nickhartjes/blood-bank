@@ -1,0 +1,71 @@
+{
+  "key": "onenoted/blood-strata",
+  "owner": "OneNoted",
+  "repo": "blood-strata",
+  "path": "",
+  "repo_id": 1506278982,
+  "first_party": false,
+  "name": "strata.cli",
+  "version": "0.7.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "strata.cli.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "strata",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Power-loss safe journal for sensor readings on NOR flash, with a simulator to pull the plug on, written in Blood",
+  "topics": [
+    "blood",
+    "bloodlang",
+    "crash-safe",
+    "data-logger",
+    "embedded",
+    "fault-injection",
+    "flash-memory",
+    "journaling",
+    "model-checking",
+    "nor-flash",
+    "ring-buffer",
+    "simulator",
+    "spi-flash",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d25b37e4b5d748a2e7bdd67d29a9d033925fa9a7",
+  "latest_commit": 1798490715,
+  "versions": [
+    "v0.7.0",
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Strata\n\n[![CI](https://github.com/OneNoted/blood-strata/actions/workflows/ci.yml/badge.svg)](https://github.com/OneNoted/blood-strata/actions/workflows/ci.yml)\n\nStrata is a power-loss safe journal for sensor readings on NOR flash, written in Blood. It comes with a simulated flash chip where you can pull the plug yourself.\n\n[Try it live](https://onenoted.github.io/blood-strata/) | [Docs](docs) | [Releases](https://github.com/OneNoted/blood-strata/releases)\n\n[![All 2048 bits of the simulated flash after a power cut: twelve saved readings in pink, one that stopped after 10 of its 16 bytes in yellow, and the plug pulled out of its socket](docs/strata.webp)](https://onenoted.github.io/blood-strata/)\n\n## What you can do with it\n\n- **Cut a write at any byte** and see what is left: `strata append ring.img 3 110 3850 --cut 15`, or with the plug on the [live page](https://onenoted.github.io/blood-strata/).\n- **Check the promise yourself.** `mise run prove` visits every state of small chips and cuts each write after every byte, 5,563,663 writes and cuts for the chip on the page. [What it covers](docs/proof.md)\n- **Run a logger** with a queue, regular power cuts and flash that wears out: `strata simulate ring.img --cut-every 181 --endurance 2`. [The ring](docs/ring.md)\n- **Look at the SPI pins** of a write in GTKWave or PulseView: `strata trace ring.img 3 130 3830 --vcd -o write.vcd`. [The SPI bus](docs/spi.md)\n- **Keep files and directories** on a 64 KiB volume and get earlier versions back: `strata fs notes.img init`. [Files on a volume](docs/volume.md)\n- **Use it as a library** from Blood or, through WebAssembly, from JavaScript. [The library](docs/library.md)\n\n## Install\n\nIn the browser there is nothing to install: [open the live page](https://onenoted.github.io/blood-strata/).\n\nPrograms for Linux (x86-64 and ARM) and macOS (ARM) are in the [latest release](https://github.com/OneNoted/blood-strata/releases/latest). Take `strata-linux-arm64.tar.gz` or `strata-macos-arm64.tar.gz` instead where it fits:\n\n```sh\ncurl -fsSL https://github.com/OneNoted/blood-strata/releases/latest/download/strata-linux-x86_64.tar.gz | tar xz\n./strata/strata --help\n```\n\nTo build it, install [Blood](https://blood-lang.org) and Clang, then:\n\n```sh\ngit clone https://github.com/OneNoted/blood-strata\ncd blood-strata\nblood pkg update\nblood build -o build/strata\n```\n\n## A first session\n\nA new image is a chip of 256 bytes, all erased. Write a reading (sensor 3, tick 100, value 3870), lose power one byte before the end of the second, and write a third.\n\n```console\n$ build/strata new ring.img\nring.img: 4 sectors of 4 slots, all erased\n$ build/strata append ring.img 3 100 3870\nserial 0 committed at byte 0\n$ build/strata append ring.img 3 110 3850 --cut 15\nstrata: power cut after 15 bytes\n$ build/strata append ring.img 3 120 3840\nserial 1 committed at byte 32\n$ build/strata map ring.img\nbyte  +0   +16  +32  +48\n   0  #0  torn   #1    .\n  64   .     .    .    .\n 128   .     .    .    .\n 192   .     .    .    .\n$ build/strata list ring.img\nserial  sensor  tick  value\n     0       3   100   3870\n     1       3   120   3840\n```\n\n## How it works\n\nA reading takes a slot of 16 bytes. Strata writes fifteen of them, reads them back, and only then writes the last one. Until that commit byte is there, the slot does not count. After a power cut there is nothing to repair: Strata finds the newest serial, skips what is incomplete and goes on in the next empty slot. When the ring is full, the oldest sector is erased and used again.\n\nFor people who read Blood, the interesting part is that the promise is checked by the compiler's own tools. The journal is pure code over a trait of five functions, `Nor`. The same `Ring` runs on the simulated chip, over the simulated SPI bus and inside the proof, where Blood's `verify` package explores all states. A test with `@budget` holds an append to zero allocations.\n\n| Folder | What is in it |\n| --- | --- |\n| [strata/journal](strata/journal) | The ring and its records. Start with [ring.blood](strata/journal/ring.blood) |\n| [strata/flash](strata/flash) | The `Nor` trait and the simulated chip |\n| [strata/spi](strata/spi) | A driver, a chip and a recorder for the SPI bus |\n| [strata/logger](strata/logger) | A main loop with a queue |\n| [strata/volume](strata/volume), [strata/archive](strata/archive) | Files, directories and collected readings |\n| [proof](proof) | The two proofs |\n| [cli](cli), [wasm](wasm), [site](site) | The command line, the WebAssembly library and the page |\n\nWith [mise](https://mise.jdx.dev), `mise run check`, `lint`, `test`, `build` and `site` do what they say. `test` includes the proof.\n\n## Limits\n\n- It has never run on hardware. There is no driver for a real chip, and Blood is pre-alpha and has no microcontroller target so far.\n- The full ring gives up its oldest sector to make room, with or without a power cut.\n- The model trusts a cell that reads as erased. After a real erase that was cut short, that can be wrong.\n- There is no error correction, no table of bad blocks and only one writer at a time.\n- Rings with 4 KiB sectors are tested, but too large for the complete proof.\n\n## More\n\n[Changelog](CHANGELOG.md)\n\n- [Kestrel](https://github.com/OneNoted/blood-kestrel) assembles, links and tests small RISC-V firmware\n- [Farad](https://github.com/OneNoted/blood-farad) simulates the circuit around the chip\n- [Etch](https://github.com/OneNoted/blood-etch) designs the board it sits on\n\nStrata is one of [24 projects written in Blood](https://github.com/OneNoted/blood-transfusions-boogaloo).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

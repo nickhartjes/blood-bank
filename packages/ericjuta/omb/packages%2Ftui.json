@@ -1,0 +1,141 @@
+{
+  "key": "ericjuta/omb/packages/tui",
+  "owner": "ericjuta",
+  "repo": "omb",
+  "path": "packages/tui",
+  "repo_id": 1508331260,
+  "first_party": false,
+  "name": "omb_tui",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "omb_bun_image",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "omb_diff",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "omb_js_regex",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "omb_mermaid",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "omb_natives_text",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "omb_onig",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "omb_utils",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "omb_wire",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "omb_xutf",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "oh-my-pi, the terminal coding agent, rewritten in Blood. Work in progress; usable now.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "edbb8c4e1d309725886f0511c5a4d726fb5e510b",
+  "latest_commit": 1798563352,
+  "versions": [],
+  "license": "MIT",
+  "stars": 12,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/tui/README.md",
+  "readme": "# omb_tui\n\nThe terminal interface of omb, a port of upstream `packages/tui`. A program describes its screen once. A Tern terminal draws that description itself; for any other terminal `omb_tui` paints it into rows.\n\nThis page is for anyone who writes interface code. `PARITY.md` lists what differs from upstream and what is still missing.\n\n## The model\n\nUpstream builds JSX nodes once and lets signals update them. Blood has neither JSX nor stored closures, so here the state is an ordinary struct and the screen is a function of it:\n\n1. `view` reads the state and declares nodes: `fn Composer.view(c: Composer, mut ui: omb_tui.Ui)`.\n2. `Ui` compares each declared node with the one that was there before. Nodes stay in memory between draws, and only real differences are marked.\n3. `on` receives an event, changes the state and says whether it handled the event: `fn Composer.on(mut c: Composer, move event: omb_tui.Event) -> bool`.\n4. After an event, `view` runs again.\n\nThere is nothing to subscribe to, no dirty flag to set and nothing to clean up. A changed state cannot be forgotten, except in three places where the code itself says what it depends on:\n\n- `deps` of `ui.each`: a body that reads anything besides its item, and does not name it there, shows the old value until the item changes.\n- `memo` of a container: its children stay as they were for as long as the number does.\n- Painters: a block is painted again when its node, a node inside it, the theme, or something it asked `cx` for changes. A painter that takes a fact from anywhere else keeps the old rows.\n\nThe test harness looks for all three (see [Tests](#tests)).\n\n## A component, before and after\n\nUpstream:\n\n```tsx\nexport function Composer(props: { model: ComposerModel }): JSXNode {\n\tconst m = props.model;\n\treturn (\n\t\t<col key=\"composer\" role={() => (m.shell() ? \"omp.editor.bash\" : \"omp.editor\")}\n\t\t\tonAction={act => { if (act === \"submit\") m.submit(); }}\n\t\t\tonKey={key => { if (key.id !== \"enter\") return false; m.submit(); return true; }}>\n\t\t\t<Show when={m.busy}><spinner key=\"busy\" /></Show>\n\t\t\t<editor key=\"input\" ref={node => { m.field = node; }} text={m.text} cursor={m.cursor}\n\t\t\t\tonEdit={event => m.edit(event)} />\n\t\t\t<For each={m.chips}>{chip => <card key={chip.id} role=\"omp.composer.chip\" head={chip.name}\n\t\t\t\tonToggle={() => m.open(chip.id)} />}</For>\n\t\t</col>\n\t);\n}\n```\n\nomb:\n\n```blood\n@derive(omb_tui.Act)\nenum Msg { Bar, Input, Chip { id: str } }\n\npub struct Composer { text: str, cursor: u64, busy: bool, shell: bool, chips: Vec<Chip> }\n\npub fn Composer.view(c: Composer, mut ui: omb_tui.Ui) {\n    ui.col(key: \"composer\", role: if c.shell { \"omp.editor.bash\" } else { \"omp.editor\" }, on: Msg.Bar.act()) { mut ui =>\n        if c.busy { ui.leaf(.Spinner(.None), key: \"busy\") }\n        ui.editor(c.text, omb_wire.TspEditorProps { cursor: .Some(c.cursor.to_f64()) }, ref: omb_tui.ref(\"composer\"), on: Msg.Input.act())\n        for chip in c.chips {\n            ui.leaf(.Card(.Some(Box.new(omb_wire.TspCardProps { head: .Some(.Text(chip.name.clone())) }))),\n                key: chip.id.clone(), role: \"omp.composer.chip\", on: Msg.Chip { id: chip.id.clone() }.act())\n        }\n    }\n}\n\npub fn Composer.on(mut c: Composer, move event: omb_tui.Event) -> bool {\n    match Msg.read(event.act) {\n        .Some(.Input) => match event.what {\n            .Edit(e) => e.apply(mut c.text, mut c.cursor),\n            _ => false,\n        },\n        .Some(.Bar) => match event.what {\n            .Key(k) => { if k.id == \"enter\" { c.submit(); true } else { false } },\n            .Action { name, .. } => { if name == \"submit\" { c.submit(); true } else { false } },\n            _ => false,\n        },\n        .Some(.Chip { id }) => match event.what {\n            .Toggle { .. } => { c.open(id); true },\n            _ => false,\n        },\n        .None => false,\n    }\n}\n```\n\nMatch the message first and write out every one of its cases. A message that is added later then does not compile until it is handled. A `_` over messages hides it, so it belongs only in the match over `event.what`.\n\n| Upstream | Here |\n|---|---|\n| `signal`, `computed`, `effect`, `batch`, `untrack` | a field; a function; code in `on`; nothing |\n| `<Show>`, `<Switch>`, `<For>` | `if`, `match`, `for` |\n| `<For>` over the transcript | `List` and `ui.each` |\n| `onEdit={..}`, `onAction={..}` | `on: Msg.Input.act()` and one `match` in `on` |\n| `ref={node => ..}`, `surface.focus(node)` | `ref: ref(\"composer\")`, `ui.focus(ref(\"composer\"))` in `view` |\n| `defineRolePainter`, `defineRoleWidget` | an arm of the application's `Looks` layer |\n| `term={..}` | `term: omb_tui.term(BashTerm { .. })`, read with `ui.term<BashTerm>(id)` |\n| `createContext` | a parameter |\n\n## Rules\n\n**Attributes** go by name after the content: `ui.text(\"ready\", key: \"state\", tone: .Some(.Muted))`. `At` lists them. The rarer ones are in `common`.\n\n**Kinds.** `text`, `md`, `col`, `row` and other common kinds have their own functions. Every kind can be declared with `ui.leaf(el, ..)` or `ui.node(el, ..) { .. }`, where `el` is the typed `omb_wire.TspElement`.\n\n**Identity.** Siblings are matched by kind, then by `key`, or by their order when they have none. Give a `key` to anything that can move or that appears among siblings of its kind. A kept node keeps its scroll position, its undo of kills and its Tern element.\n\n**Long lists.** Hold the blocks of a transcript in a `List<T>`. `list.edit(i) { mut b => .. }`, `push`, `insert` and `remove` record what they change, and `ui.each(list, deps) { mut ui, block => block.view(mut ui) }` looks only at that. The body declares exactly one node. If it reads anything besides the item, pass a number that changes with it as `deps`. `list.settle(i)` marks a block final, so a plain terminal may move it to its scrollback.\n\n**Memo.** `ui.col(memo: rev) { .. }` skips the body while `rev` stays the same. Use it only where a measurement asks for it; a normal draw takes microseconds.\n\n**Events** go to the nearest node with an `on`, then outwards until a component returns true. Keys do the same from the focused node; if nobody takes one, the field or list there uses it and sends the resulting `Edit` or `Select` the same way. What belongs to no component comes with an empty `act`: every report of the terminal before it goes anywhere (`What.Before`; `true` keeps it from the rest), a key or paste that nothing took, and text that the user copied (`What.Copy`). `screen.take_refused()` names the acts of events that every component refused, for the log. Actions carry the full name of their enum, so `Msg.read` never reads another component's. A parent passes on what it does not know: `if c.picker.on(event.clone()) { return true }`.\n\n**Focus** is part of the view: `ui.focus(ref(\"ask\"))`. The last call in a draw counts, so an open dialog, drawn after the composer, wins and gives the keyboard back by not being drawn.\n\n**Offsets** in edits and carets are bytes on character boundaries. The Tern renderer converts them to the UTF-16 units of the protocol.\n\n**Time.** Spinners, clocks and shimmer need no timer: a painter that calls `cx.now()` is painted again on each tick, and only while it is visible. For a delay in the logic, keep the time in the state and give the screen the next one as its deadline.\n\n**Async work.** One task owns the state and the screen. Others send it messages through a channel and wake the screen; the loop takes them before each draw:\n\n```blood\nwhile !app.done {\n    while app.inbox.try_recv() is .Ok(message) { app.hear(move message) }\n    screen.turn(mut app, app.deadline(), { app, mut ui => app.view(mut ui) }) { mut app, move event => app.on(move event) }\n}\nscreen.finish()\n```\n\nThe two callbacks may use the services of the function around them. Changes that arrive together become one frame. `turn` returns after each batch of input, when the deadline is over, and when a frame is due.\n\n## Starting and ending\n\n`Terminal.Process(env, options, prefix)` is the terminal of this process. It implements `Terminal`, which `Screen` uses, and `TerminalControl`, which the program uses for the title, the mouse, the cursor's shape, progress and notifications. `prefix` names this process in messages to the terminal, so two programs in one window do not mix them up.\n\n```blood\nprovide { omb_tui.Terminal.Process(omb_tui.TermEnv.new(env), omb_tui.ProcessOptions { hello: omb_tui.tsp_hello(version) }, \"omb-$pid\") } {\n    let screen = omb_tui.Screen.new(omb_tui.shipped_theme(\"dark\") ?? omb_tui.plain_theme(), omb_tui.TermOptions { title: \"omb\", role: \"omp.session\" })\n    // the loop above\n    screen.finish()\n}\n```\n\nThe layer needs the terminal that `omb_utils` guards against stray output. Provide these around it, with the program's `Env`, `Os` and `Dirs`:\n\n```blood\nprovide { std.os.Libc, omb_utils.DupSys, omb_utils.TerminalOutput.Live, omb_tui.Tmux.Live } { .. }\n```\n\nThe layer asks the terminal what it can do, puts it into raw mode and gives everything back when it ends, also when the program crashes. `screen.lost` says that the terminal is gone; end the program then. `screen.suspend()` and `screen.resume()` lend the terminal to an editor.\n\nThe program may change `screen.backend.options` at any time; the next frame follows. `pictures` says how many pictures are drawn at once, `scrollbar`, `wheel_lines` and `paint` how the document looks and moves.\n\n`ui.register_blob(bytes, mime)` keeps a picture and returns the name that `image` nodes show it by. `Paint.picture` draws one inside a look of the application.\n\n## Tern\n\nIn a Tern pane `Screen` sends the tree and Tern draws it. The program does nothing for that. It sends the first frame before the terminal has answered the greeting, and falls back to rows if nobody answers within a second.\n\n- In a view, `ui.is_native()` says who draws, `ui.supports(kind)` and `ui.has(feature)` what this Tern can do. Lists and memos are declared again when that changes. Outside, `screen` has the same questions.\n- `screen.is_shown()` is true when Tern has acknowledged everything and a window shows it. An answer that must be the user's own waits for that.\n- What a model or a file has written goes through `ui.markdown`. It keeps code blocks whole, and Tern cannot be made to load anything by it. `ui.md` is guarded too, but changes code that looks like a picture.\n- Text in a `term` never reaches Tern. A view gives it nodes instead, or a `canvas`, whose painted rows it gets as they are.\n- An overlay of the layer with `At.page` gets a surface of its own, with the role of the page.\n- `ui.cover_document()` keeps the document where it is and shows another one in its place.\n- A `settled` block of the document is forgotten here and may be dropped there. `screen.redescribe(node)` sends it again, `screen.renew()` says that the document is another one.\n- An overlay or picker names the node it stands at with `ref(\"field\").target()`, or by a path of keys from its own parent.\n\n## Terminal looks\n\nA painter turns a node into rows for a plain terminal:\n\n```blood\nfn paint_bash(ui: omb_tui.Ui, id: omb_tui.NodeId, mut cx: omb_tui.Paint) -> omb_tui.Block needs { omb_tui.Highlight, Looks } {\n    let body = cx.paint(ui, ui.child(id, 0), cx.width - 4)\n    let rows = [frame_row(ui.theme, row) for row in cx.block(body).rows]\n    omb_tui.Block { rows }\n}\n```\n\nThe application chooses a painter by role in one place, its layer of the `Looks` service. Roles it leaves out get the look of their kind. A block is kept until something it was painted from changes: its node or a node inside it, the theme, and what it asked for: `cx.focused`, `cx.hovered`, `cx.now`, `cx.state`. A painter must read nothing else. `cx.remember` keeps something for the next time, such as the first row of a window.\n\n`Looks.input` is the other half: what keys, pastes and the mouse do to a node with a look of its own. It sends the events that Tern would send.\n\n## Tests\n\n`TestScreen` runs components on the real renderer over a terminal in memory. A test module says once how its component is driven:\n\n```blood\nfn go(mut t: omb_tui.TestScreen, mut c: Composer, move steps: Vec<omb_tui.Step>) needs { omb_tui.Highlight, Looks, std.test.Asserts } {\n    t.run(mut c, move steps, { c, mut ui => c.view(mut ui) }) { mut c, move event => c.on(move event) }\n}\n\ntest \"enter sends the draft\" {\n    provide { omb_tui.Looks.Plain } {\n        let t = omb_tui.TestScreen.new(80, 24)\n        let c = Composer { text: \"\", cursor: 0, busy: false, shell: false, chips: [] }\n        go(mut t, mut c, [.Type(\"hello\"), .Press(\"enter\")])\n        assert t.text() == [\"\"] && t.cursor() == .Some(omb_tui.Cell { row: 0, col: 0 })\n    }\n}\n```\n\nAfter every step the harness draws the view again from nothing, and paints the frame again without anything it kept. A difference fails the test and names the node or the row. An event that every component refused fails it too. `run` takes a last argument that turns the comparison off and says why.\n\n`TestScreen.new(80, 24, move tern_setup())` is a Tern pane. `t.talk(mut tern, ..)` runs the steps against a `FakeTern`, which keeps the document, refuses wrong operations and answers.\n\n## Measured\n\nA fullscreen screen of 120×50 over 2,500 blocks of Markdown (10,000 rows and more), one frame per change, from the changed state to the bytes for the terminal. The bytes are not written. Median time of a frame, on the same busy host within the same half hour: one run of a release build of omb, and the range over seven runs of upstream.\n\n| Frame | Upstream | omb |\n|---|---|---|\n| Type a character | 45 to 57 µs | 29 µs |\n| Scroll three rows | 33 to 39 µs | 30 µs |\n| Add a word to the last block | 100 to 113 µs | 63 µs |\n| Append a block | 741 to 1,122 µs | 44 µs |\n| First frame | 163 to 708 ms | 54 ms |\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ericjuta/omb/packages/ca_cli",
+    "ericjuta/omb/packages/ca_settings_view",
+    "ericjuta/omb/packages/ca_tree_view",
+    "ericjuta/omb/packages/ca_tui",
+    "ericjuta/omb/packages/omb"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

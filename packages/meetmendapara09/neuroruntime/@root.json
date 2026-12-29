@@ -1,0 +1,47 @@
+{
+  "key": "meetmendapara09/neuroruntime",
+  "owner": "Meetmendapara09",
+  "repo": "NeuroRuntime",
+  "path": "",
+  "repo_id": 1509904116,
+  "first_party": false,
+  "name": "neuroruntime",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "neuroruntime.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "blas",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A systems runtime for brain-inspired and autonomous AI architectures, written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "281e9cec6c213ac1e157f8aa6efb07639b47e05f",
+  "latest_commit": 1798108354,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# NeuroRuntime\n\nA compact systems runtime for brain-inspired and autonomous AI architectures,\nwritten in Blood 0.0.19.\n\nNeuroRuntime provides six modules behind one native CLI/library:\n\n| Module | Purpose |\n|---|---|\n| **NeuroTensor** | Shape-checked `f32` tensors: arithmetic, activations, softmax, matmul/matvec, dot/cosine, binary encoding, BLAS-style reference bindings |\n| **NeuroGraph** | Weighted directed graphs: BFS, topological order, Dijkstra, PageRank, SpMV |\n| **NeuroMemory** | Embedding store with tags/importance, cosine retrieval, reinforcement, pruning, binary `NRM1` persistence |\n| **NeuroScheduler** | Priority-ordered dependency planning with cycle detection, wave statistics and parallel wave execution |\n| **NeuroTrace** | Span trees with critical-path analysis, chronological replay events and JSON round-trips |\n| **NeuroBridge** | JSON request/response driver, exported C ABI (`nr_*`), CUDA driver probe, Python and C++ bindings |\n\n## Quick start\n\nRequirements: Blood 0.0.19 (plus its store), a C compiler for the CUDA shim, and\noptionally Rust/Cargo, Python 3 and a C++17 compiler for bridges and benchmarks.\n\n```powershell\n# Optional: keep build temp files off a full system drive\n$env:TEMP = (New-Item -ItemType Directory -Force .tmp).FullName\n$env:TMP = $env:TEMP\nblood test\nblood check\nblood lint\nblood build -o build/neuroruntime.exe\n```\n\nRun the CLI:\n\n```powershell\nbuild\\neuroruntime.exe info\nbuild\\neuroruntime.exe demo\nbuild\\neuroruntime.exe selftest\nbuild\\neuroruntime.exe bench\nbuild\\neuroruntime.exe bench gemm\nbuild\\neuroruntime.exe bridge '{\"op\":\"scale\",\"a_shape\":[2],\"b_shape\":[],\"a\":[1.5,2.0],\"b\":[],\"alpha\":3.0}'\n```\n\n`selftest` smoke-checks the public module APIs and prints one status line per\nmodule. `bench` prints `name: reps=... total_ns=... ns_per_rep=... checksum=...`.\n\n## Native library and bridges\n\nBuild the shared library, C header and import library:\n\n```powershell\nblood build --emit cdylib -o build/neuroruntime.dll --emit-header build/neuroruntime.h\n```\n\nThe C ABI exports:\n\n| Symbol | Semantics |\n|---|---|\n| `nr_version() -> u32` | ABI version (currently `1`) |\n| `nr_axpy(n, alpha, x, y)` | `y += alpha * x` |\n| `nr_sgemm(m, n, k, a, b, c)` | row-major `C = A * B` |\n| `nr_matvec(m, n, a, x, y)` | row-major `y = A * x` |\n\nSlice arguments are passed as `(pointer, length)` pairs; `0` means success and\n`-1` reports an invalid dimension/buffer.\n\n### Python\n\n```powershell\npython bridge\\python\\demo.py\n```\n\n`bridge/python/neuroruntime.py` exposes `matmul`, `matvec`, `dot`, `axpy`,\n`scale` and `request` over the JSON CLI bridge, plus `NativeBridge` using\n`ctypes` against the shared library. Set `NEURORUNTIME_BIN` or\n`NEURORUNTIME_LIB` to override artifact discovery. Note: JSON `axpy(a, b, alpha)`\ncomputes `a + alpha*b`, while native `nr_axpy` computes `y += alpha*x`.\n\n### C++\n\n```powershell\ng++ -std=c++17 -O2 bridge\\cpp\\demo.cpp build\\neuroruntime.lib -o bridge\\cpp\\demo.exe\n$env:PATH = \"$PWD\\build;$env:PATH\"\nbridge\\cpp\\demo.exe\n```\n\n`bridge/cpp/nr_bridge.hpp` wraps the C ABI in the `nr` namespace (`version`,\n`axpy`, `sgemm`, `matvec`). On Windows keep `build` on `PATH` when running the\ndemo so the DLL is found.\n\n## Benchmarks\n\n`benchmarks/RESULTS.md` records Blood vs Rust vs C++ results for all eight\nworkloads; all implementations produce identical checksums. Reproduce with:\n\n```powershell\npwsh -NoProfile -File benchmarks\\run_benchmarks.ps1 -Build -Runs 7\n```\n\n- `bench/cpp/bench.cpp`: standalone C++17 (g++ `-O2`)\n- `bench/rust/src/main.rs`: standalone Rust (release)\n- `src/bench.blood`: built-in Blood workloads\n\n## Limitations\n\n- The CUDA integration is a driver-level probe only (`nvcuda.dll` / `nr_cuda.c`);\n  no CUDA kernels or GPU computation are implemented.\n- The `blas` dependency is a pure-Blood naive row-major reference implementation,\n  not a tuned BLAS library.\n- Blood is pre-alpha; this project targets Blood 0.0.19 and uses its\n  `@derive(std.Json)`, `provide`/`needs` effect system and `std.tasks` pool.\n- JSON bridge requests require all `BridgeRequest` fields: `op`, `a_shape`,\n  `b_shape`, `a`, `b`, `alpha`.\n\n## Repository layout\n\n```\nsrc/                 Blood modules, tests, CLI and benchmark workloads\nbridge/cuda/         C shim for CUDA driver probe\nbridge/python/       JSON and ctypes Python bridges + demo\nbridge/cpp/          Header-only C++ bridge + demo\nbench/cpp, bench/rust Standalone benchmark harnesses\nbenchmarks/          Runner script and RESULTS.md\nhandoff.md           Working notes and Blood language findings\n```\n\nMIT licensed; see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "key": "rushlightlab/voxel/bedrock",
+  "owner": "rushlightlab",
+  "repo": "voxel",
+  "path": "bedrock",
+  "repo_id": 1512300873,
+  "first_party": false,
+  "name": "bedrock",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "zip",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "anvil",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcdata",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native Windows 3D render studio for Minecraft Java & Bedrock worlds",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "08facd14b4da97900c1a9614967326346ce06af6",
+  "latest_commit": 1798455734,
+  "versions": [
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bedrock/README.md",
+  "readme": "# `bedrock` — Minecraft Bedrock Edition world decoder\n\nPure-Blood, read-only access to Bedrock worlds: a `.mcworld` zip container or an extracted world\nfolder (`level.dat` + `db/`). Decodes LE-NBT metadata, the LevelDB store (SSTables, WAL,\nMANIFEST), chunk keys, subchunk block storage, block-entity/biome summaries, maps Bedrock blocks\nand states to Java block states for the Java asset/model pipeline, and converts chunks to\n`anvil.RawSection`s for rendering. `.mcworld` files and folders render in `voxel.exe` using the\nJava client jar's textures and models via alias mapping.\n\n## Files\n\n| File | Role |\n|---|---|\n| `package.blood` | Package `bedrock` (depends on first-party `zip` + workspace `anvil`/`mcdata`; tests get `.Fs` + `.Env`) |\n| `le_nbt.blood` | Bounded little-endian NBT tree + `parse_level_dat` (8-byte header or bare root) |\n| `snappy.blood` | Bounded raw Snappy block decoder (LevelDB compression type 1) |\n| `leveldb.blood` | Read-only SSTable / WAL / MANIFEST reader, streaming merge, point lookup, key-only scan and prefix range scan (per-table key bounds) |\n| `container.blood` | Folder / `.mcworld` zip / in-memory container with junk filtering; zip inflates only manifest-live tables + logs |\n| `world.blood` | `level.dat` info, key parsing, subchunk storage decode, compact chunk index, inventory, `is_bedrock_path` |\n| `map.blood` | Bedrock block/state → Java block-state alias + property mapping, biome ids, coverage report |\n| `bridge.blood` | Chunk decode: subchunks → `anvil.RawSection` (layers, ordering, biomes, connections), index helpers |\n| `bedrock_tests.blood` | Synthetic decoder, mapping, bridge, and prefix-scan tests (plus optional env-gated `VOXEL_BEDROCK_DIR` tests) |\n| `../tools/bedscan/` | `bedscan` CLI inspector (`--map` coverage report) |\n\n## Format Notes\n\n### Container\n- A world is `level.dat` + `levelname.txt` + `db/{CURRENT,MANIFEST-*,*.ldb,*.sst,*.log}` at the\n  zip root, optionally inside one wrapper folder (detected, ambiguity rejected).\n- Ignored junk: any path component starting `._` (AppleDouble), `__MACOSX/`,\n  `db_before_paste/`, `db_temp/`, nested `db/db/...`, `LOCK`, `LOG`, `LOG.old`, `chunks.dat`,\n  `creation.zip`, non-db files, and embedded resource packs.\n- Only needed entries are inflated from `.mcworld` zips: `db/CURRENT` and its `MANIFEST-*` are\n  read first to resolve live table numbers, then only those live `.ldb`/`.sst` tables (plus\n  `*.log` WAL files) are inflated; if `CURRENT`/MANIFEST is missing or unparseable every table is\n  extracted as a fallback. Extracted `db/` files are held once in memory and the zip archive is\n  dropped.\n\n### `level.dat`\n- Header: `u32 LE version` (1..100 treated as header, raw root otherwise), `u32 LE payload_len`,\n  then a root LE-NBT compound (fields live at the root, without Java's `Data` wrapper).\n- Fields read: `LevelName` (fallback `levelname.txt`), `StorageVersion`, `WorldVersion`,\n  `NetworkVersion`, `InventoryVersion`, `MinimumCompatibleClientVersion`, `Generator`,\n  `SpawnX/Y/Z` (`SpawnY == 32767` is treated as invalid with fallback 64), `RandomSeed`,\n  `LastPlayed`, `FlatWorldLayers`.\n\n### LevelDB\n- Standard LevelDB magic (`0xdb4775248b80fb57`) and RocksDB magic (`0x88e241b785f4cff7`) are\n  accepted with 48-byte footers.\n- Supported block compression types: **0 = none, 1 = Snappy, 2 = zlib, 4 = raw deflate** (Bedrock's\n  primary format).\n- Entries are prefix-compressed with restart arrays; internal keys are `user_key` + 8-byte trailer\n  (byte 0 = value type `1=put / 0=delete`, bytes 1..8 = 7-byte LE sequence number).\n- **WAL `.log`**: 32 KiB block-framed records (FULL/FIRST/MIDDLE/LAST) containing WriteBatch\n  put/delete operations merged on top of tables.\n- **MANIFEST**: `CURRENT` → manifest log records of VersionEdits (tags 1..7, 9). Unknown tags or\n  malformed edits fall back to scanning every `.ldb`/`.sst` present. Tombstones hide older table\n  values; highest sequence wins across tables + WAL.\n\n### Chunk Keys & Subchunk Payloads\n- Overworld keys: 9 bytes `[x i32 LE][z i32 LE][tag u8]`; SubChunkPrefix (`0x2f`) adds `[y i8]`\n  (10 bytes). Non-overworld dimensions insert `[dim i32 LE]` (13 / 14 bytes).\n- Subchunk payloads (`0x2f`): v8 and v9 supported (layer 0 = blocks, layer 1 = waterlogged/extra\n  layer). Uniform (`bits == 0`) and word-packed (`bits > 0`) paletted storage with LE-NBT or\n  runtime-id palettes are decoded. LegacyTerrain (`0x30`) chunks are counted and skipped.\n- Biomes: `Data2D` (`0x2d`) 256 trailing `u8` biome ids and `Data3D` (`0x2b`) leading 512-byte\n  surface slice (`256 u16 LE` ids) are decoded.\n\n## Public API\n\n```blood\n// le_nbt.blood\npub fn parse_root(data: [u8]) -> LeRoot fails { LeNbtError }\npub fn parse_root_at(data: [u8], pos: u64) -> (LeRoot, u64) fails { LeNbtError }\npub fn parse_level_dat(data: [u8]) -> LeRoot fails { LeNbtError }\n\n// snappy.blood\npub fn decode_snappy(data: [u8], max_out: u64) -> Vec<u8> fails { SnappyError }\n\n// leveldb.blood\npub fn open_table(move name: str, move bytes: Vec<u8>, max_block_bytes: u64) -> Table fails { DbError }\npub fn open_store(move files: Map<str, Vec<u8>>) -> Store\npub fn Store.scan_next(mut store: Store) -> Option<Entry>\npub fn Store.scan_next_key_into(mut store: Store, mut out: Vec<u8>) -> bool\npub fn Store.get(store: Store, user_key: [u8]) -> Option<Vec<u8>>\npub fn Store.get_prefix(store: Store, prefix: [u8]) -> Vec<(Vec<u8>, Vec<u8>)>\n\n// container.blood\npub fn open_container(path: str) -> Container needs { std.sys.Fs } fails { ContainerError }\npub fn open_folder(picked: str) -> Container needs { std.sys.Fs } fails { ContainerError }\npub fn open_zip_bytes(origin: str, bytes: [u8]) -> Container fails { ContainerError }\npub fn open_from_memory(move files: Map<str, Vec<u8>>, origin: str) -> Container fails { ContainerError }\n\n// world.blood\npub fn open_world(path: str) -> World needs { std.sys.Fs } fails { WorldError }\npub fn World.scan(mut world: World) -> ScanResult\npub fn World.build_index(mut world: World) -> ChunkIndex\npub fn decode_subchunk(v: [u8]) -> SubChunk fails { SubChunkError }\n\n// map.blood & bridge.blood\npub fn map_block(name: str, props: [mcdata.Property]) -> MappedState\npub fn decode_chunk(world: World, index: ChunkIndex, cx: i32, cz: i32, dim: i32) -> DecodedChunk\npub fn is_bedrock_path(path: str) -> bool needs { std.sys.Fs }\n```\n\n## Bedrock → Java State Mapping & Bridge\n\n- `map_block` maps pre-flattening Bedrock block names, coloured/typed fans, slabs, stairs, doors,\n  trapdoors, buttons, walls, crops, candles, redstone components, and utility blocks to canonical\n  Java block states (`minecraft:<path>` + sorted properties). Unknown names pass through unchanged.\n- `decode_chunk` fetches all live records for a chunk via a single `Store.get_prefix` range scan,\n  decodes v8/v9 subchunks, applies layer-1 water rules (layer 1 used when layer 0 is air),\n  synthesizes same-section fence / glass-pane / iron-bar connections, and emits `anvil.RawSection`s\n  in sorted subchunk Y order with a uniform dominant surface biome.\n\n## `bedscan` CLI\n\n```powershell\nblood build bedscan.main -o target\\bedscan.exe\ntarget\\bedscan.exe <world.mcworld|world-folder> [--top N] [--chunks CX CZ] [--blocks CX CZ [Y]]\n                   [--errors N] [--states] [--map [--jar PATH]]\n```\n\nPrints container/world metadata, LevelDB/manifest/WAL stats, chunk bounds/dimensions, key-tag and\nsubchunk version histograms, top block names, biome/entity summaries, and (with `--map`) Java-asset\nmapping coverage. Exit codes: `0` ok, `2` bad args / invalid container, `1` decode failure.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "rushlightlab/voxel/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

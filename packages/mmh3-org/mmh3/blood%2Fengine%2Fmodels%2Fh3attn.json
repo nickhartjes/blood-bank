@@ -1,0 +1,59 @@
+{
+  "key": "mmh3-org/mmh3/blood/engine/models/h3attn",
+  "owner": "mmh3-org",
+  "repo": "mmh3",
+  "path": "blood/engine/models/h3attn",
+  "repo_id": 1368117703,
+  "first_party": false,
+  "name": "h3attn",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "h3graph",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A fast inference engine optimized to MiniMax H3 video and image.",
+  "topics": [
+    "cuda",
+    "rust",
+    "metal"
+  ],
+  "default_branch": "master",
+  "latest_sha": "8c2ffb3a78ebab34ea4f64bdbbbc0575ce1aa068",
+  "latest_commit": 1798567455,
+  "versions": [],
+  "license": "MIT",
+  "stars": 64,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/engine/models/h3attn/README.md",
+  "readme": "# H3 attention graphs\n\nAll calls append operations to one `h3graph.Graph` and can fail with\n`h3graph.Problem`. Inputs and outputs at the model boundary are FP32.\nThe caller sets `half` only when the device supports matrix units.\n\n- `attention(mut g, q, k, v, heads, kv_heads, causal, half)?` accepts\n  [queries, heads × dim] and two [keys, kv_heads × dim] matrices.\n  Query heads must be a multiple of KV heads. Causal attention requires\n  equal row counts. FP16 pads to 64, 96 or 128 and restores the original\n  width. Wider heads up to 256 use FP32.\n- `fused(mut g, qkv, heads, q_norm, k_norm, epsilon, angles, half, per_head, int8, windows)?`\n  normalises and rotates Q and K, then attends within equal contiguous\n  windows. Each row is [3, heads, dim] or [heads, 3, dim] with `per_head`.\n  Norms each hold dim values. Optional angles have one row per token and\n  at most dim / 2 columns. FP16 requires dim 64, 96 or 128. INT8 scores\n  require FP16 and dim 128.\n- `dense_bf16(mut g, qkv, heads, q, k, epsilon, angles, windows)?` takes fused\n  FP32 rows in [tokens, 3, heads, 128] order and two 128-element norm weights.\n  The CUDA kernels normalise and optionally rotate the packed BF16 rows in\n  place, then attend within each window. Each window is a separate batch item.\n  Only the final attention output converts back to FP32.\n- `inputs` takes the arguments of `fused` through `int8` and returns\n  reusable prepared inputs. For DWD, allocate one [tokens, heads × dim]\n  output and call `attend_windows(mut g, x, nq, queries, nk, keys, output)?`\n  per batch. The two u32 slices contain flattened row indices, nq and\n  nk per window. Queries across batches must cover each output row once.\n  Keys can repeat. Indexed windows require a 16-byte aligned row stride\n  and do not support INT8.\n- `attend_inputs(mut g, x, windows)?` runs the dense attention of `fused`\n  over prepared inputs. `Inputs.from_half(q, k, v, heads, dim)?` prepares\n  them from FP16 matrices that are already normalised and rotated.\n\n## Sparse DiT blocks\n\nConstruct one pass per sequence and reuse it across blocks in this graph.\nSOL takes half-open sink ranges in units of 64-token blocks. Use the\nlayout's sink ranges directly. The caller chooses whether to enable sparse\nattention for a given step and token count.\n\n```blood\nlet pass = h3attn.sol(mut g, tokens, heads, tau, sinks.key_blocks, sinks.query_blocks)?\nlet x = h3attn.inputs(mut g, qkv, heads, q_norm, k_norm, epsilon, angles, half, false, int8)?\nlet result = h3attn.sparse(mut g, pass, x, .None)?\n```\n\nOn CUDA, `sparse_bf16(mut g, pass, qkv, heads, q, k, epsilon, angles, windows, gate)?`\nnormalises and rotates the packed BF16 rows as in `dense_bf16`. Pass one\nwindow per seed. Each launch reuses the same scratch on a single stream.\nThe launcher advances the packed rows, output and optional gate together,\nso VSA tile offsets stay relative to one window. CUDA VSA requires at\nleast one retained video tile. Sol requires a finite threshold and no gate.\n\nFor INT8 QK and FP8 PV, call `sparse_cuda` with the same arguments and a\nfinal `true`. Sol quantises normalised rows in 64-token blocks. VSA fuses\nnormalisation, rotation, pooling and QK quantisation over the plan tiles.\nEach window reuses storage for two INT8 matrices, 64 FP8 value columns\nper tile, three FP32 statistics per head and tile, and one scale per head.\n\nFor VSA put QKV, angles and the optional gate in the plan's sequence\norder before preparing inputs. Restore the original order downstream.\nTile starts and lengths must partition the sequence, with 1–64 rows per\ntile. Prefix tiles can include segments located after the video.\n\n```blood\nlet kept = plan.kept_video_tiles(sparsity)\nlet pass = h3attn.vsa(mut g, heads, plan.tile_starts, plan.tile_lengths, plan.prefix_tiles, kept)?\nlet result = h3attn.sparse(mut g, pass, x, gate)?\n```\n\nBoth methods take up to 4096 tiles and heads of width 128. The result\nand any VSA gate have shape [tokens, heads × 128]. The graph records\nthe SOL routing counter for the kernel. It does not read it back.\n\n`sol_windows` and `vsa_windows` take a final window count. Pass the tile\nlayout of **one** seed. Each window offsets the tile starts into the full QKV\nand output buffers. The routing workspace is shared across windows and each\nseed has its own SOL counter. When using INT8 scores, the key scales follow\nthe query scales of the entire batch.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mmh3-org/mmh3/blood/engine/models/h3dwd",
+    "mmh3-org/mmh3/blood/engine/models/h3qwen",
+    "mmh3-org/mmh3/blood/engine/models/h3tools",
+    "mmh3-org/mmh3/blood/engine/models/h3vae",
+    "mmh3-org/mmh3/blood/engine/models/h3veda",
+    "mmh3-org/mmh3/blood/h3"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

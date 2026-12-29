@@ -1,0 +1,123 @@
+{
+  "key": "igbanam/vein/pkg/vein/cable",
+  "owner": "igbanam",
+  "repo": "vein",
+  "path": "pkg/vein/cable",
+  "repo_id": 1511389727,
+  "first_party": false,
+  "name": "vein.cable",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "vein.crypto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random",
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Vein (a.k.a \"Blood on Rails\") is an opinionated web development framework. Speed, replicability and scalability are a few of its goals.",
+  "topics": [
+    "blood-lang",
+    "framework",
+    "web-development"
+  ],
+  "default_branch": "release",
+  "latest_sha": "8104303baa6cf40545c1fe4c1dbbe01970cf8da6",
+  "latest_commit": 1798569035,
+  "versions": [
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/vein/cable/README.md",
+  "readme": "# vein.cable\n\n## Purpose\n\nLive updates for Vein apps: a publish/subscribe service between processes (`PubSub`), server-sent\nevent streams that pages follow (Turbo stream sources, through `vein.turbo`), and WebSocket\nchannels with Vein's own protocol (`vein-cable-v1`) and script (`js/vein_cable.js`). The stream and\nsocket routes are answered in the app's process root (`Site.Root`) and pumped by its tick\n(`Site.Tick`). Adapters: `vein.cable.pg`, `vein.cable.redis`. The contract is section 20 of\n`docs/design/2026-12-24-vein-contracts.md`.\n\n## Seams\n\n- The service `PubSub` (`publish`, `poll`, `head`) with `PubSub.Memory`, `PubSub.MemoryWith(config)`,\n  `PubSub.Db`, `PubSub.DbWith(config)`; `Polled { id, payload }`; `Config { retention = 24 hours\n  }`; `schema_sql` (`vein_cable_messages`); `store_message`, `read_polled`, `read_messages`,\n  `newest_message_id` (shared with `vein.cable.pg`).\n- Topics: `CHANNEL_TOPIC_PREFIX` (`vein.channel:`), `publish_to_channel(stream, data)`.\n- Streams: `STREAM_PATH` (`/vein/cable/stream`), `routes`, `answer`, `forget`, `signed_stream`,\n  `stream_path`, `pump(cursors)`, `Cursors`; the service `Listeners` with\n  `Listeners.Memory(limits)`, `ListenerLimits { max_topics = 10,000, max_topics_per_conn = 32 }`.\n- Sockets: `SOCKET_PATH` (`/vein/cable/socket`), `upgrade`, `adopt`, `pump_sockets(cursors,\n  receive)`, `signed_identity`, `SocketLimits`, `Incoming`, `Received`, `Outgoing`, the service\n  `Sockets` with `Sockets.Memory(limits)`.\n- `Error`: `Closed`, `Backend`, `TooLarge`, `Signature(vein.crypto.Error)`, `Refused`.\n\n## Guarantees\n\n- **Delivery is best-effort fan-out.** A follower that reconnects with `Last-Event-ID` resumes\n  right after the last message it received, within the retention window and the topic's newest\n  1,000 messages; otherwise it starts from now. Nothing is promised to a disconnected client\n  beyond that, and a stream whose queue is full misses live frames.\n- Every frame carries its own message's cursor, so a client that drops anywhere in a batch resumes\n  exactly there. `SseHub` writes every CR, LF and CRLF of a payload as a new `data:` line, so a\n  payload cannot inject a field.\n- **Streams are signed.** A page follows `STREAM_PATH?s=<signed_stream(name)>` (an HMAC under\n  `vein.cable.stream`, checked in constant time with rotation); a forged, truncated or foreign\n  token, or one over 4 KiB, answers 404 and subscribes nothing.\n- **A channel's stream and a page's stream never meet.** Sockets follow and publish the topic\n  `vein.channel:` + stream; an event stream reads the topic of its own name and refuses a name with\n  the prefix (404). Nothing a socket's `Broadcast` publishes reaches a page, and nothing\n  `vein.turbo.broadcast` sends reaches a socket. Server code reaches a channel's followers with\n  `publish_to_channel(stream, data)` (`data` one JSON object). A channel stream is 1 to 499 bytes.\n- **Sockets.** `upgrade` answers 403 for an `Origin` that is not the request's own host (or in\n  `allowed_origins`), 400 for a bad handshake, 403 for an identity token `signed_identity` did not\n  make in the last 12 hours, 503 with no room. `SocketLimits`: 1,024 sockets, 64 KiB a message, 32\n  subscriptions a socket, 256 KiB queued, 60 s idle, 8 per identity, 256 anonymous. Each socket\n  hands the app at most 64 messages and 64 KiB of message bytes a second; past that it is not read\n  until its second ends (no close, no other socket stalled). A subscription's stream comes from the\n  server's record, never from the client; a generated channel denies a subscription by default.\n- **The cap.** After each insert `PubSub.Db`, `PubSub.DbWith` and `vein.cable.pg.PubSub` delete a\n  topic's rows behind its newest 1,000 (`PubSub.Memory` and Redis keep 1,000 as well). What a\n  failed cap does depends on the layer and the database:\n  - `PubSub.Db` and `PubSub.DbWith` on SQLite, and on PostgreSQL outside a caller's transaction:\n    it logs `Warn` (`op: \"cap\"`, `topic`) and the message is still stored.\n  - `PubSub.Db` and `PubSub.DbWith` inside a caller's PostgreSQL transaction (`sql.InTx`): the\n    `Warn` is logged and the failed `DELETE` aborts the transaction, so the caller's commit fails\n    and the message goes with the rest of its work.\n  - `vein.cable.pg.PubSub` stores each message in a transaction of its own, so a failed cap logs\n    the `Warn`, that transaction's commit fails, and the publish fails `Backend` with nothing\n    stored (the 100th publish's retry runs the cap again, and fails the same way).\n- **Store failures are logged sparingly** (ruling L-cable-warn-rate). A `PubSub` failure of the\n  pump (`poll`, `head`, a socket's `publish`) is logged `Warn` on `vein.cable` (`pub/sub failed`,\n  fields `op`, `topic`, `failures`) at most once per window per operation and topic: the first at\n  once, then once per window of 50 ticks, doubling after each record up to 600 ticks (5 to 60\n  seconds at the 100 ms tick), each with `failures`, the failures since the last record, that one\n  included. A success writes the failures still held and ends the count, so the next failure is\n  written at once. At most 1,000 pairs of operation and topic are counted; past them every\n  failure is written. The window is counted in ticks, not by the clock.\n- `pump` reads at most 64 topics a tick round-robin and at most 16 heads; `pump_sockets` queues at\n  most 1 MiB of broadcast frames a tick, deferring the rest in order.\n\n## Limits\n\n- **`PubSub.Db` on PostgreSQL can skip a message**: concurrent publishers may commit ids out of\n  order (reproduced on PostgreSQL 15 and 19). Use `vein.cable.pg.PubSub` there (generated\n  PostgreSQL apps do).\n- **`PubSub.Db` inside a PostgreSQL transaction** (`sql.InTx`): the cap's `DELETE` row-locks a\n  topic's oldest rows until commit, so two transactions broadcasting on one topic wait on each\n  other, and two on two topics in opposite orders can deadlock. Publish after the commit.\n- `PubSub.Db` and `PubSub.Memory` keep their fixed 24 hours; `cable.retention_hours` reaches\n  `PubSub.DbWith` and `MemoryWith` only. `PubSub.Memory` is per process: it carries nothing between\n  worker processes.\n- A signed stream name and an identity token cannot be revoked before key rotation (a token lasts\n  12 hours; a stream name until the key leaves the ring). A sign-out in another tab does not reach\n  an open socket.\n- Per-client limits are the reverse proxy's: the server gives the app no peer address.\n- After upgrading to 0.6.0, rows stored under the old shared names stay until trimmed by age: an\n  `EventSource` reconnecting with `Last-Event-ID` can replay channel JSON stored before the\n  deploy for up to the retention period. An app that had a channel and an event stream of one name\n  runs `DELETE FROM vein_cable_messages` at deploy, or accepts that window. Server code that fed\n  socket followers with `PubSub.publish(stream, …)` calls `publish_to_channel(stream, data)`.\n- An expired identity token gets no distinct close reason (H9, a known limit).\n- A topic read more than 64 topics a tick apart is read every `ceil(topics / 64)` ticks.\n\n## Personal data\n\nMessages are rendered markup (live updates) or a channel's JSON, which can hold personal data.\n\n| Store | Setting (default) | Deletion path |\n|---|---|---|\n| `vein_cable_messages` (`PubSub.Db`, `PubSub.DbWith`) | `cable.retention_hours` (24, 1–87,600; `Config.retention`) and the newest 1,000 a topic | the trim on every 100th publish (rows older than the retention, 500 at a time) and the cap on every publish (`store_message`) |\n| `PubSub.Memory` | none by age; the newest 1,000 a topic | the process's end; `PubSub.MemoryWith` drops a topic whose newest message is older than the retention |\n\nA relayed channel message is stored for the retention period. Database backups keep rows until the\nbackups expire.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "igbanam/vein/examples/blog",
+    "igbanam/vein/pkg/vein/cable/pg",
+    "igbanam/vein/pkg/vein/cable/redis",
+    "igbanam/vein/pkg/vein/turbo",
+    "igbanam/vein/tools/vein-accept",
+    "igbanam/vein/tools/vein-pg"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

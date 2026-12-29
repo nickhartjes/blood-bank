@@ -1,0 +1,49 @@
+{
+  "key": "bl42/graphql-blood/dataloader",
+  "owner": "bl42",
+  "repo": "graphql-blood",
+  "path": "dataloader",
+  "repo_id": 1507978981,
+  "first_party": false,
+  "name": "dataloader",
+  "version": "0.3.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native GraphQL server for Blood with effect-based resolvers and HTTP integration. Experimental.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "c5cb294728c21d9c3955fd895cc2fe6cbf4cff45",
+  "latest_commit": 1798500634,
+  "versions": [
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0",
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "dataloader/README.md",
+  "readme": "# dataloader\n\nRequest-local bulk reads for Blood 0.0.25. This package has no dependencies.\nAdd just this entry to `deps` and run `blood pkg lock`:\n\n```blood\nDep { name: \"dataloader\", source: .Git { url: \"https://github.com/bl42/graphql-blood.git\", branch: \"main\", path: \"dataloader\" } }\n```\n\nCreate a cache per request and per source. A repository can return rows in\nany order. For example, a service returning `Vec<dataloader.Row<User,LookupError>>`\ncan be used like this:\n\n```blood\nlet users = dataloader.Cache.new<User,LookupError>()\nlet results = users.load_many([\"A\",\"B\",\"A\"]) { keys => UserRepo.by_id(keys) }?\n```\n\nThe callback receives `[\"A\",\"B\"]`. Results are `Vec<Result<User,LookupError>>`\nin the original order, including duplicates. Repeat reads reuse both successes\nand per-key errors. Missing and duplicate rows fail with `dataloader.Invalid`;\nextra rows are ignored. Represent ordinary absence with `Option<User>`.\n\n### Generated provider\n\nFor a single bulk source, derive the typed cache constructor and dispatch\nfunction from its service. Supply the repository through a Blood layer.\n\n```blood\n@derive(dataloader.Api)\npub service Users {\n    fn fetch(keys: Vec<str>) -> Vec<dataloader.Row<User,LookupError>>\n}\n\npub fn page(ids: Vec<str>) -> Vec<Result<User,LookupError>>\n    needs { Users } fails { dataloader.Invalid } {\n    let users = Users.cache()\n    Users.load_many(mut users,ids)?\n}\n```\n\nEach `cache()` starts a fresh read phase. The generated adapter passes\nunique misses to `fetch`, then returns results in caller order. Reuse the\nsame cache for further reads in the phase. Use a fresh one after a write\nor a change of principal. Separate services can have separate layers.\nFor GraphQL's nonblocking dispatch see [typed reactor providers](../docs/reactor.md#typed-dataloader-on-the-reactor).\n\nFor callers that schedule work in stages, call `request(key)` for each key,\nread `pending()` once, then `resolve(move rows)` or `reject(error)` for the\nwhole pending group. `get(key)?` reads one result. Replace the cache after a\nwrite or change of identity. Bound key counts and chunk large backend reads.\n\nIf the repository and cache use different error types, `resolve_with` consumes\nthe repository rows and converts failures as it stores them. For example,\nwith a `Cache<User,str>` and `Vec<Row<User,LookupError>>`:\n\n```blood\nusers.resolve_with(move rows, |move e: LookupError| { e.message })\n```\n\nHere `LookupError` has a `message: str` field. The converter should be pure:\nthe cache ignores unsolicited keys and a later duplicate invalidates the first\nrow. Ordered and out-of-order replies have the same semantics.\n\n`Load<T>` describes a lookup by `.Key(str)` or an immediate `.Ready(T)` for an\nexecutor that can gather decisions before fetching. `@dataloader.using`\nidentifies a source when an adapter needs to distinguish multiple sources.\nSee the [GraphQL adapter](../docs/guide.md#automatic-loader-batching).\n\n## Independent reads with Blood tasks\n\nCollect the keys for a batch before starting the fetch. Use Blood's `all`\nwhen another read can run independently. This dashboard loads names in one\nbatch while the same provider counts online users:\n\n```blood\nnamespace standalone\n\npriv shareable service Directory {\n    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,str>>\n    fn online_count() -> u64\n}\n\npriv fn load_names(ids: Vec<str>) -> Vec<Result<str,str>>\n    needs { Directory } fails { dataloader.Invalid } {\n    let names = dataloader.Cache.new<str,str>()\n    names.load_many(ids) { keys => Directory.names(keys) }?\n}\n\npriv fn dashboard(ids: Vec<str>) -> (Vec<Result<str,str>>,u64)\n    needs { Directory, std.tasks.Tasks } fails { dataloader.Invalid } {\n    all { load_names(ids)?, Directory.online_count() }\n}\n```\n\nProvide `std.tasks.PoolTasks` and a `Directory` layer in the application.\nFor `[\"A\",\"B\",\"A\"]`, a denied `B` can return `.Err(\"denied\")` alongside\nboth `A` results and the online count. A missing or duplicate row instead\nfails `load_names` with `dataloader.Invalid`, so `all` cancels and joins\nits sibling. Use `all` where this shared failure policy makes sense.\n\nIf one batch supplies keys for the next, run those calls in sequence.\nFor GraphQL fields, the [reactor](../docs/reactor.md#typed-dataloader-on-the-reactor)\ncan schedule dependent batches while other sources are pending.\n\n## Bring your own loader\n\n`Loader<K,T,E>` defines key admission, pending work and borrowed results.\n`Batch<K,T,E,L>` carries one implementation `L`. For example:\n\n```blood\nlet batch = dataloader.Batch.new<str,User,LookupError,dataloader.Cache<User,LookupError>>()\nlet slots = batch.gather([\"A\",\"B\",\"A\"]) { mut cache =>\n    let rows = UserRepo.by_id(cache.pending())\n    cache.resolve(move rows)\n}?\nfor slot in slots {\n    match batch.read(slot)? {\n        .Ok(user) => show_user(user),\n        .Err(error) => show_error(error),\n    }\n}\n```\n\n`gather` returns one stable slot per input in order, including duplicates.\nThe callback runs only when there are pending keys. `read` borrows its\nresult; finish using it before the next mutation of the batch. Implement\n`std.Default` and [the three loader operations](loader.blood) to replace the\nstore. The [adapter guide](../docs/custom-loaders.md) specifies their laws.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "bl42/graphql-blood/benchmarks/native",
+    "bl42/graphql-blood/benchmarks/postgres",
+    "bl42/graphql-blood/examples/backend",
+    "bl42/graphql-blood/examples/diagnostics",
+    "bl42/graphql-blood/examples/federation",
+    "bl42/graphql-blood/examples/inbox",
+    "bl42/graphql-blood/examples/realtime",
+    "bl42/graphql-blood/graphql"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

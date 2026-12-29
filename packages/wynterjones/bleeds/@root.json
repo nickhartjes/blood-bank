@@ -1,0 +1,58 @@
+{
+  "key": "wynterjones/bleeds",
+  "owner": "WynterJones",
+  "repo": "bleeds",
+  "path": "",
+  "repo_id": 1513545003,
+  "first_party": false,
+  "name": "bleeds",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bleeds.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "5.6 MB pure-Blood local SQLite task graph for AI coding agents — zero-daemon drop-in replacement for Beads (bd)",
+  "topics": [
+    "ai-agents",
+    "beads",
+    "bloodlang",
+    "cli",
+    "sqlite",
+    "task-tracker"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c4e9397d4a3ecb73ad937030f7470709646f3449",
+  "latest_commit": 1798482099,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bleeds\n\n**A 5.6 MB pure-Blood local SQLite task graph for AI coding agents — drop-in replacement for Beads (`bd`), zero background daemon.**\n\nWebsite, interactive demo, and docs: **[bleeds.wynter.ai](https://bleeds.wynter.ai)**\n\n## Why bleeds?\n\nAI coding agents lose track of multi-step work across sessions, compactions, and parallel branches. Beads (`bd`) solves that with a repo-local task graph, but upstream `bd 0.60` bundles a 33 MB Go CLI + 111 MB Dolt binary + a resident `dolt sql-server` daemon (~140–585 MB RAM).\n\n`bleeds` keeps the exact repo-local `.bleeds/` workflow and CLI contract while replacing Dolt with pure-Blood SQLite 3 (`bsqlite`) and compiler-checked linear OS file locks (`std.sys.Fs.Lock`):\n\n| Metric | `bd 0.60` + Dolt | `bleeds` (`bsqlite`) | Delta |\n| --- | ---: | ---: | ---: |\n| Binary footprint | 144.2 MB | **5.58 MB** | **25.8× smaller** |\n| Background daemon RAM | 140–585 MB | **0 MB** | **Zero daemon** |\n| `status --json` (80-issue repo) | ~315 ms | **~4.7 ms** | **~65× faster** |\n| `ready --limit 25 --json` | ~300 ms | **~4.6 ms** | **~65× faster** |\n| Composite `ready + lanes` | ~630 ms | **~4.8 ms** | **~130× faster** |\n| 16-process concurrent `claim` | — | **1 winner / 15 clean rejects / 0 lock errors** | Atomic CAS |\n\n## Quick Install\n\n### npm (macOS Apple Silicon & Linux x86_64 native binary)\n\n```sh\nnpm install -g bleeds\n```\n\n### Shell script (macOS Apple Silicon)\n\n```sh\ncurl -fsSL https://bleeds.wynter.ai/install.sh | sh\n```\n\nTo also wire `bd` as a drop-in symlink (safely backing up any existing `bd` to `~/.local/bin/bd-dolt` without touching `.bleeds/dolt/` or `.bleeds/backup/`):\n\n```sh\ncurl -fsSL https://bleeds.wynter.ai/install.sh | sh -s -- --as-bd\n```\n\n### Build from source (requires the `blood` toolchain)\n\n```sh\ngit clone https://github.com/WynterJones/bleeds.git\ncd bleeds\njust build\njust install\n```\n\n## Quick Start\n\n```sh\n# Initialize .bleeds/bleeds.db inside any repo\nbleeds init --prefix app\n\n# Create tasks with priorities, epics, dependencies, and parallel Work Lanes\nbleeds create \"Ship OAuth callback\" -t feature -p P1 --lane auth --paths \"src/auth/**\"\nbleeds create \"Add callback tests\" -t task -p P1 --deps blocks:app-1a2b\n\n# Ask what is unblocked and safe to parallelize\nbleeds ready --lanes --json\n\n# Atomically claim a task across concurrent agents\nbleeds update app-1a2b --claim --actor claude --json\n\n# Close work and persist cross-session project memory\nbleeds close app-1a2b --reason \"Merged and verified\"\nbleeds remember \"Auth callback validates PKCE state before token exchange\" --key auth-pkce\nbleeds prime\n```\n\n## Drop-In Compatibility\n\n- **Claude Code hooks:** `bd prime` exits silently with code `0` outside `.bleeds/` repos and injects status, ready tasks, and persistent memories inside repos.\n- **Git worktrees:** Linked git worktrees automatically resolve and share the primary repository's `.bleeds/bleeds.db`.\n- **Legacy JSONL auto-bootstrap:** Opening a repo that has `.bleeds/backup/issues.jsonl` or `.bleeds/issues.jsonl` atomically imports the freshest source into `.bleeds/bleeds.db` (while `--readonly` strictly refuses writes and works on `0555` read-only mounts).\n- **Safe backups:** `bleeds backup` writes JSONL snapshots to `.bleeds/bleeds-backup/` (auto-added to `.bleeds/.gitignore`) and never overwrites Dolt's `.bleeds/backup/`.\n- **Explicit non-goals:** See [`VERIFY.md`](./VERIFY.md) for the exact scope boundaries vs upstream Dolt Beads (`dolt push/pull`, `$EDITOR` interactive editing, etc.).\n\n## Architecture\n\nEvery Blood module stays focused, capability-pinned (`[.Clock, .Fs, .Stdio]`), and under 650 lines:\n\n- `model.blood` — Pure data models (`@derive(std.Json)`), typed `BeadsError`, validators, priority parser.\n- `graph.blood` — Pure (`needs {}`) DAG cycle detection, deferral & ancestor blocking, ready/blocked/summary calculations.\n- `lanes.blood` — Pure (`needs {}`) Work Lanes path normalization and double-star glob overlap analyzer.\n- `store/db.blood` — Linear `std.sys.Fs.Lock` guards, `bsqlite` schema, git worktree discovery, atomic JSONL bootstrap.\n- `store/core.blood` — Row loaders, base-36 ID generation, `init`, `where`, `create`.\n- `store/query.blood` — `list`, `show`, `status`, `ready`, `blocked`, `children`, `search`, `count`.\n- `store/mutate.blood` — Atomic `claim`, `update`, `close`, `reopen`, `delete`, `dep`.\n- `store/meta.blood` — Labels, comments, persistent memories, and project KV store.\n- `store/sync.blood` — Strict transactional JSONL `import`, lossless NDJSON `export`, atomic `backup`.\n- `store/diag.blood` — `doctor`, `stale`, and `graph`.\n- `cli/{util,system,read,write,meta}.blood` & `main.blood` — Flag parser and subcommand dispatch.\n- `bleeds_tests.blood` — Unit, deterministic `MemFs` + `Clock.Fixed`, `TempDir`, and Tape fuzz tests.\n- `evals/run-eval.py` + `evals/fixture.py` — Portable parity, 16-process concurrency, and 80-issue benchmark suite.\n\n## Development & Verification\n\n```sh\njust check   # blood check\njust lint    # blood lint (0 findings)\njust test    # unit + MemFs + TempDir tests\njust fuzz    # 400 coverage-guided Tape fuzz cases\njust build   # release binary ./bleeds\njust eval    # portable parity, concurrency, and 80-issue benchmark suite\n```\n\nEnvironment variables are optional and documented in [`.env.example`](./.env.example).\n\n## Rollback\n\nIf you installed with `--as-bd`, your previous `bd` binary is preserved at `~/.local/bin/bd-dolt` and existing `.bleeds/dolt/` + `.bleeds/backup/` directories remain untouched.\n\n## License\n\n[MIT](./LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

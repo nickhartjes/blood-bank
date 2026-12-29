@@ -1,0 +1,123 @@
+{
+  "key": "jamesward/blood-smtp",
+  "owner": "jamesward",
+  "repo": "blood-smtp",
+  "path": "",
+  "repo_id": 1514674907,
+  "first_party": false,
+  "name": "smtp",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "testcontainers",
+      "source": "git",
+      "url": "https://github.com/jamesward/blood-testcontainers",
+      "tag": null,
+      "branch": "main",
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "whatwg",
+      "source": "git",
+      "url": "https://github.com/jamesward/blood-html",
+      "tag": null,
+      "branch": "main",
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Email for Blood: SMTP over TLS from the first byte, HTML from blood-html templates, and an outbox",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "e7db15495e5b44b06164b4cbe8339561e89d5b68",
+  "latest_commit": 1798549512,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 4,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-smtp\n\nSending email from [Blood](https://github.com/anomalyco/blood) over SMTP with TLS from the first\nbyte (port 465, as Gmail offers it), signed in with a password. Package and namespace `smtp`.\n\n- The server's certificate is always checked, and there's no plain-text fallback. STARTTLS (port\n  587) isn't supported.\n- A message is plain text, with an HTML version if you want one. The HTML is an `html.Html`, the\n  type that [blood-html](https://github.com/jamesward/blood-html)'s templates render.\n- An address or a subject can't add a header or a command: `smtp.is_address` refuses what could,\n  and subjects are encoded (RFC 2047). Bodies are base64, so no line of theirs can end the message.\n- An outbox in memory lets a request leave a message to be sent in the background.\n\n> Blood is pre-alpha, and so is this library. Blood's TLS (`pkg/tls`), which it sends with, is\n> unaudited.\n\n## Sending\n\n```blood\nlet gmail = smtp.Config {\n    host: \"smtp.gmail.com\",\n    port: 465,\n    user: \"me@example.com\",\n    password: app_password,\n    from: \"me@example.com\",\n    name: \"My app\",\n}\nprovide { smtp.Mailer.Live(gmail) } {\n    smtp.Mailer.send(smtp.Message { to: \"ann@example.com\", subject: \"Hello\", text: \"It works.\\n\" })?\n}\n```\n\n`smtp.Mailer.send` returns once the server has accepted the message, and fails with\n`smtp.NotSent`, whose `why` says what went wrong. It opens one connection for each message.\n`extra_ca` (PEM) adds certificate authorities to the system's, for a mail server of your own, and\n`timeout_ms` bounds the whole conversation (20 seconds by default).\n\n`smtp.Mailer.Console` prints messages instead of sending them, for development. It prints codes\nand links too, so don't use it where others read the log.\n\n## HTML\n\nMail programs drop a `<style>`, or some of it, so the HTML of a message is styled on its elements.\nWrite it as a blood-html document with `inline_styles: true`, which checks the template when it's\ncompiled and escapes every value:\n\n```blood\n@derive(whatwg.Document)\n@whatwg.Document(inline_styles: true, src: \"\"\"\n    <!doctype html>\n    <html lang=\"en\">\n    <head><meta charset=\"utf-8\"><title>Your code</title></head>\n    <body style=\"font-family:Arial,Helvetica,sans-serif\">\n    <p style=\"font-size:32px;font-weight:bold\">{{code}}</p>\n    </body>\n    </html>\n    \"\"\")\npub struct readme.CodeMail { code: str }\n\nlet m = smtp.Message {\n    to: \"ann@example.com\",\n    subject: \"Your code\",\n    text: \"Your code is 123456\\n\",\n    html: .Some(whatwg.render_page(readme.CodeMail { code: \"123456\" })),\n    kind: \"sign-in\",\n}\n```\n\nA message with HTML is sent as `multipart/alternative`, the plain text first. Its `kind` says what\nit's about, and is all that the log says of it: a subject or a text can hold a code, a link or\nsomeone's words.\n\n## The outbox\n\nSending takes seconds. A request can leave the message in an `smtp.Outbox` instead, and\n`smtp.deliver` sends what waits, in a task of its own, until its scope is cancelled:\n\n```blood\nprovide { smtp.Outbox.Memory(1_000), smtp.Mailer.Live(gmail) } {\n    let mailer = fork { smtp.deliver() }\n    // ... serve requests that call smtp.Outbox.put(m), which is `false` when 1,000 wait ...\n}\n```\n\nThe outbox is in memory only, since a message may let its reader sign in. A message that can't\nbe sent is logged by its `kind` and dropped: whoever asked for it can ask again.\n`smtp.send_waiting()` sends what waits once, and answers how many went.\n\n## Testing\n\n```bash\nblood pkg fetch && blood check && blood lint\nTESTCONTAINERS_REQUIRED=1 blood test   # needs Docker, for Mailpit\n```\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

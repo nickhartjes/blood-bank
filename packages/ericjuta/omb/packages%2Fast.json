@@ -1,0 +1,109 @@
+{
+  "key": "ericjuta/omb/packages/ast",
+  "owner": "ericjuta",
+  "repo": "omb",
+  "path": "packages/ast",
+  "repo_id": 1508331260,
+  "first_party": false,
+  "name": "omb_ast",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "omb_tree_sitter",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "omb_vfs",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "omb_xfs",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "omb_xutf",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "omb_ts_grammars",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "omb_pcre2",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "description": "oh-my-pi, the terminal coding agent, rewritten in Blood. Work in progress; usable now.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "edbb8c4e1d309725886f0511c5a4d726fb5e510b",
+  "latest_commit": 1798563352,
+  "versions": [],
+  "license": "MIT",
+  "stars": 12,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/ast/README.md",
+  "readme": "# omb_ast\n\nWhat omb knows about the structure of source code, by tree-sitter: the port of omp's `crates/ast`.\n\n| Namespace | What it has |\n|---|---|\n| `omb_ast` | `SupportLang`: the 57 languages, `from_path`, `from_alias` |\n| `omb_ast.block` | `block_range_at`, `standalone_block_at`, `node_chain_at`, `enclosing_block_boundaries`, `warm_parse` |\n| `omb_ast.summary` | `summarize_code`, and `parse_code_status` to see whether a source has syntax errors |\n| `omb_ast.parse_cache` | `parse_cached`: the tree of a source, kept for the next question |\n| `omb_ast.search` | matches of patterns such as `foo($A, $$$REST)`, and rewriting with templates. In a text: `find_source`, `rewrite_source`. In files: `discover`, `find`, `find_page`, `rewrite` |\n| `omb_ast.ops`, `omb_ast.matcher` | a pattern by itself: `compile_pattern`, `find_all`; and `apply_edits` |\n| `omb_ast.outline` | the definitions in a source, with their members |\n| `omb_ast.debug` | trees and patterns as text, as `ast-grep --debug-query` prints them |\n\n## Use\n\nIn `package.blood`:\n\n```blood\nffi: Ffi {}\ndeps: [\n    Dep { name: \"omb_ast\", allow_ffi: true }\n    Dep { name: \"omb_tree_sitter\", allow_ffi: true }\n]\ntest_deps: [Dep { name: \"omb_ts_grammars\", allow_ffi: true }]\n```\n\nFunctions ask for `needs { omb_ast.Parsing }`. Provide this once, in `main` or in a test. `ParseCache.Live` has to be in a `provide` of its own, because it frees its trees when it ends:\n\n```blood\nprovide { omb_tree_sitter.TreeSitter, omb_ts_grammars.Linked, omb_ts_grammars.LinkedGrammars } {\n    provide { omb_ast.parse_cache.ParseCache.Live } {\n        let block = omb_ast.block.block_range_at(omb_ast.block.BlockRangeOptions { code, path: .Some(\"a.ts\"), line: 3 })?\n    }\n}\n```\n\nA test can have a layer of its own for `omb_tree_sitter.Grammars`, to add a language or to take one away.\n\n39 of the languages have grammars that are downloaded when they are needed. `omb_ts_grammars.InstalledGrammars(dir)` instead of `LinkedGrammars` finds those in `dir` too; its README says how they get there. A language whose grammar is not installed is treated like an unknown one: the questions answer `.None`, and a search of files names it in `missing_grammars`.\n\n### Search\n\nSearches in files also need `omb_xfs.Io` and `omb_xfs.Context`, see `packages/xfs/README.md`; `omb_ast.search.Io` has all of it.\n\n```blood\nlet candidates = omb_ast.search.discover(vfs, root, omb_ast.search.Discover { gitignore: true, hidden: true })?\nlet spec = omb_ast.search.Rewrite { rules: [(\"($$X) => $$X\", \"identity\")], mode: .Write }\nlet edited = omb_ast.search.rewrite(vfs, move candidates, spec)?\nfor file in edited.files { print(\"${file.display}: ${file.changes.len()}\") }\n```\n\nNothing is written unless all files could be changed. A search ends early when the task scope around it is cancelled, and `find` also when its closure gives false.\n\n### Trees\n\n```blood\nlet .Some(parsed) = omb_ast.parse_cache.parse_cached(code, .TypeScript, .Some(path))? else { return }\ndefer omb_ast.parse_cache.release(move parsed)\nlet errors = parsed.with { p => p.tree.has_error() }\n```\n\n`p.tree` is an `omb_tree_sitter.Tree`; its README says how to walk it. The path is only a hint that lets a changed file be parsed from its last version.\n\n## Compared with omp\n\n`oracle/` is a Rust program that asks omp's own code about each file of a list, and `oracle_tests.blood` prints the same report from this package. With a link `upstream` in `oracle/` to a checkout of omp:\n\n```sh\ncargo build --release && ../../../scripts/offline target/release/ast-oracle files LIST omp.txt\nOMB_AST_FILES=LIST OMB_AST_REPORT=omb.txt scripts/pkg test ast -k \"report on\"\ndiff omp.txt omb.txt\n```\n\nFor the languages that are downloaded, both take a directory with the modules: as the last argument, and as `OMB_AST_GRAMMARS`.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ericjuta/omb/packages/ca_builder",
+    "ericjuta/omb/packages/ca_cli",
+    "ericjuta/omb/packages/ca_files",
+    "ericjuta/omb/packages/ca_ttsr",
+    "ericjuta/omb/packages/edit"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

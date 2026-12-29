@@ -1,0 +1,71 @@
+{
+  "key": "maplepreneur/vamp_throttle",
+  "owner": "maplepreneur",
+  "repo": "vamp_throttle",
+  "path": "",
+  "repo_id": 1516905375,
+  "first_party": false,
+  "name": "vamp_throttle",
+  "version": "0.0.1",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Tenant-scoped SQLite request limits for Vampiric Web in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "fe95b8557844908b7555433786034f11701adb48",
+  "latest_commit": 1798562299,
+  "versions": [
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# vamp_throttle\n\nApply per-route, per-tenant limits in a Vampiric app using the existing `sql.Db` service. All workers need the same SQLite file. Each decision uses one [SQLite UPSERT](https://www.sqlite.org/lang_upsert.html) with [RETURNING](https://www.sqlite.org/lang_returning.html). A full counter returns no row and stays at its limit.\n\n## Install\n\nRun from a generated Vampiric app with Blood 0.0.24.\n\n```sh\nblood pkg add github:maplepreneur/vamp_throttle@v0.0.1 --caps Clock,Fs,Stdio\nvamp check\nvamp test\n```\n\n## Vendor a local copy\n\nFor a vendored alternative, copy `package.blood` and `throttle.blood` to `vendor/vamp_throttle/`. Add `\"vendor/vamp_throttle\"` to the app's `workspace.blood` members and `Dep { name: \"vamp_throttle\", caps: [.Clock, .Fs, .Stdio] }` to the app's `package.blood` dependencies. Keep the generated SQLite grant. Blood 0.0.24 checks the standalone test provider's SQLite capabilities against the package ceiling. Runtime functions require only the configured database service.\n\nRun `blood pkg lock`. In the next numbered file under `db/migrate/`, register the initial schema through the migration helper. For example, when the next id is 4, use `db/migrate/004_create_vamp_throttles.blood`.\n\n```blood\npriv fn create_vamp_throttles_004() -> sql.Migration {\n    vamp_throttle.migration(4)\n}\n```\n\nAppend `create_vamp_throttles_004()` to the SQLite migration list in `db/migrations.blood`, then run `vamp db migrate`, `vamp check` and `vamp test`. Keep the original migration immutable. The current pruning query uses SQLite row IDs.\n\n## Apply a policy\n\nCall this guard from `app/controllers/checkouts.blood` before handling a checkout, outside any transaction that could roll back a charge attempt. Return the response immediately when present. Derive the tenant from trusted application context, and pass UTC Unix seconds from a server clock. For a site-wide rule, use a stable scope such as `platform`.\n\n```blood\npriv fn checkout_limit(tenant: str, subject: [u8; 32], now: i64) -> Option<http.Response> needs { sql.Db } {\n    let policy = vamp_throttle.Policy { name: \"checkout/ip\", limit: 20, seconds: 60 }\n    let check: Option<vamp_throttle.Decision> = try vamp_throttle.consume(policy, tenant, subject, now)\n    let .Some(decision) = check else { return .Some(http.Response.status(503)) }\n    if decision.allowed { return .None }\n    .Some(http.Response.text(429, \"Rate limit exceeded. Retry later.\")\n        .with_header(\"Retry-After\", \"${decision.retry_after}\")\n        .with_header(\"Cache-Control\", \"no-store\"))\n}\n```\n\nUse the same policy name, period, secret and clock source across workers. Compute the opaque subject with the application's dedicated secret, for example `std.crypto.hmac_sha256(secret, normalized_subject)`. Derive a client IP only from a trusted proxy boundary. The database stores a hex digest, tenant and policy names, window metadata and the admitted count. Keep personal data and credentials out of those names and logs.\n\nA sign-in action can check separate `logins/ip` and `logins/email` policies. Each check independently consumes one allowed attempt. A denial carries the seconds until the next fixed UTC window for the [429 response](https://www.rfc-editor.org/rfc/rfc6585.html#section-4). Storage failures propagate separately. Fixed windows can admit bursts across a boundary. This helper supplies the counter and decision. The app owns route matching, subject normalization, error responses and trusted proxy handling.\n\n## Clean up\n\nRun `vamp_throttle.prune(now, 500)?` from an app job. It removes up to 500 expired counters, oldest first, and returns the count. Schedule more batches as traffic requires. New windows work even when cleanup is delayed.\n\nRun `blood check && blood lint && blood test` in this package to exercise both in-memory and file-backed SQLite.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

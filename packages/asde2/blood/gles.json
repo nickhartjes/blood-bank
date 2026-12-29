@@ -1,0 +1,50 @@
+{
+  "key": "asde2/blood/gles",
+  "owner": "asde2",
+  "repo": "blood",
+  "path": "gles",
+  "repo_id": 1512817331,
+  "first_party": false,
+  "name": "gles",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "2D/3D game engine and editor written in Blood. Runs on Windows, macOS and Linux. Scripts in 21 languages, music studio, multiplayer.",
+  "topics": [
+    "2d",
+    "3d",
+    "blood",
+    "cross-platform",
+    "game-development",
+    "game-engine",
+    "level-editor",
+    "multiplayer",
+    "opengl-es"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b4282153c3f2731e9d20b7946f9c6d7a13c898d5",
+  "latest_commit": 1798547652,
+  "versions": [
+    "v0.3.0"
+  ],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "gles/README.md",
+  "readme": "# gles — OpenGL ES 2.0 / 3.x для Blood (Windows / ANGLE)\n\nПолноценная обёртка над OpenGL ES и EGL: сырые FFI-привязки ко всему ядру\nGLES 3.2 и EGL 1.5 плюс типизированный безопасный слой для разработки\nграфики и игровых движков.\n\n- **Сырой слой (`raw.blood`)**: 357 функций GLES 3.2 (`gl*`) и 44 функции\n  EGL 1.5 (`egl*`), 1001 GL-константа и 165 EGL-констант. Сгенерировано из\n  Khronos `gl.xml` / `egl.xml` скриптом `tools/gen_bindings.py`.\n- **Типизированный слой** (namespace `gles`): окно и ввод, EGL-контекст,\n  ошибки, состояния рендера, буферы и VAO, шейдеры/программы/юниформы,\n  текстуры и сэмплеры, фреймбуферы/рендербуферы, query и sync-fence,\n  чтение пикселей, рефлексия и информация о драйвере.\n- **Бэкенд**: ANGLE (`libEGL.dll` + `libGLESv2.dll`), реальный ES 3.0\n  контекст (2.0 опционально) через Direct3D 11.\n\n## Подключение к проекту\n\nПакет лежит в `gles/` и подключается как workspace-зависимость:\n\n```blood\n// workspace.blood (в корне)\nWorkspace { members: [\"gles\", \"my-engine\"] }\n\n// my-engine/package.blood\nPackage {\n    name: \"my_engine\"\n    entry: \"my_engine.main\"\n    deps: [\n        Dep {\n            name: \"gles\"\n            source: .Path { path: \"../gles\" }\n            allow_ffi: true\n        }\n    ]\n}\n```\n\nВ точке входа (или в тесте) один раз поднимаются сервисы библиотеки:\n\n```blood\npub fn main() -> u8 needs { std.sys.Stdio } {\n    provide { gles.Win, gles.Egl, gles.Gles, gles.Shim } {\n        try {\n            engine_main()?\n        } catch {\n            gles.WindowError.CreateFailed => 1u8\n            gles.ContextError.NoDisplay => 1u8\n            // ... остальные варианты\n        }\n    }\n}\n```\n\nРядом с собранным `.exe` должны лежать `libEGL.dll` и `libGLESv2.dll`\n(готовые копии и импорт-библиотеки — в `gles/angle/`).\n\nСборка на Windows требует Clang 16+ (`$BLOOD_CC`) и MSVC/SDK для линковки\n(стандартные требования Blood для Windows).\n\n## Минимальный пример\n\n```blood\nprovide { gles.Win, gles.Egl, gles.Gles, gles.Shim } {\n    let window = gles.Window.open(\"engine\", 1280u32, 720u32)?\n    let ctx = gles.Context.create_default(window)?   // ES 3.0, RGBA8, depth24, vsync\n    let program = gles.Program.from_sources(vertex_src, fragment_src)?\n\n    while (window.poll()) {\n        gles.viewport(0i32, 0i32, window.width(), window.height())\n        gles.clear_color(gles.Color.rgb(0.05, 0.07, 0.12))\n        gles.clear(gles.GL_COLOR_BUFFER_BIT)\n        gles.Program.use(program)\n        gles.draw_arrays(gles.Primitive.Triangles, 0i32, 3i32)\n        let _ = ctx.swap_buffers()\n        if (window.key_down(gles.KEY_ESCAPE)) { break }\n    }\n\n    gles.Program.destroy(program)\n    ctx.destroy()\n    window.destroy()\n}\n```\n\nПри ошибках `Window.open`, `Context.create`, `Program.from_sources` в\n`fails`-строке будут типизированные ошибки `WindowError`, `ContextError`,\n`ProgramError` (с логом компиляции/линковки).\n\n## Модули\n\n| Файл | Что содержит |\n|---|---|\n| `raw.blood` | Сгенерированные GL/EGL константы и `extern service Gles` / `Egl`. |\n| `window.blood` | `extern service Win` (Win32-шим), `extern service Shim` (C-хелперы), `Window`, `WindowError`, `Key`/`KEY_*`, `MouseButton`. |\n| `egl.blood` | `ContextOptions`, `ContextError`, `Context` (`create`, `create_default`, `swap_buffers`, `make_current`, `set_vsync`, `destroy`, `major/minor`). |\n| `core.blood` | `Error`/`take_error`/`clear_errors`, `Color`, `ColorMask`, типизированные enum'ы (`Primitive`, `BlendFactor`, `CompareFunc`, `CullFace`, `Winding`, `Capability`, `BufferTarget`, `BufferUsage`, `IndexType`, `VertexType`, `TextureTarget`, `CubeFace`, `PixelFormat`, `PixelType`, `InternalFormat`, `SamplerFilter`, `SamplerWrap`, `Attachment`, `FramebufferStatus`, `QueryTarget`, `FenceStatus`, `InfoString`), функции состояния рендера (`viewport`, `clear*`, `enable/disable`, `depth_*`, `cull_*`, `blend_*`, `scissor*`, `color_mask`, ...), `get_int/float/bool`, `info_string`, `extensions`, `has_extension`, `read_pixels`. |\n| `buffer.blood` | `Buffer` (`allocate`, `upload_bytes/f32/u16/u32/i16/i32`, `update_*`, `bind`, `bind_base`, `bind_range`, `destroy`), `VertexArray` (`attribute`, `attribute_integer`, `instancing`, `enable/disable_attribute`), функции рисования (`draw_arrays*`, `draw_elements*`, `draw_elements_base_vertex`). |\n| `shader.blood` | `Shader` (ручная компиляция), `Program` (`from_sources`, `attach`, `link`, `use`, `uniform`, рефлексия `uniform_count/active_uniform/attribute_count/active_attribute`), `Uniform` (`set_f32/i32/u32/vec2/3/4/ivec*`, `set_mat3/4`, массивы, `set_sampler`), uniform blocks (`uniform_block_index/count/size/name`, `bind_uniform_block`). |\n| `texture.blood` | `Texture` (2D, cube, 3D, 2D array; `allocate/upload/storage/sub_upload`, f32-варианты, multisample storage, `generate_mipmap`, `bind_unit`, `set_wrap/set_filter`), `Sampler` (wrap/filter/parameters). |\n| `framebuffer.blood` | `Renderbuffer` (`storage`, `storage_multisample`), `Framebuffer` (`attach_texture`, `attach_texture_target/layer`, `attach_renderbuffer`, `status`, `is_complete`, `draw_buffers`, `blit_framebuffer`), `Query`, `Fence`. |\n\n## Покрытие и особенности\n\n- **GLES 3.2 core**: все команды ядра, включая VAO, instancing, UBO,\n  transform feedback, queries, sync, multisample, 3D/array textures,\n  `glTexStorage*`, integer/sRGB-форматы, `glReadPixels`/`glReadnPixels`.\n- **EGL 1.5**: создание display/config/context/surface, pbuffer, sync,\n  `eglSwapInterval`, запросы атрибутов; контекст ES 2.0 или ES 3.x по\n  `ContextOptions.version`.\n- **Типы**: GL-хендлы (buffer/texture/shader/program/VAO/FBO/RBO/sampler/\n  query/fence) — лёгкие `@derive(Copy)` структуры-обёртки вокруг `u32/u64`;\n  владение явное (`destroy`), без скрытых аллокаций.\n- **Точность FFI**: `GLboolean` — `u8`, целочисленные массивы — `[i32]/[u32]`\n  через `@ptr`, `const void*` — `Option<[u8]>`/типизированные C-хелперы для\n  `f32/u16/u32/i16/i32`, строки — `str`/`std.ffi.CStr`, вывод в\n  `@ptr mut`-буферы. Для изменяемых выходных массивов используется `@ptr mut`.\n- **Память и производительность**: хендлы копируются свободно; горячий путь\n  (draw/uniform) не аллоцирует; рефлексия использует стековые буферы.\n\n## Ограничения прототипа\n\n- Платформа окна — Windows (Win32-шим); сами GL/EGL-биндинги переносимы.\n- `Context` рассчитан на один активный display/context на процесс (типично\n  для игры); несколько независимых окон можно открыть, но EGL display\n  разделяемый — вызывайте `destroy` перед созданием нового контекста.\n- Высокоуровневый слой не покрывает редкие возможности (transform feedback\n  объекты, debug-callbacks, compute pipelines) — они доступны через сырые\n  `Gles`/`Egl` сервисы.\n- ANGLE обеспечивает ES 3.0 на D3D11; функции ES 3.1/3.2 (compute,\n  geometry/tessellation) присутствуют в сыром слое, но их поддержка зависит\n  от ANGLE-сборки и GPU.\n- `read_pixels`/f32-варианты не проверяют размер буфера — вызывающий код\n  обязан передать `[T]` достаточной длины (`width * height * channels`).\n  Для f32-пикселей используйте `PixelType.Float`-совместимые форматы.\n\n## Пересборка сырого слоя\n\n```sh\npython tools/gen_bindings.py gl.xml egl.xml > raw.blood\n```\n\nБез аргументов скрипт скачает `gl.xml` и `egl.xml` из Khronos-репозиториев.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "asde2/blood/engine",
+    "asde2/blood/web"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}
