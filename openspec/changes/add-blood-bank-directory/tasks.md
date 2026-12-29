@@ -4,15 +4,16 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 
 ## 0. Before building
 
-- [ ] 0.1 Open a heads-up issue on `anomalyco/blood` describing Blood Bank (unofficial directory, scans public repos, opt-out by issue); note any response in design.md
+- [x] 0.1 Open a heads-up issue on `anomalyco/blood` describing Blood Bank (unofficial directory, scans public repos, opt-out by issue); note any response in design.md (posted as #11805; the build proceeds without waiting)
 - [x] 0.2 Spike S1: a throwaway Blood program that fetches one GitHub REST and one GraphQL response with `http.Client.Host` and decodes it with `std.json` (unknown and null fields included); record findings in design.md
 - [ ] 0.3 Spike S2: a throwaway Actions run checking what `GITHUB_TOKEN` and a fine-grained read-only token can do with code search, GraphQL across repos, and public org membership; record findings in design.md
 - [x] 0.4 Spike S3: a blood-bdd v0.5.1 hello-world (in-process + binary drivers) inside a workspace member, with the generator as its own package; record findings in design.md
 
 ## 1. Workspace and CI
 
+- [x] 1.0 Add `mise.toml` pinning blood, clang, openspec, node and gh, with tasks gen, gen:check, bins, test, lint, spec:validate and ci
 - [ ] 1.1 Create `workspace.blood` (toolchain 0.0.25) with members `core`, `github`, `scan`, `build`, `check-claim` and the three `*.gen` generators, each with explicit `caps`; one trivial passing test per member
-- [ ] 1.2 Add `test.yml`: toolchain cache, `BLOOD_TOOLCHAIN_AUTO=1`, Clang 16+, `blood test`, `blood lint`, and a check that generated scenario files are up to date
+- [ ] 1.2 Add `test.yml`: `jdx/mise-action`, mise and Blood caches, `mise run ci`
 - [ ] 1.3 Write a failing test: every scenario ID in `openspec/**/spec.md` has a matching `@ID-…` Gherkin scenario
 - [ ] 1.4 Implement the spec-ID coverage check (it lists the missing IDs; it starts failing and goes green as later tasks land)
 
@@ -121,4 +122,4 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 - [ ] 11.2 Create `SCAN_TOKEN` (fine-grained, read-only, public repos) and run the first scan by hand
 - [ ] 11.3 Review a sample of 20 listings for the wrong Blood, vendored copies or broken pages; fix the rules if needed
 - [ ] 11.4 Write README.md and CONTRIBUTING.md (claiming, seeding, opting out, reporting) and pull-request templates
-- [ ] 11.5 Announce, linking back to the heads-up issue
+- [ ] 11.5 Check #11805 for replies and act on them; announce, linking back to it

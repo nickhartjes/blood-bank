@@ -68,9 +68,10 @@ Shown only when the repo has a detected license (SITE-10); otherwise the page li
 - Ownership (CLAIM-05..09) uses unauthenticated public API calls: repo owner type and login, and public org membership. Any failure or rate limit means "needs maintainer review", never a pass.
 - Results go to the job summary. Maintainers merge; nothing auto-merges.
 
-### D9. CI, toolchain and keeping it alive
+### D9. Tools in mise; CI, toolchain and keeping it alive
+- **Everything goes through mise.** `mise.toml` pins `github:anomalyco/blood`, `conda:clang` (native builds need it, per S1), `npm:@fission-ai/openspec`, `node` (only for the search.js test) and `gh`, and sets `BLOOD_TOOLCHAIN_AUTO=1`. Every command is a mise task: `gen`, `gen:check`, `bins`, `test` (generate, build the binaries, run both drivers with `*_BIN` set), `lint`, `spec:validate`, `ci`, and later `scan` and `site`. A contributor needs only `mise install` and `mise run ci`. Workflows install via `jdx/mise-action` and call the same tasks, so CI and local runs never drift.
 - Workflows:
-  - `test.yml` (pull requests and main): toolchain from cache, `BLOOD_TOOLCHAIN_AUTO=1`, Clang 16+ for native builds; `blood test`, `blood lint`, generated-file check and spec-ID coverage check.
+  - `test.yml` (pull requests and main): `mise run ci`, with the mise and Blood caches.
   - `check-claim.yml` (pull requests touching `data/`).
   - `scan.yml` (schedule and manual, `concurrency: scan`, `contents: write`, `actions: write`): scan, then commit to `index`, then dispatch the deploy.
   - `deploy.yml` (push to main, dispatch): build, then deploy to Pages.
@@ -86,7 +87,7 @@ Shown only when the repo has a detected license (SITE-10); otherwise the page li
 - [Token budget is exceeded as Blood grows] → GraphQL batching, daily rather than hourly discovery, and per-rule counts in the summary to spot growth early.
 - [Spam claims or seeds] → automated checks, maintainer merge, blocklist. No code is hosted.
 - [Inline-HTML READMEs look broken] → accepted for now (D7).
-- [Seen as official, or unwelcome] → a heads-up issue on `anomalyco/blood` before building (task 0.1); the non-affiliation notice on every page.
+- [Seen as official, or unwelcome] → heads-up issue anomalyco/blood#11805, posted 2026-12-29. The build doesn't wait for a reply (the user expects it to be slow), but launch announcements link to it and any request in reply takes priority. The non-affiliation notice is on every page.
 
 ## Spike findings (2026-12-29)
 
