@@ -159,6 +159,13 @@
         li.appendChild(document.createTextNode(" "));
         li.appendChild(c);
       }
+      if (e.stars > 0) {
+        var st = document.createElement("span");
+        st.className = "stars";
+        st.textContent = e.stars === 1 ? "1 star" : e.stars + " stars";
+        li.appendChild(document.createTextNode(" "));
+        li.appendChild(st);
+      }
       if (e.description) {
         var d = document.createElement("span");
         d.className = "description";

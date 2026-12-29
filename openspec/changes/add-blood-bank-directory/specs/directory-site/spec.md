@@ -130,6 +130,24 @@ When two entries in a list are equal on its order (score, first seen, or depende
 - **WHEN** `bob/alpha` and `bob/zeta` were first seen on the same day and `bob/zeta` has more stars
 - **THEN** the home page's newly listed list shows `bob/zeta` first
 
+### Requirement: Choosing the order
+Category and tag pages SHALL let a visitor reorder the list by score, stars, last commit or name, without loading anything more. Without JavaScript the list keeps its built order (score, then stars). The choice SHALL be kept in the URL as `?sort=score|stars|updated|name`, so a shared link opens in the same order.
+
+#### Scenario: SITE-34 Order by stars
+- **WHEN** a visitor on the `web` category page chooses stars
+- **THEN** the entry with the most stars comes first, ties by score, then by key, and the URL ends in `?sort=stars`
+
+#### Scenario: SITE-35 Rows carry their sort keys
+- **WHEN** the site is built
+- **THEN** each row on a category or tag page carries its score, stars, last commit time and name, and the page has the order switch, hidden until the script shows it
+
+### Requirement: Stars in lists
+Every list row and search result SHALL show the repo's GitHub stars ("1 star", "40 stars"), and nothing when it has none. First-party packages SHALL show no stars and sort as having none: their stars belong to the Blood repo, not to the package.
+
+#### Scenario: SITE-36 Stars in a row
+- **WHEN** `bob/zeta` has 40 stars and `bob/alpha` has none
+- **THEN** the row for `bob/zeta` shows "40 stars" and the row for `bob/alpha` shows no stars
+
 ### Requirement: Tags
 Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown. First-party packages SHALL NOT show the Blood repo's topics as their tags. A tag without a page SHALL be shown unlinked.
 

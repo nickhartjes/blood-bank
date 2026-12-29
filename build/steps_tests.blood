@@ -440,6 +440,26 @@ pub fn category_shows(slug: str, want: str) needs { World } fails { bdd.Failed }
     bdd.check(text.contains(want), "c/$slug contains `$want`:\n$text")?
 }
 
+fn row_on(slug: str, loc: str) -> str needs { World } fails { bdd.Failed } {
+    let text = page("c/$slug/index.html")?
+    let at = text.find("<span class=\"where\">$loc</span>") ?? fail bdd.Failed { msg: "c/$slug lists $loc:\n$text" }
+    let rest = text[at..text.len()].clone()
+    let end = rest.find("</li>") ?? rest.len()
+    rest[0..end].clone()
+}
+
+/// @step the category page {string} shows the stars {string} for {string}
+pub fn row_stars(slug: str, want: str, loc: str) needs { World } fails { bdd.Failed } {
+    let row = row_on(slug, loc)?
+    bdd.check(row.contains("<span class=\"stars\">$want</span>"), "the row for $loc shows $want:\n$row")?
+}
+
+/// @step the category page {string} shows no stars for {string}
+pub fn row_no_stars(slug: str, loc: str) needs { World } fails { bdd.Failed } {
+    let row = row_on(slug, loc)?
+    bdd.check(!row.contains("class=\"stars\""), "the row for $loc shows no stars:\n$row")?
+}
+
 /// @step the site has no category page {string}
 pub fn no_category_page(slug: str) needs { World } fails { bdd.Failed } {
     bdd.check(!has_page("c/$slug/index.html"), "no page for the category $slug was built")?
@@ -619,6 +639,28 @@ pub fn visitor_searches(q: str) needs { World, std.sys.Env, std.sys.Process } fa
     w.results = []
     for l in o.stdout.split("\n") { if !l.is_empty() { w.results.push(l.clone()) } }
     World.put(w)
+}
+
+/// @step a visitor orders the category page {string} by {string}
+pub fn visitor_orders(slug: str, by: str) needs { World, std.sys.Env, std.sys.Process } fails { bdd.Failed } {
+    let w = World.get()
+    let statics = std.sys.Env.var("STATIC_DIR") ?? fail bdd.Failed { msg: "STATIC_DIR is not set (run through `mise run test`)" }
+    let cmd = std.sys.command("node")
+    let script = "const {order,sortParam}=require(process.argv[1]);const h=require('fs').readFileSync(process.argv[2],'utf8');const rows=[...h.matchAll(/<li data-key=\"([^\"]*)\" data-score=\"(\\d+)\" data-stars=\"(\\d+)\" data-updated=\"(\\d+)\" data-name=\"([^\"]*)\">/g)].map(m=>({key:m[1],score:+m[2],stars:+m[3],updated:+m[4],name:m[5]}));for(const r of order(rows,sortParam('?sort='+process.argv[3])))console.log(r.key)"
+    let args: Vec<str> = ["-e", script, "$statics/site.js", "${w.dir}/site/c/$slug/index.html", by.clone()]
+    for a in args { std.sys.arg(mut cmd, a) }
+    let o = try { std.sys.Process.run_status(cmd)? } catch { e => fail bdd.Failed { msg: "running node: ${std.text.show(e)}" } }
+    if o.status != (std.sys.Exit.Code { code: 0 }) { fail bdd.Failed { msg: "node failed:\n${o.stderr}" } }
+    w.results = []
+    for l in o.stdout.split("\n") { if !l.is_empty() { w.results.push(l.clone()) } }
+    World.put(w)
+}
+
+/// @step the results are, in order:
+pub fn results_in_order(lines: str) needs { World } fails { bdd.Failed } {
+    let want: Vec<str> = []
+    for l in lines.split("\n") { let t = l.trim(); if !t.is_empty() { want.push(t.clone()) } }
+    bdd.expect_eq("order", std.text.join(World.get().results, "\n"), std.text.join(want, "\n"))?
 }
 
 /// @step the results start with {string}
