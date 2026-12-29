@@ -148,6 +148,27 @@ Every list row and search result SHALL show the repo's GitHub stars ("1 star", "
 - **WHEN** `bob/zeta` has 40 stars and `bob/alpha` has none
 - **THEN** the row for `bob/zeta` shows "40 stars" and the row for `bob/alpha` shows no stars
 
+### Requirement: llms.txt
+The site SHALL publish `llms.txt` at its root (llmstxt.org format) saying what Blood Bank is, that it is unofficial, how to install a package, and where the JSON files are, with a link to each category's JSON. Every page's footer SHALL link to it.
+
+#### Scenario: SITE-37 llms.txt
+- **WHEN** the site is built with a `web` category
+- **THEN** `llms.txt` says Blood Bank is unofficial, shows `blood pkg add`, and links to `c/web/index.json` by absolute URL
+
+### Requirement: Package JSON
+Beside every package page the site SHALL publish `index.json` with what the page says except the README: the install command, kind, description, category, tags, versions, license, capabilities, last commit, stars, score, dependencies, dependents and absolute URLs. The page SHALL link to it with `<link rel="alternate" type="application/json">`.
+
+#### Scenario: SITE-38 Package JSON
+- **WHEN** `alice/csv_plus` has newest version `v0.2.0`
+- **THEN** `p/alice/csv_plus/index.json` gives the install command `blood pkg add github:alice/csv_plus@v0.2.0` and the page links to that file
+
+### Requirement: List JSON
+Beside every category page and repo page the site SHALL publish `index.json` listing its entries in the page's order, each with its kind, description, stars, score and the absolute URL of its JSON. The page SHALL link to it the same way.
+
+#### Scenario: SITE-39 Category JSON
+- **WHEN** `bob/fetch` is in the `web` category
+- **THEN** `c/web/index.json` lists `bob/fetch` with the absolute URL of its JSON
+
 ### Requirement: Tags
 Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown. First-party packages SHALL NOT show the Blood repo's topics as their tags. A tag without a page SHALL be shown unlinked.
 

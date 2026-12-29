@@ -100,18 +100,20 @@ pub fn timestamp_of(t: u64) -> str {
 pub const CSP: str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
 
 /// The footer every page carries (SITE-14).
-pub fn footer() -> str {
+pub fn footer(base: str) -> str {
     let f = "<footer>\n<p>Blood Bank is a community project. It is not affiliated with Anomaly or the Blood project.</p>\n<p>"
     f.push("<a href=\"$CONTRIBUTING_URL#claiming-a-listing\">Claim a listing</a> · ")
     f.push("<a href=\"$CONTRIBUTING_URL#adding-a-package\">Add a package</a> · ")
     f.push("<a href=\"$ISSUES_URL?template=opt-out.yml\">Opt out</a> · ")
     f.push("<a href=\"$ISSUES_URL?template=report-listing.yml\">Report a problem</a> · ")
-    f.push("<a href=\"https://github.com/nickhartjes/blood-bank\">Source</a></p>\n</footer>\n")
+    f.push("<a href=\"https://github.com/nickhartjes/blood-bank\">Source</a> · ")
+    f.push("<a href=\"${base}llms.txt\">llms.txt for AI agents</a></p>\n</footer>\n")
     f
 }
 
-/// `here` names the nav section this page belongs to ("categories"), or is empty.
-pub fn layout(base: str, title: str, body: str, scripts: bool, here: str) -> str {
+/// `here` names the nav section this page belongs to ("categories"), or is empty. `json` is
+/// the path of the page's machine-readable twin (SITE-38, SITE-39), or empty.
+pub fn layout(base: str, title: str, body: str, scripts: bool, here: str, json: str) -> str {
     let h = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
     h.push("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
     h.push("<meta http-equiv=\"Content-Security-Policy\" content=\"$CSP\">\n")
@@ -119,6 +121,7 @@ pub fn layout(base: str, title: str, body: str, scripts: bool, here: str) -> str
     h.push("<link rel=\"preload\" href=\"${base}static/fonts/martian-mono.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>\n")
     h.push("<link rel=\"stylesheet\" href=\"${base}static/style.css\">\n")
     h.push("<link rel=\"alternate\" type=\"application/atom+xml\" title=\"New Blood packages\" href=\"${base}feed.xml\">\n")
+    if !json.is_empty() { h.push("<link rel=\"alternate\" type=\"application/json\" href=\"$json\">\n") }
     h.push("<script src=\"${base}static/site.js\" defer></script>\n")
     if scripts { h.push("<script src=\"${base}static/search.js\" defer></script>\n") }
     h.push("</head>\n<body>\n<header class=\"top\"><div class=\"bar\">")
@@ -129,7 +132,7 @@ pub fn layout(base: str, title: str, body: str, scripts: bool, here: str) -> str
     h.push("</div></header>\n<main>\n")
     h.push(body)
     h.push("</main>\n")
-    h.push(footer())
+    h.push(footer(base))
     h.push("</body>\n</html>\n")
     h
 }
@@ -245,7 +248,7 @@ pub fn category_page(base: str, entries: Vec<Entry>, slug: str) -> str {
     let xs: Vec<Entry> = []
     for e in entries { if e.category == slug { xs.push(e.clone()) } }
     let b = band("", "<h1>${esc(category_title(slug))}</h1>", count_html(xs.len()), list_html(base, by_score(xs), 100000))
-    layout(base, "${category_title(slug)} · Blood Bank", b, false, "categories")
+    layout(base, "${category_title(slug)} · Blood Bank", b, false, "categories", "${category_href(base, slug)}index.json")
 }
 
 fn repo_href(base: str, r: ListingRecord) -> str { "${base}p/${seg(std.text.lower(r.owner))}/${seg(std.text.lower(r.repo))}/" }
@@ -304,7 +307,7 @@ pub fn repo_page(site: Site, base: str, e: Entry, tag_pages: Set<str>) -> str {
     let (claim_label, claim_url) = claim_link(root, site.claimed_repos)
     b.push("<p class=\"actions\"><a href=\"${attr(claim_url)}\">${esc(claim_label)}</a> · <a href=\"${attr(report_link(root))}\">Report this listing</a></p>\n")
     b.push("</article>\n")
-    layout(base, "${r.owner}/${r.repo} · Blood Bank", b, false, "")
+    layout(base, "${r.owner}/${r.repo} · Blood Bank", b, false, "", "${repo_href(base, r)}index.json")
 }
 
 /// A section with its label on the left rail and its content beside it.
@@ -492,7 +495,7 @@ pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>, tag_pages: 
         },
     }
     b.push("</div>\n</div>\n</article>\n")
-    layout(base, "${r.name} · Blood Bank", b, false, "")
+    layout(base, "${r.name} · Blood Bank", b, false, "", "${package_href(base, r)}index.json")
 }
 
 fn for_key(site: Site, base: str, key: str) -> str {
@@ -569,7 +572,7 @@ pub fn home_page(site: Site, base: str, entries: Vec<Entry>) -> str {
     listed.push("If yours is missing, <a href=\"$CONTRIBUTING_URL#adding-a-package\">add it to the seed list</a>. ")
     listed.push("To set its description, tags and category, <a href=\"$CONTRIBUTING_URL#claiming-a-listing\">claim it</a>.</p>\n")
     b.push(band("", "<h2>Get listed</h2>", "", listed))
-    layout(base, "Blood Bank: Blood packages", b, true, "")
+    layout(base, "Blood Bank: Blood packages", b, true, "", "")
 }
 
 /// The tags that get a page: shown on listings from at least MIN_TAG_REPOS repos, sorted. Repos,
@@ -600,7 +603,7 @@ pub fn tag_page(base: str, entries: Vec<Entry>, tag: str) -> str {
     let xs: Vec<Entry> = []
     for e in entries { if entry_tags(e).contains(tag) { xs.push(e.clone()) } }
     let b = band("", "<h1>Tagged <em>${esc(tag)}</em></h1>", count_html(xs.len()), list_html(base, by_score(xs), 100000))
-    layout(base, "$tag · Blood Bank", b, false, "")
+    layout(base, "$tag · Blood Bank", b, false, "", "")
 }
 
 // ---- feed and search index -------------------------------------------------------------
@@ -678,6 +681,112 @@ pub fn search_index(base: str, entries: Vec<Entry>) -> str {
     std.json.encode(out)
 }
 
+// ---- for AI agents and scripts (SITE-37..39) ------------------------------------------
+
+/// An absolute URL for a site path that starts with `base`.
+fn abs(site: Site, base: str, href: str) -> str { "${site.url}${href[base.len()..href.len()]}" }
+
+fn entry_json_url(site: Site, base: str, e: Entry) -> str {
+    let r = e.lead.record
+    if is_group(e) && !r.path.is_empty() { abs(site, base, "${repo_href(base, r)}index.json") } else { abs(site, base, "${package_href(base, r)}index.json") }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DepJson { name: str, json: str }
+
+@derive(Eq, Show, std.Json)
+pub struct PackageJson {
+    name: str, key: str, owner: str, repo: str, path: str, kind: str, first_party: bool, archived: bool,
+    description: str, category: str, tags: Vec<str>, install: str, versions: Vec<str>, license: str,
+    toolchain: str, capabilities: Vec<str>, capabilities_declared: bool, ffi: bool, last_commit: str,
+    stars: u64, score: u64, missing: Vec<str>, dependencies: Vec<DepJson>, dependents: Vec<DepJson>,
+    other_packages_in_repo: Vec<str>, page: str, json: str, code: str, homepage: str,
+}
+
+fn key_json(site: Site, base: str, keys: Set<str>, k: str) -> str {
+    if !keys.contains(k) { return "" }
+    for s in site.listings { if s.record.key == k { return abs(site, base, "${package_href(base, s.record)}index.json") } }
+    ""
+}
+
+/// Everything the package page says, minus the README, as JSON (SITE-38).
+pub fn package_json(site: Site, base: str, s: Shown, keys: Set<str>, e: Entry) -> str {
+    let r = s.record.clone()
+    let deps: Vec<DepJson> = []
+    for d in r.deps {
+        let json = match dep_target(r, d, keys) { .Some(k) => key_json(site, base, keys, k), .None => "" }
+        deps.push(DepJson { name: d.name.clone(), json })
+    }
+    let users: Vec<DepJson> = []
+    for k in r.dependents { users.push(DepJson { name: k.clone(), json: key_json(site, base, keys, k) }) }
+    let others: Vec<str> = []
+    for m in e.members { if m.record.key != r.key { others.push(abs(site, base, "${package_href(base, m.record)}index.json")) } }
+    let page = abs(site, base, package_href(base, r))
+    std.json.encode(PackageJson {
+        name: r.name.clone(), key: r.key.clone(), owner: r.owner.clone(), repo: r.repo.clone(), path: r.path.clone(),
+        kind: kind_of(r), first_party: r.first_party, archived: r.archived, description: description_of(s) ?? "",
+        category: e.category.clone(), tags: shown_tags(s), install: install_command(r), versions: r.versions.clone(),
+        license: r.license.clone() ?? "", toolchain: r.toolchain.clone() ?? "", capabilities: r.caps.clone() ?? [],
+        capabilities_declared: r.caps.is_some(), ffi: r.has_ffi, last_commit: if r.latest_commit == 0 { "" } else { date_of(r.latest_commit) },
+        stars: if r.first_party { 0 } else { r.stars }, score: r.score, missing: r.missing.clone(), dependencies: deps, dependents: users,
+        other_packages_in_repo: others, page: page.clone(), json: "${page}index.json", code: folder_url(r), homepage: s.homepage.clone() ?? "",
+    })
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ItemJson { key: str, name: str, location: str, kind: str, first_party: bool, description: str, stars: u64, score: u64, packages: u64, page: str, json: str }
+
+fn item_json(site: Site, base: str, e: Entry) -> ItemJson {
+    ItemJson {
+        key: e.key.clone(), name: entry_title(e), location: entry_where(e), kind: entry_kind(e), first_party: e.lead.record.first_party,
+        description: entry_description(e) ?? "", stars: entry_stars(e), score: e.score, packages: e.members.len(),
+        page: abs(site, base, entry_href(base, e)), json: entry_json_url(site, base, e),
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ListJson { title: str, order: str, count: u64, entries: Vec<ItemJson> }
+
+/// A category's entries in the page's order (SITE-39).
+pub fn category_json(site: Site, base: str, entries: Vec<Entry>, slug: str) -> str {
+    let xs: Vec<Entry> = []
+    for e in entries { if e.category == slug { xs.push(e.clone()) } }
+    let items: Vec<ItemJson> = []
+    for e in by_score(xs) { items.push(item_json(site, base, e)) }
+    std.json.encode(ListJson { title: category_title(slug), order: "score, then stars, then key", count: items.len(), entries: items })
+}
+
+/// A repo with several packages and no root package: its packages (SITE-38).
+pub fn repo_json(site: Site, base: str, e: Entry) -> str {
+    let items: Vec<ItemJson> = []
+    for m in e.members {
+        items.push(ItemJson {
+            key: m.record.key.clone(), name: m.record.name.clone(), location: location(m.record), kind: kind_of(m.record), first_party: false,
+            description: description_of(m) ?? "", stars: m.record.stars, score: m.record.score, packages: 1,
+            page: abs(site, base, package_href(base, m.record)), json: abs(site, base, "${package_href(base, m.record)}index.json"),
+        })
+    }
+    std.json.encode(ListJson { title: "${e.lead.record.owner}/${e.lead.record.repo}", order: "path", count: items.len(), entries: items })
+}
+
+/// The site's guide for AI agents, in the llms.txt format (SITE-37).
+pub fn llms_txt(site: Site, base: str, entries: Vec<Entry>) -> str {
+    let u = site.url
+    let t = "# Blood Bank\n\n> An unofficial, community-run directory of packages for the Blood programming language (blood-lang.org). It is not affiliated with Anomaly or the Blood project, and it is not a registry: packages live in their own GitHub repos.\n\n"
+    t.push("Install a package with the command its JSON gives in `install`, for example `blood pkg add github:owner/repo@<ref>` (add `--path <folder>` for a package in a subfolder). First-party packages install as `blood pkg add <name>`.\n\n")
+    t.push("Every file below is static JSON, rebuilt daily from a GitHub scan. A `kind` of `app` means the package declares an `entry` (a runnable program); `library` means it doesn't. `score` (0 to 100) counts README 25, license 25, a version 20, a commit in the last 180 days 20, and a claimed listing 10. `stars` are the repo's GitHub stars (0 for first-party packages).\n\n")
+    t.push("## Find packages\n\n")
+    t.push("- [Search index](${u}search-index.json): every entry in one array (about 2 MB): key, name, location, kind, description, tags, package names, README excerpt, score, stars, page URL. Download once and filter locally.\n")
+    t.push("- Package JSON: `${u}p/<owner>/<repo>/[<path>/]index.json` (lowercase owner and repo): install command, versions, license, capabilities, dependencies, dependents.\n")
+    t.push("- [New repos feed](${u}feed.xml): Atom feed of newly listed repos.\n\n")
+    t.push("## Categories\n\n")
+    for (slug, n) in used_categories(entries) { t.push("- [${category_title(slug)}](${u}c/$slug/index.json): ${plural(n, "entry")}\n") }
+    t.push("\n## Optional\n\n")
+    t.push("- [Add or claim a package]($CONTRIBUTING_URL): how authors get listed or correct a listing.\n")
+    t.push("- [Source](https://github.com/nickhartjes/blood-bank): the scanner and site generator.\n")
+    t
+}
+
 /// Every page of the site.
 pub fn build_pages(site: Site) -> Vec<Page> {
     let base = base_path(site.url)
@@ -689,14 +798,22 @@ pub fn build_pages(site: Site) -> Vec<Page> {
     let tag_pages: Set<str> = Set.new<str>()
     for t in tags { tag_pages.insert(t.clone()) }
     for e in entries {
-        for s in e.members { pages.push(Page { path: "${package_dir(s.record)}index.html", text: package_page(site, base, s, keys, tag_pages, e) }) }
+        for s in e.members {
+            pages.push(Page { path: "${package_dir(s.record)}index.html", text: package_page(site, base, s, keys, tag_pages, e) })
+            pages.push(Page { path: "${package_dir(s.record)}index.json", text: package_json(site, base, s, keys, e) })
+        }
         if is_group(e) && !e.lead.record.path.is_empty() {
             let r = e.lead.record
             pages.push(Page { path: "p/${std.text.lower(r.owner)}/${std.text.lower(r.repo)}/index.html", text: repo_page(site, base, e, tag_pages) })
+            pages.push(Page { path: "p/${std.text.lower(r.owner)}/${std.text.lower(r.repo)}/index.json", text: repo_json(site, base, e) })
         }
     }
     for t in tags { pages.push(Page { path: "t/$t/index.html", text: tag_page(base, entries, t) }) }
-    for (slug, _n) in used_categories(entries) { pages.push(Page { path: "c/$slug/index.html", text: category_page(base, entries, slug) }) }
+    for (slug, _n) in used_categories(entries) {
+        pages.push(Page { path: "c/$slug/index.html", text: category_page(base, entries, slug) })
+        pages.push(Page { path: "c/$slug/index.json", text: category_json(site, base, entries, slug) })
+    }
+    pages.push(Page { path: "llms.txt", text: llms_txt(site, base, entries) })
     pages.push(Page { path: "feed.xml", text: feed(site, base, entries) })
     pages.push(Page { path: "search-index.json", text: search_index(base, entries) })
     pages

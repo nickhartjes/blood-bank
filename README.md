@@ -27,6 +27,17 @@ See [CONTRIBUTING.md](CONTRIBUTING.md):
 [claiming a listing](CONTRIBUTING.md#claiming-a-listing),
 [opting out](CONTRIBUTING.md#opting-out).
 
+## For AI agents and scripts
+
+Everything on the site is also static JSON, rebuilt with it. Start at
+[`llms.txt`](https://nickhartjes.github.io/blood-bank/llms.txt), which links the rest:
+
+- `p/<owner>/<repo>/[<path>/]index.json`: one package, with its `install` command.
+- `c/<category>/index.json`: a category's entries, best score first.
+- `search-index.json`: every entry in one file, to filter locally.
+
+There is no API server and no MCP server; an agent that can fetch a URL can use these.
+
 ## Development
 
 Everything runs through [mise](https://mise.jdx.dev): `mise install`, then
