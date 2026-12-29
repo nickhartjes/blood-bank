@@ -1,0 +1,388 @@
+namespace core
+
+// A tolerant reader for `package.blood` (spec: package-discovery "Accept only genuine Blood
+// packages", package-metadata "Collect manifest facts"). It parses the `Package { ... }`
+// literal into a generic value tree, then reads the fields Blood Bank shows. Unknown fields
+// are ignored, so new manifest fields don't break discovery.
+
+/// Largest `package.blood` accepted (DISC-12).
+pub const MAX_MANIFEST_BYTES: u64 = 65_536
+
+/// Why a manifest was refused, with the 1-based line it was refused at (0: the whole file).
+@derive(Eq, Show)
+pub struct ManifestError { line: u64, msg: str }
+
+/// Where a dependency comes from (`Dep { source: ... }`).
+@derive(Eq, Show)
+pub enum DepSource {
+    /// No `source`: a workspace member or Blood package found by name.
+    Unspecified,
+    Blood,
+    Path { path: str },
+    Git { url: str, tag: Option<str>, branch: Option<str>, rev: Option<str>, path: Option<str> },
+}
+
+@derive(Eq, Show)
+pub struct Dep { name: str, source: DepSource, caps: Option<Vec<str>>, allow_ffi: bool }
+
+/// The facts Blood Bank records from a `package.blood`.
+@derive(Eq, Show)
+pub struct Manifest {
+    name: str,
+    version: Option<str>,
+    toolchain: Option<str>,
+    /// `None` when `caps` is omitted (all access), `Some([])` when it is `caps: []`.
+    caps: Option<Vec<str>>,
+    entry: Option<str>,
+    has_ffi: bool,
+    deps: Vec<Dep>,
+    test_deps: Vec<Dep>,
+}
+
+pub fn Manifest.empty() -> Manifest {
+    Manifest { name: "", version: .None, toolchain: .None, caps: .None, entry: .None, has_ffi: false, deps: [], test_deps: [] }
+}
+
+// ---- tokens ----------------------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+enum Tok { LBrace, RBrace, LBrack, RBrack, Colon, Comma, Dot, Word, Str, End }
+
+@derive(Show)
+struct Token { kind: Tok, text: str, line: u64 }
+
+fn bad(line: u64, msg: str) -> ManifestError { ManifestError { line, msg: msg.clone() } }
+
+fn is_word_byte(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+fn lex(s: str) -> Vec<Token> fails { ManifestError } {
+    let out: Vec<Token> = []
+    let n = s.len()
+    let i: u64 = 0
+    let line: u64 = 1
+    while i < n {
+        let b = s.byte(i)
+        if b == 10 { line = line + 1; i = i + 1; continue }
+        if b == 32 || b == 9 || b == 13 { i = i + 1; continue }
+        if b == 47 && i + 1 < n && s.byte(i + 1) == 47 {
+            // `//` or `///` comment: skip to end of line.
+            while i < n && s.byte(i) != 10 { i = i + 1 }
+            continue
+        }
+        let single: Option<Tok> = match b {
+            123 => .Some(Tok.LBrace), 125 => .Some(Tok.RBrace),
+            91 => .Some(Tok.LBrack), 93 => .Some(Tok.RBrack),
+            58 => .Some(Tok.Colon), 44 => .Some(Tok.Comma), 46 => .Some(Tok.Dot),
+            _ => .None,
+        }
+        if single is .Some(k) {
+            out.push(Token { kind: k, text: "", line })
+            i = i + 1
+            continue
+        }
+        if b == 34 {
+            let start_line = line
+            let text = ""
+            let seg = i + 1
+            let j = i + 1
+            let closed = false
+            while j < n {
+                let c = s.byte(j)
+                if c == 34 { closed = true; break }
+                if c == 10 { line = line + 1 }
+                if c == 92 {
+                    if j + 1 >= n { break }
+                    text.push(s[seg..j].clone())
+                    let e = s.byte(j + 1)
+                    let rep = match e { 110 => "\n", 116 => "\t", 114 => "\r", 34 => "\"", 92 => "\\", 48 => "\u{0}", _ => "" }
+                    if rep.is_empty() && e != 48 {
+                        // Unknown escape: keep the backslash and lex the next character as
+                        // ordinary text. (It may be multi-byte, so never slice past it here.)
+                        text.push("\\")
+                        j = j + 1
+                    } else {
+                        text.push(rep)
+                        j = j + 2
+                    }
+                    seg = j
+                    continue
+                }
+                j = j + 1
+            }
+            if !closed { fail bad(start_line, "unterminated string") }
+            text.push(s[seg..j].clone())
+            out.push(Token { kind: .Str, text, line: start_line })
+            i = j + 1
+            continue
+        }
+        if is_word_byte(b) {
+            let j = i
+            while j < n && is_word_byte(s.byte(j)) { j = j + 1 }
+            out.push(Token { kind: .Word, text: s[i..j].clone(), line })
+            i = j
+            continue
+        }
+        fail bad(line, "unexpected character")
+    }
+    out.push(Token { kind: .End, text: "", line })
+    out
+}
+
+// ---- generic values --------------------------------------------------------------------
+
+@derive(Show)
+enum Value {
+    /// "text"
+    Text(str),
+    /// a bare word: identifiers, numbers, true/false
+    Word(str),
+    /// `.Name` or `.Name { fields }`
+    Tag { name: str, fields: Vec<Field> },
+    /// `Name { fields }`
+    Rec { name: str, fields: Vec<Field> },
+    List(Vec<Value>),
+}
+
+@derive(Show)
+struct Field { key: str, value: Value, line: u64 }
+
+struct Parser { toks: Vec<Token>, i: u64 }
+
+fn Parser.kind(p: Parser) -> Tok { p.toks[p.i].kind }
+fn Parser.line(p: Parser) -> u64 { p.toks[p.i].line }
+
+fn Parser.expect(mut p: Parser, k: Tok, what: str) fails { ManifestError } {
+    if p.kind() != k { fail bad(p.line(), "expected $what") }
+    p.i = p.i + 1
+}
+
+fn skip_commas(mut p: Parser) {
+    while p.kind() == Tok.Comma { p.i = p.i + 1 }
+}
+
+/// `{ key: value ... }` after the opening brace has been seen, up to and including `}`.
+fn parse_fields(mut p: Parser, depth: u64) -> Vec<Field> fails { ManifestError } {
+    let out: Vec<Field> = []
+    loop {
+        skip_commas(mut p)
+        if p.kind() == Tok.RBrace { p.i = p.i + 1; break }
+        if p.kind() != Tok.Word { fail bad(p.line(), "expected a field name") }
+        let line = p.line()
+        let key = p.toks[p.i].text.clone()
+        p.i = p.i + 1
+        p.expect(.Colon, "`:` after `$key`")?
+        let value = parse_value(mut p, depth + 1)?
+        out.push(Field { key, value, line })
+    }
+    out
+}
+
+fn parse_value(mut p: Parser, depth: u64) -> Value fails { ManifestError } {
+    if depth > 64 { fail bad(p.line(), "nested too deeply") }
+    let line = p.line()
+    match p.kind() {
+        .Str => { let t = p.toks[p.i].text.clone(); p.i = p.i + 1; Value.Text(t) },
+        .Dot => {
+            p.i = p.i + 1
+            if p.kind() != Tok.Word { fail bad(line, "expected a name after `.`") }
+            let name = p.toks[p.i].text.clone()
+            p.i = p.i + 1
+            if p.kind() == Tok.LBrace {
+                p.i = p.i + 1
+                let fields = parse_fields(mut p, depth)?
+                Value.Tag { name, fields }
+            } else {
+                Value.Tag { name, fields: [] }
+            }
+        },
+        .Word => {
+            let name = p.toks[p.i].text.clone()
+            p.i = p.i + 1
+            if p.kind() == Tok.LBrace {
+                p.i = p.i + 1
+                let fields = parse_fields(mut p, depth)?
+                Value.Rec { name, fields }
+            } else {
+                Value.Word(name)
+            }
+        },
+        .LBrack => {
+            p.i = p.i + 1
+            let items: Vec<Value> = []
+            loop {
+                skip_commas(mut p)
+                if p.kind() == Tok.RBrack { p.i = p.i + 1; break }
+                if p.kind() == Tok.End { fail bad(line, "unterminated list") }
+                items.push(parse_value(mut p, depth + 1)?)
+            }
+            Value.List(items)
+        },
+        .End => fail bad(line, "unexpected end of file"),
+        _ => fail bad(line, "expected a value"),
+    }
+}
+
+// ---- reading the manifest --------------------------------------------------------------
+
+fn find(fields: Vec<Field>, key: str) -> Option<Field> {
+    for f in fields { if f.key == key { return .Some(f.clone()) } }
+    .None
+}
+
+fn text_field(fields: Vec<Field>, key: str) -> Option<str> fails { ManifestError } {
+    let .Some(f) = find(fields, key) else { return .None }
+    match f.value {
+        .Text(t) => .Some(t),
+        _ => fail bad(f.line, "`$key` must be a string"),
+    }
+}
+
+/// `[.Fs, .Net]` as `["Fs", "Net"]`.
+fn caps_field(fields: Vec<Field>, key: str) -> Option<Vec<str>> fails { ManifestError } {
+    let .Some(f) = find(fields, key) else { return .None }
+    let .List(items) = f.value else { fail bad(f.line, "`$key` must be a list") }
+    let out: Vec<str> = []
+    for v in items {
+        match v {
+            .Tag { name, .. } => out.push(name.clone()),
+            _ => fail bad(f.line, "`$key` must list capabilities such as `.Fs`"),
+        }
+    }
+    .Some(out)
+}
+
+fn source_of(f: Field) -> DepSource fails { ManifestError } {
+    let .Tag { name, fields } = f.value else { fail bad(f.line, "`source` must be `.Blood`, `.Path { }` or `.Git { }`") }
+    if name == "Blood" { return .Blood }
+    if name == "Path" {
+        let path = text_field(fields, "path")? ?? fail bad(f.line, "`.Path` needs `path`")
+        return .Path { path }
+    }
+    if name == "Git" {
+        let url = text_field(fields, "url")? ?? fail bad(f.line, "`.Git` needs `url`")
+        return .Git {
+            url,
+            tag: text_field(fields, "tag")?,
+            branch: text_field(fields, "branch")?,
+            rev: text_field(fields, "rev")?,
+            path: text_field(fields, "path")?,
+        }
+    }
+    fail bad(f.line, "unknown dependency source `.$name`")
+}
+
+fn deps_field(fields: Vec<Field>, key: str) -> Vec<Dep> fails { ManifestError } {
+    let .Some(f) = find(fields, key) else { return [] }
+    let .List(items) = f.value else { fail bad(f.line, "`$key` must be a list") }
+    let out: Vec<Dep> = []
+    for v in items {
+        let .Rec { name: rec, fields: df } = v else { fail bad(f.line, "`$key` must list `Dep { }` entries") }
+        if rec != "Dep" { fail bad(f.line, "`$key` must list `Dep { }` entries") }
+        let name = text_field(df, "name")? ?? fail bad(f.line, "a `Dep` needs `name`")
+        let source = if find(df, "source") is .Some(sf) { source_of(sf)? } else { DepSource.Unspecified }
+        let allow_ffi = if find(df, "allow_ffi") is .Some(af) { af.value is .Word(w) && w == "true" } else { false }
+        out.push(Dep { name, source, caps: caps_field(df, "caps")?, allow_ffi })
+    }
+    out
+}
+
+/// Blood's package-name rule: 1..=128 of ASCII letters, digits, `_`, `-` and `.`, where each
+/// dot-separated part starts with a letter or `_`.
+pub fn is_valid_package_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 128 { return false }
+    let part_start = true
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        let letter = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+        let digit = b >= 48 && b <= 57
+        if b == 46 {
+            if part_start { return false }
+            part_start = true
+            continue
+        }
+        if part_start && !letter { return false }
+        if !(letter || digit || b == 45) { return false }
+        part_start = false
+    }
+    !part_start
+}
+
+/// Parses a `package.blood`. Fails for anything that is not a genuine Blood `Package { }`
+/// literal with a valid name (DISC-10, DISC-11, DISC-12).
+pub fn parse_manifest(text: str) -> Manifest fails { ManifestError } {
+    if text.len() > MAX_MANIFEST_BYTES { fail bad(0, "larger than $MAX_MANIFEST_BYTES bytes") }
+    let p = Parser { toks: lex(text)?, i: 0 }
+    let value = parse_value(mut p, 0)?
+    if p.kind() != Tok.End { fail bad(p.line(), "unexpected text after `Package { }`") }
+    let .Rec { name: rec, fields } = value else { fail bad(1, "not a `Package { }` literal") }
+    if rec != "Package" { fail bad(1, "not a `Package { }` literal") }
+    let name = text_field(fields, "name")? ?? fail bad(1, "`Package` has no `name`")
+    if !is_valid_package_name(name) { fail bad(1, "`$name` is not a valid package name") }
+    Manifest {
+        name,
+        version: text_field(fields, "version")?,
+        toolchain: text_field(fields, "toolchain")?,
+        caps: caps_field(fields, "caps")?,
+        entry: text_field(fields, "entry")?,
+        has_ffi: find(fields, "ffi").is_some(),
+        deps: deps_field(fields, "deps")?,
+        test_deps: deps_field(fields, "test_deps")?,
+    }
+}
+
+// ---- printing --------------------------------------------------------------------------
+
+fn quote(s: str) -> str {
+    let out = "\""
+    out.push(s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r"))
+    out.push("\"")
+    out
+}
+
+fn print_caps(caps: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for c in caps { parts.push(".$c") }
+    "[${std.text.join(parts, ", ")}]"
+}
+
+fn print_dep(d: Dep) -> str {
+    let out = "Dep { name: ${quote(d.name)}"
+    match d.source {
+        .Unspecified => {},
+        .Blood => out.push(", source: .Blood"),
+        .Path { path } => out.push(", source: .Path { path: ${quote(path)} }"),
+        .Git { url, tag, branch, rev, path } => {
+            out.push(", source: .Git { url: ${quote(url)}")
+            if tag is .Some(v) { out.push(", tag: ${quote(v)}") }
+            if branch is .Some(v) { out.push(", branch: ${quote(v)}") }
+            if rev is .Some(v) { out.push(", rev: ${quote(v)}") }
+            if path is .Some(v) { out.push(", path: ${quote(v)}") }
+            out.push(" }")
+        },
+    }
+    if d.caps is .Some(c) { out.push(", caps: ${print_caps(c)}") }
+    if d.allow_ffi { out.push(", allow_ffi: true") }
+    out.push(" }")
+    out
+}
+
+/// Writes a manifest back as a `Package { }` literal that `parse_manifest` reads as equal.
+/// Used for test fixtures.
+pub fn print_manifest(m: Manifest) -> str {
+    let out = "Package {\n    name: ${quote(m.name)}\n"
+    if m.version is .Some(v) { out.push("    version: ${quote(v)}\n") }
+    if m.toolchain is .Some(v) { out.push("    toolchain: ${quote(v)}\n") }
+    if m.caps is .Some(c) { out.push("    caps: ${print_caps(c)}\n") }
+    if m.entry is .Some(v) { out.push("    entry: ${quote(v)}\n") }
+    if m.has_ffi { out.push("    ffi: Ffi {}\n") }
+    for pair in [("deps", m.deps.clone()), ("test_deps", m.test_deps.clone())] {
+        if pair.1.is_empty() { continue }
+        out.push("    ${pair.0}: [\n")
+        for d in pair.1 { out.push("        ${print_dep(d)}\n") }
+        out.push("    ]\n")
+    }
+    out.push("}\n")
+    out
+}

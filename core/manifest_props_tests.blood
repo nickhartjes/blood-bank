@@ -1,0 +1,65 @@
+namespace core
+
+test "any text at all is parsed or refused, never trapped" {
+    verify.property(seed: 21, trials: 2000) { mut t =>
+        let parts: Vec<str> = [
+            "Package", "Dep", "Ffi", "name", "deps", "caps", "source", ".Git", ".Blood", ".Path",
+            "{", "}", "[", "]", ":", ",", ".", "\"", "\\", "/", "//", "///", " ", "\n", "\n", "\t",
+            "a", "x_1", "0", "é", "😀", "\r", "true", "url", "path",
+        ]
+        let out: str = ""
+        for _i in 0..t.pick(80) { out.push(parts[t.pick(parts.len())]) }
+        try { let _ = parse_manifest(out)? } catch { e => { if e.msg.is_empty() { return false } } }
+        true
+    }
+}
+
+fn draw_text(mut t: std.Tape) -> str {
+    let parts: Vec<str> = ["0", ".", "1", "v", "-", "\"", "\\", "\n", "\t", "é", "😀", "//", "{", "}", " ", "a"]
+    let out: str = ""
+    for _i in 0..t.pick(8) { out.push(parts[t.pick(parts.len())]) }
+    out
+}
+
+fn draw_opt_text(mut t: std.Tape) -> Option<str> {
+    if t.bool() { .Some(draw_text(mut t)) } else { .None }
+}
+
+fn draw_caps(mut t: std.Tape) -> Option<Vec<str>> {
+    if t.bool() { return .None }
+    let all: Vec<str> = ["Fs", "Net", "Stdio", "Env", "Clock", "Process"]
+    let out: Vec<str> = []
+    for c in all { if t.bool() { out.push(c.clone()) } }
+    .Some(out)
+}
+
+fn draw_dep(mut t: std.Tape) -> Dep {
+    let names: Vec<str> = ["http", "tls.io", "bdd", "_x-1", "a.b.c"]
+    let source = match t.pick(4) {
+        0 => DepSource.Unspecified,
+        1 => DepSource.Blood,
+        2 => DepSource.Path { path: draw_text(mut t) },
+        _ => DepSource.Git { url: draw_text(mut t), tag: draw_opt_text(mut t), branch: draw_opt_text(mut t), rev: draw_opt_text(mut t), path: draw_opt_text(mut t) },
+    }
+    Dep { name: names[t.pick(names.len())].clone(), source, caps: draw_caps(mut t), allow_ffi: t.bool() }
+}
+
+test "a printed manifest parses back equal" {
+    verify.property(seed: 22, trials: 600) { mut t =>
+        let names: Vec<str> = ["csv_plus", "ui.app", "_a-1", "x"]
+        let m = Manifest {
+            name: names[t.pick(names.len())].clone(),
+            version: draw_opt_text(mut t),
+            toolchain: draw_opt_text(mut t),
+            caps: draw_caps(mut t),
+            entry: draw_opt_text(mut t),
+            has_ffi: t.bool(),
+            deps: t.vec(4) { mut t => draw_dep(mut t) },
+            test_deps: t.vec(2) { mut t => draw_dep(mut t) },
+        }
+        let text = print_manifest(m)
+        let same = try { parse_manifest(text)? == m } catch { e => { let _ = dbg(e); false } }
+        if !same { let _ = dbg(text) }
+        same
+    }
+}

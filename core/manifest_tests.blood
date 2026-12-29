@@ -1,0 +1,160 @@
+namespace core
+
+fn ok(text: str) -> Manifest {
+    try { parse_manifest(text)? } catch { e => { dbg(e); Manifest.empty() } }
+}
+
+fn rejects(text: str) -> bool {
+    try { let _ = parse_manifest(text)?; false } catch { ManifestError { .. } => true }
+}
+
+test "DISC-11 valid package" {
+    let m = ok(r#"Package { name: "csv_plus" version: "0.1.0" }"#)
+    assert m.name == "csv_plus"
+    assert m.version == .Some("0.1.0")
+}
+
+test "DISC-10 unrelated file with the same name is rejected" {
+    assert rejects("name = \"csv\"\nversion = \"1\"\n")
+    assert rejects(r#"{"name": "x"}"#)
+    assert rejects("")
+    assert rejects(r#"Workspace { members: ["a"] }"#)
+    assert rejects(r#"Package { version: "0.1.0" }"#)
+}
+
+test "DISC-12 oversized manifest is rejected" {
+    let big = r#"Package { name: "x" }"#
+    big.push("\n")
+    for _ in 0..70_000 { big.push(" ") }
+    assert rejects(big)
+}
+
+test "package names follow Blood's rule" {
+    assert !rejects(r#"Package { name: "ui.app" }"#)
+    assert !rejects(r#"Package { name: "_x-1.y_2" }"#)
+    assert rejects(r#"Package { name: "1abc" }"#)
+    assert rejects(r#"Package { name: "a..b" }"#)
+    assert rejects(r#"Package { name: "a.1b" }"#)
+    assert rejects(r#"Package { name: "has space" }"#)
+    assert rejects(r#"Package { name: "" }"#)
+}
+
+test "META-01 capabilities and toolchain are recorded" {
+    let m = ok(r#"Package { name: "a" caps: [.Fs, .Net] toolchain: "0.0.25" }"#)
+    assert m.caps == .Some(["Fs", "Net"])
+    assert m.toolchain == .Some("0.0.25")
+}
+
+test "caps omitted is different from caps empty" {
+    assert ok(r#"Package { name: "a" }"#).caps == .None
+    let empty: Vec<str> = []
+    assert ok(r#"Package { name: "a" caps: [] }"#).caps == .Some(empty)
+}
+
+test "META-02 dependency without a source is an unresolved name" {
+    let m = ok(r#"Package { name: "a" deps: [Dep { name: "regex" }] }"#)
+    assert m.deps.len() == 1
+    assert m.deps[0].name == "regex"
+    assert m.deps[0].source == DepSource.Unspecified
+}
+
+test "dependency sources: Blood, Path and Git" {
+    let m = ok(r#"Package {
+        name: "a"
+        deps: [
+            Dep { name: "http", source: .Blood, caps: [.Net] }
+            Dep { name: "shared", source: .Path { path: "../shared" } }
+            Dep { name: "bdd", source: .Git { url: "https://github.com/donvargax/blood-bdd.git", tag: "v0.5.1", path: "bdd" }, caps: [.Fs, .Stdio], allow_ffi: true }
+            Dep { name: "x", source: .Git { url: "https://github.com/a/b", rev: "0123456789abcdef0123456789abcdef01234567" } }
+            Dep { name: "y", source: .Git { url: "https://github.com/a/c", branch: "main" } }
+        ]
+    }"#)
+    assert m.deps.len() == 5
+    assert m.deps[0].source == DepSource.Blood
+    assert m.deps[0].caps == .Some(["Net"])
+    assert m.deps[1].source == DepSource.Path { path: "../shared" }
+    assert m.deps[2].source == DepSource.Git { url: "https://github.com/donvargax/blood-bdd.git", tag: .Some("v0.5.1"), branch: .None, rev: .None, path: .Some("bdd") }
+    assert m.deps[2].allow_ffi
+    assert m.deps[3].source == DepSource.Git { url: "https://github.com/a/b", tag: .None, branch: .None, rev: .Some("0123456789abcdef0123456789abcdef01234567"), path: .None }
+    assert m.deps[4].source == DepSource.Git { url: "https://github.com/a/c", tag: .None, branch: .Some("main"), rev: .None, path: .None }
+}
+
+test "test_deps are recorded separately" {
+    let m = ok(r#"Package { name: "a" test_deps: [Dep { name: "verify" }] }"#)
+    assert m.deps.len() == 0
+    assert m.test_deps.len() == 1
+    assert m.test_deps[0].name == "verify"
+}
+
+test "entry and ffi are recorded" {
+    let m = ok(r#"Package { name: "a" entry: "a.main" ffi: Ffi { libs: ["m"] } }"#)
+    assert m.entry == .Some("a.main")
+    assert m.has_ffi
+    assert !ok(r#"Package { name: "a" }"#).has_ffi
+}
+
+test "real-world fields are tolerated" {
+    // pkg/http's own manifest: doc comments, test_caps, grants-free batches, unloaded.
+    let m = ok(r#"/// Blood's cryptography and TLS are EARLY PRE-ALPHA.
+/// `http`: HTTP/1.1 and HTTP/2.
+Package {
+    name: "http"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Clock, .Fs, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "html" }
+        Dep { name: "tls.io", caps: [.Fs, .Net] }
+    ]
+    test_deps: [
+        Dep { name: "verify" }
+    ]
+    batches: [
+        Batch { name: "http", include: ["pkg/http/*.blood"], exclude: ["pkg/http/*_tests.blood", "pkg/http/refusals"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/http/*.blood"] }
+    ]
+    unloaded: ["pkg/http/refusals/*.blood"]
+}
+"#)
+    assert m.name == "http"
+    assert m.deps.len() == 2
+    assert m.test_deps.len() == 1
+}
+
+test "grants, src, optional commas and comments are tolerated" {
+    let m = ok(r#"// top comment
+Package {
+    name: "s1", // trailing comment
+    version: "0.1.0",
+    src: "src",
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs] },
+    ],
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+    ],
+}"#)
+    assert m.name == "s1"
+    assert m.deps.len() == 1
+}
+
+test "string escapes decode" {
+    let m = ok(r#"Package { name: "a" version: "say \"hi\"\n" }"#)
+    assert m.version == .Some("say \"hi\"\n")
+}
+
+test "errors carry a line number" {
+    let line = try { let _ = parse_manifest("Package {\n  name: \"a\"\n  deps: [ Dep { name: } ]\n}")?; 0 } catch { e => e.line }
+    assert line == 3
+}
+
+test "unterminated input is rejected, not trapped" {
+    assert rejects(r#"Package { name: "a""#)
+    assert rejects(r#"Package { name: "a"#)
+    assert rejects("Package { deps: [ Dep { name: \"a\" }")
+    assert rejects("Package { name: \"a\" } trailing")
+}
+
+test "unknown escape before a multi-byte character keeps both" {
+    let m = ok("Package { name: \"a\" version: \"\\é\" }")
+    assert m.version == .Some("\\é")
+}

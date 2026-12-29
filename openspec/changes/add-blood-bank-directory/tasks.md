@@ -19,10 +19,10 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 
 ## 2. Manifest parser (core)
 
-- [ ] 2.1 Unit tests: DISC-10, DISC-11, DISC-12, META-01, META-02; fields `src`, `test_deps`, `grants`, `test_caps`, `batches`; optional commas; `//` and `///` comments; Blood's package-name rule
-- [ ] 2.2 Implement the tolerant `Package { … }` parser
-- [ ] 2.3 Property tests: never traps on arbitrary bytes; printed manifest re-parses equal
-- [ ] 2.4 Fix whatever the properties find
+- [x] 2.1 Unit tests: DISC-10, DISC-11, DISC-12, META-01, META-02; fields `src`, `test_deps`, `grants`, `test_caps`, `batches`; optional commas; `//` and `///` comments; Blood's package-name rule
+- [x] 2.2 Implement the tolerant `Package { … }` parser
+- [x] 2.3 Property tests: never traps on arbitrary bytes; printed manifest re-parses equal
+- [x] 2.4 Fix whatever the properties find
 
 ## 3. Listing identity and eligibility (core, via scan features)
 
