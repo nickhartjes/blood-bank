@@ -55,3 +55,4 @@ Feature: Repos in lists
     When the site is built
     Then the home page links to "/blood-bank/p/anomalyco/blood/pkg/http/"
     And the home page links to "/blood-bank/p/anomalyco/blood/pkg/json/"
+    And the home page shows '<span class="badge">first-party</span>'

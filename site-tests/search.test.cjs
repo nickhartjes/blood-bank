@@ -54,3 +54,16 @@ test("a repo is found by the name of a package inside it (SITE-24)", () => {
   assert.deepEqual(rank([other, repo], "aes").map((e) => e.key), ["mizchi/blood_libs", "frank/aesthetics"]);
   assert.deepEqual(rank([repo], "sha").map((e) => e.key), ["mizchi/blood_libs"]);
 });
+
+test("SITE-32: equal match and score go to the repo with more stars", () => {
+  const tied = [entry("bob/alpha_csv", { stars: 1 }), entry("bob/zeta_csv", { stars: 40 })];
+  assert.deepEqual(rank(tied, "csv").map((e) => e.key), ["bob/zeta_csv", "bob/alpha_csv"]);
+});
+
+const { matchedPackage } = require(path.join(__dirname, "..", "static", "search.js"));
+
+test("a hit through a package name says which package", () => {
+  const e = entry("nicosuave/iceblood", { packages: ["iceblood", "json_util", "json"] });
+  assert.equal(matchedPackage(e, "json"), "json");
+  assert.equal(matchedPackage(entry("bob/csv", { packages: ["csv", "csv_extra"] }), "csv"), null);
+});

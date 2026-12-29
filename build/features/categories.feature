@@ -11,6 +11,7 @@ Feature: Categories
       """
     And the page for "bob/fetch" links to "/blood-bank/c/web/"
     And the home page links to "/blood-bank/c/web/"
+    And the category page "web" shows '<a href="/blood-bank/#categories" aria-current="true">categories</a>'
 
   @ID-SITE-27
   Scenario: Topics outweigh the description

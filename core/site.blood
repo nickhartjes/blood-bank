@@ -97,7 +97,7 @@ pub fn timestamp_of(t: u64) -> str {
 
 // ---- layout ----------------------------------------------------------------------------
 
-pub const CSP: str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+pub const CSP: str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'"
 
 /// The footer every page carries (SITE-14).
 pub fn footer() -> str {
@@ -110,15 +110,23 @@ pub fn footer() -> str {
     f
 }
 
-pub fn layout(base: str, title: str, body: str, scripts: bool) -> str {
+/// `here` names the nav section this page belongs to ("categories"), or is empty.
+pub fn layout(base: str, title: str, body: str, scripts: bool, here: str) -> str {
     let h = "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
     h.push("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
     h.push("<meta http-equiv=\"Content-Security-Policy\" content=\"$CSP\">\n")
     h.push("<title>${esc(title)}</title>\n")
+    h.push("<link rel=\"preload\" href=\"${base}static/fonts/martian-mono.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>\n")
     h.push("<link rel=\"stylesheet\" href=\"${base}static/style.css\">\n")
     h.push("<link rel=\"alternate\" type=\"application/atom+xml\" title=\"New Blood packages\" href=\"${base}feed.xml\">\n")
+    h.push("<script src=\"${base}static/site.js\" defer></script>\n")
     if scripts { h.push("<script src=\"${base}static/search.js\" defer></script>\n") }
-    h.push("</head>\n<body>\n<header><a class=\"brand\" href=\"$base\">Blood Bank</a> <span class=\"tagline\">a community directory of Blood packages</span></header>\n<main>\n")
+    h.push("</head>\n<body>\n<header class=\"top\"><div class=\"bar\">")
+    h.push("<a class=\"brand\" href=\"$base\">blood<span>bank</span></a>")
+    h.push("<span class=\"unofficial\">unofficial community directory</span>")
+    let cur = if here == "categories" { " aria-current=\"true\"" } else { "" }
+    h.push("<nav aria-label=\"Site\"><a href=\"${base}#categories\"$cur>categories</a><a href=\"${base}feed.xml\">feed</a><a href=\"$CONTRIBUTING_URL#adding-a-package\">add a package</a></nav>")
+    h.push("</div></header>\n<main>\n")
     h.push(body)
     h.push("</main>\n")
     h.push(footer())
@@ -181,6 +189,20 @@ pub fn entries_of(listings: Vec<Shown>) -> Vec<Entry> {
 
 fn is_group(e: Entry) -> bool { e.members.len() > 1 }
 
+/// "app" when the manifest names an `entry` (a program to run), else "library" (SITE-29, SITE-30).
+pub fn kind_of(r: ListingRecord) -> str {
+    if r.entry is .Some(x) { if !x.is_empty() { return "app" } }
+    "library"
+}
+
+/// A repo with several packages is an app when any of them is (SITE-31).
+pub fn entry_kind(e: Entry) -> str {
+    for m in e.members { if kind_of(m.record) == "app" { return "app" } }
+    "library"
+}
+
+fn kind_html(kind: str) -> str { "<span class=\"kind\">$kind</span>" }
+
 /// A claimed category wins (CLAIM-16); else keywords over the entry's name, description and
 /// tags, with first-party packages filed by their own name and description only.
 fn category_for(e: Entry) -> str {
@@ -209,8 +231,8 @@ fn used_categories(entries: Vec<Entry>) -> Vec<(str, u64)> {
 pub fn category_page(base: str, entries: Vec<Entry>, slug: str) -> str {
     let xs: Vec<Entry> = []
     for e in entries { if e.category == slug { xs.push(e.clone()) } }
-    let b = "<h1>${esc(category_title(slug))}</h1>\n${list_html(base, by_score(xs), 100000)}"
-    layout(base, "${category_title(slug)} · Blood Bank", b, false)
+    let b = band("", "<h1>${esc(category_title(slug))}</h1>", "<p>${plural(xs.len(), "entry")}, best score first, then most stars.</p>", list_html(base, by_score(xs), 100000))
+    layout(base, "${category_title(slug)} · Blood Bank", b, false, "categories")
 }
 
 fn repo_href(base: str, r: ListingRecord) -> str { "${base}p/${seg(std.text.lower(r.owner))}/${seg(std.text.lower(r.repo))}/" }
@@ -233,15 +255,20 @@ fn entry_tags(e: Entry) -> Vec<str> {
     out
 }
 
-fn plural(n: u64, word: str) -> str { if n == 1 { "1 $word" } else { "$n ${word}s" } }
+/// "1 repo", "2 repos"; a word ending in y takes ies ("2 entries").
+fn plural(n: u64, word: str) -> str {
+    if n == 1 { return "1 $word" }
+    if word.ends_with("y") { return "$n ${word[0..word.len() - 1]}ies" }
+    "$n ${word}s"
+}
 
 /// The other packages of a group, for its repo page (SITE-22, SITE-23).
 fn members_html(base: str, e: Entry, skip_root: bool) -> str {
     let h = "<ul class=\"listings\">\n"
     for m in e.members {
         if skip_root && m.record.path.is_empty() { continue }
-        h.push("<li><a href=\"${package_href(base, m.record)}\">${esc(m.record.name)}</a> <span class=\"path\">${esc(if m.record.path.is_empty() { "(root)" } else { m.record.path })}</span>")
-        if m.description != m.record.description && m.description is .Some(d) { h.push("<br><span class=\"description\">${esc(d)}</span>") }
+        h.push("<li><a href=\"${package_href(base, m.record)}\">${esc(m.record.name)}</a> <span class=\"path\">${esc(if m.record.path.is_empty() { "(root)" } else { m.record.path })}</span> ${kind_html(kind_of(m.record))}")
+        if m.description != m.record.description && m.description is .Some(d) { h.push(" <span class=\"description\">${esc(d)}</span>") }
         h.push("</li>\n")
     }
     h.push("</ul>\n")
@@ -251,20 +278,26 @@ fn members_html(base: str, e: Entry, skip_root: bool) -> str {
 /// The page for a repo with several packages and none at its root (SITE-22).
 pub fn repo_page(site: Site, base: str, e: Entry, tag_pages: Set<str>) -> str {
     let r = e.lead.record.clone()
-    let b = "<article class=\"package repo\">\n<h1>${esc(r.owner)}/${esc(r.repo)}</h1>\n"
-    b.push("<p class=\"location\"><a href=\"${attr(repo_url(r))}\">github.com/${esc(r.owner)}/${esc(r.repo)}</a>")
-    if r.archived { b.push(" <span class=\"badge\">archived</span>") }
+    let b = "<article class=\"package repo\">\n<div class=\"head\">\n<h1>${esc(r.owner)}/${esc(r.repo)}</h1>\n"
+    b.push("<p class=\"location\"><a href=\"${attr(repo_url(r))}\">github.com/${esc(r.owner)}/${esc(r.repo)}</a> ${kind_html(entry_kind(e))}")
+    if r.archived { b.push(" <span class=\"badge muted\">archived</span>") }
     b.push("</p>\n")
     if r.description is .Some(d) { b.push("<p class=\"description\">${esc(d)}</p>\n") }
     b.push(category_html(base, e))
     b.push(tags_html(base, entry_tags(e), tag_pages))
-    b.push("<h2>Packages in this repo</h2>\n<p>${plural(e.members.len(), "package")}.</p>\n${members_html(base, e, false)}")
+    b.push("</div>\n<h2>Packages in this repo</h2>\n<p>${plural(e.members.len(), "package")}.</p>\n${members_html(base, e, false)}")
     let root = r.clone()
     root.path = ""
     let (claim_label, claim_url) = claim_link(root, site.claimed_repos)
     b.push("<p class=\"actions\"><a href=\"${attr(claim_url)}\">${esc(claim_label)}</a> · <a href=\"${attr(report_link(root))}\">Report this listing</a></p>\n")
     b.push("</article>\n")
-    layout(base, "${r.owner}/${r.repo} · Blood Bank", b, false)
+    layout(base, "${r.owner}/${r.repo} · Blood Bank", b, false, "")
+}
+
+/// A section with its label on the left rail and its content beside it.
+fn band(id: str, label_html: str, rail_html: str, work_html: str) -> str {
+    let open = if id.is_empty() { "<section class=\"band\">" } else { "<section class=\"band\" id=\"$id\">" }
+    "$open\n<div class=\"rail\">$label_html$rail_html</div>\n<div class=\"work\">\n$work_html</div>\n</section>\n"
 }
 
 fn tags_html(base: str, tags: Vec<str>, tag_pages: Set<str>) -> str {
@@ -377,10 +410,10 @@ pub fn shown_tags(s: Shown) -> Vec<str> {
 
 pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>, tag_pages: Set<str>, e: Entry) -> str {
     let r = s.record.clone()
-    let b = "<article class=\"package\">\n<h1>${esc(r.name)}</h1>\n"
-    b.push("<p class=\"location\"><a href=\"${attr(folder_url(r))}\">${esc(location(r))}</a>")
+    let b = "<article class=\"package\">\n<div class=\"head\">\n<h1>${esc(r.name)}</h1>\n"
+    b.push("<p class=\"location\"><a href=\"${attr(folder_url(r))}\">${esc(location(r))}</a> ${kind_html(kind_of(r))}")
     if r.first_party { b.push(" <span class=\"badge\">first-party</span>") }
-    if r.archived { b.push(" <span class=\"badge\">archived</span>") }
+    if r.archived { b.push(" <span class=\"badge muted\">archived</span>") }
     b.push("</p>\n")
     if is_group(e) && !r.path.is_empty() {
         b.push("<p class=\"repo\">One of ${e.members.len()} packages in <a href=\"${repo_href(base, r)}\">${esc(r.owner)}/${esc(r.repo)}</a>.</p>\n")
@@ -388,7 +421,8 @@ pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>, tag_pages: 
     if description_of(s) is .Some(d) { b.push("<p class=\"description\">${esc(d)}</p>\n") }
     b.push(category_html(base, e))
     b.push(tags_html(base, shown_tags(s), tag_pages))
-    b.push("<pre class=\"install\"><code>${esc(install_command(r))}</code></pre>\n")
+    b.push("</div>\n<div class=\"install-row\"><pre class=\"install\"><code>${esc(install_command(r))}</code></pre><button class=\"copy\" type=\"button\" hidden>copy</button></div>\n")
+    b.push("<div class=\"cols\">\n<aside class=\"side\">\n<p class=\"score\"><mark>${r.score}</mark> score out of 100</p>\n")
     b.push("<table class=\"facts\">\n")
     b.push(row("Versions", if r.versions.is_empty() { "none tagged" } else { esc(std.text.join(r.versions, ", ")) }))
     b.push(row("License", esc(r.license ?? "none detected")))
@@ -432,7 +466,7 @@ pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>, tag_pages: 
     }
     let (claim_label, claim_url) = claim_link(r, site.claimed_repos)
     b.push("<p class=\"actions\"><a href=\"${attr(claim_url)}\">${esc(claim_label)}</a> · <a href=\"${attr(report_link(r))}\">Report this listing</a></p>\n")
-    b.push("<h2>README</h2>\n")
+    b.push("</aside>\n<div class=\"body\">\n<h2 class=\"visually-hidden\">README</h2>\n")
     let v = render_readme(r)
     match v.html {
         .Some(h) => {
@@ -444,8 +478,8 @@ pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>, tag_pages: 
             else { b.push("<p>No README. <a href=\"${attr(v.link)}\">See the code on GitHub</a>.</p>\n") }
         },
     }
-    b.push("</article>\n")
-    layout(base, "${r.name} · Blood Bank", b, false)
+    b.push("</div>\n</div>\n</article>\n")
+    layout(base, "${r.name} · Blood Bank", b, false, "")
 }
 
 fn for_key(site: Site, base: str, key: str) -> str {
@@ -455,15 +489,20 @@ fn for_key(site: Site, base: str, key: str) -> str {
 
 // ---- lists, home, tags -----------------------------------------------------------------
 
+/// Equal on a list's order (SITE-32, SITE-33): more stars first, then the lower key.
+fn tie(a: Entry, b: Entry) -> std.Ordering {
+    if a.lead.record.stars != b.lead.record.stars { b.lead.record.stars.cmp(a.lead.record.stars) } else { a.key.cmp(b.key) }
+}
+
 fn by_score(xs: Vec<Entry>) -> Vec<Entry> {
     let out = xs.clone()
-    out.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.score != b.score { b.score.cmp(a.score) } else { a.key.cmp(b.key) } }
+    out.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.score != b.score { b.score.cmp(a.score) } else { tie(a, b) } }
     out
 }
 
 fn by_first_seen(xs: Vec<Entry>) -> Vec<Entry> {
     let out = xs.clone()
-    out.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.first_seen != b.first_seen { b.first_seen.cmp(a.first_seen) } else { a.key.cmp(b.key) } }
+    out.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.first_seen != b.first_seen { b.first_seen.cmp(a.first_seen) } else { tie(a, b) } }
     out
 }
 
@@ -474,9 +513,10 @@ fn list_html(base: str, xs: Vec<Entry>, limit: u64) -> str {
     for e in xs {
         if n == limit { break }
         n = n + 1
-        h.push("<li><a href=\"${entry_href(base, e)}\">${esc(entry_title(e))}</a> <span class=\"where\">${esc(entry_where(e))}</span>")
+        h.push("<li><a href=\"${entry_href(base, e)}\">${esc(entry_title(e))}</a> <span class=\"where\">${esc(entry_where(e))}</span> ${kind_html(entry_kind(e))}")
+        if e.lead.record.first_party { h.push(" <span class=\"badge\">first-party</span>") }
         if is_group(e) { h.push(" <span class=\"count\">${e.members.len()} packages</span>") }
-        if entry_description(e) is .Some(d) { h.push("<br><span class=\"description\">${esc(d)}</span>") }
+        if entry_description(e) is .Some(d) { h.push(" <span class=\"description\">${esc(d)}</span>") }
         h.push("</li>\n")
     }
     h.push("</ul>\n")
@@ -490,24 +530,26 @@ pub fn home_page(site: Site, base: str, entries: Vec<Entry>) -> str {
     for e in entries { if e.lead.record.first_party { fp.push(e.clone()) } else { packages = packages + e.members.len(); others.push(e.clone()) } }
     let newest = by_first_seen(others)
     let recent = others.clone()
-    recent.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.lead.record.latest_commit != b.lead.record.latest_commit { b.lead.record.latest_commit.cmp(a.lead.record.latest_commit) } else { a.key.cmp(b.key) } }
+    recent.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.lead.record.latest_commit != b.lead.record.latest_commit { b.lead.record.latest_commit.cmp(a.lead.record.latest_commit) } else { tie(a, b) } }
     let used: Vec<Entry> = []
     for e in entries { if e.used_by > 0 { used.push(e.clone()) } }
-    used.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.used_by != b.used_by { b.used_by.cmp(a.used_by) } else { a.key.cmp(b.key) } }
-    let b = "<section class=\"search\">\n<h1>Find a Blood package</h1>\n"
-    b.push("<input id=\"search\" type=\"search\" placeholder=\"Search names, descriptions, tags and READMEs\" aria-label=\"Search packages\" data-index=\"${base}search-index.json\" data-base=\"$base\">\n")
-    b.push("<ul id=\"results\" class=\"listings\"></ul>\n<p>${plural(packages, "community package")} in ${plural(others.len(), "repo")}, and ${plural(fp.len(), "first-party package")}.</p>\n</section>\n")
-    b.push("<section><h2>Browse by category</h2>\n<ul class=\"categories\">")
-    for (slug, n) in used_categories(entries) { b.push("<li><a href=\"${category_href(base, slug)}\">${esc(category_title(slug))}</a> <span class=\"count\">$n</span></li>") }
-    b.push("</ul>\n</section>\n")
-    b.push("<section><h2>First-party packages</h2>\n${list_html(base, by_score(fp), 1000)}</section>\n")
-    b.push("<section><h2>Newly listed</h2>\n${list_html(base, newest, LIST_SIZE)}</section>\n")
-    b.push("<section><h2>Recently updated</h2>\n${list_html(base, recent, LIST_SIZE)}</section>\n")
-    b.push("<section><h2>Most depended on</h2>\n${list_html(base, used, LIST_SIZE)}</section>\n")
-    b.push("<section><h2>Get your package listed</h2>\n<p>Blood Bank finds public repos with a <code>package.blood</code> on GitHub by itself, every day. ")
-    b.push("If yours is missing, <a href=\"$CONTRIBUTING_URL#adding-a-package\">add it to the seed list</a>. ")
-    b.push("To set its description and tags, <a href=\"$CONTRIBUTING_URL#claiming-a-listing\">claim it</a>.</p>\n</section>\n")
-    layout(base, "Blood Bank: Blood packages", b, true)
+    used.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.used_by != b.used_by { b.used_by.cmp(a.used_by) } else { tie(a, b) } }
+    let find = "<input id=\"search\" type=\"search\" placeholder=\"search packages\" aria-label=\"Search packages\" autocomplete=\"off\" spellcheck=\"false\" data-index=\"${base}search-index.json\" data-base=\"$base\">\n"
+    find.push("<ul id=\"results\" class=\"listings results\" aria-live=\"polite\"></ul>\n")
+    let b = band("find", "<h1>Find a package</h1>", "<p>${plural(packages, "community package")} in ${plural(others.len(), "repo")}, and ${plural(fp.len(), "first-party package")}.</p><p>Searches names, packages, descriptions, tags and READMEs.</p>", find)
+    let cats = "<ul class=\"categories\">"
+    for (slug, n) in used_categories(entries) { cats.push("<li><a href=\"${category_href(base, slug)}\">${esc(category_title(slug))}</a> <span class=\"count\">$n</span></li>") }
+    cats.push("</ul>\n")
+    b.push(band("categories", "<h2>Categories</h2>", "<p>Picked from each repo's topics and description. Owners can set their own.</p>", cats))
+    b.push(band("", "<h2>Newly listed</h2>", "<p>First seen by the daily scan.</p>", list_html(base, newest, LIST_SIZE)))
+    b.push(band("", "<h2>Recently updated</h2>", "<p>Latest commit first.</p>", list_html(base, recent, LIST_SIZE)))
+    b.push(band("", "<h2>Most depended on</h2>", "<p>By how many other listed repos use it.</p>", list_html(base, used, LIST_SIZE)))
+    b.push(band("", "<h2>First-party</h2>", "<p>Packages that ship with Blood itself.</p>", list_html(base, by_score(fp), 1000)))
+    let listed = "<p>Blood Bank finds public repos with a <code>package.blood</code> on GitHub by itself, every day. "
+    listed.push("If yours is missing, <a href=\"$CONTRIBUTING_URL#adding-a-package\">add it to the seed list</a>. ")
+    listed.push("To set its description, tags and category, <a href=\"$CONTRIBUTING_URL#claiming-a-listing\">claim it</a>.</p>\n")
+    b.push(band("", "<h2>Get listed</h2>", "", listed))
+    layout(base, "Blood Bank: Blood packages", b, true, "")
 }
 
 /// The tags that get a page: shown on listings from at least MIN_TAG_REPOS repos, sorted. Repos,
@@ -537,8 +579,8 @@ pub fn tags_in(listings: Vec<Shown>) -> Vec<str> {
 pub fn tag_page(base: str, entries: Vec<Entry>, tag: str) -> str {
     let xs: Vec<Entry> = []
     for e in entries { if entry_tags(e).contains(tag) { xs.push(e.clone()) } }
-    let b = "<h1>Tagged <em>${esc(tag)}</em></h1>\n${list_html(base, by_score(xs), 100000)}"
-    layout(base, "$tag · Blood Bank", b, false)
+    let b = band("", "<h1>Tagged <em>${esc(tag)}</em></h1>", "<p>${plural(xs.len(), "entry")}, best score first, then most stars.</p>", list_html(base, by_score(xs), 100000))
+    layout(base, "$tag · Blood Bank", b, false, "")
 }
 
 // ---- feed and search index -------------------------------------------------------------
@@ -594,7 +636,7 @@ pub fn plain_excerpt(text: str, max_chars: u64) -> str {
 }
 
 @derive(std.Json, Eq, Show)
-pub struct SearchEntry { key: str, name: str, location: str, description: str, tags: Vec<str>, packages: Vec<str>, excerpt: str, score: u64, first_party: bool, url: str }
+pub struct SearchEntry { key: str, name: str, location: str, kind: str, description: str, tags: Vec<str>, packages: Vec<str>, excerpt: str, score: u64, stars: u64, first_party: bool, url: str }
 
 /// Package names kept per repo in the search index, so a huge monorepo can't bloat it.
 pub const SEARCH_PACKAGES: u64 = 200
@@ -608,8 +650,8 @@ pub fn search_index(base: str, entries: Vec<Entry>) -> str {
         let names: Vec<str> = []
         if is_group(e) { for m in e.members { if names.len() < SEARCH_PACKAGES { names.push(m.record.name.clone()) } } }
         out.push(SearchEntry {
-            key: e.key.clone(), name: entry_title(e), location: entry_where(e), description: entry_description(e) ?? "",
-            tags: entry_tags(e), packages: names, excerpt: plain_excerpt(e.lead.record.readme.clone() ?? "", EXCERPT_CHARS), score: e.score,
+            key: e.key.clone(), name: entry_title(e), location: entry_where(e), kind: entry_kind(e), description: entry_description(e) ?? "",
+            tags: entry_tags(e), packages: names, excerpt: plain_excerpt(e.lead.record.readme.clone() ?? "", EXCERPT_CHARS), score: e.score, stars: e.lead.record.stars,
             first_party: e.lead.record.first_party, url: entry_href(base, e),
         })
     }

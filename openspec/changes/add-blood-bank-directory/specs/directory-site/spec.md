@@ -104,6 +104,32 @@ Each list entry SHALL be in one category from a fixed list (AI & agents, Web & n
 - **WHEN** no keyword matches `dave/thing`
 - **THEN** it is in Other
 
+### Requirement: Apps and libraries
+Every list entry and page SHALL say whether it is an app or a library: a package whose manifest names an `entry` is an app, any other is a library, and a repo with several packages is an app when any of them is.
+
+#### Scenario: SITE-29 App
+- **WHEN** `alice/tool` has `entry: "tool.main"` in its manifest
+- **THEN** its list row and its page call it an app
+
+#### Scenario: SITE-30 Library
+- **WHEN** `bob/csv` has no `entry`
+- **THEN** its list row and its page call it a library
+
+#### Scenario: SITE-31 Repo with an app
+- **WHEN** `carol/suite` has the library `pkgs/core` and the app `pkgs/cli`
+- **THEN** its list row calls the repo an app, and each package page names its own kind
+
+### Requirement: Ties in lists
+When two entries in a list are equal on its order (score, first seen, or dependents), the one with more GitHub stars SHALL come first, then the lower key. Search does the same after match strength and score.
+
+#### Scenario: SITE-32 Equal scores
+- **WHEN** `bob/alpha` and `bob/zeta` are in the same category with the same score, and `bob/zeta` has more stars
+- **THEN** the category page lists `bob/zeta` first
+
+#### Scenario: SITE-33 Same first-seen day
+- **WHEN** `bob/alpha` and `bob/zeta` were first seen on the same day and `bob/zeta` has more stars
+- **THEN** the home page's newly listed list shows `bob/zeta` first
+
 ### Requirement: Tags
 Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown. First-party packages SHALL NOT show the Blood repo's topics as their tags. A tag without a page SHALL be shown unlinked.
 

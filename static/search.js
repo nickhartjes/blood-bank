@@ -42,7 +42,7 @@
   }
 
   // The entries matching every term of the query, best match first, then by quality score,
-  // then by key so the order is stable.
+  // then by stars (SITE-32), then by key so the order is stable.
   function rank(entries, query) {
     var ts = terms(query);
     if (ts.length === 0) return [];
@@ -61,24 +61,60 @@
     hits.sort(function (a, b) {
       if (a.match !== b.match) return b.match - a.match;
       if (a.entry.score !== b.entry.score) return b.entry.score - a.entry.score;
+      if ((a.entry.stars || 0) !== (b.entry.stars || 0)) return (b.entry.stars || 0) - (a.entry.stars || 0);
       return a.entry.key < b.entry.key ? -1 : a.entry.key > b.entry.key ? 1 : 0;
     });
     return hits.map(function (h) { return h.entry; });
   }
 
   if (typeof module === "object" && module.exports) {
-    module.exports = { rank: rank, termScore: termScore };
+    module.exports = { rank: rank, termScore: termScore, matchedPackage: matchedPackage };
     return;
   }
 
   // ---- browser -------------------------------------------------------------------------
+
+  // Text with every query term wrapped in <mark>, built from text nodes only (never HTML).
+  function marked(text, query) {
+    var frag = document.createDocumentFragment();
+    var ts = terms(query);
+    var lower = norm(text);
+    var i = 0;
+    while (i < text.length) {
+      var at = -1, len = 0;
+      for (var k = 0; k < ts.length; k++) {
+        var j = lower.indexOf(ts[k], i);
+        if (j >= 0 && (at < 0 || j < at || (j === at && ts[k].length > len))) { at = j; len = ts[k].length; }
+      }
+      if (at < 0) { frag.appendChild(document.createTextNode(text.slice(i))); break; }
+      if (at > i) frag.appendChild(document.createTextNode(text.slice(i, at)));
+      var m = document.createElement("mark");
+      m.textContent = text.slice(at, at + len);
+      frag.appendChild(m);
+      i = at + len;
+    }
+    return frag;
+  }
+
+  // The package name that explains a hit when the entry's own name doesn't: an exact match
+  // first, else the first that contains a term. Null when the name already matches.
+  function matchedPackage(e, query) {
+    var ts = terms(query);
+    var name = norm(e.name);
+    var pkgs = e.packages || [];
+    for (var i = 0; i < ts.length; i++) if (name.indexOf(ts[i]) >= 0) return null;
+    for (var j = 0; j < pkgs.length; j++) for (var k = 0; k < ts.length; k++) if (norm(pkgs[j]) === ts[k]) return pkgs[j];
+    for (var m = 0; m < pkgs.length; m++) for (var q = 0; q < ts.length; q++) if (norm(pkgs[m]).indexOf(ts[q]) >= 0) return pkgs[m];
+    return null;
+  }
 
   function show(list, results, query) {
     while (list.firstChild) list.removeChild(list.firstChild);
     if (query.trim() === "") return;
     if (results.length === 0) {
       var none = document.createElement("li");
-      none.textContent = "No packages match \u201c" + query.trim() + "\u201d.";
+      none.className = "empty";
+      none.textContent = "Nothing matches \u201c" + query.trim() + "\u201d. Try a shorter word, or browse the categories below.";
       list.appendChild(none);
       return;
     }
@@ -86,21 +122,58 @@
       var li = document.createElement("li");
       var a = document.createElement("a");
       a.href = e.url;
-      a.textContent = e.name;
+      a.appendChild(marked(e.name, query));
       li.appendChild(a);
       var where = document.createElement("span");
       where.className = "where";
-      where.textContent = " " + e.location;
+      where.appendChild(marked(e.location, query));
+      li.appendChild(document.createTextNode(" "));
       li.appendChild(where);
+      if (e.kind) {
+        var k = document.createElement("span");
+        k.className = "kind";
+        k.textContent = e.kind;
+        li.appendChild(document.createTextNode(" "));
+        li.appendChild(k);
+      }
+      if (e.first_party) {
+        var b = document.createElement("span");
+        b.className = "badge";
+        b.textContent = "first-party";
+        li.appendChild(document.createTextNode(" "));
+        li.appendChild(b);
+      }
+      var pkg = matchedPackage(e, query);
+      if (pkg) {
+        var has = document.createElement("span");
+        has.className = "where";
+        has.appendChild(document.createTextNode("has "));
+        has.appendChild(marked(pkg, query));
+        li.appendChild(document.createTextNode(" "));
+        li.appendChild(has);
+      }
+      if (e.packages && e.packages.length > 1) {
+        var c = document.createElement("span");
+        c.className = "count";
+        c.textContent = e.packages.length + " packages";
+        li.appendChild(document.createTextNode(" "));
+        li.appendChild(c);
+      }
       if (e.description) {
-        li.appendChild(document.createElement("br"));
         var d = document.createElement("span");
         d.className = "description";
-        d.textContent = e.description;
+        d.appendChild(marked(e.description, query));
+        li.appendChild(document.createTextNode(" "));
         li.appendChild(d);
       }
       list.appendChild(li);
     });
+    if (results.length > MAX_RESULTS) {
+      var more = document.createElement("li");
+      more.className = "more";
+      more.textContent = MAX_RESULTS + " of " + results.length + " shown. Add a word to narrow it.";
+      list.appendChild(more);
+    }
   }
 
   function init() {

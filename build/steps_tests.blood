@@ -148,6 +148,29 @@ pub fn has_description(loc: str, d: str) needs { World } fails { bdd.Failed } {
     replace(r)
 }
 
+/// @step the listing {string} is an app
+pub fn is_app(loc: str) needs { World } fails { bdd.Failed } {
+    let r = find(loc)?
+    r.entry = .Some("${r.name}.main")
+    replace(r)
+}
+
+/// @step the category page {string} shows the kind {string} for {string}
+pub fn category_kind(slug: str, kind: str, loc: str) needs { World } fails { bdd.Failed } {
+    let text = page("c/$slug/index.html")?
+    let at = text.find("<span class=\"where\">$loc</span>") ?? fail bdd.Failed { msg: "c/$slug lists $loc:\n$text" }
+    let rest = text[at..text.len()].clone()
+    let end = rest.find("</li>") ?? rest.len()
+    bdd.check(rest[0..end].contains("<span class=\"kind\">$kind</span>"), "the row for $loc says $kind:\n${rest[0..end]}")?
+}
+
+/// @step the listing {string} has {int} stars
+pub fn has_stars(loc: str, n: u64) needs { World } fails { bdd.Failed } {
+    let r = find(loc)?
+    r.stars = n
+    replace(r)
+}
+
 /// @step the listing {string} was first seen {int} days ago
 pub fn first_seen(loc: str, days: u64) needs { World } fails { bdd.Failed } {
     let r = find(loc)?
@@ -243,6 +266,15 @@ fn package_page(loc: str) -> str needs { World } fails { bdd.Failed } {
 pub fn home_shows(want: str) needs { World } fails { bdd.Failed } {
     let text = page("index.html")?
     bdd.check(text.contains(want), "the home page contains `$want`:\n$text")?
+}
+
+/// @step the newly listed list starts with {string}
+pub fn newly_listed_first(loc: str) needs { World } fails { bdd.Failed } {
+    let text = page("index.html")?
+    let at = text.find("<h2>Newly listed</h2>") ?? fail bdd.Failed { msg: "the home page has a newly listed list:\n$text" }
+    let rest = text[at..text.len()].clone()
+    let i = rest.find("<span class=\"where\">") ?? fail bdd.Failed { msg: "the newly listed list is empty:\n$rest" }
+    bdd.check(rest[i..rest.len()].starts_with("<span class=\"where\">$loc</span>"), "the newly listed list starts with $loc:\n$rest")?
 }
 
 /// @step the home page links to {string}
@@ -402,6 +434,12 @@ pub fn category_lists(slug: str, lines: str) needs { World } fails { bdd.Failed 
     lists_in_order("c/$slug/index.html", lines)?
 }
 
+/// @step the category page {string} shows {string}
+pub fn category_shows(slug: str, want: str) needs { World } fails { bdd.Failed } {
+    let text = page("c/$slug/index.html")?
+    bdd.check(text.contains(want), "c/$slug contains `$want`:\n$text")?
+}
+
 /// @step the site has no category page {string}
 pub fn no_category_page(slug: str) needs { World } fails { bdd.Failed } {
     bdd.check(!has_page("c/$slug/index.html"), "no page for the category $slug was built")?
@@ -539,7 +577,8 @@ pub fn links_resolve(base: str) needs { World, std.sys.Fs, std.sys.Process } fai
             checked = checked + 1
             bdd.check(l.starts_with(base), "$f links to $l, which starts with $base")?
             let target = l[base.len()..l.len()].clone()
-            let q = target.find("?") ?? target.len()
+            // The page part of the link: drop any query or #fragment.
+            let q = std.num.min(target.find("?") ?? target.len(), target.find("#") ?? target.len())
             let file = target[0..q].clone()
             if file.is_empty() || file.ends_with("/") { file.push("index.html") }
             bdd.check(files.contains(file), "$f links to $l, which resolves to a built file ($file)")?
