@@ -1,0 +1,217 @@
+namespace core
+
+// Facts shown for each listing: versions, dependents, README choice and the quality score
+// (spec: package-metadata).
+
+// ---- versions --------------------------------------------------------------------------
+
+/// A semantic version, optionally written with a leading `v`.
+@derive(Eq, Show)
+pub struct SemVer { major: u64, minor: u64, patch: u64, pre: str }
+
+fn parse_num(s: str) -> Option<u64> {
+    if s.is_empty() || s.len() > 18 { return .None }
+    for i in 0..s.len() { let b = s.byte(i); if b < 48 || b > 57 { return .None } }
+    try { .Some(std.num.parse_u64(s)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+/// `v1.2.3`, `1.2.3` or `1.2.3-rc.1` (build metadata after `+` is ignored).
+pub fn parse_semver(tag: str) -> Option<SemVer> {
+    let t = if tag.starts_with("v") { tag[1..tag.len()].clone() } else { tag.clone() }
+    if t.contains("+") { t = t.split("+")[0].clone() }
+    let pre = ""
+    if t.contains("-") {
+        let dash = t.find("-") ?? { return .None }
+        pre = t[dash + 1..t.len()].clone()
+        t = t[0..dash].clone()
+        if pre.is_empty() { return .None }
+    }
+    let parts = t.split(".")
+    if parts.len() != 3 { return .None }
+    let major = parse_num(parts[0]) ?? { return .None }
+    let minor = parse_num(parts[1]) ?? { return .None }
+    let patch = parse_num(parts[2]) ?? { return .None }
+    .Some(SemVer { major, minor, patch, pre })
+}
+
+/// Whether `a` is newer than `b`. A release is newer than its pre-releases.
+pub fn SemVer.newer(a: SemVer, b: SemVer) -> bool {
+    if a.major != b.major { return a.major > b.major }
+    if a.minor != b.minor { return a.minor > b.minor }
+    if a.patch != b.patch { return a.patch > b.patch }
+    if a.pre.is_empty() != b.pre.is_empty() { return a.pre.is_empty() }
+    a.pre > b.pre
+}
+
+/// The tags that are versions of a package, newest first (META-04, META-05). A nested package
+/// uses tags prefixed `<name>-` when it has any, and otherwise the repo's plain version tags.
+pub fn versions_for(name: str, nested: bool, tags: Vec<str>) -> Vec<str> {
+    let prefix = "$name-"
+    let prefixed: Vec<(str, SemVer)> = []
+    let plain: Vec<(str, SemVer)> = []
+    for t in tags {
+        if nested && t.starts_with(prefix) {
+            if parse_semver(t[prefix.len()..t.len()].clone()) is .Some(v) { prefixed.push((t.clone(), v)) }
+        } else if parse_semver(t) is .Some(v) {
+            plain.push((t.clone(), v))
+        }
+    }
+    let chosen = if prefixed.is_empty() { plain } else { prefixed }
+    chosen.sort_by { (a: (str, SemVer), b: (str, SemVer)) -> std.Ordering =>
+        if a.1.newer(b.1) { std.Ordering.Less } else if b.1.newer(a.1) { std.Ordering.Greater } else { a.0.cmp(b.0) }
+    }
+    let out: Vec<str> = []
+    for c in chosen { out.push(c.0.clone()) }
+    out
+}
+
+// ---- dependents ------------------------------------------------------------------------
+
+/// One listing as a node in the dependency graph.
+@derive(Eq, Show)
+pub struct DepNode { key: str, owner: str, repo: str, path: str, name: str, deps: Vec<Dep> }
+
+pub fn DepNode.new(owner: str, repo: str, path: str, name: str, deps: Vec<Dep>) -> DepNode {
+    DepNode { key: listing_key(owner, repo, path), owner: owner.clone(), repo: repo.clone(), path: path.clone(), name: name.clone(), deps: deps.clone() }
+}
+
+/// The listings that depend on `key`, in input order.
+@derive(Eq, Show)
+pub struct Dependents { key: str, by: Vec<str> }
+
+/// `folder` joined with a relative `rel`, resolving `.` and `..`; `None` if it leaves the repo.
+pub fn join_path(folder: str, rel: str) -> Option<str> {
+    let parts: Vec<str> = []
+    if !folder.is_empty() { for p in folder.split("/") { parts.push(p.clone()) } }
+    for p in rel.split("/") {
+        if p.is_empty() || p == "." { continue }
+        if p == ".." {
+            if parts.is_empty() { return .None }
+            let _ = parts.pop() ?? ""
+            continue
+        }
+        parts.push(p.clone())
+    }
+    .Some(std.text.join(parts, "/"))
+}
+
+/// The key a dependency resolves to, if it names a package Blood Bank could list.
+fn target_of(from: DepNode, d: Dep, nodes: Vec<DepNode>) -> Option<str> {
+    match d.source {
+        .Git { url, path, .. } => {
+            let .Some((o, r)) = github_repo_of_url(url) else { return .None }
+            .Some(listing_key(o, r, path ?? ""))
+        },
+        .Blood => .Some(listing_key("anomalyco", "blood", "pkg/${d.name}")),
+        .Path { path } => {
+            let .Some(p) = join_path(from.path, path) else { return .None }
+            .Some(listing_key(from.owner, from.repo, p))
+        },
+        .Unspecified => {
+            // A workspace member found by name: a listing in the same repo with that name.
+            let repo_key = listing_key(from.owner, from.repo, "")
+            for n in nodes {
+                if n.key != from.key && n.name == d.name && listing_key(n.owner, n.repo, "") == repo_key { return .Some(n.key.clone()) }
+            }
+            .None
+        },
+    }
+}
+
+/// For each node, the nodes that depend on it (META-06, META-07). Self-edges are ignored, and
+/// each dependent is counted once.
+pub fn compute_dependents(nodes: Vec<DepNode>) -> Vec<Dependents> {
+    let out: Vec<Dependents> = []
+    let index: Map<str, u64> = Map.new<str, u64>()
+    for n in nodes { index.insert(n.key.clone(), out.len()); out.push(Dependents { key: n.key.clone(), by: [] }) }
+    for n in nodes {
+        for d in n.deps.clone() {
+            let .Some(t) = target_of(n, d, nodes) else { continue }
+            if t == n.key { continue }
+            if index.lookup(t) is .Some(i) {
+                if !out[i].by.contains(n.key) { out[i].by.push(n.key.clone()) }
+            }
+        }
+    }
+    out
+}
+
+// ---- README ----------------------------------------------------------------------------
+
+/// The README directly inside `folder` (`""` is the repo root), from the repo's file paths
+/// (META-03). Prefers `README.md`, then `.markdown`, `.txt`, then a bare `README`, case-insensitive.
+pub fn choose_readme(files: Vec<str>, folder: str) -> Option<str> {
+    let prefix = if folder.is_empty() { "" } else { "$folder/" }
+    let wanted: Vec<str> = ["readme.md", "readme.markdown", "readme.txt", "readme"]
+    for w in wanted {
+        for f in files {
+            if !f.starts_with(prefix) { continue }
+            let rest = f[prefix.len()..f.len()].clone()
+            if rest.contains("/") { continue }
+            if std.text.lower(rest) == w { return .Some(f.clone()) }
+        }
+    }
+    .None
+}
+
+// ---- time and score --------------------------------------------------------------------
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's days_from_civil).
+fn days_from_civil(y0: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y0 - 1 } else { y0 }
+    let era = if y >= 0 { y / 400 } else { (y - 399) / 400 }
+    let yoe = y - era * 400
+    let mp = if m > 2 { m - 3 } else { m + 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+fn digits(s: str, from: u64, n: u64) -> i64 fails { std.Malformed } {
+    let v: i64 = 0
+    for i in from..from + n {
+        let b = s.byte(i)
+        if b < 48 || b > 57 { fail std.Malformed { at: i } }
+        v = v * 10 + (b - 48).to_i64()
+    }
+    v
+}
+
+/// Seconds since the Unix epoch for GitHub's UTC timestamps, `2026-12-01T00:00:00Z`.
+pub fn parse_time(s: str) -> u64 fails { std.Malformed } {
+    if s.len() != 20 || s.byte(4) != 45 || s.byte(7) != 45 || s.byte(10) != 84 || s.byte(13) != 58 || s.byte(16) != 58 || s.byte(19) != 90 {
+        fail std.Malformed { at: 0 }
+    }
+    let y = digits(s, 0, 4)?
+    let mo = digits(s, 5, 2)?
+    let d = digits(s, 8, 2)?
+    let h = digits(s, 11, 2)?
+    let mi = digits(s, 14, 2)?
+    let se = digits(s, 17, 2)?
+    if y < 1970 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60 { fail std.Malformed { at: 0 } }
+    (days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se).to_u64()
+}
+
+/// A commit within this many seconds of the scan earns the recent-commit points.
+pub const RECENT_SECONDS: u64 = 180 * 86400
+
+@derive(Eq, Show)
+pub struct ScoreInput { has_readme: bool, has_license: bool, has_version: bool, claimed: bool, last_commit: u64 }
+
+/// The score from 0 to 100, and the signals still missing, in the order pages show them.
+@derive(Eq, Show)
+pub struct Score { total: u64, missing: Vec<str> }
+
+/// README 25, license 25, a version 20, a commit within 180 days of `now` 20, claimed 10
+/// (META-08..10).
+pub fn score(s: ScoreInput, now: u64) -> Score {
+    let total: u64 = 0
+    let missing: Vec<str> = []
+    if s.has_readme { total = total + 25 } else { missing.push("README") }
+    if s.has_license { total = total + 25 } else { missing.push("license") }
+    if s.has_version { total = total + 20 } else { missing.push("version") }
+    let recent = s.last_commit <= now && now - s.last_commit <= RECENT_SECONDS
+    if recent { total = total + 20 } else { missing.push("recent commit") }
+    if s.claimed { total = total + 10 } else { missing.push("claim") }
+    Score { total, missing }
+}

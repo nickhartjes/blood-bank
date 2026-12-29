@@ -37,14 +37,14 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 
 ## 4. Facts, versions, dependents, score (core)
 
-- [ ] 4.1 Scenarios META-04, META-05
-- [ ] 4.2 Implement semver version ordering with package-prefixed tags
-- [ ] 4.3 Scenarios META-06, META-07
-- [ ] 4.4 Implement dependents across Git, Blood-repo and workspace-path sources
-- [ ] 4.5 Scenarios META-08, META-09, META-10 (with an explicit `now`)
-- [ ] 4.6 Implement the score; property test that it stays in 0..100
-- [ ] 4.7 Scenario META-03
-- [ ] 4.8 Implement nearest-README resolution
+- [x] 4.1 Scenarios META-04, META-05
+- [x] 4.2 Implement semver version ordering with package-prefixed tags
+- [x] 4.3 Scenarios META-06, META-07
+- [x] 4.4 Implement dependents across Git, Blood-repo and workspace-path sources
+- [x] 4.5 Scenarios META-08, META-09, META-10 (with an explicit `now`)
+- [x] 4.6 Implement the score; property test that it stays in 0..100
+- [x] 4.7 Scenario META-03
+- [x] 4.8 Implement nearest-README resolution
 
 ## 5. Index storage (core)
 

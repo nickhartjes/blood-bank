@@ -1,0 +1,55 @@
+namespace core
+
+test "a package depending on itself is not its own dependent" {
+    let d = Dep { name: "x", source: .Git { url: "https://github.com/a/x", tag: .None, branch: .None, rev: .None, path: .None }, caps: .None, allow_ffi: false }
+    let r = compute_dependents([DepNode.new("a", "x", "", "x", [d])])
+    assert r[0].by.len() == 0
+}
+
+test "a dependent is counted once even with two edges" {
+    let d = Dep { name: "l", source: .Git { url: "https://github.com/a/l", tag: .None, branch: .None, rev: .None, path: .None }, caps: .None, allow_ffi: false }
+    let r = compute_dependents([DepNode.new("a", "l", "", "l", []), DepNode.new("a", "x", "", "x", [d.clone(), d])])
+    assert r[0].by == ["a/x"]
+}
+
+test "path joins stay inside the repo" {
+    assert join_path("app", "../pkgs/aes") == .Some("pkgs/aes")
+    assert join_path("", "./a/./b") == .Some("a/b")
+    assert join_path("", "../x") == .None
+}
+
+test "parse_time reads GitHub timestamps" {
+    assert parse_time("1970-01-01T00:00:00Z")? == 0
+    assert parse_time("2026-12-29T00:00:00Z")? == 1798502400
+    assert parse_time("2000-02-29T12:34:56Z")? == 951827696
+}
+
+test "parse_time refuses other formats" {
+    let bad: Vec<str> = ["2026-12-29", "2026-12-29T00:00:00+01:00", "2026-13-01T00:00:00Z", "abcd-12-29T00:00:00Z", ""]
+    for b in bad {
+        let refused = try { let _ = parse_time(b)?; false } catch { std.Malformed { .. } => true }
+        assert refused
+    }
+}
+
+test "a commit in the future does not count as recent" {
+    let s = score(ScoreInput { has_readme: false, has_license: false, has_version: false, claimed: false, last_commit: 200 }, 100)
+    assert s.total == 0
+}
+
+test "the score stays within 0..100 and lists what is missing" {
+    verify.property(seed: 41, trials: 500) { mut t =>
+        let input = ScoreInput { has_readme: t.bool(), has_license: t.bool(), has_version: t.bool(), claimed: t.bool(), last_commit: t.uint_span(0, 4_000_000_000) }
+        let s = score(input, t.uint_span(0, 4_000_000_000))
+        let max_missing = 5 - s.missing.len()
+        s.total <= 100 && (s.total == 100) == s.missing.is_empty() && max_missing <= 5
+    }
+}
+
+test "semver parsing" {
+    assert parse_semver("v1.2.3") == .Some(SemVer { major: 1, minor: 2, patch: 3, pre: "" })
+    assert parse_semver("1.2.3-rc.1+build") == .Some(SemVer { major: 1, minor: 2, patch: 3, pre: "rc.1" })
+    assert parse_semver("1.2") == .None
+    assert parse_semver("v1.2.x") == .None
+    assert parse_semver("1.2.3-") == .None
+}

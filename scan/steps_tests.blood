@@ -9,6 +9,17 @@ pub struct WorldState {
     policy: core.Policy,
     facts: Option<core.Facts>,
     verdict: Option<core.Verdict>,
+    manifest_text: str,
+    manifest: Option<core.Manifest>,
+    manifest_refused: bool,
+    tags: Vec<str>,
+    versions: Vec<str>,
+    nodes: Vec<core.DepNode>,
+    dependents: Vec<core.Dependents>,
+    score_in: Option<core.ScoreInput>,
+    score: Option<core.Score>,
+    files: Vec<str>,
+    readme: Option<str>,
 }
 
 pub service World {
@@ -19,6 +30,8 @@ pub service World {
 pub layer World.Memory: World {
     let state: std.sync.Shared<std.sync.Mutex<WorldState>> = std.sync.Shared.new_mutex<WorldState>(WorldState {
         found: [], merged: [], policy: core.Policy.default(), facts: .None, verdict: .None,
+        manifest_text: "", manifest: .None, manifest_refused: false, tags: [], versions: [],
+        nodes: [], dependents: [], score_in: .None, score: .None, files: [], readme: .None,
     })
     fn get() -> WorldState { std.sync.Shared.with_mutex(state, { s => s.clone() }) }
     fn put(s: WorldState) { std.sync.Shared.with_mutex(state, { mut cur => { cur = s.clone() } }) }
@@ -202,4 +215,217 @@ pub fn is_excluded(reason: str) needs { World } fails { bdd.Failed } {
     let v = verdict()?
     let got = if v is .Excluded(e) { e.label() } else { "listed" }
     bdd.expect_eq("verdict", got, reason)?
+}
+
+// ---- manifest.feature ------------------------------------------------------------------
+
+/// @step the package.blood file:
+pub fn manifest_file(text: str) needs { World } {
+    let s = World.get()
+    s.manifest_text = text.clone()
+    World.put(s)
+}
+
+/// @step a package.blood file of {int} bytes
+pub fn manifest_of_size(n: u64) needs { World } {
+    let text = "Package { name: \"x\" }\n"
+    while text.len() < n { text.push(" ") }
+    manifest_file(text)
+}
+
+/// @step it is read
+pub fn read_manifest() needs { World } {
+    let s = World.get()
+    try {
+        s.manifest = .Some(core.parse_manifest(s.manifest_text)?)
+        s.manifest_refused = false
+    } catch { core.ManifestError { .. } => { s.manifest = .None; s.manifest_refused = true } }
+    World.put(s)
+}
+
+fn manifest() -> core.Manifest needs { World } fails { bdd.Failed } {
+    World.get().manifest ?? fail bdd.Failed { msg: "the manifest was refused" }
+}
+
+/// @step it is accepted with name {string}
+pub fn accepted_with_name(name: str) needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("name", manifest()?.name, name)?
+}
+
+/// @step it is rejected
+pub fn manifest_rejected() needs { World } fails { bdd.Failed } {
+    bdd.check(World.get().manifest_refused, "the manifest is refused")?
+}
+
+/// @step its caps are {string}
+pub fn caps_are(want: str) needs { World } fails { bdd.Failed } {
+    let caps = manifest()?.caps ?? fail bdd.Failed { msg: "no caps recorded" }
+    bdd.expect_eq("caps", std.text.join(caps, ", "), want)?
+}
+
+/// @step its toolchain is {string}
+pub fn toolchain_is(want: str) needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("toolchain", manifest()?.toolchain ?? "", want)?
+}
+
+/// @step dependency {string} is an unresolved name
+pub fn unresolved_dep(name: str) needs { World } fails { bdd.Failed } {
+    let found = false
+    for d in manifest()?.deps { if d.name == name { found = d.source == core.DepSource.Unspecified } }
+    bdd.check(found, "dependency $name has no source")?
+}
+
+// ---- metadata.feature: versions --------------------------------------------------------
+
+/// @step the repo has tags {string}
+pub fn repo_tags(list: str) needs { World } {
+    let s = World.get()
+    s.tags = split_list(list)
+    World.put(s)
+}
+
+/// @step the versions of root package {string} are worked out
+pub fn versions_root(name: str) needs { World } {
+    let s = World.get()
+    s.versions = core.versions_for(name, false, s.tags)
+    World.put(s)
+}
+
+/// @step the versions of nested package {string} are worked out
+pub fn versions_nested(name: str) needs { World } {
+    let s = World.get()
+    s.versions = core.versions_for(name, true, s.tags)
+    World.put(s)
+}
+
+/// @step the versions are {string}
+pub fn versions_are(want: str) needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("versions", std.text.join(World.get().versions, ", "), std.text.join(split_list(want), ", "))?
+}
+
+// ---- metadata.feature: dependents ------------------------------------------------------
+
+fn add_node(location: str, name: str, deps: Vec<core.Dep>) needs { World } fails { bdd.Failed } {
+    let parts = location.split("/")
+    bdd.check(parts.len() >= 2, "location is owner/repo[/path]")?
+    let path = std.text.join(parts.slice(2, parts.len()), "/")
+    let s = World.get()
+    s.nodes.push(core.DepNode.new(parts[0], parts[1], path, name, deps))
+    World.put(s)
+}
+
+fn dep(name: str, source: core.DepSource) -> core.Dep {
+    core.Dep { name: name.clone(), source: source.clone(), caps: .None, allow_ffi: false }
+}
+
+/// @step listing {string} named {string}
+pub fn listing_named(location: str, name: str) needs { World } fails { bdd.Failed } {
+    add_node(location, name, [])?
+}
+
+/// @step first-party listing {string}
+pub fn first_party_listing(name: str) needs { World } fails { bdd.Failed } {
+    add_node("anomalyco/blood/pkg/$name", name, [])?
+}
+
+/// @step listing {string} named {string} depends on Git {string}
+pub fn depends_on_git(location: str, name: str, url: str) needs { World } fails { bdd.Failed } {
+    add_node(location, name, [dep("d", .Git { url: url.clone(), tag: .None, branch: .None, rev: .None, path: .None })])?
+}
+
+/// @step listing {string} named {string} depends on Blood package {string}
+pub fn depends_on_blood(location: str, name: str, target: str) needs { World } fails { bdd.Failed } {
+    add_node(location, name, [dep(target, .Blood)])?
+}
+
+/// @step listing {string} named {string} depends on workspace member {string}
+pub fn depends_on_member(location: str, name: str, target: str) needs { World } fails { bdd.Failed } {
+    add_node(location, name, [dep(target, .Unspecified)])?
+}
+
+/// @step listing {string} named {string} depends on path {string}
+pub fn depends_on_path(location: str, name: str, path: str) needs { World } fails { bdd.Failed } {
+    add_node(location, name, [dep("p", .Path { path: path.clone() })])?
+}
+
+/// @step dependents are computed
+pub fn compute_dependents() needs { World } {
+    let s = World.get()
+    s.dependents = core.compute_dependents(s.nodes)
+    World.put(s)
+}
+
+/// @step {string} has dependents {string}
+pub fn has_dependents_list(key: str, want: str) needs { World } fails { bdd.Failed } {
+    let got: Vec<str> = []
+    for d in World.get().dependents { if d.key == key { got = d.by.clone() } }
+    bdd.expect_eq("dependents of $key", std.text.join(got, ", "), std.text.join(split_list(want), ", "))?
+}
+
+// ---- metadata.feature: score -----------------------------------------------------------
+
+fn time(s: str) -> u64 fails { bdd.Failed } {
+    try { core.parse_time(s)? } catch { std.Malformed { .. } => fail bdd.Failed { msg: "bad time $s" } }
+}
+
+fn set_score_input(full: bool, last: str) needs { World } fails { bdd.Failed } {
+    let t = time(last)?
+    let s = World.get()
+    s.score_in = .Some(core.ScoreInput { has_readme: full, has_license: full, has_version: full, claimed: full, last_commit: t })
+    World.put(s)
+}
+
+/// @step a listing with a README, a license, a version, a claim, and its latest commit on {string}
+pub fn full_listing(last: str) needs { World } fails { bdd.Failed } { set_score_input(true, last)? }
+
+/// @step a listing with nothing, and its latest commit on {string}
+pub fn bare_listing(last: str) needs { World } fails { bdd.Failed } { set_score_input(false, last)? }
+
+/// @step it is scored on {string}
+pub fn scored_on(now: str) needs { World } fails { bdd.Failed } {
+    let t = time(now)?
+    let s = World.get()
+    let input = s.score_in.clone() ?? fail bdd.Failed { msg: "set up a listing first" }
+    s.score = .Some(core.score(input, t))
+    World.put(s)
+}
+
+fn the_score() -> core.Score needs { World } fails { bdd.Failed } {
+    World.get().score ?? fail bdd.Failed { msg: "nothing was scored" }
+}
+
+/// @step its score is {int}
+pub fn score_is(want: u64) needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("score", the_score()?.total, want)?
+}
+
+/// @step it is missing {string}
+pub fn missing_signal(want: str) needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("missing", std.text.join(the_score()?.missing, ", "), want)?
+}
+
+// ---- metadata.feature: README ----------------------------------------------------------
+
+/// @step the repo has files {string}
+pub fn repo_files(list: str) needs { World } {
+    let s = World.get()
+    s.files = split_list(list)
+    World.put(s)
+}
+
+/// @step the README for {string} is chosen
+pub fn choose_readme(folder: str) needs { World } {
+    let s = World.get()
+    s.readme = core.choose_readme(s.files, folder)
+    World.put(s)
+}
+
+/// @step the README is {string}
+pub fn readme_is(want: str) needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("README", World.get().readme ?? "<none>", want)?
+}
+
+/// @step there is no README
+pub fn no_readme() needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("README", World.get().readme ?? "<none>", "<none>")?
 }
