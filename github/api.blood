@@ -418,18 +418,29 @@ pub fn decode_facts(reqs: Vec<FactsRequest>, r: Reply) -> Vec<RepoFacts> fails {
     } catch { e => fail bad(e, "facts batch of ${r.body.len()} bytes") }
 }
 
-/// A batch whose answer doesn't decode is asked again, and if it still doesn't, split in half:
-/// GitHub has sent a 200 answer cut off part way, which failed a whole discovery run.
+/// A batch whose answer doesn't decode is asked again, and if it still doesn't, split in half;
+/// a 5xx (GitHub giving up on a query that takes too long, after the HTTP retries) is split
+/// at once. Both have failed whole discovery runs on one heavy batch.
 pub fn fetch_facts(reqs: Vec<FactsRequest>) -> Vec<RepoFacts> needs { Api } fails { GitHubError } {
     let last = ""
+    let gave_up: u16 = 0
     for _attempt in 0u64..2u64 {
         let got: Option<Vec<RepoFacts>> = try { .Some(decode_facts(reqs, Api.graphql(facts_query(reqs))?)?) } catch {
             GitHubError.Decode { what } => { last = what; .None },
+            GitHubError.Status { status, what } => {
+                if status < 500 { fail GitHubError.Status { status, what } }
+                last = what
+                gave_up = status
+                break
+            },
             e => fail e,
         }
         if got is .Some(v) { return v }
     }
-    if reqs.len() < 2 { fail GitHubError.Decode { what: last } }
+    if reqs.len() < 2 {
+        if gave_up > 0 { fail GitHubError.Status { status: gave_up, what: last } }
+        fail GitHubError.Decode { what: last }
+    }
     let half = reqs.len() / 2
     let front: Vec<FactsRequest> = []
     let back: Vec<FactsRequest> = []
@@ -490,14 +501,24 @@ pub fn decode_texts(reqs: Vec<TextRequest>, r: Reply) -> Vec<Vec<Option<str>>> f
 /// Asked again and then split like [[fetch_facts]] when the answer doesn't decode.
 pub fn fetch_texts(reqs: Vec<TextRequest>) -> Vec<Vec<Option<str>>> needs { Api } fails { GitHubError } {
     let last = ""
+    let gave_up: u16 = 0
     for _attempt in 0u64..2u64 {
         let got: Option<Vec<Vec<Option<str>>>> = try { .Some(decode_texts(reqs, Api.graphql(texts_query(reqs))?)?) } catch {
             GitHubError.Decode { what } => { last = what; .None },
+            GitHubError.Status { status, what } => {
+                if status < 500 { fail GitHubError.Status { status, what } }
+                last = what
+                gave_up = status
+                break
+            },
             e => fail e,
         }
         if got is .Some(v) { return v }
     }
-    if reqs.len() < 2 { fail GitHubError.Decode { what: last } }
+    if reqs.len() < 2 {
+        if gave_up > 0 { fail GitHubError.Status { status: gave_up, what: last } }
+        fail GitHubError.Decode { what: last }
+    }
     let half = reqs.len() / 2
     let front: Vec<TextRequest> = []
     let back: Vec<TextRequest> = []

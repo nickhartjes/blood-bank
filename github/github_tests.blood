@@ -201,3 +201,27 @@ test "a cut-off texts answer is split in half and asked again" {
         assert fetch_texts(both)? == [[.Some("A")], [.Some("B")]]
     }
 }
+
+test "a facts batch GitHub gives up on (502) is split in half and asked again" {
+    let a = FactsRequest { owner: "donvargax", repo: "blood-bdd", folders: ["bdd"] }
+    let b = FactsRequest { owner: "nickhartjes", repo: "does-not-exist", folders: [""] }
+    let both: Vec<FactsRequest> = [a.clone(), b.clone()]
+    let fixtures: Vec<Fixture> = [
+        Fixture { key: graphql_key(facts_query(both)), status: 502, body: "" },
+        facts_fixture([a.clone()], graphql_body()),
+        facts_fixture([b.clone()], r#"{"data":{"r0":null}}"#),
+    ]
+    provide { Api.Recorded(fixtures) } {
+        let facts = fetch_facts(both)?
+        assert facts.len() == 2 && facts[0].found && !facts[1].found
+    }
+}
+
+test "a 404 batch is not split" {
+    let a = FactsRequest { owner: "a", repo: "b", folders: [""] }
+    let both: Vec<FactsRequest> = [a, FactsRequest { owner: "c", repo: "d", folders: [""] }]
+    provide { Api.Recorded([Fixture { key: graphql_key(facts_query(both)), status: 404, body: "" }]) } {
+        let gone = try { let _ = fetch_facts(both)?; false } catch { GitHubError.NotFound { .. } => true, e => fail e }
+        assert gone
+    }
+}

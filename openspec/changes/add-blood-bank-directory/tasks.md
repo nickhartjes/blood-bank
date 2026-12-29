@@ -67,7 +67,7 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 
 - [x] 7.1 Scenario DISC-18 (search splitting by size, then content qualifiers; incomplete-query report)
 - [x] 7.2 Implement search planning
-- [x] 7.3 Unit tests: GraphQL batch planning (≤50 repos, file expressions per path)
+- [x] 7.3 Unit tests: GraphQL batch planning (≤25 repos and ≤60 folders, file expressions per path)
 - [x] 7.4 Implement batch planning
 - [x] 7.5 Binary-driver scenario: a full scan over fixtures produces the expected index tree
 - [x] 7.6 Implement the scan pipeline wiring
