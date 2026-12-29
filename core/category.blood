@@ -1,0 +1,77 @@
+namespace core
+
+// Categories (spec: directory-site "Categories"). A fixed list, picked by keywords: each of a
+// repo's topics that names a category counts 3, each word of its name and description counts 1.
+// The highest total wins; a tie goes to the category listed first; no match is Other. A claim's
+// `category` takes precedence (CLAIM-16).
+
+@derive(Eq, Show)
+pub struct Category { slug: str, title: str, words: Vec<str> }
+
+pub const OTHER: str = "other"
+pub const TOPIC_WEIGHT: u64 = 3
+
+pub fn categories() -> Vec<Category> {
+    [
+        Category { slug: "ai", title: "AI & agents", words: ["ai", "agent", "agents", "agentic", "llm", "llms", "gpt", "claude", "openai", "anthropic", "ollama", "ml", "neural", "inference", "embedding", "embeddings", "rag", "mcp", "chatbot", "transformer", "transformers", "copilot", "opencode"] },
+        Category { slug: "web", title: "Web & networking", words: ["web", "http", "https", "http2", "server", "client", "websocket", "websockets", "rest", "api", "html", "css", "browser", "url", "router", "routing", "grpc", "tcp", "udp", "dns", "network", "networking", "proxy", "fetch", "htmx", "smtp", "email"] },
+        Category { slug: "cli", title: "CLI & terminal", words: ["cli", "terminal", "tui", "shell", "console", "ansi", "argparse", "args", "repl", "command-line"] },
+        Category { slug: "data", title: "Data & formats", words: ["json", "csv", "yaml", "toml", "xml", "parser", "parsing", "serialization", "serde", "markdown", "regex", "compression", "zip", "gzip", "zstd", "base64", "encoding", "protobuf", "msgpack", "dataframe", "datetime", "unicode", "pdf"] },
+        Category { slug: "databases", title: "Databases", words: ["database", "databases", "db", "sql", "sqlite", "postgres", "postgresql", "mysql", "redis", "kv", "orm", "duckdb", "storage"] },
+        Category { slug: "graphics", title: "Graphics & UI", words: ["graphics", "gpu", "ui", "gui", "render", "renderer", "rendering", "shader", "shaders", "webgpu", "wgpu", "opengl", "vulkan", "metal", "canvas", "image", "images", "svg", "font", "fonts", "widget", "widgets", "3d", "2d", "raytracer", "wgsl"] },
+        Category { slug: "games", title: "Games", words: ["game", "games", "gamedev", "physics", "sprite", "chess", "puzzle", "ecs", "roguelike", "tetris", "snake"] },
+        Category { slug: "crypto", title: "Crypto & security", words: ["crypto", "cryptography", "security", "tls", "ssl", "aes", "sha", "sha256", "hash", "hashing", "encryption", "auth", "authentication", "oauth", "oidc", "jwt", "password", "passkey", "signing", "cipher", "blake3", "ed25519"] },
+        Category { slug: "audio", title: "Audio", words: ["audio", "sound", "music", "synth", "synthesizer", "dsp", "midi", "wav", "mp3", "voice", "speech"] },
+        Category { slug: "systems", title: "Systems", words: ["os", "kernel", "embedded", "firmware", "allocator", "concurrency", "async", "threads", "scheduler", "ffi", "wasm", "webassembly", "compiler", "interpreter", "vm", "runtime", "bytecode", "assembly", "x86", "arm64", "riscv", "simd"] },
+        Category { slug: "devtools", title: "Dev tools", words: ["test", "testing", "lint", "linter", "formatter", "benchmark", "debugger", "profiler", "lsp", "bdd", "git", "ci", "editor", "vim", "neovim", "emacs", "vscode", "ide", "fuzz", "fuzzing", "logging", "tracing"] },
+        Category { slug: "apps", title: "Apps", words: ["app", "apps", "application", "desktop", "mobile", "ios", "android", "macos", "windows"] },
+        Category { slug: OTHER, title: "Other", words: [] },
+    ]
+}
+
+pub fn is_category(slug: str) -> bool {
+    for c in categories() { if c.slug == slug { return true } }
+    false
+}
+
+pub fn category_title(slug: str) -> str {
+    for c in categories() { if c.slug == slug { return c.title.clone() } }
+    "Other"
+}
+
+/// The lower-case words of `s`, split at anything that is not a letter or digit.
+fn words_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = ""
+    let t = std.text.lower(s)
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if (b >= 48 && b <= 57) || (b >= 97 && b <= 122) { cur.push(t[i..i + 1].clone()) } else {
+            if !cur.is_empty() && !out.contains(cur) { out.push(cur.clone()) }
+            cur = ""
+        }
+    }
+    if !cur.is_empty() && !out.contains(cur) { out.push(cur) }
+    out
+}
+
+fn topic_names(c: Category, topic: str) -> bool {
+    if c.words.contains(topic) { return true }
+    for w in words_of(topic) { if c.words.contains(w) { return true } }
+    false
+}
+
+/// The category slug for a repo with this name, description and topics.
+pub fn category_of(name: str, description: Option<str>, topics: Vec<str>) -> str {
+    let text = words_of(name)
+    for w in words_of(description ?? "") { if !text.contains(w) { text.push(w.clone()) } }
+    let best: str = OTHER.clone()
+    let best_score: u64 = 0
+    for c in categories() {
+        let score: u64 = 0
+        for t in topics { if topic_names(c, std.text.lower(t)) { score = score + TOPIC_WEIGHT } }
+        for w in text { if c.words.contains(w) { score = score + 1 } }
+        if score > best_score { best = c.slug.clone(); best_score = score }
+    }
+    best
+}

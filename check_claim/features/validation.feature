@@ -68,3 +68,14 @@ Feature: Claim validation
     When the claim check runs
     Then the check fails
     And the report says "no Blood package at alice/nope"
+
+  @ID-CLAIM-17
+  Scenario: Unknown category
+    Given the pull request changes "data/claims/alice/csv_plus.toml":
+      """
+      [[package]]
+      category = "toys"
+      """
+    When the claim check runs
+    Then the check fails
+    And the report says 'category "toys" is not one of: ai, web, cli, data, databases, graphics, games, crypto, audio, systems, devtools, apps, other'

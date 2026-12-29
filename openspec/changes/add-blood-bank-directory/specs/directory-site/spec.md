@@ -89,6 +89,21 @@ Lists, tag pages, the feed and search SHALL show each community repo once, howev
 - **WHEN** first-party `http` and `json` are listed
 - **THEN** the home page links to each of their pages
 
+### Requirement: Categories
+Each list entry SHALL be in one category from a fixed list (AI & agents, Web & networking, CLI & terminal, Data & formats, Databases, Graphics & UI, Games, Crypto & security, Audio, Systems, Dev tools, Apps) or Other, chosen by keywords in its topics, name and description, a topic match counting three times a word match. The home page SHALL link to a page per category listing its entries by quality score.
+
+#### Scenario: SITE-26 Category from a topic
+- **WHEN** `bob/fetch` has the topic `http`
+- **THEN** the Web & networking page lists it, and its page links to that category
+
+#### Scenario: SITE-27 Topics outweigh the description
+- **WHEN** `carol/jq` has the topic `json` and the description "A CLI for JSON"
+- **THEN** it is in Data & formats, not CLI & terminal
+
+#### Scenario: SITE-28 Nothing matches
+- **WHEN** no keyword matches `dave/thing`
+- **THEN** it is in Other
+
 ### Requirement: Tags
 Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown. First-party packages SHALL NOT show the Blood repo's topics as their tags. A tag without a page SHALL be shown unlinked.
 

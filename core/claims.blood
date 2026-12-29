@@ -18,7 +18,7 @@ pub struct ClaimErrors { errors: Vec<ClaimError> }
 
 /// One `[[package]]` table: overrides for the listing at `path` (`""` is the repo root).
 @derive(Eq, Show)
-pub struct ClaimPackage { path: str, description: Option<str>, tags: Option<Vec<str>>, homepage: Option<str>, hidden: bool }
+pub struct ClaimPackage { path: str, description: Option<str>, tags: Option<Vec<str>>, homepage: Option<str>, hidden: bool, category: Option<str> = .None }
 
 @derive(Eq, Show)
 pub struct ClaimFile { owner: str, repo: str, file: str, packages: Vec<ClaimPackage> }
@@ -147,10 +147,21 @@ fn read_package(file: str, text: str, entries: Vec<toml.Entry>, at: u64, mut err
                 },
                 .None => add_err(mut errs, file, line, "homepage must be a string"),
             }
+        } else if e.key == "category" {
+            match string_value(e.value) {
+                .Some(c) => {
+                    if is_category(c) { p.category = .Some(c) } else {
+                        let slugs: Vec<str> = []
+                        for k in categories() { slugs.push(k.slug.clone()) }
+                        add_err(mut errs, file, line, "category \"$c\" is not one of: ${std.text.join(slugs, ", ")}")
+                    }
+                },
+                .None => add_err(mut errs, file, line, "category must be a string"),
+            }
         } else if e.key == "hidden" {
             if e.value is .Bool { v } { p.hidden = v } else { add_err(mut errs, file, line, "hidden must be true or false") }
         } else {
-            add_err(mut errs, file, line, "unknown key \"${e.key}\" (allowed: path, description, tags, homepage, hidden)")
+            add_err(mut errs, file, line, "unknown key \"${e.key}\" (allowed: path, description, tags, category, homepage, hidden)")
         }
     }
     p
@@ -261,6 +272,8 @@ pub struct Shown {
     tags: Vec<str>,
     homepage: Option<str>,
     claim_file: Option<str>,
+    /// Set only by a claim (CLAIM-16); otherwise the category comes from keywords.
+    category: Option<str> = .None,
 }
 
 /// Applies claims to scanned records and drops hidden listings (CLAIM-02).
@@ -275,6 +288,7 @@ pub fn apply_claims(records: Vec<ListingRecord>, claims: Vec<ClaimFile>) -> Vec<
             if p.description is .Some(d) { s.description = .Some(d.clone()) }
             if p.tags is .Some(t) { s.tags = t.clone() }
             s.homepage = p.homepage.clone()
+            s.category = p.category.clone()
             s.claim_file = .Some(file.clone())
         }
         out.push(s)

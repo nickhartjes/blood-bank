@@ -131,7 +131,7 @@ pub fn layout(base: str, title: str, body: str, scripts: bool) -> str {
 /// One line in a list: a community repo with every listed package in it, or one first-party
 /// package (SITE-21, SITE-25). `lead` is the root package, or else the best-scored one.
 @derive(Eq, Show)
-pub struct Entry { key: str, lead: Shown, members: Vec<Shown>, score: u64, first_seen: u64, used_by: u64 }
+pub struct Entry { key: str, lead: Shown, members: Vec<Shown>, score: u64, first_seen: u64, used_by: u64, category: str }
 
 /// `owner/repo` of a listing key.
 fn repo_of_key(key: str) -> str {
@@ -172,12 +172,46 @@ pub fn entries_of(listings: Vec<Shown>) -> Vec<Entry> {
             if !lead.record.path.is_empty() && better { lead = m.clone() }
         }
         let key = if members.len() == 1 { lead.record.key.clone() } else { k.clone() }
-        out.push(Entry { key, lead, members, score, first_seen, used_by: users.len() })
+        let e = Entry { key, lead, members, score, first_seen, used_by: users.len(), category: OTHER }
+        e.category = category_for(e)
+        out.push(e)
     }
     out
 }
 
 fn is_group(e: Entry) -> bool { e.members.len() > 1 }
+
+/// A claimed category wins (CLAIM-16); else keywords over the entry's name, description and
+/// tags, with first-party packages filed by their own name and description only.
+fn category_for(e: Entry) -> str {
+    for m in e.members { if m.category is .Some(c) { return c.clone() } }
+    let name = if is_group(e) { "${e.lead.record.repo} ${e.lead.record.name}" } else { e.lead.record.name.clone() }
+    category_of(name, entry_description(e), entry_tags(e))
+}
+
+pub fn category_href(base: str, slug: str) -> str { "${base}c/$slug/" }
+
+fn category_html(base: str, e: Entry) -> str {
+    "<p class=\"category\">In <a href=\"${category_href(base, e.category)}\">${esc(category_title(e.category))}</a></p>\n"
+}
+
+/// The categories that have entries, in list order, with their counts.
+fn used_categories(entries: Vec<Entry>) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    for c in categories() {
+        let n: u64 = 0
+        for e in entries { if e.category == c.slug { n = n + 1 } }
+        if n > 0 { out.push((c.slug.clone(), n)) }
+    }
+    out
+}
+
+pub fn category_page(base: str, entries: Vec<Entry>, slug: str) -> str {
+    let xs: Vec<Entry> = []
+    for e in entries { if e.category == slug { xs.push(e.clone()) } }
+    let b = "<h1>${esc(category_title(slug))}</h1>\n${list_html(base, by_score(xs), 100000)}"
+    layout(base, "${category_title(slug)} · Blood Bank", b, false)
+}
 
 fn repo_href(base: str, r: ListingRecord) -> str { "${base}p/${seg(std.text.lower(r.owner))}/${seg(std.text.lower(r.repo))}/" }
 
@@ -222,6 +256,7 @@ pub fn repo_page(site: Site, base: str, e: Entry, tag_pages: Set<str>) -> str {
     if r.archived { b.push(" <span class=\"badge\">archived</span>") }
     b.push("</p>\n")
     if r.description is .Some(d) { b.push("<p class=\"description\">${esc(d)}</p>\n") }
+    b.push(category_html(base, e))
     b.push(tags_html(base, entry_tags(e), tag_pages))
     b.push("<h2>Packages in this repo</h2>\n<p>${plural(e.members.len(), "package")}.</p>\n${members_html(base, e, false)}")
     let root = r.clone()
@@ -351,6 +386,7 @@ pub fn package_page(site: Site, base: str, s: Shown, keys: Set<str>, tag_pages: 
         b.push("<p class=\"repo\">One of ${e.members.len()} packages in <a href=\"${repo_href(base, r)}\">${esc(r.owner)}/${esc(r.repo)}</a>.</p>\n")
     }
     if description_of(s) is .Some(d) { b.push("<p class=\"description\">${esc(d)}</p>\n") }
+    b.push(category_html(base, e))
     b.push(tags_html(base, shown_tags(s), tag_pages))
     b.push("<pre class=\"install\"><code>${esc(install_command(r))}</code></pre>\n")
     b.push("<table class=\"facts\">\n")
@@ -461,6 +497,9 @@ pub fn home_page(site: Site, base: str, entries: Vec<Entry>) -> str {
     let b = "<section class=\"search\">\n<h1>Find a Blood package</h1>\n"
     b.push("<input id=\"search\" type=\"search\" placeholder=\"Search names, descriptions, tags and READMEs\" aria-label=\"Search packages\" data-index=\"${base}search-index.json\" data-base=\"$base\">\n")
     b.push("<ul id=\"results\" class=\"listings\"></ul>\n<p>${plural(packages, "community package")} in ${plural(others.len(), "repo")}, and ${plural(fp.len(), "first-party package")}.</p>\n</section>\n")
+    b.push("<section><h2>Browse by category</h2>\n<ul class=\"categories\">")
+    for (slug, n) in used_categories(entries) { b.push("<li><a href=\"${category_href(base, slug)}\">${esc(category_title(slug))}</a> <span class=\"count\">$n</span></li>") }
+    b.push("</ul>\n</section>\n")
     b.push("<section><h2>First-party packages</h2>\n${list_html(base, by_score(fp), 1000)}</section>\n")
     b.push("<section><h2>Newly listed</h2>\n${list_html(base, newest, LIST_SIZE)}</section>\n")
     b.push("<section><h2>Recently updated</h2>\n${list_html(base, recent, LIST_SIZE)}</section>\n")
@@ -595,6 +634,7 @@ pub fn build_pages(site: Site) -> Vec<Page> {
         }
     }
     for t in tags { pages.push(Page { path: "t/$t/index.html", text: tag_page(base, entries, t) }) }
+    for (slug, _n) in used_categories(entries) { pages.push(Page { path: "c/$slug/index.html", text: category_page(base, entries, slug) }) }
     pages.push(Page { path: "feed.xml", text: feed(site, base, entries) })
     pages.push(Page { path: "search-index.json", text: search_index(base, entries) })
     pages

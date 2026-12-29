@@ -7,7 +7,7 @@ Lets package authors take ownership of their listings, and lets anyone add packa
 ## ADDED Requirements
 
 ### Requirement: Claim file overrides
-A claim file for a repo SHALL be able to set, per listing path, a description (at most 200 characters), tags (at most 8, lowercase kebab-case), an `http(s)` homepage URL, and a hidden flag. These SHALL take precedence over scanned values.
+A claim file for a repo SHALL be able to set, per listing path, a description (at most 200 characters), tags (at most 8, lowercase kebab-case), a category from the site's list, an `http(s)` homepage URL, and a hidden flag. These SHALL take precedence over scanned values.
 
 #### Scenario: CLAIM-01 Claimed description
 - **WHEN** a claim sets `description = "Fast CSV parsing"` for `alice/csv_plus`
@@ -16,6 +16,14 @@ A claim file for a repo SHALL be able to set, per listing path, a description (a
 #### Scenario: CLAIM-02 Hidden by owner
 - **WHEN** a claim sets `hidden = true` for a listing
 - **THEN** that listing does not appear on the site
+
+#### Scenario: CLAIM-16 Claimed category
+- **WHEN** a claim sets `category = "games"` for `alice/csv_plus`
+- **THEN** the site lists `alice/csv_plus` under Games
+
+#### Scenario: CLAIM-17 Unknown category
+- **WHEN** a claim sets `category = "toys"`
+- **THEN** the claim is invalid, and the error lists the allowed categories
 
 ### Requirement: Pull requests touch data only
 The claim check SHALL fail any pull request that changes files outside `data/claims/**` and `data/seeds.toml`, or that adds a symlink, a non-regular file, or a path containing `..`.

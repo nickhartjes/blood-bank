@@ -43,6 +43,7 @@ in.
 # path = "pkgs/thing"          # omit for the package at the repo's root
 description = "Fast CSV parsing for Blood"
 tags = ["csv", "parsing"]
+category = "data"
 homepage = "https://example.com/csv"
 # hidden = true                # take this listing off the site
 ```
@@ -52,6 +53,10 @@ One `[[package]]` table per package in the repo. The rules, checked on the pull 
 - `description`: up to 200 characters, not empty.
 - `tags`: up to 8, lowercase words joined by `-` (`http`, `data-formats`), 32 characters at most,
   no duplicates. They replace the repo's topics on the site.
+- `category`: one of `ai`, `web`, `cli`, `data`, `databases`, `graphics`, `games`, `crypto`,
+  `audio`, `systems`, `devtools`, `apps` or `other`. Without one, the site picks a category from
+  the repo's topics, name and description, and may get it wrong. For a repo with several packages,
+  the first package (by path) with a category sets it for the repo.
 - `homepage`: an `http` or `https` URL, up to 300 characters.
 - `path`: a folder in the repo with a `package.blood`.
 - The pull request's author must own the repo: be the user who owns it, or a **public** member of
