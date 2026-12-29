@@ -41,7 +41,7 @@ See proposal.md (Why). Greenfield repo. Facts that shape the design, checked on 
 - **First-party:** `anomalyco/blood`'s `pkg/*` read from the release tag matching the pinned toolchain. Listed as their own group.
 - **Fetching:** code search is used only to find (owner, repo, path) triples. Manifests, READMEs and repo facts are fetched in GraphQL batches (about 50 repos per query, using `object(expression:)` for file contents), not per-file REST calls.
 - **Splitting the search:** by `size:` ranges, bisecting by results actually fetched (counts are approximate). If a single-byte range still returns 1,000 results (identical `blood new` manifests), split further with content qualifiers (`deps` / `-deps`). If that still isn't enough, report it under DISC-18. `anomalyco/blood` is filtered out of search results on our side.
-- **Budget:** a fine-grained, read-only, public-repos token in the `SCAN_TOKEN` secret, used only by scheduled and manual workflows, never by pull-request workflows. Throttle code search to about 9 a minute and honour `Retry-After` via `execute_with_retry`. Full discovery runs daily; a refresh of known repos (GraphQL only) runs every 6 hours.
+- **Budget:** a fine-grained, read-only, public-repos token in the `SCAN_TOKEN` secret, used only for code search in the daily discovery run (S2: the Actions token can't search code). Refreshes and topic search use `GITHUB_TOKEN`. Neither token is ever given to pull-request workflows. Throttle code search to about 9 a minute and honour `Retry-After` via `execute_with_retry`. Full discovery runs daily; a refresh of known repos (GraphQL only) runs every 6 hours.
 
 ### D4. Two branches: human data on `main`, scanned data on `index`
 - `main`: code, `data/claims/<owner>/<repo>.toml`, `data/seeds.toml`, `data/blocklist.toml`. Every change is a reviewed pull request.
@@ -113,7 +113,10 @@ Shown only when the repo has a detected license (SITE-10); otherwise the page li
   - `Process.run_status` returns `Output { status, stdout, stderr }`.
   - Lowercasing is `std.text.lower`.
 
-**S2: GitHub token scopes in Actions.** Not run yet; it needs the public repo to exist.
+**S2: GitHub tokens in Actions. Done; it changes D3 and D8 slightly.**
+- **Code search refuses the Actions token.** With the default `GITHUB_TOKEN`, code search returned HTTP 429 on every attempt, including after waiting, even while `x-ratelimit-remaining: 10` showed the quota untouched. The search API throttles installation tokens separately, so **discovery must use `SCAN_TOKEN`** (a user token) as D3 already planned. Anonymous code search returns 401.
+- **Everything else works with the default token:** repo search (topics), cross-repo REST, cross-repo GraphQL with file contents, and `orgs/{org}/public_members`. Its `core` limit showed 5,000 an hour, not the 1,000 the reviews expected. The 6-hourly refresh (GraphQL only) can therefore run on `GITHUB_TOKEN`; only daily discovery needs `SCAN_TOKEN`.
+- **Unauthenticated calls cover the ownership check:** repo REST and public org members work without auth (60 core requests an hour per runner IP). That's enough for checking one pull request at a time, with the fallback to maintainer review (CLAIM-09).
 
 ## Migration Plan
 
