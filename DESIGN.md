@@ -133,7 +133,7 @@ A working directory, not a storefront. Blood Bank is a sibling of blood-lang.org
 
 Depth comes from hairline rules and three ink steps on a warm near-black ground. A single blood-red highlighter is the only saturation and marks only what matters. Light mode is the same system on a pale stone ground, switched by `prefers-color-scheme`; every token has a light twin (`-light` keys), so never hardcode a hex in a rule.
 
-Hard constraints from the build: Martian Mono is self-hosted (SIL OFL, `static/fonts/`), no third-party requests; strict CSP means no inline `style=` attributes and no inline scripts, so every visual change goes in `static/style.css` and behaviour in `static/search.js` / `static/site.js`.
+Hard constraints from the build: Martian Mono is self-hosted (SIL OFL, `static/fonts/`), no third-party requests except the optional GoatCounter beacon (see PRODUCT.md); strict CSP means no inline `style=` attributes and no inline scripts, so every visual change goes in `static/style.css` and behaviour in `static/search.js` / `static/site.js`.
 
 **Key Characteristics:**
 - Rail and content: a narrow left rail (label + counts) beside a full-width work column, every band divided by a 1px rule.

@@ -22,6 +22,8 @@ pub struct Site {
     /// Lower-cased `owner/repo` of every repo with a claim file.
     claimed_repos: Vec<str>,
     now: u64,
+    /// A GoatCounter site code to count page views with (SITE-42), or empty for none.
+    goatcounter: str = "",
 }
 
 @derive(Eq, Show)
@@ -794,6 +796,35 @@ pub fn llms_txt(site: Site, base: str, entries: Vec<Entry>) -> str {
     t
 }
 
+// ---- page view counts (SITE-42..44) ----------------------------------------------------
+
+/// A GoatCounter site code: up to 50 lowercase letters, digits and hyphens. Empty means none.
+/// Anything else could smuggle a host or a keyword into the CSP.
+pub fn is_goatcounter_code(c: str) -> bool {
+    if c.len() > 50 { return false }
+    for i in 0..c.len() {
+        let b = c.byte(i)
+        if !((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45) { return false }
+    }
+    true
+}
+
+/// `text` with only the first `pat` replaced: the page's own tags come before any README.
+fn replace_first(text: str, pat: str, by: str) -> str {
+    let i = text.find(pat) ?? text.len()
+    if i == text.len() { return text.clone() }
+    "${text[0..i]}$by${text[i + pat.len()..text.len()]}"
+}
+
+/// A built HTML page with counting switched on: the CSP allows the code's endpoint, the
+/// self-hosted script loads, and the footer says so.
+fn with_counter(text: str, base: str, code: str) -> str {
+    let host = "https://$code.goatcounter.com"
+    let t = replace_first(text, "connect-src 'self';", "connect-src 'self' $host;")
+    t = replace_first(t, "</head>", "<script data-goatcounter=\"$host/count\" async src=\"${base}static/vendor/goatcounter.js\"></script>\n</head>")
+    replace_first(t, "llms.txt for AI agents</a></p>\n</footer>", "llms.txt for AI agents</a></p>\n<p>Page views are counted with GoatCounter: no cookies, and only the page's path is sent.</p>\n</footer>")
+}
+
 /// Every page of the site.
 pub fn build_pages(site: Site) -> Vec<Page> {
     let base = base_path(site.url)
@@ -823,7 +854,12 @@ pub fn build_pages(site: Site) -> Vec<Page> {
     pages.push(Page { path: "llms.txt", text: llms_txt(site, base, entries) })
     pages.push(Page { path: "feed.xml", text: feed(site, base, entries) })
     pages.push(Page { path: "search-index.json", text: search_index(base, entries) })
-    pages
+    if site.goatcounter.is_empty() { return pages }
+    let out: Vec<Page> = []
+    for p in pages {
+        if p.path.ends_with(".html") { out.push(Page { path: p.path.clone(), text: with_counter(p.text, base, site.goatcounter) }) } else { out.push(p.clone()) }
+    }
+    out
 }
 
 /// Drops listings whose owner or repo is on the blocklist (CLAIM-14).

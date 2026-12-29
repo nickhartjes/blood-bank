@@ -2,22 +2,22 @@ namespace build
 
 // The `build` program:
 //
-//   build --index DIR --data DIR --out DIR --site-url URL [--static DIR] [--now SECONDS]
+//   build --index DIR --data DIR --out DIR --site-url URL [--static DIR] [--now SECONDS] [--goatcounter CODE]
 //
 // Reads the index branch checkout and main's data folder, applies claims and the blocklist,
 // writes every page to --out (replacing it), copies --static to <out>/static, then checks every
 // internal link and fails naming each broken one (SITE-17, SITE-18).
 
-pub const USAGE: str = "usage: build --index DIR --data DIR --out DIR --site-url URL [--static DIR] [--now SECONDS]"
+pub const USAGE: str = "usage: build --index DIR --data DIR --out DIR --site-url URL [--static DIR] [--now SECONDS] [--goatcounter CODE]"
 
 @derive(Eq, Show)
 pub struct BuildError { msg: str }
 
 @derive(Eq, Show)
-pub struct Args { index: str, data: str, out: str, site_url: str, static_dir: str, now: Option<u64> }
+pub struct Args { index: str, data: str, out: str, site_url: str, static_dir: str, now: Option<u64>, goatcounter: str }
 
 pub fn parse_args(args: Vec<str>) -> Args fails { BuildError } {
-    let a = Args { index: "", data: "", out: "", site_url: "", static_dir: "static", now: .None }
+    let a = Args { index: "", data: "", out: "", site_url: "", static_dir: "static", now: .None, goatcounter: "" }
     let i: u64 = 0
     while i < args.len() {
         let flag = args[i].clone()
@@ -28,6 +28,10 @@ pub fn parse_args(args: Vec<str>) -> Args fails { BuildError } {
         else if flag == "--out" { a.out = v }
         else if flag == "--site-url" { a.site_url = v }
         else if flag == "--static" { a.static_dir = v }
+        else if flag == "--goatcounter" {
+            if !core.is_goatcounter_code(v) { fail BuildError { msg: "--goatcounter takes a GoatCounter site code: lowercase letters, digits and hyphens (got \"$v\")" } }
+            a.goatcounter = v
+        }
         else if flag == "--now" {
             a.now = .Some(try { std.num.parse_u64(v)? } catch { std.Malformed { .. } | std.Overflow { .. } => fail BuildError { msg: "--now needs a number\n$USAGE" } })
         }
@@ -137,6 +141,7 @@ pub fn run(args: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock } fails { Bu
     let a = parse_args(args)?
     let now = a.now ?? (std.sys.Clock.wall().ns / 1_000_000_000).to_u64()
     let site = site_of(a.site_url, read_records(a.index)?, read_claims(a.data)?, read_blocked(a.data)?, now)
+    site.goatcounter = a.goatcounter.clone()
     let pages = core.build_pages(site)
     try {
         if std.sys.Fs.exists(a.out)? { std.sys.Fs.remove_tree(a.out)? }

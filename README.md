@@ -38,6 +38,14 @@ Everything on the site is also static JSON, rebuilt with it. Start at
 
 There is no API server and no MCP server; an agent that can fetch a URL can use these.
 
+## Page view counts
+
+The live site counts page views with [GoatCounter](https://www.goatcounter.com): no cookies,
+and only the page's path is sent (never search terms or other query strings). The script is a
+self-hosted copy in `static/vendor/goatcounter.js` with that change. Counting is on only when
+the repository variable `GOATCOUNTER_CODE` is set; builds without it, forks included, count
+nothing.
+
 ## Development
 
 Everything runs through [mise](https://mise.jdx.dev): `mise install`, then

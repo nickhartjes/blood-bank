@@ -183,6 +183,21 @@ The home page SHALL list the community repos with the most GitHub stars, most fi
 - **WHEN** `bob/zeta` has 40 stars, `carol/mid` has 7 and `bob/alpha` has none
 - **THEN** the home page's most starred list is `bob/zeta`, then `carol/mid`, without `bob/alpha`
 
+### Requirement: Page view counts
+When the build is given a GoatCounter code, every page SHALL load a self-hosted copy of GoatCounter's script that sends only the page path (never the query string, so search terms stay on the site), the CSP SHALL allow only that code's endpoint, and the footer SHALL say page views are counted. Without a code nothing SHALL be counted. A code that is not lowercase letters, digits and hyphens SHALL be refused.
+
+#### Scenario: SITE-42 Counted with a GoatCounter code
+- **WHEN** the site is built with GoatCounter code `bloodbank`
+- **THEN** pages load the script with endpoint `https://bloodbank.goatcounter.com/count`, the CSP allows that host, and the footer says page views are counted
+
+#### Scenario: SITE-43 Not counted without a code
+- **WHEN** the site is built without a code
+- **THEN** no page mentions GoatCounter
+
+#### Scenario: SITE-44 A code that isn't a GoatCounter name
+- **WHEN** the code is `x.evil.com 'unsafe-inline'`
+- **THEN** the build fails and says what `--goatcounter` accepts
+
 ### Requirement: Tags
 Tags that only say a package is Blood (`blood-package`, `blood`, `blood-lang`, `bloodlang`, `blood-language`) SHALL NOT be shown. First-party packages SHALL NOT show the Blood repo's topics as their tags. A tag without a page SHALL be shown unlinked.
 

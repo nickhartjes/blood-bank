@@ -35,3 +35,12 @@ test("the order comes from ?sort=, and anything else means the built order", () 
   assert.equal(sortParam("?sort=evil"), "score");
   assert.equal(sortParam(""), "score");
 });
+
+const fs = require("node:fs");
+
+test("SITE-42: the GoatCounter copy sends the path, never the query string", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "static", "vendor", "goatcounter.js"), "utf8");
+  assert.ok(!/q:\s*location\.search/.test(src), "does not send location.search as q");
+  assert.ok(!/loc\.pathname\s*\+\s*loc\.search/.test(src), "the path has no query string");
+  assert.ok(/return loc\.pathname \|\| '\/'/.test(src), "the path is the pathname");
+});
