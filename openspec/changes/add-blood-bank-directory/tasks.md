@@ -26,14 +26,14 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 
 ## 3. Listing identity and eligibility (core, via scan features)
 
-- [ ] 3.1 Scenarios DISC-04, DISC-05 (in-process)
-- [ ] 3.2 Implement `ListingId` (lower-cased owner/repo, path, repo ID) and path slugs
-- [ ] 3.3 Scenarios DISC-01, DISC-02, DISC-03
-- [ ] 3.4 Implement candidate merging from all sources
-- [ ] 3.5 Scenarios DISC-07, DISC-08, DISC-09
-- [ ] 3.6 Implement the eligibility rule
-- [ ] 3.7 Scenarios DISC-13, DISC-14, DISC-15, DISC-16, DISC-17
-- [ ] 3.8 Implement first-party grouping, vendored-copy and exclusion rules
+- [x] 3.1 Scenarios DISC-04, DISC-05 (in-process)
+- [x] 3.2 Implement `ListingId` (lower-cased owner/repo, path, repo ID) and path slugs
+- [x] 3.3 Scenarios DISC-01, DISC-02, DISC-03
+- [x] 3.4 Implement candidate merging from all sources
+- [x] 3.5 Scenarios DISC-07, DISC-08, DISC-09
+- [x] 3.6 Implement the eligibility rule
+- [x] 3.7 Scenarios DISC-13, DISC-14, DISC-15, DISC-16, DISC-17
+- [x] 3.8 Implement first-party grouping, vendored-copy and exclusion rules
 
 ## 4. Facts, versions, dependents, score (core)
 

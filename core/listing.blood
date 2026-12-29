@@ -1,0 +1,222 @@
+namespace core
+
+// Listing identity, discovery candidates, eligibility and exclusions
+// (spec: package-discovery; design D3).
+
+/// The Blood repo whose `pkg/*` are listed as first-party (DISC-13).
+pub const FIRST_PARTY_REPO: str = "anomalyco/blood"
+/// Blood Bank's own repo, never listed.
+pub const SELF_REPO: str = "nickhartjes/blood-bank"
+
+/// Folders whose packages are only listed when claimed (DISC-09).
+fn is_fixture_segment(seg: str) -> bool {
+    seg == "test" || seg == "tests" || seg == "fixtures" || seg == "testdata" || seg == "examples"
+}
+
+/// The folder holding a `package.blood`, from the file's path in its repo: `pkgs/aes/package.blood`
+/// gives `pkgs/aes`, and `package.blood` gives `` (the root).
+pub fn folder_of(file_path: str) -> str {
+    let p = file_path.trim()
+    if p.starts_with("./") { p = p[2..p.len()].clone() }
+    if p == "package.blood" { return "" }
+    if p.ends_with("/package.blood") { return p[0..p.len() - 14].clone() }
+    p.clone()
+}
+
+/// The listing key: lower-cased `owner/repo`, then `/path` for a nested package (DISC-04, DISC-05).
+pub fn listing_key(owner: str, repo: str, path: str) -> str {
+    let k = "${std.text.lower(owner)}/${std.text.lower(repo)}"
+    if !path.is_empty() { k.push("/$path") }
+    k
+}
+
+/// Where a candidate was found.
+@derive(Copy, Eq, Show)
+pub enum Source { CodeSearch, Topic, Seed, Claim, Dependency }
+
+pub fn Source.label(s: Source) -> str {
+    match s {
+        .CodeSearch => "code search",
+        .Topic => "topic",
+        .Seed => "seed",
+        .Claim => "claim",
+        .Dependency => "dependency",
+    }
+}
+
+/// A possible package: a repo and a folder, plus every source that named it.
+@derive(Eq, Show)
+pub struct Candidate { owner: str, repo: str, path: str, sources: Vec<Source> }
+
+pub fn Candidate.found(owner: str, repo: str, path: str, source: Source) -> Candidate {
+    Candidate { owner: owner.clone(), repo: repo.clone(), path: path.clone(), sources: [source] }
+}
+
+pub fn Candidate.key(c: Candidate) -> str { listing_key(c.owner, c.repo, c.path) }
+
+/// Merges candidates by key, keeping first-seen order and spelling, and joining their sources
+/// in first-seen order (DISC-01).
+pub fn merge_candidates(found: Vec<Candidate>) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    let index: Map<str, u64> = Map.new<str, u64>()
+    for c in found {
+        let k = c.key()
+        if index.lookup(k) is .Some(i) {
+            for s in c.sources { if !out[i].sources.contains(s) { out[i].sources.push(s) } }
+        } else {
+            index.insert(k, out.len())
+            out.push(c.clone())
+        }
+    }
+    out
+}
+
+/// `owner` and `repo` from a GitHub URL (`https://github.com/a/b`, with or without `.git`).
+pub fn github_repo_of_url(url: str) -> Option<(str, str)> {
+    let u = url.trim()
+    let prefixes: Vec<str> = ["https://github.com/", "http://github.com/", "https://www.github.com/", "git@github.com:"]
+    for pre in prefixes {
+        if !u.starts_with(pre) { continue }
+        let rest = u[pre.len()..u.len()].clone()
+        if rest.ends_with("/") { rest = rest[0..rest.len() - 1].clone() }
+        if rest.ends_with(".git") { rest = rest[0..rest.len() - 4].clone() }
+        let parts = rest.split("/")
+        if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return .None }
+        return .Some((parts[0].clone(), parts[1].clone()))
+    }
+    .None
+}
+
+/// Candidates named by an indexed package's Git dependencies on GitHub (DISC-02).
+pub fn dependency_candidates(m: Manifest) -> Vec<Candidate> {
+    let out: Vec<Candidate> = []
+    for d in m.deps {
+        let .Git { url, path, .. } = d.source else { continue }
+        let .Some((owner, repo)) = github_repo_of_url(url) else { continue }
+        out.push(Candidate.found(owner, repo, path ?? "", .Dependency))
+    }
+    out
+}
+
+/// A first-party package and its folder in the Blood repo.
+@derive(Eq, Show)
+pub struct FirstParty { name: str, path: str }
+
+/// Listing rules that come from configuration rather than from each repo.
+@derive(Eq, Show)
+pub struct Policy {
+    /// Lower-case `owner` or `owner/repo` entries from the blocklist.
+    blocked: Vec<str>,
+    first_party: Vec<FirstParty>,
+}
+
+pub fn Policy.default() -> Policy { Policy { blocked: [], first_party: [] } }
+
+/// What is known about one genuine package when deciding whether to list it.
+@derive(Eq, Show)
+pub struct Facts {
+    owner: str,
+    repo: str,
+    path: str,
+    name: str,
+    tagged: bool,
+    seeded: bool,
+    claimed: bool,
+    has_dependents: bool,
+    fork: bool,
+    archived: bool,
+}
+
+pub fn Facts.new(owner: str, repo: str, path: str, name: str) -> Facts {
+    Facts {
+        owner: owner.clone(), repo: repo.clone(), path: path.clone(), name: name.clone(),
+        tagged: false, seeded: false, claimed: false, has_dependents: false, fork: false, archived: false,
+    }
+}
+
+/// Why a genuine package is not listed. Scan summaries count each (design D3).
+@derive(Copy, Eq, Show)
+pub enum Exclusion { SelfRepo, Blocked, UnclaimedFork, Vendored, Fixture, NotEligible }
+
+pub fn Exclusion.label(e: Exclusion) -> str {
+    match e {
+        .SelfRepo => "self",
+        .Blocked => "blocked",
+        .UnclaimedFork => "unclaimed fork",
+        .Vendored => "vendored",
+        .Fixture => "fixture",
+        .NotEligible => "not eligible",
+    }
+}
+
+@derive(Eq, Show)
+pub enum Verdict {
+    Listed { first_party: bool, archived: bool },
+    Excluded(Exclusion),
+}
+
+fn is_blocked(policy: Policy, owner: str, repo: str) -> bool {
+    let o = std.text.lower(owner)
+    let full = "$o/${std.text.lower(repo)}"
+    for b in policy.blocked {
+        let e = std.text.lower(b.trim())
+        if e == o || e == full { return true }
+    }
+    false
+}
+
+fn is_fixture_path(path: str) -> bool {
+    if path.is_empty() { return false }
+    for seg in path.split("/") { if is_fixture_segment(seg) { return true } }
+    false
+}
+
+fn is_vendored(policy: Policy, f: Facts) -> bool {
+    for fp in policy.first_party { if fp.name == f.name && fp.path == f.path { return true } }
+    false
+}
+
+/// Decides whether a genuine package is listed (DISC-07..09, DISC-13..17). Rules run in a fixed
+/// order, so each excluded package is counted under one reason.
+pub fn judge(policy: Policy, f: Facts) -> Verdict {
+    let repo_key = listing_key(f.owner, f.repo, "")
+    if repo_key == SELF_REPO { return .Excluded(.SelfRepo) }
+    if is_blocked(policy, f.owner, f.repo) { return .Excluded(.Blocked) }
+    if repo_key == FIRST_PARTY_REPO { return .Listed { first_party: true, archived: f.archived } }
+    if f.fork && !f.claimed { return .Excluded(.UnclaimedFork) }
+    if is_vendored(policy, f) && !f.claimed { return .Excluded(.Vendored) }
+    if is_fixture_path(f.path) && !f.claimed { return .Excluded(.Fixture) }
+    let nested = !f.path.is_empty()
+    if nested && !(f.tagged || f.seeded || f.claimed || f.has_dependents) { return .Excluded(.NotEligible) }
+    .Listed { first_party: false, archived: f.archived }
+}
+
+/// A package folder as one file name in the index (`packages/<owner>/<repo>/<slug>.json`):
+/// the root is `@root`; otherwise `%` → `%25`, `/` → `%2F`, `@` → `%40`.
+pub fn path_slug(path: str) -> str {
+    if path.is_empty() { return "@root" }
+    path.replace("%", "%25").replace("/", "%2F").replace("@", "%40")
+}
+
+/// The folder a slug names, or `None` if it is not a slug `path_slug` writes.
+pub fn slug_path(slug: str) -> Option<str> {
+    if slug == "@root" { return .Some("") }
+    if slug.is_empty() || slug.contains("/") || slug.contains("@") { return .None }
+    let out = ""
+    let i: u64 = 0
+    let seg: u64 = 0
+    while i < slug.len() {
+        if slug.byte(i) != 37 { i = i + 1; continue }
+        if i + 3 > slug.len() { return .None }
+        out.push(slug[seg..i].clone())
+        // Compare bytes, not a slice: `%` may be followed by a multi-byte character.
+        let a = slug.byte(i + 1)
+        let b = slug.byte(i + 2)
+        if a == 50 && b == 53 { out.push("%") } else if a == 50 && b == 70 { out.push("/") } else if a == 52 && b == 48 { out.push("@") } else { return .None }
+        i = i + 3
+        seg = i
+    }
+    out.push(slug[seg..slug.len()].clone())
+    if out.is_empty() { return .None }
+    .Some(out)
+}

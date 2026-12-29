@@ -1,0 +1,205 @@
+namespace scan
+
+// Steps for scan's features. Each scenario gets a fresh `World` (see the driver blocks), which
+// holds what the Given steps set up; When steps run `core`, Then steps check the result.
+
+pub struct WorldState {
+    found: Vec<core.Candidate>,
+    merged: Vec<core.Candidate>,
+    policy: core.Policy,
+    facts: Option<core.Facts>,
+    verdict: Option<core.Verdict>,
+}
+
+pub service World {
+    fn get() -> WorldState
+    fn put(s: WorldState)
+}
+
+pub layer World.Memory: World {
+    let state: std.sync.Shared<std.sync.Mutex<WorldState>> = std.sync.Shared.new_mutex<WorldState>(WorldState {
+        found: [], merged: [], policy: core.Policy.default(), facts: .None, verdict: .None,
+    })
+    fn get() -> WorldState { std.sync.Shared.with_mutex(state, { s => s.clone() }) }
+    fn put(s: WorldState) { std.sync.Shared.with_mutex(state, { mut cur => { cur = s.clone() } }) }
+}
+
+// @driver in-process
+// provide { World.Memory }
+// @end
+
+// The binary driver runs the built `scan` (SCAN_BIN); its steps are added with the scan app.
+// @driver binary
+// provide { World.Memory }
+// @end
+
+fn split_list(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in s.split(",") { let t = part.trim(); if !t.is_empty() { out.push(t) } }
+    out
+}
+
+fn repo_parts(full: str) -> (str, str) fails { bdd.Failed } {
+    let parts = full.split("/")
+    if parts.len() != 2 { fail bdd.Failed { msg: "expected owner/repo, got $full" } }
+    (parts[0].clone(), parts[1].clone())
+}
+
+fn add_found(c: core.Candidate) needs { World } {
+    let s = World.get()
+    s.found.push(c.clone())
+    World.put(s)
+}
+
+fn facts() -> core.Facts needs { World } fails { bdd.Failed } {
+    World.get().facts ?? fail bdd.Failed { msg: "set up a package first" }
+}
+
+fn put_facts(f: core.Facts) needs { World } {
+    let s = World.get()
+    s.facts = .Some(f.clone())
+    World.put(s)
+}
+
+// ---- Given -----------------------------------------------------------------------------
+
+/// @step code search finds {string} file {string}
+pub fn code_search_finds(full: str, file: str) needs { World } fails { bdd.Failed } {
+    let (o, r) = repo_parts(full)?
+    add_found(core.Candidate.found(o, r, core.folder_of(file), .CodeSearch))
+}
+
+/// @step the seed list names {string}
+pub fn seed_names(full: str) needs { World } fails { bdd.Failed } {
+    let (o, r) = repo_parts(full)?
+    add_found(core.Candidate.found(o, r, "", .Seed))
+}
+
+/// @step a claim file names {string}
+pub fn claim_names(full: str) needs { World } fails { bdd.Failed } {
+    let (o, r) = repo_parts(full)?
+    add_found(core.Candidate.found(o, r, "", .Claim))
+}
+
+/// @step an indexed package declares a Git dependency on {string}
+pub fn git_dep(url: str) needs { World } {
+    git_dep_at(url, "")
+}
+
+/// @step an indexed package declares a Git dependency on {string} at path {string}
+pub fn git_dep_at(url: str, path: str) needs { World } {
+    let m = core.Manifest.empty()
+    m.name = "indexed"
+    let p: Option<str> = if path.is_empty() { .None } else { .Some(path.clone()) }
+    m.deps.push(core.Dep { name: "dep", source: .Git { url: url.clone(), tag: .Some("v1.0.0"), branch: .None, rev: .None, path: p }, caps: .None, allow_ffi: false })
+    for c in core.dependency_candidates(m) { add_found(c) }
+}
+
+/// @step a genuine package {string} at {string}
+pub fn genuine_package(name: str, location: str) needs { World } fails { bdd.Failed } {
+    let parts = location.split("/")
+    bdd.check(parts.len() >= 2, "location is owner/repo[/path]")?
+    let path = std.text.join(parts.slice(2, parts.len()), "/")
+    let f = core.Facts.new(parts[0], parts[1], path, name)
+    put_facts(f)
+}
+
+/// @step the listing has a tagged repo
+pub fn has_tags() needs { World } fails { bdd.Failed } { let f = facts()?; f.tagged = true; put_facts(f) }
+
+/// @step the listing is seeded
+pub fn is_seeded() needs { World } fails { bdd.Failed } { let f = facts()?; f.seeded = true; put_facts(f) }
+
+/// @step the listing is claimed
+pub fn is_claimed() needs { World } fails { bdd.Failed } { let f = facts()?; f.claimed = true; put_facts(f) }
+
+/// @step the listing has a dependent
+pub fn has_dependent() needs { World } fails { bdd.Failed } { let f = facts()?; f.has_dependents = true; put_facts(f) }
+
+/// @step the repo is a fork
+pub fn is_fork() needs { World } fails { bdd.Failed } { let f = facts()?; f.fork = true; put_facts(f) }
+
+/// @step the repo is archived
+pub fn is_archived() needs { World } fails { bdd.Failed } { let f = facts()?; f.archived = true; put_facts(f) }
+
+/// @step the first-party package {string} lives at {string}
+pub fn first_party_at(name: str, path: str) needs { World } {
+    let s = World.get()
+    s.policy.first_party.push(core.FirstParty { name: name.clone(), path: path.clone() })
+    World.put(s)
+}
+
+/// @step the blocklist names {string}
+pub fn blocklist_names(entry: str) needs { World } {
+    let s = World.get()
+    s.policy.blocked.push(entry.clone())
+    World.put(s)
+}
+
+// ---- When ------------------------------------------------------------------------------
+
+/// @step the candidates are merged
+pub fn merge() needs { World } {
+    let s = World.get()
+    s.merged = core.merge_candidates(s.found)
+    World.put(s)
+}
+
+/// @step it is judged
+pub fn judge() needs { World } fails { bdd.Failed } {
+    let f = facts()?
+    let s = World.get()
+    s.verdict = .Some(core.judge(s.policy, f))
+    World.put(s)
+}
+
+// ---- Then ------------------------------------------------------------------------------
+
+/// @step the candidates are {string}
+pub fn candidates_are(want: str) needs { World } fails { bdd.Failed } {
+    let got: Vec<str> = []
+    for c in World.get().merged { got.push(c.key()) }
+    bdd.expect_eq("candidates", std.text.join(got, ", "), std.text.join(split_list(want), ", "))?
+}
+
+/// @step there are no candidates
+pub fn no_candidates() needs { World } fails { bdd.Failed } {
+    let n = World.get().merged.len()
+    bdd.expect_eq("candidate count", n, 0)?
+}
+
+/// @step candidate {string} came from {string}
+pub fn came_from(key: str, want: str) needs { World } fails { bdd.Failed } {
+    let got: Vec<str> = []
+    for c in World.get().merged { if c.key() == key { for src in c.sources { got.push(src.label()) } } }
+    bdd.expect_eq("sources of $key", std.text.join(got, ", "), std.text.join(split_list(want), ", "))?
+}
+
+fn verdict() -> core.Verdict needs { World } fails { bdd.Failed } {
+    World.get().verdict ?? fail bdd.Failed { msg: "nothing was judged" }
+}
+
+/// @step it is listed
+pub fn is_listed() needs { World } fails { bdd.Failed } {
+    let v = verdict()?
+    bdd.check(v is .Listed { .. }, "listed, got ${std.text.show(v)}")?
+}
+
+/// @step it is listed as first-party
+pub fn is_listed_first_party() needs { World } fails { bdd.Failed } {
+    let v = verdict()?
+    bdd.check(v is .Listed { first_party: true, .. }, "listed as first-party, got ${std.text.show(v)}")?
+}
+
+/// @step it is listed and marked archived
+pub fn is_listed_archived() needs { World } fails { bdd.Failed } {
+    let v = verdict()?
+    bdd.check(v is .Listed { archived: true, .. }, "listed and archived, got ${std.text.show(v)}")?
+}
+
+/// @step it is excluded as {string}
+pub fn is_excluded(reason: str) needs { World } fails { bdd.Failed } {
+    let v = verdict()?
+    let got = if v is .Excluded(e) { e.label() } else { "listed" }
+    bdd.expect_eq("verdict", got, reason)?
+}
