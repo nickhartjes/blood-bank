@@ -42,7 +42,7 @@ pub struct WorldState {
 pub struct ModelRepo { owner: str, repo: str, id: u64, tags: Vec<str>, pkgs: Vec<ModelPkg> }
 
 @derive(Eq, Show)
-pub struct ModelPkg { name: str, path: str, readme: bool }
+pub struct ModelPkg { name: str, path: str, readme: bool, after_tags: bool = false }
 
 pub service World {
     fn get() -> WorldState
@@ -643,6 +643,7 @@ pub fn search_found(list: str) needs { World } fails { bdd.Failed } {
 /// The scenarios' scan date: 2026-12-29; repos' last commit is 2026-12-01.
 pub const SCAN_NOW: u64 = 1798502400
 pub const COMMIT_DATE: str = "2026-12-01T00:00:00Z"
+pub const MODEL_SHA: str = "0123456789abcdef0123456789abcdef01234567"
 
 fn fs_fail(what: str, e: std.sys.IoError) -> bdd.Failed { bdd.Failed { msg: "$what: ${std.text.show(e)}" } }
 
@@ -712,7 +713,7 @@ fn repo_json(r: ModelRepo, folders: Vec<str>, first_alias: u64) -> str {
     for t in r.tags { tags.push("{\"name\":${jstr(t)}}") }
     let o = "{\"nameWithOwner\":${jstr("${r.owner}/${r.repo}")},\"databaseId\":${r.id},\"description\":null,\"stargazerCount\":3,"
     o.push("\"isArchived\":false,\"isFork\":false,\"repositoryTopics\":{\"nodes\":[]},\"licenseInfo\":null,")
-    o.push("\"defaultBranchRef\":{\"name\":\"main\",\"target\":{\"oid\":\"abc123\",\"committedDate\":\"$COMMIT_DATE\"}},")
+    o.push("\"defaultBranchRef\":{\"name\":\"main\",\"target\":{\"oid\":\"$MODEL_SHA\",\"committedDate\":\"$COMMIT_DATE\"}},")
     o.push("\"refs\":{\"nodes\":[${std.text.join(tags, ",")}]}")
     for k in 0..folders.len() {
         let j = first_alias + k
@@ -790,6 +791,38 @@ fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
     }
     if !treqs.is_empty() {
         out.push(github.Fixture { key: github.graphql_key(github.texts_query(treqs)), status: 200, body: "{\"data\":{${std.text.join(texts, ",")}}}" })
+    }
+    // The newest-version check (SITE-05), for each listed package with versions, in listing order.
+    let blocked: Vec<str> = []
+    for e in w.extra { if e.starts_with("block ") { blocked.push(e[6..e.len()].clone()) } }
+    let vreqs: Vec<github.TextRequest> = []
+    let vparts: Vec<str> = []
+    for c in plan_order(cands) {
+        let .Some(r) = model_repo(w, c.owner, c.repo) else { continue }
+        for p in r.pkgs {
+            if p.path != c.path { continue }
+            let f = core.Facts.new(r.owner, r.repo, p.path, p.name)
+            f.tagged = !r.tags.is_empty()
+            if !(core.judge(core.Policy { blocked: blocked.clone(), first_party: [] }, f) is .Listed { .. }) { continue }
+            let versions = core.versions_for(p.name, !p.path.is_empty(), r.tags)
+            if versions.is_empty() { continue }
+            let file = manifest_path_of(p.path)
+            let answer = if p.after_tags { "null" } else { "{\"text\":${jstr(manifest_of(p))}}" }
+            vparts.push("\"r${vreqs.len()}\":{\"f${vreqs.len()}\":$answer}")
+            vreqs.push(github.TextRequest { owner: r.owner.clone(), repo: r.repo.clone(), paths: [file], rev: versions[0].clone() })
+        }
+    }
+    if !vreqs.is_empty() {
+        out.push(github.Fixture { key: github.graphql_key(github.texts_query(vreqs)), status: 200, body: "{\"data\":{${std.text.join(vparts, ",")}}}" })
+    }
+    out
+}
+
+/// Candidates in the order the scan fetches them: by repo as first seen, folders sorted.
+fn plan_order(cands: Vec<core.Candidate>) -> Vec<core.Candidate> {
+    let out: Vec<core.Candidate> = []
+    for batch in plan_batches(core.merge_candidates(cands)) {
+        for r in batch { for f in r.folders { out.push(core.Candidate.found(r.owner, r.repo, f, .CodeSearch)) } }
     }
     out
 }
@@ -937,9 +970,25 @@ pub fn data_claim(full: str) needs { World, std.sys.Env, std.sys.Fs } fails { bd
 /// @step the data folder blocks {string}
 pub fn data_blocks(entry: str) needs { World, std.sys.Env, std.sys.Fs } fails { bdd.Failed } {
     append("${data_dir()?}/blocklist.toml", "blocked = [\"$entry\"]\n")?
+    model_extra("block", entry)
 }
 
 /// @step listing {string} has claim file {string}
 pub fn listing_claim_file(key: str, file: str) needs { World, std.sys.Fs } fails { bdd.Failed } {
     bdd.expect_eq("claim file", listed(key)?.claim_file ?? "<none>", file)?
+}
+
+/// @step {string} package {string} was added after its newest tag
+pub fn pkg_after_tags(full: str, name: str) needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    for i in 0..w.gh.len() {
+        if "${w.gh[i].owner}/${w.gh[i].repo}" != full { continue }
+        for k in 0..w.gh[i].pkgs.len() { if w.gh[i].pkgs[k].name == name { w.gh[i].pkgs[k].after_tags = true; World.put(w); return } }
+    }
+    fail bdd.Failed { msg: "no package $name in $full" }
+}
+
+/// @step listing {string} installs with {string}
+pub fn listing_installs(key: str, cmd: str) needs { World, std.sys.Fs } fails { bdd.Failed } {
+    bdd.expect_eq("install command", core.install_command(listed(key)?), cmd)?
 }

@@ -1,0 +1,117 @@
+namespace core
+
+// README display (design D7, SITE-07..10). `md` renders with its safe defaults: raw HTML is
+// escaped and only http(s), mailto and relative link targets survive. So every `<` in its
+// output starts a tag `md` wrote, and relative `href`/`src` values inside those tags can be
+// pointed at GitHub. The property test in readme_tests checks the output with a tokenizer.
+
+/// READMEs are kept up to this size (the scan cuts them).
+pub const MAX_README_BYTES: u64 = 131_072
+
+@derive(Eq, Show)
+pub struct ReadmeView {
+    /// The rendered README, or `.None` when it is only linked (no license, or no README).
+    html: Option<str>,
+    /// The README (or the repo) on GitHub.
+    link: str,
+    truncated: bool,
+}
+
+fn url_segment(s: str) -> str {
+    let out = ""
+    let hex = "0123456789ABCDEF"
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let plain = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 || b == 126 || b == 47
+        if plain { out.push(s[i..i + 1].clone()) } else {
+            out.push("%")
+            out.push(hex[(b / 16).to_u64()..(b / 16).to_u64() + 1].clone())
+            out.push(hex[(b % 16).to_u64()..(b % 16).to_u64() + 1].clone())
+        }
+    }
+    out
+}
+
+pub fn repo_url(r: ListingRecord) -> str { "https://github.com/${r.owner}/${r.repo}" }
+
+/// The listing's folder on GitHub.
+pub fn folder_url(r: ListingRecord) -> str {
+    if r.path.is_empty() { repo_url(r) } else { "${repo_url(r)}/tree/${url_segment(r.default_branch)}/${url_segment(r.path)}" }
+}
+
+fn has_scheme(v: str) -> bool {
+    for i in 0..v.len() {
+        let b = v.byte(i)
+        if b == 58 { return i > 0 }
+        let ok = (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (i > 0 && ((b >= 48 && b <= 57) || b == 43 || b == 45 || b == 46))
+        if !ok { return false }
+    }
+    false
+}
+
+/// `rel` resolved against `folder`: `/x` is from the repo root; `.` and `..` are applied and
+/// never climb above the root.
+pub fn resolve_repo_path(folder: str, rel: str) -> str {
+    let segs: Vec<str> = []
+    let from_root = rel.starts_with("/")
+    if !from_root && !folder.is_empty() { for s in folder.split("/") { segs.push(s.clone()) } }
+    for s in rel.split("/") {
+        if s.is_empty() || s == "." { continue }
+        if s == ".." { if !segs.is_empty() { let _ = segs.pop() ?? "" }; continue }
+        segs.push(s.clone())
+    }
+    std.text.join(segs, "/")
+}
+
+fn rewrite(v: str, attr: str, r: ListingRecord) -> str {
+    if v.is_empty() || v.starts_with("#") || v.starts_with("//") || has_scheme(v) { return v.clone() }
+    // Keep any `?query` or `#fragment` as written.
+    let cut = v.len()
+    for i in 0..v.len() { let b = v.byte(i); if b == 63 || b == 35 { cut = i; break } }
+    let head = v[0..cut].clone()
+    let path = resolve_repo_path(r.path, head)
+    let rest = v[cut..v.len()].clone()
+    let branch = url_segment(r.default_branch)
+    if attr == "src" { "https://raw.githubusercontent.com/${r.owner}/${r.repo}/$branch/$path$rest" }
+    else { "${repo_url(r)}/blob/$branch/$path$rest" }
+}
+
+/// Rewrites relative `href` and `src` values inside the tags of `md`'s output.
+pub fn rewrite_links(h: str, r: ListingRecord) -> str {
+    let out = ""
+    let i: u64 = 0
+    let n = h.len()
+    let in_tag = false
+    let last: u64 = 0
+    while i < n {
+        let b = h.byte(i)
+        if b == 60 { in_tag = true }
+        else if b == 62 { in_tag = false }
+        else if in_tag && b == 32 {
+            let attr = if h[i..n].starts_with(" href=\"") { "href" } else if h[i..n].starts_with(" src=\"") { "src" } else { "" }
+            if !attr.is_empty() {
+                let vs = i + attr.len() + 3
+                let ve = vs
+                while ve < n && h.byte(ve) != 34 { ve = ve + 1 }
+                out.push(h[last..vs].clone())
+                let value = h[vs..ve].clone()
+                out.push(rewrite(value, attr, r))
+                last = ve
+                i = ve
+                continue
+            }
+        }
+        i = i + 1
+    }
+    out.push(h[last..n].clone())
+    out
+}
+
+pub fn render_readme(r: ListingRecord) -> ReadmeView {
+    let link = match r.readme_path { .Some(p) => "${repo_url(r)}/blob/${url_segment(r.default_branch)}/${url_segment(p)}", .None => folder_url(r) }
+    let .Some(text) = r.readme else { return ReadmeView { html: .None, link, truncated: false } }
+    let truncated = text.len() >= MAX_README_BYTES
+    if r.license.is_none() { return ReadmeView { html: .None, link, truncated } }
+    let h = md.to_html_with(text, md.Options.gfm())
+    ReadmeView { html: .Some(rewrite_links(h, r)), link, truncated }
+}

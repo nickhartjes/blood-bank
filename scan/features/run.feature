@@ -58,3 +58,14 @@ Feature: Running a scan
       state.json
       """
     And the scan summary says "excluded blocked: 1"
+
+  @ID-SITE-05
+  Scenario: Package added after the newest tag
+    Given GitHub has repo "bob/mono" with ID 2 and tags "v1.0.0"
+    And "bob/mono" has package "mono" at the root
+    And "bob/mono" has package "aes" at "pkgs/aes"
+    And "bob/mono" package "aes" was added after its newest tag
+    When the scan runs with discovery
+    Then the scan succeeds
+    And listing "bob/mono" installs with "blood pkg add github:bob/mono@v1.0.0"
+    And listing "bob/mono/pkgs/aes" installs with "blood pkg add github:bob/mono@0123456789abcdef0123456789abcdef01234567 --path pkgs/aes"

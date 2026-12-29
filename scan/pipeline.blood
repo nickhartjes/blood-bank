@@ -185,6 +185,31 @@ fn record_of(p: Parsed, first_party: bool, by: Vec<str>, claim: Option<str>, now
     }
 }
 
+/// The `package.blood` of a listing, from the repo root.
+pub fn manifest_path_of(folder: str) -> str { join_folder(folder, "package.blood") }
+
+/// Drops the versions of a listing whose newest version tag does not contain its package, so
+/// the install command falls back to the latest commit (SITE-05).
+fn check_versions(mut fresh: Vec<core.ListingRecord>) needs { github.Api } fails { github.GitHubError } {
+    let reqs: Vec<github.TextRequest> = []
+    let at: Vec<u64> = []
+    for i in 0..fresh.len() {
+        let r = fresh[i].clone()
+        if r.first_party || r.versions.is_empty() || r.versions[0].contains(":") { continue }
+        reqs.push(github.TextRequest { owner: r.owner.clone(), repo: r.repo.clone(), paths: [manifest_path_of(r.path)], rev: r.versions[0].clone() })
+        at.push(i)
+    }
+    let start: u64 = 0
+    while start < reqs.len() {
+        let end = std.num.min(reqs.len(), start + BATCH_REPOS)
+        let batch: Vec<github.TextRequest> = []
+        for i in start..end { batch.push(reqs[i].clone()) }
+        let texts = github.fetch_texts(batch)?
+        for k in 0..batch.len() { if texts[k][0].is_none() { fresh[at[start + k]].versions = [] } }
+        start = end
+    }
+}
+
 /// Runs one scan. Fails, with nothing to write, on any GitHub failure.
 pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { github.GitHubError } {
     let summary = Summary { candidates: 0, listed: 0, first_party: 0, excluded: [], refused: [], incomplete: [], removed: [], searches: 0 }
@@ -299,14 +324,18 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
         let claim = claim_of(input.claims, key)
         let r = record_of(p, listed_fp[i], dependents.lookup(key) ?? [], claim, input.now)
         if readmes.lookup(key) is .Some((path, text)) { r.readme_path = .Some(path.clone()); r.readme = .Some(text.clone()) }
+        fresh.push(r)
+    }
+    check_versions(mut fresh)?
+    for i in 0..fresh.len() {
+        let r = fresh[i].clone()
         let s = core.score(core.ScoreInput {
             has_readme: r.readme.is_some(), has_license: r.license.is_some(), has_version: !r.versions.is_empty() || r.version.is_some(),
             claimed: r.claim_file.is_some(), last_commit: r.latest_commit,
         }, input.now)
-        r.score = s.total
-        r.missing = s.missing.clone()
+        fresh[i].score = s.total
+        fresh[i].missing = s.missing.clone()
         if r.first_party { summary.first_party = summary.first_party + 1 }
-        fresh.push(r)
     }
     summary.listed = fresh.len()
 

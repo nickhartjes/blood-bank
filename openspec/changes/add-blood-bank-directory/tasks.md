@@ -93,10 +93,10 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 ## 9. Rendering (core)
 
 - [ ] 9.1 Scenarios SITE-03, SITE-04, SITE-05, SITE-06
-- [ ] 9.2 Implement the install command
-- [ ] 9.3 Scenarios SITE-07, SITE-08, SITE-09, SITE-10
-- [ ] 9.4 Implement README rendering: `md` defaults plus event-stream link rewriting, the license gate and the 128 KB cap
-- [ ] 9.5 Property test: rendered README output, tokenised with `html`, contains only allowed elements and attributes
+- [x] 9.2 Implement the install command
+- [x] 9.3 Scenarios SITE-07, SITE-08, SITE-09, SITE-10
+- [x] 9.4 Implement README rendering: `md` defaults plus event-stream link rewriting, the license gate and the 128 KB cap
+- [x] 9.5 Property test: rendered README output, tokenised with `html`, contains only allowed elements and attributes
 - [ ] 9.6 Scenarios SITE-01, SITE-02
 - [ ] 9.7 Implement the package page template
 - [ ] 9.8 Scenarios SITE-14, SITE-15, SITE-16
