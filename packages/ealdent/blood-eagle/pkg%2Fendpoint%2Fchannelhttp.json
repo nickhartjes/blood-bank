@@ -1,0 +1,129 @@
+{
+  "key": "ealdent/blood-eagle/pkg/endpoint/channelhttp",
+  "owner": "ealdent",
+  "repo": "blood-eagle",
+  "path": "pkg/endpoint/channelhttp",
+  "repo_id": 1516950477,
+  "first_party": false,
+  "name": "channelhttp",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "channels",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "socket",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "endpoint",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "routes",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A painless web framework written in Blood, inspired by Phoenix framework (Elixir).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b1dceeabc3a41dc80e14ba067ad9db44285a7d8",
+  "latest_commit": 1798564653,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/endpoint/channelhttp/README.md",
+  "readme": "# Buffered HTTP and channels on one listener\n\nUse `channelhttp` when a Phoenix socket and ordinary HTTP routes share one\nHTTP/1.1 port. Each route keeps its choice of inline or bounded worker\nexecution. A worker can optionally learn when a reader leaves. The\n[shared endpoint](../) supplies application dispatch. The [socket\nlistener](../../channels/socket/) owns connections, upgrades, long polls\nand timeouts. This adapter has no HTTP/2 dependency. For a single port\nthat also negotiates HTTP/2, use the [HTTP/2 adapter](../http2/).\n\n## Start a listener\n\nThis example assumes `Library` implements `endpoint.Site`, `Rooms` implements\n`channels.SocketHandler` and `SessionGuard` implements `channels.Guard`. Provide\nthe host services and a task pool first. The caller owns the listener\nand signal watcher.\n\n```blood\nlet signals = std.sys.Signals.open([.Int, .Term])?\ndefer signals.close() ?? ()\nlet listener = http.listen(4100)?\ndefer std.sys.Net.close_quiet(move listener)\nlet wire = http.SocketTransport { listener: listener.borrow().raw_fd() }\nlet limits = endpoint.Limits { workers: 4, max_in_flight: 16 }\nprovide { socket.Wire.Tcp(wire), socket.Attachment.None,\n    Rooms, SessionGuard, Library, endpoint.Silent, endpoint.SharedSite(table()) } {\n    channelhttp.serve_using_on(listener, signals, socket.Options {}, limits)?\n}\n```\n\n`Library`, `Rooms`, `SessionGuard` and `table()` belong to the application.\n`endpoint.SharedSite` implements `endpoint.Application`. Supply your own\nimplementation to replace the dispatch layer. By default, a worker\nfinishes its work when the client leaves. For cancellable reads, give\nthe site and the listener a fresh client registry instead. Replace\nthe `provide` block with the following code.\n\n```blood\nlet clients = endpoint.Links.new()\ndefer clients.release()\nprovide { socket.Wire.Tcp(wire), socket.Attachment.None,\n    Rooms, SessionGuard, Library(clients), endpoint.Silent } {\n    channelhttp.serve_linked_using_on(listener, signals, socket.Options {},\n        limits, table(), clients)?\n}\n```\n\nTo run deferred channel events with linked reads, prepare `endpoint.LinkedSite.new(move table)`\noutside the channel worker callback. Pass the pool to a helper as a\nread parameter (`pool: channelwork.Pool`) so both layers can borrow it\nthroughout the listener lifetime. Inside `pool.with_workers`, provide\n`channelwork.Dispatch(pool)` and `channelwork.Attached(pool)` and call\n`serve_linked_site_on` with that borrowed site in place of the table.\nA public example can supply `channels.Guard.Allow`. Keep the session\nguard on private sockets.\n\n## Follow one request\n\n1. The [socket owner](../../channels/socket/request.blood) handles reserved\n   transport paths first. A WebSocket message or long poll consumes no\n   ordinary HTTP worker slot.\n2. The [adapter](receive.blood) matches each remaining buffered request on\n   the owner. Inline handlers, error rendering and their middleware and\n   observers must return promptly. Only worker routes enter the queue.\n   Worker overload returns 503 and Retry-After. The listener matches\n   the request head to enforce a smaller route body limit before sending\n   100 Continue. It checks chunk sizes as they arrive and closes the HTTP/1\n   connection after refusing unread input.\n3. A [linked worker](../linked.blood) receives the original route,\n   parameters and client identity. A GET or HEAD handler can call\n   `clients.watch(id)` with the identity in its exchange. Close the\n   returned handle on exit. Keep an application deadline even for a\n   watched request.\n4. Closing a reader or reaching the response deadline signals that\n   request alone. Another request on the same keep-alive connection has a\n   different identity. A client half-close counts as departure. Pipelined\n   input can postpone disconnect detection. Cancellation is cooperative.\n   [Ordinary writes](../LINKS.md) keep their own application deadlines.\n5. Shutdown uses `limits.drain_ms`. The [runner](serve.blood) stops watches,\n   closes the worker pools and joins their tasks before returning. A\n   non-cooperative worker can delay that last step.\n\n`serve_pools_on` and `serve_linked_pools_on` take a custom worker lane and\none shared handle per distinct pool. They also accept a custom `socket.Ingress` receiver for\nincremental input. See [the lane setup](../../../examples/multiplex/admission.blood)\nfor reservations and per-key limits. Supply a wire that selects HTTP/1.1\nonly. The adapter replies with 501 for incremental output routes and\nunsupported upgrades outside the socket mounts. For HTTP/1.1 chunked\ndownloads and server-sent events, use [the streaming\nadapter](../http2/STREAMS.md) on the same TCP wire.\n\n## Verify\n\n```sh\nblood build multiplex.main --dev -o build/multiplex\nBLOOD_RT_LOCKDEP=strict python3 tests/chat/plain_http.py build/multiplex\nBLOOD_RT_LOCKDEP=strict python3 tests/chat/linked_http.py build/multiplex\n```\n\nThe [ordinary worker test](../../../tests/chat/plain_http.py) checks\nadmission, inline replies during overload, streamed output and shutdown.\nThe [linked test](../../../tests/chat/linked_http.py) saturates four admission\npolicies. It checks that inline health, WebSocket and long-poll heartbeats\nstill complete, a replacement reaches a worker once its predecessor\nleaves, and timing out one response leaves the socket alive.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ealdent/blood-eagle/examples/multiplex"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "key": "jeffreyvdb/blood-source/pkg/csqlite",
+  "owner": "JeffreyVdb",
+  "repo": "blood-source",
+  "path": "pkg/csqlite",
+  "repo_id": 1512539047,
+  "first_party": false,
+  "name": "csqlite",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f67105d6490fba47ca1d9c3786bb23984e9486da0b139b6116ceb5fa25f594e2",
+  "latest_commit": 1798569302,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/csqlite/README.md",
+  "readme": "# csqlite\n\nThe official SQLite C library, compiled in, as an adapter for Blood's `sql.Db`.\n\n```blood\nprovide { csqlite.Sys, csqlite.Open(\"data.db\", .{ readers: 4 }) } {\n    sql.exec_script(\"CREATE TABLE notes(body TEXT) STRICT\")?\n    let n = sql\"SELECT count(*) FROM notes\".scalar<i64>()?\n}\n```\n\n## Threads\n\nBlood 0.0.24 does not let `sql.Db` cross into another thread. Open a `Pool` once, and let each thread provide the service from the handle, which is a copyable number:\n\n```blood\nlet pool = csqlite.Pool.open(\"data.db\", .{})?\nlet db = pool.handle()\n// in each thread\nprovide { csqlite.On(db) } { ... }\n```\n\n## How it behaves\n\n- One connection writes. Callers wait for it in the order they came, up to `wait_ms`, then get `Busy`. Other connections read and never wait for the writer.\n- A success is reported only after the commit was synced to disk (`journal_mode=WAL`, `synchronous=FULL`). Each connection is asked for its settings after they were set. SQL text cannot change them.\n- A batch or a script outside a transaction is all or nothing.\n- `commit` and `rollback` always end the transaction and free the writer, also when another thread is still running a statement in it. `commit` waits up to `wait_ms` for that statement, then interrupts it, rolls back and fails with `Busy`. `rollback` interrupts it at once.\n- Opening for writing syncs the directory once the log exists. If that sync fails, opening fails too. SQLite itself ignores such a failure.\n- After an I/O error while writing, a failed checkpoint or a corrupt file, the pool stops writing until it is opened again. A failed `fsync` succeeds when it is tried again, although the data is gone. A full disk is different: that write fails, and later ones work once there is space.\n- NaN is refused, because SQLite would store NULL. Text that is not UTF-8 fails with `Decode`.\n- `Control.last_failure()` has SQLite's extended code and message for the last failure on this thread.\n\n## Compile-time options\n\n| Option | Why |\n|---|---|\n| `THREADSAFE=1` | The pool gives a connection to one thread at a time. This protects against a mistake in it. |\n| `DEFAULT_SYNCHRONOUS=2`, `DEFAULT_WAL_SYNCHRONOUS=2` | FULL, also for a connection that nobody configured |\n| `DEFAULT_FOREIGN_KEYS=1` | The same for foreign keys |\n| `DEFAULT_FILE_PERMISSIONS=0600` | Only the owner reads the files |\n| `TRUSTED_SCHEMA=0` | A crafted database file cannot call functions with side effects |\n| `DQS=0` | A misspelt column in double quotes is an error, not a text |\n| `OMIT_LOAD_EXTENSION` | No code gets loaded |\n| `OMIT_SHARED_CACHE`, `OMIT_DEPRECATED` | Not used |\n| `TEMP_STORE=2` | Temporary data stays in memory and out of `/tmp` |\n| `DEFAULT_MEMSTATUS=0`, `LIKE_DOESNT_MATCH_BLOBS` | Advised by SQLite, for speed |\n| `ENABLE_FTS5` | Full-text search |\n| `ENABLE_DBSTAT_VTAB` | Shows what takes up space |\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "jeffreyvdb/blood-source/server"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,163 @@
+{
+  "key": "aiconsultancy/subspace-bloodwork/host/mcp",
+  "owner": "aiconsultancy",
+  "repo": "subspace-bloodwork",
+  "path": "host/mcp",
+  "repo_id": 1511208858,
+  "first_party": false,
+  "name": "mcp-server",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "agent-tools",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "jsonrpc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "product",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "search",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "agent",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Experimental port of the Subspace Framework to Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f68f7becc5de5a9fd947a60af0863be32d1d0960",
+  "latest_commit": 1798227907,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "host/mcp/README.md",
+  "readme": "# mcp-server\n\nServes the tools of the app's boards to other programs over the Model Context Protocol (MCP). Port of the Rust\ncrate `subspace-mcp`. The package is `mcp-server` with `namespace mcp_server`, because `mcp` is Blood's own\nprotocol library.\n\n> **Warning.** `web_read` uses TLS from Blood's `pkg/tls`, which is early pre-alpha and unaudited. Do not rely\n> on it in production.\n\nThis package has the catalog, MCP over standard input and output, the HTTP server, the command `mcp` with the relay\n`mcp --attach`, and the endpoint that gives chat agents the tools of the app.\n\n## Use\n\n```blood\nprovide {\n    std.sys.Host, std.tasks.Tasks = std.tasks.PoolTasks,\n    mcp_server.CallWatch.Live, agent_tools.Approval.Unattended, agent_tools.WebReader.Live(policy),\n    mcp_server.SearchTools.None,                      // or `SearchTools.Indexed`, with an open index\n    agent_tools.Tools.None, github.AgentTools,        // the tools of the boards, and nothing else\n} {\n    let catalog = mcp_server.GroupedCatalog.build(boards, requested, config.mcp)?\n    let server = mcp_server.ToolServer.new(catalog.served_catalog(), Identity.of(app, version))\n    defer server.close()\n    mcp_server.serve_stdio(server)?\n}\n```\n\n- A tool belongs to the board that its `ToolSpec.owner` names. This package adds the tools that all boards share:\n  help, search and `web_read`. Do not provide `Tools.Help`, `Tools.Search` or `Tools.Web` below it.\n- `GroupedCatalog.groups` is the list for Settings, with the groups that are off. `served_catalog` is the catalog\n  for generated commands. It ignores the MCP switches.\n- `replace_catalog` changes what a server serves while clients are connected.\n- Provide `CallWatch.Live` one time and below the tools. A tool asks it, as `agent_tools.CallMonitor`, if its call\n  is cancelled.\n\n`apps/mcp-fixture` is a small program with made-up tools, to try the server with a real client. It takes the options\nof the command `mcp`.\n\n## The command `mcp`\n\n`run_command(command, args)` runs `<app> mcp [options]` and answers with the exit code: 2 for wrong options, 1 for a\nfailure while it serves. The flags come from `product.MCP_USAGE`, which help and completion use too.\n\n- Without options it serves standard input and output.\n- `--http` serves HTTP until Ctrl+C or `SIGTERM`, by default on `127.0.0.1:7331` or the address in the settings.\n- `--attach <URL>` relays standard input and output to the endpoint of one chat, for an agent that cannot speak HTTP.\n  The token comes from `SUBSPACE_MCP_TOKEN`, never from an option, because other users can see the options of a\n  program.\n\n## The HTTP server\n\nThe HTTP server is off until a person turns it on. The app that shows it in Settings binds first, so that it can tell\nthe person why the address cannot be used:\n\n```blood\nlet server = mcp_server.HttpServer.bind(HttpOptions { bind: config.mcp.address(), token })?\ndefer server.close()\nscope {\n    let serving = fork { mcp_server.serve_http(tools, server) }\n    ..                                                // `tools.replace_catalog(..)` changes the groups\n    server.stop()\n    let failure = serving.join_ok()\n}\n```\n\n`parse_options` refuses an address that other computers can reach, unless there is a token or `--no-auth`. An app that\nmakes `HttpOptions` itself must check this with `McpSettings.validate`. A token file must be private to its user. No\nerror and no `\"$options\"` shows a token.\n\n## Tools for chat agents\n\nAn ACP agent gets the tools of the app from an HTTP endpoint on this computer. The app runs the endpoint on a task\nof its own, beside the chat engine:\n\n```blood\nlet catalog = mcp_server.GroupedCatalog.build(boards, [], config.mcp)?.served_catalog()\nlet server = mcp_server.ToolServer.new(catalog, identity)\ndefer server.close()\nprovide {\n    std.sys.Env.Snapshot,                             // `std.sys.Env` of the system cannot go into a task\n    mcp_server.ChatLeases.Live, mcp_server.ChatTools(catalog.instructions(identity.title)),\n} {\n    scope {\n        let tools = fork { mcp_server.serve_chat_tools(server) }\n        let engine = fork { agent.run(link, setup, finder) }\n        ..                                            // the panel\n        handle.close()\n        engine.join_ok()\n        mcp_server.ChatLeases.stop()\n        tools.join_ok()\n    }\n}\n```\n\n- Provide `agent.CardApproval` as `agent_tools.Approval` below the tools of the boards. A write then asks on the card\n  of the chat whose agent calls it.\n- Each chat session gets a random token of 256 bits. The token names the chat. When the chat closes, its token\n  opens nothing, its open requests end, and its write starts no other operation.\n- A chat that asks for the endpoint before it listens waits for at most 5 seconds.\n\n## HTTP\n\nEach request stands alone, as in Rust: there are no sessions. An answer is a stream of events. The checks come in\nthis order, before the body is read: the path, the limit of 60 requests each minute, the token, `Host`, `Origin`,\nthe method, `Accept` and `Content-Type`. Then the headers must agree with the message.\n\nOne task runs all connections and answers what needs no tool. A second task starts the tools, on at most 64\nworkers, and writes their events. A client that ends its request cancels its call. Every 15 seconds without\nan end, a client gets a comment, so that it does not give up while a person reads a card.\n\n### Limits under load\n\n- The task of the connections also reads the JSON of each request. Ten requests of 3 MiB at the same time hold up all\n  other clients for about 0.2 seconds.\n- A client that sends nothing keeps its connection for 60 seconds. With 2048 of them, the server refuses every other\n  client in that time, also one with a valid token. Rust has no limit of its own here.\n- A client that reads its answer slowly keeps the answer in memory for as long as it reads.\n\n## Calls\n\n- Each call runs on a task of its own, at most 64 for each client. The server reads while tools run, so a client\n  can cancel a call. A cancelled write finishes the operation that runs and starts no other.\n- When the input ends or the client is gone, all its calls are cancelled in the same way.\n- A client outside the app asks its own user before a write.\n\n## Differences from Rust\n\n- A tool that two boards name is refused, also when one of the boards is off. In Rust it is refused only when both\n  are served. Blood finds a tool by its name, so the wrong board could answer.\n- A message can have 4 MiB, and a client can have 64 calls at the same time. Rust has no limit on standard input.\n- An answer without an error leaves out `isError`. Rust writes `\"isError\":false`. The protocol says that both\n  are the same.\n- `unknown tool` starts with a small letter in the error for a name that is not served.\n- A server that started without a tool tells legacy clients that its list can change, and tells them when it does.\n- `ServedCatalog.of` replaces the conversion from `Catalog`. `SearchTools` replaces the optional search service of\n  `ToolEnvironment`.\n- `agent_prompt` takes one struct with all fields.\n- All chats use one endpoint, and the token names the chat. In Rust each chat session has an endpoint and a port of\n  its own. The limit of 60 requests is for each token. Requests without a valid token have a limit of their own.\n- A `Host` or `Origin` with a user name, a path or a wrong port is refused. Each `Origin` header is checked, and one\n  that is not text is refused. Rust reads only the first.\n- A whole request must arrive in 60 seconds, the headers have a limit of 8 KiB and 32 lines, and a server has at most\n  2048 connections. Rust has none of these limits.\n- A stream of events closes its connection at the end, because `pkg/http` does so. In Rust the connection stays open\n  for the next request. An answer that needs no tool keeps it open here too.\n- `Mcp-Param-*` headers are not checked. No tool asks for one.\n- The relay sends each message on as it is. Progress and cancel reach the app. In Rust the relay is an MCP client and\n  server in one, which passes on neither.\n- `--attach` reads the whole address. Rust compares only how it begins, so it accepts\n  `http://127.0.0.1:1@evil.example/mcp`, and the token goes to another computer.\n- An option that can be given one time is refused the second time.\n- The help is a list of the flags and their texts. Rust prints it with the crate `usage`.\n\nAs in Rust, the template `subspace://cache/{board}/{account}/{id}` is listed, but a read of such an address is\nrefused as unknown.\n\n## Tests\n\n| Rust test | Here |\n| --- | --- |\n| \"a modern stdio client discovers lists and calls without initialize\" | `isError` is absent, see above |\n| \"host cancellation reaches the inflight write monitor\" | Ends the input while a write runs. In Rust it reads a flag |\n| \"the relay reaches the chat endpoint and its writes ask the chat\" | Plays the lines of a client, and checks progress too |\n| \"unmonitored resource calls forward arguments and result\" | Calls through the catalog |\n\nFour tests of `src/http.rs` check the functions that decide, as in Rust. The tests in `tests/http.rs` use a plain\nclient on a real socket, as in Rust.\n\nDropped: `the_official_client_works_in_both_lifecycles`. It uses the client of the Rust SDK, and Blood has no\nofficial one. The TypeScript clients `@modelcontextprotocol/sdk` 1.32.3 and `@modelcontextprotocol/client` 2.6.0\nwere run by hand against `apps/mcp-fixture`, in both lifecycles, over standard input and output, HTTP and the relay.\n\nThe chain from the chat engine to a tool was run once by hand: `agent.run` started a scripted ACP agent, which got\nthe endpoint in `session/new`, connected with `@modelcontextprotocol/client` 2.6.0, and called a write that a card\nallowed and one that a card refused.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "aiconsultancy/subspace-bloodwork/apps/mcp-fixture"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

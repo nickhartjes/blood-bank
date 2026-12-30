@@ -1,0 +1,69 @@
+{
+  "key": "mujacica/bloode/io",
+  "owner": "mujacica",
+  "repo": "bloode",
+  "path": "io",
+  "repo_id": 1514128635,
+  "first_party": false,
+  "name": "bloode.io",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "ichor",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A Node.js-compatible runtime written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "26c72d1eaa7ce33292c0f48446cdf3d162d1dbcf",
+  "latest_commit": 1798399364,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "io/README.md",
+  "readme": "# bloode.io\n\nThe I/O half of Bloode: files, sockets, child processes and the hashing and\nkey-derivation part of crypto. It is the only package that names `std.sys.Fs`,\n`Net`, `Poll`, `Dns`, `Process` and `Random`, so a build that leaves its layer\nout cannot touch them.\n\n## The contract with the runtime\n\n```blood\npub service bloode.io.Io {\n  fn call(op: str, move args: Vec<ichor.HostValue>) -> Result<ichor.HostValue, str>\n  fn wait(timeout_ns: Option<u64>) -> Vec<bloode.io.Event>\n  fn alive() -> bool\n}\n\npub struct bloode.io.Event {\n  pub target: u32         // the handle or request id the event is about\n  pub kind: str           // what happened, below\n  pub value: ichor.HostValue\n}\n```\n\nThe runtime provides `bloode.io.Io.Live` beside its own host layer and:\n\n1. routes every sync host op whose name starts with `fs.`, `tcp.`, `stream.`,\n   `process.`, `spawn.`, `crypto.`, `dns.`, `uv.` or `signal.` to `Io.call(op, args)`;\n2. calls `Io.wait(timeout)` where it would otherwise sleep, with the time until\n   its next timer (`.Some(0)` when JS work is pending, `.None` to block);\n3. hands each returned `Event` to the JS dispatcher as\n   `{ target, kind, value }`, draining microtasks and `nextTick` after each one;\n4. keeps the loop running while `Io.alive()` is true.\n\n`call` answers at once. An error is `.Err(\"CODE: message\")`, such as\n`\"ENOENT: no such file or directory, open 'x'\"`; the JS side turns the code into\nNode's `err.code` and `err.errno`.\n\n### Async requests\n\nAny op with `.async` on the end of its name (`fs.stat.async`) answers a request\nid at once and later delivers one event for that id. Request and handle ids come\nfrom one counter, so they never collide:\n\n| kind   | value                                  |\n|--------|----------------------------------------|\n| `done` | the result the sync op would answer    |\n| `fail` | `.Text(\"CODE: message\")`               |\n\n### Handles\n\n`tcp.listen`, `tcp.connect` and `process.spawn` return a handle id. Each later\nevent names it as `target`:\n\n| kind         | value                                                        |\n|--------------|--------------------------------------------------------------|\n| `connection` | `.Record([handle, address, port, family])` of the accepted socket |\n| `connect`    | `.Undefined` once an outgoing connection is open             |\n| `data`       | `.Bytes(chunk)`; for a child, `.Record([fd, bytes])`         |\n| `end`        | `.Undefined` on end of stream; for a child, `.Number(fd)`    |\n| `drain`      | `.Undefined` once queued writes have gone out                |\n| `error`      | `.Text(\"CODE: message\")`                                     |\n| `exit`       | `.Record([code, signal])` when a child exits                 |\n| `close`      | `.Undefined` after `stream.close` finishes                   |\n\nA socket reads only after `stream.readStart`, and stops on `stream.readStop`.\nA handle keeps the loop alive until it is closed or `stream.unref` is called.\n\n### Signals\n\n`signal.start(signum, refed)` catches a signal and answers a handle; each\ndelivery is a `signal` event (`.Number(signum)`) for every handle on that signal.\nThe C handler (`c/signals.c`) only writes the number to a self-pipe the poller\nwatches, so JavaScript runs on the loop and never in the signal context.\n`signal.stop(handle)` puts the signal's old disposition back once no handle\ncatches it. A handle keeps the loop alive only while refed (`signal.ref`,\n`signal.unref`); Node's `process.on` unrefs its handles. `signal.kill(pid,\nsignum)` is kill(2) for any pid, answering 0 or a negative errno.\n\n### UDP\n\n`udp.bind(ip, port, flags)` opens a UDP socket bound to an IP literal (port 0:\nthe kernel's pick, flags as uv_udp_bind's) and answers `.Record([handle,\nport])`; `udp.send(handle, data, ip, port)` sends one datagram and answers its\nlength; `udp.address(handle)` answers `.Record([address, family, port])`. While\nit reads (`stream.readStart`), each datagram is a `message` event,\n`.Record([bytes, address, family, port])` of who sent it. It closes and is\nref'd through the `stream.` ops, keeps the loop alive only while it reads, and\ngoes over an IPC channel like any socket: the far end's `handle` event names\nkind 2.\n\n`udp.open(fd)` takes an inherited UDP socket as a handle (`.Record([handle,\nfamily])`). `udp.connect(handle, ip, port)` and `udp.disconnect(handle)` set\nand clear its peer, which `udp.peer(handle)` answers like `udp.address`; a\n`udp.send` with no address goes to it. `udp.set(handle, option, value)` sets\noption 1 broadcast, 2 TTL, 3 multicast TTL, 4 multicast loopback, 5 the\nreceive and 6 the send buffer's size (0 answers the size it is);\n`udp.interface(handle, ip)` the interface multicast goes out of; and\n`udp.membership(handle, group, iface, source, join)` joins (1) or leaves a\nmulticast group, from `source` only when it is not empty.\n\n## The JS side\n\n`js/index.js` exports `createBindings(call)`, where `call(op, ...args)` is the\nruntime's sync host call. It answers `{ bindings, dispatch }`:\n\n- `bindings` holds Node's `internalBinding` modules: `fs`, `tcp_wrap`,\n  `stream_wrap`, `pipe_wrap`, `process_wrap`, `spawn_sync`, `http_parser`,\n  `crypto`, `uv`, `cares_wrap` and `signal_wrap`. The runtime's `internalBinding(name)` looks\n  here first.\n- `dispatch(event)` takes each `Io.wait` event.\n\nNode's own `lib/fs.js`, `net.js`, `http.js`, `child_process.js` and `crypto.js`\nthen run unmodified on top. `http_parser` is plain JS and never crosses the\nhost boundary.\n\n`crypto` covers this round's hashes, HMAC, random bytes, PBKDF2, scrypt and\n`timingSafeEqual`. Every other name `crypto.js` reads at load time is present,\nbut constructing one throws `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`.\n\n## Tests\n\n- `blood test io/` tests the Blood layer directly: files, a TCP echo, child\n  processes, crypto vectors and async requests.\n- `node --expose-internals --test io/js/test/` loads Node's unmodified lib\n  modules from `node/lib` inside real Node, with these bindings swapped in over\n  a fake Io (`js/test/fake_io.js`) that answers the same ops. It also compares\n  the HTTP parser against Node's llhttp, callback for callback.\n\n## Ops\n\n`io/src/ops.blood` lists every op with its arguments. See its doc comments.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "mujacica/bloode/runtime"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

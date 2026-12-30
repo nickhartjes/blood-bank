@@ -1,0 +1,122 @@
+{
+  "key": "ealdent/blood-eagle/pkg/channels/cluster",
+  "owner": "ealdent",
+  "repo": "blood-eagle",
+  "path": "pkg/channels/cluster",
+  "repo_id": 1516950477,
+  "first_party": false,
+  "name": "cluster",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "channels",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "pubsub",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "socket",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "mesh",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Net",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A painless web framework written in Blood, inspired by Phoenix framework (Elixir).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b1dceeabc3a41dc80e14ba067ad9db44285a7d8",
+  "latest_commit": 1798564653,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/channels/cluster/README.md",
+  "readme": "# Channels across processes\n\nThis optional adapter runs the [socket listener](../socket/) and\n[PubSub links](../../pubsub/mesh/) on one nonblocking poller. The ordinary\nHTTP worker pool is independent of peer and channel traffic. Existing local\nsocket entry points do not load a mesh or acquire a cluster mutex.\n\n**Use only on trusted development hosts.** Default peer links are\nunauthenticated connections on `127.0.0.1`. [Authenticated TLS peer\nlinks](../../pubsub/meshtls/) are opt-in and required for\n[other private IPv4 addresses](../../pubsub/mesh/#static-peer-addresses).\nThe peer address does not change the client listener. For example,\n`cluster.serve_using` still binds HTTP to `127.0.0.1`. A distinct local\npeer address can reuse that port number. By default, every peer can see\nall published events and presence metadata. The application must approve each public event and\npresence field. A configured ID is a routing identity, never a credential.\n\n## Start a node\n\nDeclare direct dependencies on `cluster`, `mesh`, `channels` and `socket`\nas in the [example](../../../examples/cluster_chat/package.blood). Provide\na `channels.SocketHandler` to authorize channel operations, plus\n`socket.Requests` for ordinary HTTP. Call `cluster.serve` once per process.\n\n```blood\nlet topology = mesh.Config {\n    node: 1, port: 4241, peers: [mesh.Peer { node: 2, port: 4242 }],\n}\nlet stats = cluster.serve(4141, socket.Options {}, move topology)?\n```\n\nConfigure the second process with ID 2, peer port 4242, HTTP port 4142 and\npeer 1 at port 4241. This example uses separate ports on the same\naddress. Each communicating pair must list one another. The call\nreturns cumulative peer statistics on shutdown.\nLocal WebSocket connections and long-poll tokens belong to one process.\nRoute subsequent poll requests to that process by default, or explicitly\n[trust another listener](#long-polling-across-listeners) to relay them.\nRejoin if the owner process dies.\nSee [cross-owner behavior](../COMPATIBILITY.md#choosing-what-travels-to-another-process)\nfor message scopes and recovery.\n\nOn graceful shutdown, the listener offers final Presence departures to\nthe peer adapter even if no local event observer is installed. It can\nclose a link before that peer reads its last packet. Surviving nodes\nrelease any remaining devices for the departing owner on link loss.\nThe [peer checks](../../../tests/cluster/peers.py) cover overlapping\nWebSocket and long-poll sessions with the same public key, and verify\nthat every reference disappears once on both plain and TLS links.\n\nTo own the listener or signal watcher yourself, open `Cluster.open`, defer\n`cluster.close()`, call [`serve_on`](serve.blood) with the listener and\nsignal watcher. Each cluster has one owner.\nThe adapter swaps the peer table out of its cell for a turn and restores it\nafterwards, so no lock spans network operations.\n\nFor revocable application sessions, provide `cluster.Attached(active)`\nas the [socket attachment](../socket/attachment.blood) with your own\n`channels.Guard` and `socket.Wire`. Here `active` is the open cluster.\nCall `socket.serve_bounded_guarded_using_on` to check access on every\npoll resumption, inbound message and attempt to send queued data. The\n`cluster.serve` convenience function uses the public-session guard.\n\nFor authenticated peer links use `cluster.serve_using`,\n`active.serve_using_on` or `cluster.AttachedUsing(active)`, with\n`mesh.Config.security` set to `.Authenticated` and one\n`meshtls.Encrypted(owner)` layer. Both endpoints of each link must select\nthe same mode. Client session authorization and peer transport protection\nare independent.\n\nAn application using [deferred channel handlers](../workers/) instead calls\n`pool.serve_using_on` with those same layers. The worker pool delivers\ncompleted actions first. The cluster can publish the resulting broadcasts\nto peers in that turn. Session revocation and task cancellation are local\napplication decisions. A worker cannot revoke a session on a different\nnode through this transport.\n\n## Channel recovery\n\n[Phoenix handles a failed broadcast in a PubSub worker](https://github.com/phoenixframework/phoenix/blob/v1.8.19/lib/phoenix/channel/server.ex#L94-L155)\nby asking clients with that serializer to rejoin the affected channel.\nThe receiving owner chooses this policy independently of the sender.\nThe default filters a binary event for a JSON-only V1 reader and closes\nthe socket on a failed application codec. To request a channel rejoin,\nset [the legacy option](../#legacy-json) or the\n[application codec policy](../#recovering-a-failed-broadcast).\n\n`cluster.serve`, `serve_using`, `serve_on` and `serve_using_on` use\n`cluster.AttachedChannels(active)`, which has access to the local\n`channels.SocketHandler`. Choose that layer for a custom listener, with\nthe appropriate `mesh.Protection` layer and the handler that owns the\nmemberships. A custom backend can call `Hub.apply_channel_changes`.\nThe lower-level `cluster.Attached`, `cluster.AttachedUsing` and pure hub\noperations retain the defaults and require no channel lifecycle hooks.\n\nDuring one [backend turn](../peer_recovery.blood), detach each failed\njoin from its room and external broadcast sources immediately. Save\na local ID and decision per departing membership, grouped by topic,\nuntil the turn finishes. A new peer can receive its snapshot before\nthat turn's local departures. After processing all reports, the owner\nruns termination callbacks, announces Presence leaves and queues one\n`phx_error` per affected join. Other channels remain joined. The original\npublication never travels back to the sender. A full mailbox or a failed\nterminal encoding still requires a socket disconnect.\n\nAn [outgoing callback](../#end-one-channel-from-a-broadcast) on this\nowner may request `.Close` or `.Rejoin` for an intercepted publication.\nIt can also do so on a subscription to another topic. The same order\napplies to these departures. A normal close sends `phx_close`.\nThe peer cannot select another owner's private decision.\n\nRejoining requires authorization again and produces a new Presence\nreference. Recover important missed events from application state.\nThe [native tests](../peer_recovery_tests.blood) cover overlapping peer\narrivals, filtered routes, two serializers, repeated failures and shared\ndelivery. The [browser test](../../../tests/cluster/browser.py) exercises\nboth stock client generations against separate nodes.\n\n## Per-peer topics\n\nOn an authenticated topology, set `mesh.Config.routes` to a\n[validated table](../../pubsub/#routing-between-authenticated-peers).\nThe cluster installs it automatically. Each declaration covers both\nlive delivery and snapshot recovery. A peer gets only authorized\ntopic state during reconnect. The receiver also checks its own table.\nThe [example](../../../examples/cluster_chat/) configures each process\nindependently. The [three-node test](../../../tests/cluster/routes.py)\ncovers mismatched tables, two client transports and a peer restart.\n\nA restricted table excludes socket group disconnects by default.\nSet `disconnects: true` for the relevant peer on both ends, in addition\nto the explicit control support described below. A control-only link\nuses `topics: []`. Keep durable revocation independent of these transient\ncontrol messages.\n\n## What crosses a link\n\nA local public broadcast goes to the local subscribers and then the permitted\npeer processes. They deliver directly to their own subscribers without forwarding.\nSender exclusion applies only on the originating node. Public replication\nexcludes acknowledgements, private pushes, admission checks, connection\nIDs, headers and identities. The optional private poll exchange carries\na resumed request and its client-visible reply separately. Text events\nmust carry JSON objects. Binary bodies stay binary.\nAn empty event name is reserved for a serialized presence diff.\n\nEach owner exports only its local tracked devices. The hub scopes a device\nreference to a node and process incarnation. On connection it sends a\nsequence of snapshot frames per occupied topic, then ordered updates. On\nloss it sends local subscribers departures only for that owner. Other devices under the\nsame public key remain visible. A reconnect exchanges new snapshots, so\nstate converges without replaying old broadcasts. A current client can see\nleave and join diffs during a transient network interruption.\n\n## Sizing and failure\n\nKeep limits consistent across nodes. `channels.Replication` defaults to\n16 remote owners, 4096 devices per owner, 1024 topics per owner and 1024\ndevices per owner per topic. The sender uses the lower of the channel and\ntransport publication byte limits for each snapshot frame. A single device\nrecord including its public key and the topic must fit within that limit.\n\nA reconnect used to send all state through the same 256-entry queue as\nnormal traffic. That made a 257th occupied topic sufficient to prevent\nrecovery. The adapter now groups at most 128 devices per frame and reduces\nthat group if its encoded body is too large. Even several devices sharing\none key can span frames. Links admitted together share one local snapshot.\nEach link retains its own encoded bytes until the write completes.\nSnapshot generation and encoding run on the socket owner's thread.\nLarge initial snapshots can delay unrelated events for that turn.\n\n`mesh.Config.snapshot` admits up to 4,096 initial publications and 4 MiB\nof logical data by default. Frame headers are extra. Each link then has a\nseparate budget of 256 normal publications and 1 MiB including headers.\nPartial writes release their bytes and every completed message, so a busy\npeer can drain and refill continuously. See [mesh limits](../../pubsub/mesh/#limits-and-recovery)\nfor retained buffer and protected record costs.\nThe hub uses a shared outbound budget for the current turn as well.\nSize client mailboxes for the combined presence state. These are logical\nlimits, so allow additional memory for decoded metadata and buffer growth.\n\nA full link resets just that peer. Overflow in the shared hub batch resets\nall peers, since every peer missed an update. If an initial batch exceeds\nthe snapshot limit, reduce occupancy or raise that budget to restore the\nlink. A newly connecting reader can observe the owner's records in several\ndiffs. Clients converge after the final page and subsequent updates.\n\nBy default, a node sends public broadcasts to all peers. A receiving node\nwith no local subscribers validates the wire JSON without constructing\nthe corresponding object or outgoing packet. It always maintains remote\npresence, including topics with no current readers. If a topic has\nneither subscribers nor a presence observer, the hub moves the incoming\nfields directly into that owner's replica. A later visitor still sees the\ncurrent snapshot. When an owner departs, only locally subscribed topics\nrequire a departure message.\n\nOrdinary transient events during a disconnect are lost. The adapter has\nno durable delivery, total ordering across owners or multi-host discovery.\nThis protocol refreshes each owner's state from that owner on reconnect.\nIt does not reconcile concurrent writes to a single replicated device.\n\n## Disconnection across owners\n\nThe [publisher adapter](../publisher/) can request closure of a public\nsocket group on every connected owner. This requires both authenticated\npeer links and `channels.Replication { allow_disconnect: true }` passed to\n`Cluster.open`. The built-in plain transport refuses this configuration.\nDeploy compatible settings and inbox callbacks across the whole cluster.\n\nA binary control has an empty event, the public group ID as topic, and\na single byte of value 1 as its body. Named application events never enter\nthis path. Each recipient verifies the owner lifetime and transport order,\nqueues only distinct IDs within its message and byte limits, then resolves\nthe groups through the local application's `channels.Inbox.socket_id`.\nAny invalid or over-budget control closes the link. New snapshots restore\npresence only. They do not replay previous broadcasts or disconnects.\n\nA custom peer adapter must authenticate every participant before enabling\n`hub.enable_disconnects()`, call it before accepting clients, then call\n`hub.apply_disconnects()` after ordered input and before local output.\nUse `hub.publish_disconnect(group)` for remote owners and\n`hub.disconnect_socket(group)` for local ones. Public IDs are visible to\nevery participating peer. Use a separate authorization store for durable\nrevocation and a guard that refuses old or expired sessions.\n\n## Long polling across listeners\n\n**Enable this only between listeners trusted with the same private\nclient data.** A client can choose a routing prefix. Granting a peer this\naccess lets it receive a request target including query parameters, cookies,\nAuthorization, the Phoenix token, selected connection headers, POST bodies\nand the wire replies. Use the same application, authority, mount paths,\nauthorization policies and response limits everywhere. Keep request targets,\ncredentials and payloads out of logs and traces. Prefer sticky routing if\nthe nodes have different privileges or the extra hop is too expensive.\n\nA fresh GET always opens a session locally. By default its token carries\n24 random bytes and another listener cannot resume it. To enable forwarding,\nconfigure both directions on [authenticated TLS links](../../pubsub/meshtls/).\nNode 1 can opt in to private requests from node 2 as follows.\n\n```blood\nlet topology = mesh.Config {\n    node: 1, port: 4241, security: .Authenticated,\n    peers: [mesh.Peer { node: 2, port: 4242, poll_frames: true }],\n}\nlet options = socket.Options { poll_relay: .Some(socket.PollRelay {}) }\n```\n\nRun with `cluster.serve_using` and the same protected transport as above.\nSee the [runnable two-owner example](../../../examples/cluster_chat/#sharing-a-long-poll-endpoint).\nThe ordinary topic allowlist and group-disconnect permission confer no\nright to forward a poll. List only direct trusted peers. The mesh verifies\nboth offers after authentication and before sharing the first request.\nAn unmatched offer keeps only public replication on that link. Upgrade\nboth peers before configuring offers. Enabling\n`poll_relay` with no usable attachment or a frame limit larger than\nthe configured mesh accepts fails startup.\n\nWith this option, a decimal node ID and period precede the unchanged\nrandom token. This label is a routing hint. For a nonlocal token the\nlistener checks the request, then sends a single normalized GET or POST to\nthe named peer. The owner verifies the exact token, mount, audience, version\nand any configured [guard](../socket/guard.blood) before serving it through\nthe same [poll API](../socket/poll_stream.blood). Only the owner has the\nsession, channel membership and queued messages. On a reply the front\nlistener writes its own HTTP headers. Neither a public topic nor a second\nhop is involved. The owner rechecks authorization before draining a held\nGET. Revocation cannot retract bytes already handed to the exchange or\nthe client.\n\n| Independent admission limits | Default |\n| --- | --- |\n| Front listener awaiting responses | 64 GETs and 64 POSTs, with up to 16 of each per peer |\n| Owner holding remote GETs | 64 total, 16 per peer |\n| Owner holding [staged POSTs](../socket/#sharing-a-listener-during-a-large-post) | Off by default. When enabled, up to 64 total and 16 per peer, also subject to the owner's dispatch limits |\n| Listener transfer queues, per direction | 64 frames or 512 KiB, at most 64 KiB per frame |\n| Completed responses awaiting their client | 512 KiB total |\n| Mesh poll queue per peer and direction | 64 frames or 256 KiB including mesh framing |\n| Deadline on the front listener | 3 seconds for POST, `poll_ms` plus 3 seconds for GET |\n\nTune [`socket.PollRelay`](../socket/poll_exchange.blood) separately from\n[`mesh.Config.poll_queue`](../../pubsub/mesh/config.blood). Include the\nrequest target, forwarded headers, HTTP framing and the private envelope\nin the frame budget. The response bound includes canonical HTTP headers.\nQueue bytes count data, excluding container overhead, socket buffers and TLS.\nOrdinary messages and polls have separate limits but share an ordered TLS\nstream. Congestion can delay both. A POST has separate admission from\nwaiting GETs so it can wake a saturated set of readers.\n\nAn oversized request fails before dispatch. An oversized first queued\nmessage closes its session just as on a locally capped response. A full\nqueue, broken link or missed deadline can produce logical 500, HTTP 503\nor a transport error. A missing session on a reachable owner returns logical\n410 and an empty token. The front listener never opens a replacement or\nretries a submitted POST. It cancels abandoned GETs and staged POSTs on a best-effort basis.\nOnly replies matching that request and that connection epoch are accepted.\nA lost reply can follow an applied POST or a consumed page. Reconcile\napplication state on rejoin and use application-level idempotency where\nduplicates matter. Restarting the owner requires a fresh connection.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "ealdent/blood-eagle/examples/cluster_chat",
+    "ealdent/blood-eagle/examples/publisher_chat",
+    "ealdent/blood-eagle/examples/worker_chat/negotiated"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

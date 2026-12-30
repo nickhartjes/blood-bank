@@ -1,0 +1,60 @@
+{
+  "key": "frivol-io/plasma/pkg/libs/avro",
+  "owner": "frivol-io",
+  "repo": "plasma",
+  "path": "pkg/libs/avro",
+  "repo_id": 1513672342,
+  "first_party": false,
+  "name": "avro",
+  "version": "0.0.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "snappy",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A bloody fast dataframe and SQL engine written in Blood, with a Python-native API. Pre-alpha.",
+  "topics": [
+    "arrow",
+    "blood",
+    "dataframe",
+    "delta-lake",
+    "iceberg",
+    "parquet",
+    "python",
+    "query-engine",
+    "sql"
+  ],
+  "default_branch": "main",
+  "latest_sha": "5caa7fab13d5fb57a27327ab5be5ae405791428b",
+  "latest_commit": 1798573333,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/libs/avro/README.md",
+  "readme": "# avro\n\nReads [Avro 1.12](https://avro.apache.org/docs/1.12.0/specification/) object container files in\nBlood. It does not depend on Plasma. There is no writer, no JSON encoding and no single-object\nencoding.\n\n## Read a file\n\n```blood\nfn print_paths(file: [u8]) needs { std.sys.Stdio } fails { avro.Error, std.sys.IoError } {\n    let r = avro.Reader.open(file, avro.Limits {})?\n    let path = r.schema().root().field_index(\"manifest_path\") ?? return\n    while r.next_block()? {\n        for i in 0..r.len() {\n            std.sys.Stdio.write_out(r.row(i).at(path).as_bytes() ?? b\"\")?\n        }\n    }\n}\n```\n\nThe whole file must be in memory. `next_block` decompresses and decodes one block and returns\n`false` at the end of the file. A `Value` borrows from the reader and is valid until the next call.\n\n| Call | Answer |\n|---|---|\n| `Reader.open(file, limits)` | reads with the schema in the file |\n| `Reader.open_as(file, schema, limits)` | resolves values to your schema |\n| `r.metadata(key)` | bytes of a header entry, such as Iceberg's `partition-spec` |\n| `r.schema()`, `r.writer_schema()` | schema of the values, schema in the file |\n| `r.len()`, `r.row(i)` | rows of the current block |\n\nA union gives the value of its chosen branch, so a nullable field is either null or the value\nitself. `v.node()` is the schema node of a record, enum or fixed value, which tells the named\nbranches of a union apart. `v.at(i)` is a field, array item or map value. `v.as_bytes()` borrows a\nstring without copying it.\n\n## Schemas\n\n`Schema.parse(json, limits)` reads a schema on its own. A schema is a list of nodes: node 0 is the\nroot, and fields, items and branches refer to nodes by number, which is how a type can contain\nitself.\n\n- `node.logical` is the logical type. An unknown or invalid one is ignored, as the specification\n  asks. Values always have the underlying type: a `date` is an int.\n- Every other JSON key is kept: `field.attribute(\"field-id\")`, `node.attribute(\"element-id\")`.\n  Keys on a reference to an already defined type are dropped.\n- Names must be valid Avro names, except in a file's own schema, so that files with illegal names\n  can still be read. An alias in your schema can rename them.\n\n## Schema resolution\n\n`open_as` follows the specification's rules. Points to know:\n\n- A value takes the first branch of your union that matches. An int read as `[\"double\", \"int\"]`\n  becomes a double. Put the exact type first.\n- Schemas that can never match are refused by `open_as`. A union branch or enum symbol that has no\n  match is an error only when a row uses it.\n- Two decimals match only if precision and scale are equal. Other logical types are not compared or\n  converted: milliseconds read as microseconds keep their number.\n\n## Codecs\n\n`null`, `deflate`, `snappy` (the checksum is verified) and `zstandard`. `bzip2` and `xz` are refused\nwith an `Unsupported` error. Deflate and zstandard come from Blood's standard library, and snappy\nfrom Blood's own `snappy` package.\n\n## Untrusted files\n\nDamaged files fail with an `Error` that has a kind and a message with the block, row and byte. These\nlimits bound memory and time:\n\n| Limit | Default | Bounds |\n|---|---|---|\n| `max_schema_bytes` | 1 MiB, at most 1 GiB | schema JSON |\n| `max_schema_depth` | 128, at most 256 | nesting of the schema JSON |\n| `max_metadata_entries` | 1024 | header entries |\n| `max_block_bytes` | 64 MiB, at most 1 GiB | a block's uncompressed data |\n| `max_value_depth` | 64, at most 256 | nesting of values; a nullable record uses two levels |\n| `max_values` | 4,194,304, at most 1 Gi | values decoded from a block |\n\n`max_values` counts what takes memory: every row, array item, map key, map value and record field,\nincluding fields filled from your schema's defaults. Values that take no bytes also count when they\nare skipped. `max_values` also bounds the fields and default values prepared when a file is opened,\nand `max_schema_bytes` the text of enum symbols and defaults, which can repeat.\n\nAt the default limits the largest blocks we built peaked at about 300 MB (4 million strings in\n63 MB of data, from a 122 kB file), and the largest schemas at about 150 MB. The file itself comes\non top. Raise `max_values` for files with very large blocks: each value takes 24 bytes once decoded\nand up to twice that while decoding.\n\n## Test files\n\n`testdata/generate.py` wrote the files in `testdata/`. The four codec files come from fastavro\n1.14.0. `manifest.avro` and `manifest-list.avro` are Iceberg v2 metadata from pyiceberg 0.12.0. The\nexpected values in the tests were checked against fastavro. Rerunning the script (`uv run\ntestdata/generate.py`, which replaces `/tmp/warehouse`) makes new identifiers, so the tests need\nnew values too.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [
+    "frivol-io/plasma/pkg/formats/iceberg"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}
