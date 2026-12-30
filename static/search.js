@@ -227,6 +227,17 @@
     }
 
     input.addEventListener("input", update);
+    // "/" jumps to the search box from anywhere on the page, as on most package sites.
+    var slash = document.querySelector(".slash");
+    if (slash) slash.hidden = false;
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "/" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      var t = ev.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      ev.preventDefault();
+      input.focus();
+    });
+    input.addEventListener("keydown", function (ev) { if (ev.key === "Escape") { input.value = ""; update(); } });
     var q = new URLSearchParams(window.location.search).get("q");
     if (q) { input.value = q; update(); }
   }

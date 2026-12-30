@@ -113,7 +113,35 @@
     }
   }
 
+  // ---- theme switch --------------------------------------------------------------------
+
+  function setUpTheme(button) {
+    var root = document.documentElement;
+    var media = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    function current() {
+      var t = root.getAttribute("data-theme");
+      if (t === "light" || t === "dark") return t;
+      return media && media.matches ? "dark" : "light";
+    }
+    function label() {
+      var next = current() === "dark" ? "light" : "dark";
+      button.setAttribute("aria-label", "Switch to the " + next + " theme");
+      button.setAttribute("data-now", current());
+    }
+    button.addEventListener("click", function () {
+      var next = current() === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      try { localStorage.setItem("theme", next); } catch (e) { /* not kept: still switched */ }
+      label();
+    });
+    if (media && media.addEventListener) media.addEventListener("change", label);
+    label();
+    button.hidden = false;
+  }
+
   function init() {
+    var theme = document.querySelector(".theme");
+    if (theme) setUpTheme(theme);
     var rows = document.querySelectorAll(".install-row");
     for (var i = 0; i < rows.length; i++) setUpCopy(rows[i]);
     var sorts = document.querySelectorAll(".sort");

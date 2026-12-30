@@ -124,7 +124,10 @@ pub fn layout(base: str, title: str, body: str, scripts: bool, here: str, json: 
     h.push("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
     h.push("<meta http-equiv=\"Content-Security-Policy\" content=\"$CSP\">\n")
     h.push("<title>${esc(title)}</title>\n")
-    h.push("<link rel=\"preload\" href=\"${base}static/fonts/martian-mono.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>\n")
+    h.push("<link rel=\"preload\" href=\"${base}static/fonts/space-grotesk.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>\n")
+    h.push("<link rel=\"preload\" href=\"${base}static/fonts/instrument-sans.woff2\" as=\"font\" type=\"font/woff2\" crossorigin>\n")
+    // Runs before the first paint, so a chosen theme never flashes the other one.
+    h.push("<script src=\"${base}static/theme.js\"></script>\n")
     h.push("<link rel=\"stylesheet\" href=\"${base}static/style.css\">\n")
     h.push("<link rel=\"alternate\" type=\"application/atom+xml\" title=\"New Blood packages\" href=\"${base}feed.xml\">\n")
     if !json.is_empty() { h.push("<link rel=\"alternate\" type=\"application/json\" href=\"$json\">\n") }
@@ -134,7 +137,8 @@ pub fn layout(base: str, title: str, body: str, scripts: bool, here: str, json: 
     h.push("<a class=\"brand\" href=\"$base\">blood<span>bank</span></a>")
     h.push("<span class=\"unofficial\">unofficial community directory</span>")
     let cur = if here == "categories" { " aria-current=\"true\"" } else { "" }
-    h.push("<nav aria-label=\"Site\"><a href=\"${base}#categories\"$cur>categories</a><a href=\"${base}feed.xml\">feed</a><a href=\"$CONTRIBUTING_URL#adding-a-package\">add a package</a></nav>")
+    h.push("<nav aria-label=\"Site\"><a href=\"${base}#categories\"$cur>categories</a><a href=\"${base}feed.xml\">feed</a><a class=\"cta\" href=\"$CONTRIBUTING_URL#adding-a-package\">add a package</a></nav>")
+    h.push(THEME_BUTTON)
     h.push("</div></header>\n<main>\n")
     h.push(body)
     h.push("</main>\n")
@@ -142,6 +146,30 @@ pub fn layout(base: str, title: str, body: str, scripts: bool, here: str, json: 
     h.push("</body>\n</html>\n")
     h
 }
+
+/// The light/dark switch. Hidden until site.js wires it up; without JavaScript the page follows
+/// the system setting.
+const THEME_BUTTON: str = "<button class=\"theme\" type=\"button\" hidden aria-label=\"Switch to the light theme\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path class=\"moon\" d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z\"/><g class=\"sun\"><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4\"/></g></svg></button>"
+
+/// 23553 as "23,553".
+pub fn thousands(n: u64) -> str {
+    let d = "$n"
+    let out = ""
+    for i in 0..d.len() {
+        if i > 0 && (d.len() - i) % 3 == 0 { out.push(",") }
+        out.push(d[i..i + 1].clone())
+    }
+    out
+}
+
+/// A horizontal bar `pct` (0 to 100) full. Drawn in SVG, whose width attribute the CSP allows
+/// where an inline style would not be.
+fn bar_svg(pct: u64) -> str {
+    let w = std.num.min(pct, 100)
+    "<svg class=\"meter\" viewBox=\"0 0 100 6\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><rect class=\"track\" width=\"100\" height=\"6\"/><rect class=\"fill\" width=\"$w\" height=\"6\"/></svg>"
+}
+
+const STAR_SVG: str = "<svg class=\"star\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 2.8l2.8 5.7 6.3.9-4.5 4.4 1 6.3L12 17.1l-5.6 3 1-6.3L2.9 9.4l6.3-.9Z\"/></svg>"
 
 // ---- repos in lists ---------------------------------------------------------------------
 
@@ -280,8 +308,8 @@ fn entry_tags(e: Entry) -> Vec<str> {
 /// "1 repo", "2 repos"; a word ending in y takes ies ("2 entries").
 fn plural(n: u64, word: str) -> str {
     if n == 1 { return "1 $word" }
-    if word.ends_with("y") { return "$n ${word[0..word.len() - 1]}ies" }
-    "$n ${word}s"
+    if word.ends_with("y") { return "${thousands(n)} ${word[0..word.len() - 1]}ies" }
+    "${thousands(n)} ${word}s"
 }
 
 /// The other packages of a group, for its repo page (SITE-22, SITE-23).
@@ -554,6 +582,74 @@ fn list_html(base: str, xs: Vec<Entry>, limit: u64, with_category: bool) -> str 
     h
 }
 
+/// Cards in the home page's "Most starred" grid.
+pub const CARDS: u64 = 8
+
+/// The home page's opening: what this is, the search box, and four counts from the index.
+fn hero_html(base: str, now: u64, packages: u64, repos: u64, first_party: u64, week: u64, used: u64) -> str {
+    let h = "<section class=\"hero\" id=\"find\">\n<div class=\"hero-copy\">\n"
+    h.push("<p class=\"status\"><span class=\"dot\" aria-hidden=\"true\"></span>Community-run, not affiliated with Anomaly · scanned ${date_of(now)}</p>\n")
+    h.push("<h1>Every Blood package on GitHub, <em>in one place</em>.</h1>\n")
+    h.push("<p class=\"lead\">${plural(packages, "community package")} in ${plural(repos, "repo")}, and ${plural(first_party, "first-party package")}. A daily scan finds every public repo with a <code>package.blood</code>, scores it, and gives you the command to install it straight from GitHub.</p>\n")
+    h.push("<div class=\"find\"><label class=\"visually-hidden\" for=\"search\">Search packages</label>")
+    h.push("<input id=\"search\" type=\"search\" placeholder=\"Search packages, tags, READMEs\" autocomplete=\"off\" spellcheck=\"false\" data-index=\"${base}search-index.json\" data-base=\"$base\"><kbd class=\"slash\" hidden>/</kbd></div>\n")
+    h.push("<ul id=\"results\" class=\"listings results\" aria-live=\"polite\"></ul>\n</div>\n")
+    h.push("<dl class=\"stats\">\n")
+    h.push(stat("Packages", thousands(packages), "plus ${thousands(first_party)} first-party"))
+    h.push(stat("Repos", thousands(repos), "public, with a package.blood"))
+    h.push(stat("Active this week", thousands(week), "repos with a commit in 7 days"))
+    h.push(stat("Depended on", thousands(used), "repos other listed repos use"))
+    h.push("</dl>\n</section>\n")
+    h
+}
+
+fn stat(label: str, value: str, note: str) -> str {
+    "<div class=\"stat\"><dt>${esc(label)}</dt><dd>$value</dd><dd class=\"note\">${esc(note)}</dd></div>\n"
+}
+
+/// Categories as bars, largest first, "Other" last.
+fn categories_html(base: str, entries: Vec<Entry>) -> str {
+    let cs = used_categories(entries)
+    let most: u64 = 1
+    for (_slug, n) in cs { if n > most { most = n } }
+    let sorted = cs.clone()
+    sorted.sort_by { (a: (str, u64), b: (str, u64)) -> std.Ordering =>
+        let (sa, na) = a
+        let (sb, nb) = b
+        if (sa == OTHER) != (sb == OTHER) { if sa == OTHER { std.Ordering.Greater } else { std.Ordering.Less } }
+        else if na != nb { nb.cmp(na) } else { sa.cmp(sb) }
+    }
+    let h = "<ul class=\"categories\">"
+    for (slug, n) in sorted {
+        h.push("<li><a href=\"${category_href(base, slug)}\">${esc(category_title(slug))}</a> ${bar_svg(n * 100 / most)} <span class=\"count\">${thousands(n)}</span></li>")
+    }
+    h.push("</ul>\n")
+    h
+}
+
+/// The most starred repos as cards. Each keeps the list row's data attributes and `where`.
+fn cards_html(base: str, xs: Vec<Entry>, limit: u64) -> str {
+    if xs.is_empty() { return "<p>Nothing here yet.</p>\n" }
+    let h = "<ul class=\"cards\">\n"
+    let n: u64 = 0
+    for e in xs {
+        if n == limit { break }
+        n = n + 1
+        let r = e.lead.record.clone()
+        h.push("<li class=\"card\" data-key=\"${attr(e.key)}\">\n<div class=\"card-top\"><span class=\"where\">${esc(entry_where(e))}</span>")
+        h.push("<span class=\"stars\" title=\"${plural(entry_stars(e), "star")} on GitHub\">$STAR_SVG${thousands(entry_stars(e))}</span></div>\n")
+        h.push("<h3><a href=\"${entry_href(base, e)}\">${esc(entry_title(e))}</a></h3>\n")
+        if entry_description(e) is .Some(d) { h.push("<p class=\"description\">${esc(d)}</p>\n") }
+        h.push("<p class=\"chips\">${kind_html(entry_kind(e))} <a class=\"cat\" href=\"${category_href(base, e.category)}\">${esc(category_title(e.category))}</a>")
+        if is_group(e) { h.push(" <span class=\"count\">${e.members.len()} packages</span>") }
+        h.push("</p>\n<p class=\"card-foot\">${bar_svg(e.score)}<span>score ${e.score}</span>")
+        if r.latest_commit > 0 { h.push("<span>updated ${date_of(r.latest_commit)}</span>") }
+        h.push("</p>\n</li>\n")
+    }
+    h.push("</ul>\n")
+    h
+}
+
 pub fn home_page(site: Site, base: str, entries: Vec<Entry>) -> str {
     let fp: Vec<Entry> = []
     let others: Vec<Entry> = []
@@ -565,21 +661,21 @@ pub fn home_page(site: Site, base: str, entries: Vec<Entry>) -> str {
     let used: Vec<Entry> = []
     for e in entries { if e.used_by > 0 { used.push(e.clone()) } }
     used.sort_by { (a: Entry, b: Entry) -> std.Ordering => if a.used_by != b.used_by { b.used_by.cmp(a.used_by) } else { tie(a, b) } }
-    let find = "<input id=\"search\" type=\"search\" placeholder=\"search packages\" aria-label=\"Search packages\" autocomplete=\"off\" spellcheck=\"false\" data-index=\"${base}search-index.json\" data-base=\"$base\">\n"
-    find.push("<ul id=\"results\" class=\"listings results\" aria-live=\"polite\"></ul>\n")
-    let b = band("find", "<h1>Find a package</h1>", "<p>${plural(packages, "community package")} in ${plural(others.len(), "repo")}, and ${plural(fp.len(), "first-party package")}.</p><p>Searches names, packages, descriptions, tags and READMEs.</p>", find)
-    let cats = "<ul class=\"categories\">"
-    for (slug, n) in used_categories(entries) { cats.push("<li><a href=\"${category_href(base, slug)}\">${esc(category_title(slug))}</a> <span class=\"count\">$n</span></li>") }
-    cats.push("</ul>\n")
-    b.push(band("categories", "<h2>Categories</h2>", "<p>Picked from each repo's topics and description. Owners can set their own.</p>", cats))
-    b.push(band("", "<h2>Newly listed</h2>", "<p>First seen by the daily scan.</p>", list_html(base, newest, LIST_SIZE, true)))
-    b.push(band("", "<h2>Recently updated</h2>", "<p>Latest commit first.</p>", list_html(base, recent, LIST_SIZE, true)))
+    let week: u64 = 0
+    for e in others { if e.lead.record.latest_commit + 7 * 86400 >= site.now { week = week + 1 } }
+    let b = hero_html(base, site.now, packages, others.len(), fp.len(), week, used.len())
+    b.push(band("categories", "<h2>Categories</h2>", "<p>Picked from each repo's topics and description. Owners can set their own.</p>", categories_html(base, entries)))
     let starred: Vec<Entry> = []
     for e in others { if entry_stars(e) > 0 { starred.push(e.clone()) } }
     starred.sort_by { (a: Entry, b: Entry) -> std.Ordering => if entry_stars(a) != entry_stars(b) { entry_stars(b).cmp(entry_stars(a)) } else { a.key.cmp(b.key) } }
-    b.push(band("", "<h2>Most starred</h2>", "<p>By the repo's GitHub stars.</p>", list_html(base, starred, LIST_SIZE, true)))
+    b.push(band("", "<h2>Most starred</h2>", "<p>By the repo's GitHub stars.</p>", cards_html(base, starred, CARDS)))
+    b.push("<div class=\"pair\">\n")
+    b.push(band("", "<h2>Newly listed</h2>", "<p>First seen by the daily scan.</p>", list_html(base, newest, LIST_SIZE, true)))
+    b.push(band("", "<h2>Recently updated</h2>", "<p>Latest commit first.</p>", list_html(base, recent, LIST_SIZE, true)))
+    b.push("</div>\n<div class=\"pair\">\n")
     b.push(band("", "<h2>Most depended on</h2>", "<p>By how many other listed repos use it.</p>", list_html(base, used, LIST_SIZE, true)))
     b.push(band("", "<h2>First-party</h2>", "<p>Packages that ship with Blood itself.</p>", list_html(base, by_score(fp), 1000, true)))
+    b.push("</div>\n")
     let listed = "<p>Blood Bank finds public repos with a <code>package.blood</code> on GitHub by itself, every day. "
     listed.push("The repo topic <code>$DISCOVERY_TOPIC</code> helps it find yours sooner. ")
     listed.push("If yours is missing, <a href=\"$CONTRIBUTING_URL#adding-a-package\">add it to the seed list</a>. ")

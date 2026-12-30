@@ -1,252 +1,209 @@
 ---
 name: Blood Bank
-description: Unofficial community directory of Blood packages. Dark, all-monospace, rail and content, one blood-red highlighter.
+description: Unofficial community directory of Blood packages. Warm paper by day, near-black by night, one crimson; display grotesk, readable sans, mono for data; soft cards and stat tiles.
 colors:
-  ground: "#0c0c0b"
-  raised: "#151513"
-  sunk: "#090908"
-  ink: "#ebe8e1"
-  ink-2: "#aaa69c"
-  ink-3: "#85817a"
-  rule: "#26251f"
-  rule-strong: "#3a3830"
-  accent: "#d7263d"
-  accent-ink: "#ff6b66"
-  on-accent: "#ffffff"
-  accent-wash: "rgba(215, 38, 61, 0.16)"
-  ground-light: "#f3f2ee"
-  raised-light: "#fbfaf7"
-  sunk-light: "#e9e7e1"
-  ink-light: "#161512"
-  ink-2-light: "#4e4b44"
-  ink-3-light: "#6b675e"
-  rule-light: "#dcd9d1"
-  rule-strong-light: "#c4c0b5"
-  accent-light: "#c8102e"
-  accent-ink-light: "#a8102a"
-  accent-wash-light: "rgba(200, 16, 46, 0.12)"
+  bg: "#0a0a0c"
+  surface: "#121216"
+  surface-2: "#1a1a20"
+  ink: "#f2f0ee"
+  ink-2: "#b9b5bf"
+  muted: "#9c98a3"
+  line: "rgba(255, 255, 255, 0.1)"
+  line-strong: "rgba(255, 255, 255, 0.2)"
+  crimson: "#ff4458"
+  crimson-soft: "rgba(255, 68, 88, 0.13)"
+  crimson-line: "rgba(255, 68, 88, 0.34)"
+  on-crimson: "#120608"
+  bg-light: "#faf8f6"
+  surface-light: "#ffffff"
+  surface-2-light: "#f3efec"
+  ink-light: "#161518"
+  ink-2-light: "#4a464e"
+  muted-light: "#5c5860"
+  line-light: "rgba(22, 21, 24, 0.11)"
+  line-strong-light: "rgba(22, 21, 24, 0.22)"
+  crimson-light: "#bf1a2d"
+  crimson-soft-light: "rgba(191, 26, 45, 0.08)"
+  crimson-line-light: "rgba(191, 26, 45, 0.32)"
+  on-crimson-light: "#ffffff"
 typography:
   display:
-    fontFamily: "Martian Mono, ui-monospace, SF Mono, Menlo, Consolas, monospace"
-    fontSize: "clamp(2rem, 4.2vw, 3.4rem)"
-    fontWeight: 720
-    lineHeight: 1.05
-    letterSpacing: "-0.01em"
-    fontVariation: "'wdth' 75"
-  wordmark:
-    fontFamily: "Martian Mono, ui-monospace, monospace"
-    fontSize: "1.6rem"
-    fontWeight: 760
-    lineHeight: 1
-    letterSpacing: "-0.01em"
-    fontVariation: "'wdth' 75"
+    fontFamily: "Space Grotesk, system-ui, sans-serif"
+    fontSize: "clamp(2.4rem, 5.4vw, 4.1rem)"
+    fontWeight: 700
+    lineHeight: 1.02
+    letterSpacing: "-0.04em"
   headline:
-    fontFamily: "Martian Mono, ui-monospace, monospace"
-    fontSize: "1.05rem"
-    fontWeight: 640
-    lineHeight: 1.25
-    letterSpacing: "0.06em"
-    fontVariation: "'wdth' 75"
+    fontFamily: "Space Grotesk, system-ui, sans-serif"
+    fontSize: "clamp(1.6rem, 2.6vw, 2.1rem)"
+    fontWeight: 700
+    lineHeight: 1.12
+    letterSpacing: "-0.025em"
   title:
-    fontFamily: "Martian Mono, ui-monospace, monospace"
-    fontSize: "0.95rem"
-    fontWeight: 640
-    lineHeight: 1.25
-    letterSpacing: "0.06em"
-    fontVariation: "'wdth' 75"
+    fontFamily: "Space Grotesk, system-ui, sans-serif"
+    fontSize: "1.02rem"
+    fontWeight: 600
+    letterSpacing: "-0.015em"
+  wordmark:
+    fontFamily: "Space Grotesk, system-ui, sans-serif"
+    fontSize: "1.2rem"
+    fontWeight: 700
+    letterSpacing: "-0.035em"
   body:
-    fontFamily: "Martian Mono, ui-monospace, monospace"
-    fontSize: "14px"
-    fontWeight: 380
-    lineHeight: 1.7
+    fontFamily: "Instrument Sans, system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 400
+    lineHeight: 1.6
     fontFeature: "'tnum'"
-  body-small:
-    fontFamily: "Martian Mono, ui-monospace, monospace"
-    fontSize: "0.86rem"
-    fontWeight: 380
-    lineHeight: 1.7
+  lead:
+    fontFamily: "Instrument Sans, system-ui, sans-serif"
+    fontSize: "1.08rem"
+    lineHeight: 1.6
   label:
-    fontFamily: "Martian Mono, ui-monospace, monospace"
+    fontFamily: "Instrument Sans, system-ui, sans-serif"
     fontSize: "0.72rem"
-    fontWeight: 380
-    letterSpacing: "0.05em"
+    fontWeight: 600
+    letterSpacing: "0.08em"
+  data:
+    fontFamily: "JetBrains Mono, ui-monospace, monospace"
+    fontSize: "0.74rem"
+    fontWeight: 400
 rounded:
-  none: "0px"
+  sm: "8px"
+  md: "12px"
+  lg: "18px"
+  chip: "6px"
+  pill: "999px"
 spacing:
-  s1: "8px"
-  s2: "16px"
-  s3: "32px"
-  s4: "56px"
-  gutter: "clamp(16px, 4vw, 48px)"
-  rail: "clamp(200px, 22vw, 260px)"
-  page: "1200px"
+  gutter: "clamp(16px, 4vw, 40px)"
+  page: "1240px"
+  section: "64px"
+  card-pad: "18px"
 components:
+  stat-tile:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.md}"
+    padding: "20px"
+  card:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.lg}"
+    padding: "18px"
+  list-panel:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.lg}"
+    padding: "0 20px"
   search-field:
-    backgroundColor: "{colors.sunk}"
+    backgroundColor: "{colors.surface}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.none}"
-    padding: "18px 20px"
-  search-field-focus:
-    backgroundColor: "{colors.raised}"
+    rounded: "{rounded.md}"
+    padding: "16px 18px"
   copy-button:
-    backgroundColor: "transparent"
-    textColor: "{colors.accent-ink}"
-    rounded: "{rounded.none}"
-    padding: "0 22px"
+    backgroundColor: "{colors.crimson-soft}"
+    textColor: "{colors.crimson}"
+    rounded: "{rounded.sm}"
   copy-button-hover:
-    backgroundColor: "{colors.accent-wash}"
-  copy-button-done:
-    backgroundColor: "{colors.accent}"
-    textColor: "{colors.on-accent}"
-  highlighter:
-    backgroundColor: "{colors.accent}"
-    textColor: "{colors.on-accent}"
-    rounded: "{rounded.none}"
-    padding: "0.02em 0.28em"
+    backgroundColor: "{colors.crimson}"
+    textColor: "{colors.on-crimson}"
+  chip:
+    backgroundColor: "{colors.surface-2}"
+    textColor: "{colors.ink-2}"
+    typography: "{typography.data}"
+    rounded: "{rounded.chip}"
   badge:
-    textColor: "{colors.accent-ink}"
-    typography: "{typography.label}"
-    rounded: "{rounded.none}"
-    padding: "0 0.5em"
-  kind-tag:
+    backgroundColor: "{colors.crimson-soft}"
+    textColor: "{colors.crimson}"
+    rounded: "{rounded.chip}"
+  star-pill:
+    backgroundColor: "{colors.crimson-soft}"
+    textColor: "{colors.crimson}"
+    rounded: "{rounded.pill}"
+  status-pill:
+    backgroundColor: "{colors.surface}"
     textColor: "{colors.ink-2}"
-    typography: "{typography.label}"
-    rounded: "{rounded.none}"
-    padding: "0 0.45em"
-  tag-chip:
-    textColor: "{colors.ink-2}"
-    rounded: "{rounded.none}"
-    padding: "0.05em 0.6em"
-  nav-link:
-    textColor: "{colors.ink-2}"
-  nav-link-active:
-    textColor: "{colors.accent-ink}"
+    rounded: "{rounded.pill}"
 ---
 
 # Design System: Blood Bank
 
 ## Overview
 
-**Creative North Star: "The Red Pencil Ledger"**
+Blood Bank is a package directory first: finding and judging a package beats decoration. The
+look (chosen 2026-12-30, after the awesome-blood community page) is warm and editorial rather
+than terminal: a big grotesk headline, soft white or near-black surfaces, rounded cards and stat
+tiles, and one crimson that marks what matters (stars, the score, the current choice, links).
+It is its own site: the wordmark is text only, no drop or Blood/Anomaly logo, and "unofficial
+community directory" sits next to it on every page.
 
-A working directory, not a storefront. Blood Bank is a sibling of blood-lang.org (user pin): the same dark, all-monospace, rail-and-content grammar, with its own identity so it can never be mistaken for an official Anomaly page. Operate mode, developers first: every page leads with the thing a developer came for (the search field on home, the install command on a package page). There is no hero, no marketing band, no cards around the search bar.
-
-Depth comes from hairline rules and three ink steps on a warm near-black ground. A single blood-red highlighter is the only saturation and marks only what matters. Light mode is the same system on a pale stone ground, switched by `prefers-color-scheme`; every token has a light twin (`-light` keys), so never hardcode a hex in a rule.
-
-Hard constraints from the build: Martian Mono is self-hosted (SIL OFL, `static/fonts/`), no third-party requests except the optional GoatCounter beacon (see PRODUCT.md); strict CSP means no inline `style=` attributes and no inline scripts, so every visual change goes in `static/style.css` and behaviour in `static/search.js` / `static/site.js`.
-
-**Key Characteristics:**
-- Rail and content: a narrow left rail (label + counts) beside a full-width work column, every band divided by a 1px rule.
-- All monospace, one family, width axis for hierarchy (75% stretch for headings, 100% for prose).
-- Dense ruled rows instead of cards; zero radius everywhere.
-- One red, used as a highlighter, never as an error colour.
-- Wordmark is plain text: "blood" in ink, "bank" in red text, no box.
+Light and dark follow the system; the header switch stores a choice in `localStorage`
+(`theme.js` applies it before paint, `site.js` draws the switch). Every color is a
+`light-dark()` pair, so one token set serves both.
 
 ## Colors
 
-Warm near-black and bone ink, one blood red.
-
 ### Primary
-- **Blood Red Fill** (`accent`): flat fill behind the highlighter (`mark`), the score, the copy button's done/active state, text selection, focus ring, caret, red hover underlines. Light mode uses `accent-light`. Always white ink (`on-accent`) on it.
-- **Blood Red Ink** (`accent-ink`): red as text: "bank" in the wordmark, links, the active nav item, the first-party badge, the copy button label. Light: `accent-ink-light`.
-- **Red Wash** (`accent-wash`): hover background of the copy button only.
+- **Crimson** (`#bf1a2d` light, `#ff4458` dark): links, stars, scores, bars, the pressed sort
+  button, the hero's emphasis, focus rings, selection, caret, scrollbar thumb tint.
+- **Crimson soft / line**: the wash and border of badges, star pills, the copy button and hints.
 
 ### Neutral
-- **Warm Near-Black** (`ground`): page background. **Raised** (`raised`): inline `code`, focused search field. **Sunk** (`sunk`): search field, install row, `pre` blocks.
-- **Bone Ink** (`ink`): primary text, row titles, headings. **Ink 2** (`ink-2`): descriptions, nav, secondary values. **Ink 3** (`ink-3`): metadata, rail notes, fact labels, placeholders, footer. Dark `ink-3` is #85817a, lifted to keep metadata legible on the ground; do not darken it.
-- **Rule** (`rule`): every hairline divider. **Rule Strong** (`rule-strong`): outlines of fields, tags, the install row, the unofficial mark.
+- **bg / surface / surface-2**: page, cards and panels, chips and inline code.
+- **ink / ink-2 / muted**: headings and names, body copy, metadata.
+- **line / line-strong**: hairlines inside panels, and borders of controls and pills.
 
 ### Named Rules
-**The One Red Rule.** Red marks only: "bank" in the wordmark, search matches, the score, the first-party badge, the active nav item, and links (plus the interaction affordances: focus ring, selection, caret, copy button, red hover underline). Nothing else gets red, and no second accent is ever added.
-
-**The Red Is Not An Error Rule.** Red never signals errors, warnings or failure. Error and empty states ("Nothing matches...", "Search could not load its index") use `ink-2` / `ink-3` text, never red.
-
-**The White On Red Rule.** Text on a red fill is always `on-accent` (#ffffff), in both modes.
+- One accent. No second hue; categories are told apart by bar length, not color.
+- Never show a number in crimson unless it is a star count or a score.
 
 ## Typography
 
-**Display Font:** Martian Mono (fallback `ui-monospace, "SF Mono", Menlo, Consolas, monospace`)
-**Body Font:** Martian Mono
-**Label/Mono Font:** Martian Mono
-
-**Character:** One variable monospace (weight 100-800, width 75-112.5%) does every job. Hierarchy comes from the width axis and weight, not from a second family. Tabular numerals globally.
+- **Space Grotesk** (display, headings, names, stat values, wordmark), **Instrument Sans**
+  (reading text, labels), **JetBrains Mono** (code, install commands, locations, chips, dates and
+  counts). All self-hosted latin subsets under the SIL OFL (`static/fonts/OFL.txt`).
+- Mono is for data: paths, commands, counts and tags. Prose is never mono.
 
 ### Hierarchy
-- **Display** (720, `clamp(2rem, 4.2vw, 3.4rem)`, 1.05, 75% width): the package or repo name at the top of its page. One per page.
-- **Wordmark** (760, 1.6rem, 75% width): "blood" + red "bank", top bar only.
-- **Headline** (640, 1.05rem, uppercase, 0.06em, 75% width): rail labels of each band ("Find a package", "Categories").
-- **Title** (640, 0.95rem, uppercase, 0.06em, 75% width): section heads in the package side column and body ("Dependencies", "Used by").
-- **Body** (380, 14px, 1.7): prose and data. Descriptions cap at 68-78ch, README at 80ch. Search input is body at 1.15rem; install command at 1rem.
-- **Body small** (0.86rem): metadata, rail notes, nav, footer (0.8rem).
-- **Label** (0.72rem, uppercase, 0.05em): kind tags and badges. The copy button uses 0.78rem uppercase, 0.06em.
-
-### Named Rules
-**The Mono Pin Rule.** Everything is monospace. This knowingly overrides the craft-floor "mono as costume" rule because the user pinned blood-lang.org's family; do not "fix" it by introducing a sans or serif.
-
-**The Width Not Family Rule.** For a stronger heading, use `font-stretch: 75%` plus weight 640-760. Never add a display face.
+- Hero h1: display. Section h2: headline. List names and card titles: title. Stat values: display
+  face at 1.8 to 2.3rem. Stat labels: uppercase label.
 
 ## Layout
 
-- Page frame: content max `--page` (1200px) plus `--gutter` (`clamp(16px, 4vw, 48px)`) on each side; top bar, main and footer share it.
-- **Band** (the rail grid): `grid-template-columns: var(--rail) minmax(0, 1fr)` with rail `clamp(200px, 22vw, 260px)`, column gap `clamp(28px, 4vw, 60px)`, padding `s4` top / `s3` bottom, 1px `rule` below (none on the last band). Every home section and the category/tag pages are bands.
-- **Package page:** head (name, location, description, category, tags), then the full-width install row, then two columns: sticky side (`minmax(260px, 340px)`: score, facts table, hints, dependencies, used by, actions) and the README body.
-- Spacing scale: `s1` 8, `s2` 16, `s3` 32, `s4` 56. Rows use 12-13px vertical padding.
-- One breakpoint at 760px: bands and package columns collapse to one column, side stops being sticky, nav goes full width under the wordmark, the copy button drops below the install command.
-- Motion: only 160ms `cubic-bezier(0.16, 1, 0.3, 1)` border/background transitions on the search field; all transitions off under `prefers-reduced-motion`.
+- Page max 1240px plus gutters. Sticky, blurred header.
+- Home: hero (copy, search, results) beside a 2×2 grid of stat tiles; categories as a bar chart
+  panel in two columns; "Most starred" as a card grid; the other lists as two-column pairs of
+  panels.
+- Package page: name, location, description, tags; the install command; a sticky facts card
+  beside the README.
+- Under 980px everything stacks; under 480px the header keeps only the wordmark, the unofficial
+  label and the theme switch (the footer carries the other links).
 
 ## Elevation & Depth
 
-Flat. No shadows anywhere. Depth is tonal: `sunk` for inputs and code, `raised` for focused fields and inline code, and 1px rules to separate everything else.
-
-**The Hairline Rule.** Structure is drawn with 1px `rule` lines (2px only for the search field's bottom edge and hover underlines). Never add a `box-shadow`.
+One soft shadow (`0 1px 2px` plus a long low blur) on panels, cards, tiles, the search field and
+the install row. Cards lift 2px with a deeper shadow on hover. No hard offset shadows.
 
 ## Shapes
 
-Square. Zero radius on every surface (the only radius in the build is a 1px softening on the focus outline). Borders are 1px; dashed borders mean "not a link" (unlinked tags).
+Rounded: 6px chips, 8px buttons, 12px fields and tiles, 18px panels and cards, pills for status,
+stars, sort buttons and the header's "add a package".
 
 ## Components
 
-### Highlighter (signature)
-The `mark` element: flat `accent` fill, white ink, tight padding (`0.02em 0.28em`, `0 0.12em` inside listing rows), `box-decoration-break: clone`. Used for search matches (built from text nodes in `search.js`, never HTML) and the score (1.6rem, 700, 75% width).
-
-### Listings rows
-Dense ruled rows (`ul.listings`): 1px rule above the list and below each row. A row is a wrapping baseline-aligned line: bold ink name link, `ink-3` location/path, kind tag, optional first-party badge, optional package count (`ink-2`), then the description on its own line clamped to two lines. Hover adds a 2px red underline. Search results reuse the same row markup.
-
-### Search field
-Full-width, square, `sunk` background, 1px `rule-strong` border with a 2px bottom edge. Hover lifts the border to `ink-3`; focus drops the outline, turns the bottom edge red and the background `raised`. Placeholder in `ink-3`.
-
-### Install row + copy button
-One bordered strip on `sunk`: the command in `pre` (selectable as a whole, works without JS), and a copy button separated by a 1px rule. The button is hidden until `site.js` confirms clipboard support; label in red uppercase; hover gives the red wash, active/done fills red with white ink for 1.6s ("copied" or "select and copy"), then resets.
-
-### Tags, kind tags, badges
-- **Tag chip:** 1px `rule-strong` border, `ink-2`, 0.8rem; hover turns the border red and text `ink`. Unlinked tags are dashed and `ink-3`.
-- **Kind tag:** label type, `ink-2`, `rule-strong` border.
-- **Badge:** label type, red text with a red `currentColor` border. Red only for first-party. The `archived` badge adds `.muted` (`ink-2`), because red must not mark a degraded state.
-- **Unofficial mark:** 0.75rem `ink-3` text in a `rule-strong` outline beside the wordmark. Required on every page.
-
-### Navigation
-Top bar: wordmark, unofficial mark, nav pushed right. Nav links are `ink-2`, 0.86rem, no underline; hover turns them `ink` with a 2px red underline; the current item (`aria-current`) is red text.
-
-### Categories grid
-Auto-fill grid (`minmax(min(100%, 230px), 1fr)`) of ruled cells: name left (500 weight, ink), count right in `ink-3`.
-
-### Facts table
-Two columns, label column 8.5em in `ink-3` regular weight, values in ink, 1px rule under each row.
+- **Bars** (`svg.meter`): category sizes and card scores. Drawn as SVG because its `width`
+  attribute passes the CSP, where an inline style would not.
+- **Cards**: location and star pill, title (the whole card is the link), three-line description,
+  chips (kind, category, package count), and a footer with the score bar and last update.
+- **List rows**: name, mono location, chips, crimson star count, two-line description.
+- **Install row**: `$` prompt in crimson, the command in mono, a soft crimson COPY button.
+- **Search**: large rounded field with a `/` key hint (the shortcut focuses it; Escape clears).
 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** take every colour from the custom properties in `:root`; add a light-mode value for any new token.
-- **Do** lead each page with the developer's task: search on home, install command on package pages.
-- **Do** build new sections as bands (rail label + work column) and new lists as ruled listings rows.
-- **Do** keep the wordmark as plain text: "blood" in ink and "bank" in `accent-ink`.
-- **Do** keep "unofficial community directory" visible in the top bar of every page.
-- **Do** put all styling in `static/style.css` and behaviour in the static JS files (CSP).
+- Say who runs the site: the unofficial label in the header, the status pill in the hero, the
+  footer on every page.
+- Keep every count real and from the index.
 
 ### Don't:
-- **Don't** put the wordmark, or "bank", in a filled or outlined box: a red box read as the Fake Taxi logo.
-- **Don't** use red for errors, warnings, archived/deprecated states or anything else beyond the One Red Rule list.
-- **Don't** add a hero, cards around the search, shadows or rounded corners.
-- **Don't** add a second typeface or load any font, script or style from a third party.
-- **Don't** use inline `style=` attributes or inline `<script>`.
-- **Don't** borrow Blood's or Anomaly's logos, the official amber, or anything that reads as official.
+- Don't use Blood's or Anomaly's logo, a blood drop, or anything that reads as official.
+- Don't add eyebrow labels over headings, gradient text, or decorative glass.
+- Don't load fonts or scripts from other hosts (the CSP forbids it).
