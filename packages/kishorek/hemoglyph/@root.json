@@ -1,0 +1,74 @@
+{
+  "key": "kishorek/hemoglyph",
+  "owner": "kishorek",
+  "repo": "hemoglyph",
+  "path": "",
+  "repo_id": 1517761551,
+  "first_party": false,
+  "name": "hemoglyph",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "hemoglyph.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "onnxrt",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "vendor/onnxrt",
+      "caps": [
+        "Clock",
+        "Fs",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Blood OCR library and CLI for English and Tamil: PP-OCRv5 on a pure-Blood ONNX runtime, with a WebAssembly build.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cli",
+    "ocr",
+    "onnx",
+    "paddleocr",
+    "table-extraction",
+    "tamil",
+    "text-recognition",
+    "wasm"
+  ],
+  "default_branch": "main",
+  "latest_sha": "085bbb85f73d891a2750de787de3dccb599e2405",
+  "latest_commit": 1798623240,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Hemoglyph\n\nA Blood OCR library and command-line tool that turns page images into text and\ntables in English and Tamil. It runs PaddleOCR's PP-OCRv5 mobile models on a\npure-Blood ONNX runtime (`onnxrt-blood`), with everything around the models\nimplemented in Blood. A WebAssembly build and single-file browser app are included.\n\n**Browser app:** https://kishorek.github.io/hemoglyph/\n\n## Status at a glance\n\n- **Works end to end**: PNG/JPEG decode, skew correction, PP-OCRv5 text detection,\n  Tamil/English recognition with script fallback, ruled-table extraction, multicolumn\n  reading order, plain text / Markdown / HTML / CSV / JSON output, CLI, tests,\n  WebAssembly build.\n- **Bundled fixtures**: text CER 0.0000 / WER 0.0000 on `testdata/page.png`; all cells\n  (including Tamil) read on `testdata/table.png`.\n- **Phase 0 gate**: outputs match ONNX Runtime to `1e-6`, but the pure-Blood runtime is\n  ~16–18× slower per model and SLANet's table-structure model fails in it. See\n  [PHASE0.md](PHASE0.md). The runtime sits behind `src/infer.blood` so it can be\n  replaced or tuned without touching the OCR pipeline.\n\n## Requirements\n\n- Blood 0.0.26 (`~/.blood/bin` on `PATH`)\n- Clang 16+ (tested with Clang 18 on Linux arm64)\n- For the WebAssembly build: `wasm-ld` (see below)\n\nRuntime inference needs no Python, no C inference library, and no network.\n\n## Build and test\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood test                         # 67 unit tests\nblood check\nblood lint\nblood build hemoglyph.main -o hemoglyph\n./hemoglyph --version\n```\n\nEvaluate the CLI on the bundled fixtures (needs the models in `models/`):\n\n```sh\n./hemoglyph models models         # verify all four model checksums\npython3 tools/eval.py             # CER/WER + table output check\npython3 tools/bench.py            # stage timings\n```\n\n## Usage\n\n```sh\n# Read a page as Markdown (default) to stdout\n./hemoglyph read page.png\n\n# Tamil + English, ruled tables auto-detected, HTML output\n./hemoglyph read page.png --lang ta,en --tables auto --format html -o page.html\n\n# English only, JSON with boxes and timings\n./hemoglyph read page.png --lang en --format json -o page.json\n\n# Verify a model pack\n./hemoglyph models models\n```\n\n`read` options:\n\n| Option | Meaning |\n|---|---|\n| `-o, --output PATH` | write output to a file instead of stdout |\n| `--lang LIST` | `en`, `ta`, or `ta,en` (default `ta,en`) |\n| `--tables MODE` | `auto` (default), `on`, or `off` |\n| `--format FORMAT` | `markdown` (default), `text`, `html`, `csv`, `json` |\n| `--models DIR` | model pack folder (default `models`) |\n| `--no-deskew` | skip skew estimation/rotation |\n| `--min-confidence N` | drop lines below `N` (default 0.5) |\n| `--threads N` | reserved; the current build runs one CPU thread |\n| `--quiet` | suppress the summary printed to stderr when writing a file |\n\nCSV exports tables as dense grids (merged cells repeat with blanks); pages without\ntables produce empty CSV. HTML preserves `rowspan`/`colspan` and escapes cell text;\nCSV prefixes formula-leading cells with `'`.\n\n## Model pack\n\n`models/` is a model pack folder. `models/manifest.json` records model version,\nlicence, source, BLAKE3 checksum, input size and normalisation values, so no\nmodel-specific constants live in code. Character dictionaries are stored as one\ncharacter per line (`en.chars.txt`, `ta.chars.txt`); the CTC blank and trailing space\nare added at decode time.\n\nRebuild or re-fetch the pack with the development tools:\n\n```sh\npython3 tools/fetch_models.py     # downloads PP-OCRv5 mobile det/en/ta + SLANet, writes manifest.json\npython3 tools/pack_models.py      # packs the browser bundle models/hemoglyph-ppocrv5-mobile.hgm\npython3 tools/make_fixtures.py    # recreates testdata/page.png and testdata/table.png\npython3 tools/record_reference.py # dev only: ONNX Runtime reference stats -> testdata/reference/phase0.json\n```\n\nThe checksum of every loaded model is verified before the session is created.\nModel files: 4.6 MB detection + 7.6 MB English + 7.6 MB Tamil + 7.5 MB SLANet\n(27 MB total); the browser bundle omits SLANet (20.6 MB).\n\n## Repository layout\n\nEach design stage is a pure function in its own file under `src/`; only\n`src/cli.blood`, `src/main.blood` and the model-loader functions in\n`src/infer.blood` touch the filesystem.\n\n| File | Design module | Main work |\n|---|---|---|\n| `src/core.blood` | `hemoglyph.core` | shared types, geometry, options, typed errors |\n| `src/image.blood` | `hemoglyph.image` | decode, deskew, resize, perspective crop, model preprocessing |\n| `src/infer.blood` | `hemoglyph.infer` | runtime interface, model pack manifest/checksums, char lists |\n| `src/detect.blood` | `hemoglyph.detect` | DB text detection postprocess, connected components, unclip |\n| `src/recognize.blood` | `hemoglyph.recognize` | width-bucketed batching, CTC decode, Tamil-first script fallback |\n| `src/text.blood` | `hemoglyph.text` | Tamil NFC composition, validity flags, script classification |\n| `src/table.blood` | `hemoglyph.table` | ruled-table grid, merged cells, validation and text assignment |\n| `src/layout.blood` | `hemoglyph.layout` | same-row merge, columns/headings, paragraphs, reading order |\n| `src/output.blood` | `hemoglyph.output` | text, Markdown, HTML, CSV, JSON |\n| `src/pipeline.blood` | `hemoglyph.pipeline` | `open`/`open_bytes`/`read`, stage timings, warnings |\n| `src/cli.blood`, `src/main.blood` | `hemoglyph.cli` | argument parsing, file I/O, exit codes |\n| `src/wasm_api.blood`, `web/`, `webpack.blood` | `hemoglyph.wasm` | C ABI, browser bundle parser, single-file HTML app |\n| `vendor/onnxrt/` | runtime dep | pinned pure-Blood ONNX runtime (see notices) |\n\n**Decision:** the design proposes one Blood package per stage. Blood's package\nboundary adds manifest/capability wiring for every stage, while the same guarantees\n(pure functions, no host access in core, tests per stage) are enforced here with one\npackage and one file per stage. If the library is published for reuse, the files can\nbe lifted into packages with the same names without API changes.\n\n## API sketch\n\n```blood\nlet pack = load_pack(\"models\")?\nlet engine = open(move pack, Options { lang: .Both, tables: .Auto })?\nlet page = read(engine, image_bytes)?\nlet md = to_markdown(page)\n```\n\n`Page` contains `width`, `height`, `blocks` (`Paragraph([Line])` or `Table(Table)`),\n`warnings`, and per-stage `timings`. `Line` and `Cell` carry `Quad` boxes and\nconfidence; `Cell` carries `row`, `col`, `row_span`, `col_span`. Errors are typed as\n`OcrError` (`BadImage`, `ImageTooLarge`, `ModelMissing`, `ModelInvalid`, `Inference`,\n`Cancelled`). A bad line or table adds a warning; only a bad image or model fails the\npage.\n\nThe runtime interface is deliberately small: `load(bytes) -> Session`,\n`run(session, tensor) -> Tensor`, `run_all(...) -> [NamedTensor]`, `close(session)`.\n`open_bytes` exists so the WebAssembly build can load verified models from memory with\nno filesystem.\n\n## Tamil and mixed-script handling\n\n- Output is NFC for Tamil: `ெ + ா → ொ`, `ே + ா → ோ`, `ெ + ௗ → ௌ`.\n- Character lists are checked for logical order (pre-base signs like `ெ` follow their\n  consonant in the dictionary). A vowel sign or pulli without a consonant is flagged in\n  `warnings`, never silently deleted.\n- The Tamil model reads each line first. The English model runs when confidence is below\n  0.75, or for Latin-looking/English-classified text when confidence is below 0.95; a\n  high-confidence Latin line keeps the Tamil model's reading and skips the extra run.\n  When both run, the stronger reading wins with a preference for English on Latin text.\n  If only one language is enabled, only that model runs.\n- Look-alikes (`ா`/`ர`, `௧`/`க`, `ௌ`/`ெள`) are kept distinct; tests cover them.\n- The only context correction is a standalone `ா` token → `ர`. No dictionaries ship\n  enabled, so names, places and numbers are not rewritten.\n- Mixed lines are handled by per-line model choice; splitting a single line at wide gaps\n  and re-reading each part is not implemented yet (known limitation).\n\n## Tables\n\n1. **Find:** Otsu binarisation, long dark-run extraction for horizontal and vertical\n   rulings, connected components of intersecting rulings.\n2. **Structure:** unique x/y coordinates form the grid; internal edges without a ruling\n   merge adjacent cells into `colspan`/`rowspan`; every component must be a solid\n   rectangle and every grid position covered exactly once.\n3. **Match:** lines are assigned to the cell with the largest overlap; a line crossing\n   several cells goes to its largest-overlap cell (full edge-splitting re-read is not\n   implemented).\n4. **Check:** an invalid grid or a table with no matched text is dropped with a warning\n   and all lines are returned as text.\n5. **Export:** HTML/JSON keep spans; Markdown/CSV repeat the grid with blanks.\n\nBorderless tables need the SLANet structure model, which does not execute in the\nPhase 0 runtime; `--tables auto/on` returns the text with a warning when no ruled table\nis found.\n\n## WebAssembly and browser app\n\n`web/hemoglyph.html` is a self-contained page: the WebAssembly module is embedded\nbase64 (3.5 MB total). On GitHub Pages, **Load bundled model** downloads the 20.6 MB\n`.hgm` pack once and runs it in the tab; locally you can instead pick a `.hgm` file\nfrom the file picker. Nothing is uploaded and all inference stays on the device.\n\nRebuild after changing code:\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nexport BLOOD_WASM_LD=\"$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host:/{print $2}')/bin/gcc-ld/wasm-ld\"\nblood build hemoglyph.hg_root --target wasm32-unknown-unknown --emit cdylib -o web/hemoglyph.wasm\npython3 tools/pack_models.py\nblood run hemoglyph.webpack.main -- web/hemoglyph.wasm web/app.html web/hemoglyph.html\n```\n\n`web/hemoglyph.wasm` exports `hg_read(pack, image, opts, out) -> need`,\n`hg_version`, `hg_root` and Blood's `blood_alloc`/`blood_free`/`memory`. It was smoke\ntested under Node with the bundled page image and model bundle (Markdown output\nmatched the native CLI). `web/app.html` is the editable template with the\n`__HEMOGLYPH_WASM_BASE64__` marker.\n\n## Limitations and open items\n\n- **Phase 0 speed gate failed**; see [PHASE0.md](PHASE0.md). Production speed needs\n  runtime tuning or the Rust/C++ ncnn fallback described in the design.\n- **Borderless tables** and **SLANet** do not run in onnxrt-blood.\n- **Real-document evaluation** needs the design's 200-page test set; only synthetic\n  fixtures are included. No 200-page corpus may be used for training.\n- **Orientation:** small skew (about ±5°) is estimated and corrected; 90°/180°/270°\n  page rotation and EXIF orientation are not detected.\n- **Mixed-line splitting** inside one line is not implemented.\n- **Threads:** `--threads` is accepted but the current runtime path is serial.\n- **Vendored runtime licence:** onnxrt-blood has no upstream licence file; see\n  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) before redistributing.\n\n## Testing levels\n\n| Level | Where |\n|---|---|\n| Function | `src/*_tests.blood`: geometry, NFC, validity, CTC, preprocessing, layout, grid merging, output escaping, CLI parsing, manifest/checksum, wasm framing |\n| Model parity | Phase 0: det/en/ta outputs vs ONNX Runtime within `1.7e-6`; recorded in `PHASE0.md` |\n| Stage/page | `tools/eval.py` on fixtures: CER 0.0000, WER 0.0000, table CSV exact |\n| Hostile input | invalid image bytes, oversized pixel budget, malformed model bytes, truncated bundle, bad checksums, formula CSV cells |\n| Speed/size | `tools/bench.py`; binary 2.6 MB, wasm 2.6 MB, page timings in `PHASE0.md` |\n\n## Licence\n\nThe Hemoglyph source code and documentation are MIT licensed; see [`LICENSE`](LICENSE).\nThird-party models, Blood packages, and the unresolved onnxrt-blood licence are listed\nin [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The MIT licence does not cover\nthird-party model weights or `vendor/onnxrt`; clarify the upstream onnxrt-blood licence\nbefore redistributing binaries.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

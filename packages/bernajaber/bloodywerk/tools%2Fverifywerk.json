@@ -1,0 +1,64 @@
+{
+  "key": "bernajaber/bloodywerk/tools/verifywerk",
+  "owner": "bernajaber",
+  "repo": "BloodyWerk",
+  "path": "tools/verifywerk",
+  "repo_id": 1514276464,
+  "first_party": false,
+  "name": "verifywerk",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Stdio",
+    "Net",
+    "Clock"
+  ],
+  "entry": "verifywerk.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bw",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native Blood port of n8n Werk • agent workspace, CLI and self-hosted server",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "5942d299319e2ec862638ac00cbb40b81d17493e",
+  "latest_commit": 1798577007,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "tools/verifywerk/README.md",
+  "readme": "# Verify Werk fixtures\n\nThis is a Blood port of the pure helpers and scripted HTTP provider in `.agents/skills/verify-werk` at [the reviewed Werk revision](../../upstream/werk.rev). Use a recorded browser accessibility tree or exercise a client against a private script. No Electron instance, actual home directory, live model, MCP process or PostgreSQL installation is needed.\n\n## Build and run\n\nAt the repository root with Blood 0.0.25 and the locked packages available, run the following commands. The executable and sample data stay in a private temporary directory.\n\n```sh\nset -eu\numask 077\nwork=$(mktemp -d)\nqueue=\"$PWD/scripts/build-queue.sh\"\nblood=\"$PWD/.local/toolchain/blood\"\n\"$queue\" \"$blood\" --frozen check verifywerk\n\"$queue\" \"$blood\" --frozen lint verifywerk\nBLOOD_NO_VERDICT_CACHE=1 \"$queue\" \"$blood\" --frozen test verifywerk\n\"$queue\" \"$blood\" --frozen build verifywerk.main -o \"$work/verifywerk\"\n\"$work/verifywerk\" key 'Meta+K'\nprintf '%s\\n' '{\"turns\":[{\"expect\":\"hello\",\"say\":\"Hello from the fixture.\"}]}' > \"$work/script.json\"\n\"$work/verifywerk\" validate < \"$work/script.json\"\n```\n\nUse `tree` on an `Accessibility.getFullAXTree` JSON object or its `nodes` array. `--root` accepts a CDP node ID. A printed `[e3]` refers to backend DOM node 3. `find` returns matching roles and names in input order. Add `--json` for a list of roles, names, refs and states. A miss offers close visible names.\n\n```sh\nprintf '%s\\n' '[{\"nodeId\":\"a\",\"backendDOMNodeId\":3,\"role\":{\"value\":\"button\"},\"name\":{\"value\":\"Inbox 1\"}}]' > \"$work/tree.json\"\n\"$work/verifywerk\" tree --interactive < \"$work/tree.json\"\n\"$work/verifywerk\" find button '/^Inbox/' < \"$work/tree.json\"\n\"$work/verifywerk\" find --json button < \"$work/tree.json\"\n```\n\n`target` previews a pointer gesture when the recording also includes CSS boxes keyed by element ref. Pick a zero-based `--nth` when several elements match. This prints the ref, start, optional destination and screenshot label. It sends no input.\n\n```sh\nprintf '%s\\n' '{\"nodes\":[{\"nodeId\":\"a\",\"backendDOMNodeId\":3,\"role\":{\"value\":\"button\"},\"name\":{\"value\":\"Inbox\"}}],\"boxes\":{\"e3\":{\"x\":100,\"y\":200,\"width\":400,\"height\":300}}}' |\n  \"$work/verifywerk\" target button Inbox --edge right --to 10,20 --shot before\n```\n\n`inspect` reads a disposable instance description from stdin. Supply `platform` and `home`. The optional `existing` path list replaces filesystem probes. `env`, `prepend`, `state_dir` and `servers` describe the launcher configuration. `pg` accepts a `pg_dir` and recorded `cmd`, `argv` or `exe` and `live_cwd`. `postmaster` accepts the PID file as a string. The report contains paths, environment and server names, ownership and shared memory IDs. Leave all real credentials out of the input.\n\nUse `serve` to start a single-user fixture on an ephemeral IPv4 loopback port. It prints the base URL with a `/v1` suffix. Optional positional arguments add model IDs. `--port` chooses an explicit port. `--requests` stops the process after the specified number of connections. Without a limit, interrupt it when finished.\n\n```sh\n\"$work/verifywerk\" serve --requests 3 local-extra\n```\n\nA local HTTP client can make this sequence using the printed host and port. POST bodies use `Content-Type: application/json` and `Content-Length`. Control paths are relative to the origin.\n\n1. POST `/__fake/script` with `{\"script\":{\"turns\":[{\"expect\":\"hello\",\"say\":\"Hello from the fixture.\"}]}}`.\n2. POST `/v1/chat/completions` with `{\"model\":\"fake-main\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"stream\":true}`. The reply includes text deltas, a finish reason, usage and `data: [DONE]`.\n3. GET `/__fake/state` to inspect the cursor, remaining turns and flagged request count.\n\nThe provider also accepts `GET /__fake/health`, `GET /__fake/requests?last=5`, `POST /__fake/reset` with `{}` and prefixed `/models` routes. Set `append: true` next to `script` to extend a script. A turn can supply text, reasoning, tool-call data, an HTTP error, usage and stream timing. A tool call is serialized as a request to the client. This process never executes it. A later matching turn may play before the next one. An unmatched expectation consumes a turn and records a diagnostic. `fake-small` returns the fixed background object, a schema-shaped sample or short text without advancing the main script.\n\n## Scope and isolation\n\nUse disposable fake data and a client with every external integration disabled. Anyone able to connect locally can read the in-memory request summaries and replace the script. The listener accepts only a local Host header, rejects browser origins and transfer encodings, and closes each connection after one HTTP/1.1 response. It serves up to eight concurrent connections. You can inspect `/__fake/state` or start another turn during a delayed or deliberately hanging stream. An incomplete request times out after five seconds. A hang ends on disconnect or after the two-minute stream budget. There is no persistent request log.\n\nThe implementation bounds headers at 16 KiB, bodies and scripts at 4 MiB, scripts at 4,096 turns, and history at 500 entries. It limits stream text to 196,608 UTF-16 units and 1,024 tool calls, and caps each delay at one minute. The schema sampler supports common JSON-schema shapes with at most 4,096 nodes and 1 MiB of output. Regex matching uses the locked Blood regex library. Unsupported constructs such as backreferences and lookbehind fail explicitly. Text boundaries count UTF-16 units and preserve complete Unicode scalars. No host process is queried or stopped.\n\n[The pair ledger](../../parity/pairs/verifywerk.tsv) links the 19 pure checks and eight real loopback HTTP checks to the original tests. Additional native tests cover framing, invalid inputs, traversal, turn reordering and streamed diagnostics. The original files require Node built-ins only. Loading `lib/instance.mjs` also imports `lib/state.mjs`, resolves the checkout and probes a data-directory name under the disposable home. The HTTP file needs ephemeral loopback listen and connect. Neither test file starts Electron or a database. Execute references only through the repository's isolated parity runner after review. A pair row alone supplies no measured parity.\n\nDerived from n8n Werk under [Apache 2.0](../../LICENSE). See [NOTICE](../../NOTICE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

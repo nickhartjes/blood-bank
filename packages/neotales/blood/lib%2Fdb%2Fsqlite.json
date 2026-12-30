@@ -1,0 +1,73 @@
+{
+  "key": "neotales/blood/lib/db/sqlite",
+  "owner": "neotales",
+  "repo": "blood",
+  "path": "lib/db/sqlite",
+  "repo_id": 1507911215,
+  "first_party": false,
+  "name": "neotales.db.sqlite",
+  "version": "0.0.5",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "neotales.db",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Neotales Blood monorepo (lib/* libraries)",
+  "topics": [],
+  "default_branch": "dev",
+  "latest_sha": "b5140e8195047c25753c86ffb87b69dc5680a088",
+  "latest_commit": 1798608098,
+  "versions": [
+    "v0.0.5",
+    "v0.0.4",
+    "v0.0.3",
+    "v0.0.2",
+    "v0.0.1",
+    "v0.0.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "lib/db/sqlite/README.md",
+  "readme": "# neotales.db.sqlite\n\nSQLite support for the unified `neotales.db.Db` service, backed by the pure Blood `bsqlite` engine with files, in-memory databases, WAL, and transactions.\n\n[![Neotales](https://github.com/neotales/brand/raw/main/assets/logo.png)](https://github.com/neotales/blood)\n\n[![CI](https://github.com/neotales/blood/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/neotales/blood/actions/workflows/ci.yml)\n\n## Install\n\n```sh\nblood pkg add github:neotales/blood@v0.0.3 --path lib/db/sqlite --name neotales.db.sqlite\n```\n\nIn the consuming project's root `workspace.blood`, grant the `bsqlite` dependency:\n\n```blood\nGrant { via: [\"neotales.db.sqlite\", \"bsqlite\"], caps: [.Clock, .Fs, .Stdio] }\n```\n\nThe `bsqlite` dependency declares caps `[.Clock, .Fs, .Stdio]`. `WITH RECURSIVE` and `CREATE TEMP TABLE` are upstream `bsqlite` SQLite-subset limitations, not `neotales.db.sqlite` limitations. `SqliteConnection` wraps one connection, used from one place at a time. Values bind as typed parameters and never interpolate into SQL text.\n\n## What you can do\n\n**Build a config and read its pragmas.** ⚙️ `SqliteConfig.new(path)` defaults to WAL journaling, foreign keys on, and a 5 second busy timeout. `pragma_statements` returns the statements a connection applies on open. `JournalMode` variants are `Delete`, `Wal`, and `Memory` (memory is valid only for `:memory:` configs).\n\n```blood\nlet cfg = neotales.db.sqlite.SqliteConfig.new(\"app.db\")\n    .with_journal_mode(neotales.db.sqlite.JournalMode.Wal)\n    .with_foreign_keys(true)\n    .with_busy_timeout(2500u64)\nlet pragmas = neotales.db.sqlite.pragma_statements(cfg.clone())\n```\n\n**Open a file database and run parameterized statements.** 💾 Writes with `RETURNING` return rows through `query_params`. Placeholders are `?`.\n\n```blood\nprovide { std.sys.Host } {\n    var conn = neotales.db.sqlite.SqliteConnection.open_file(\"app.db\")?\n    defer neotales.db.sqlite.SqliteConnection.close(move conn)\n\n    conn.execute(\"CREATE TABLE \\\"users\\\" (\\\"id\\\" INTEGER PRIMARY KEY, \\\"email\\\" TEXT UNIQUE)\")?\n    let changed = conn.execute_params(\n        \"INSERT INTO \\\"users\\\" (\\\"email\\\") VALUES (?)\",\n        [neotales.db.Value.text(\"a@x.io\")],\n    )?\n\n    conn.begin()?\n    conn.execute_params(\"INSERT INTO \\\"users\\\" (\\\"email\\\") VALUES (?)\", [neotales.db.Value.text(\"b@x.io\")])?\n    conn.commit()?\n\n    let rows = conn.query_params(\n        \"SELECT \\\"id\\\", \\\"email\\\" FROM \\\"users\\\" WHERE \\\"email\\\" = ?\",\n        [neotales.db.Value.text(\"a@x.io\")],\n    )?\n    assert rows[0u64].clone().get_str(\"email\")? == \"a@x.io\"\n}\n```\n\n**Open an in-memory database.** 🧠 Use `open_memory()` for tests and short-lived stores. Each in-memory connection is a private volume.\n\n```blood\nprovide { std.sys.MemFs, std.sys.Clock.Fixed } {\n    var conn = neotales.db.sqlite.SqliteConnection.open_memory()?\n    defer neotales.db.sqlite.SqliteConnection.close(move conn)\n    conn.execute(\"CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)\")?\n    conn.execute_params(\"INSERT INTO t (v) VALUES (?)\", [neotales.db.Value.text(\"hi\")])?\n    let rows = conn.query(\"SELECT v FROM t\")?\n}\n```\n\n**Provide SQLite as the `Db` service.** 🔌 `SqliteDb` adapts one connection to `neotales.db.Db`. A `:memory:` pool stays capped at one connection, because each memory connection is a separate private database.\n\n```blood\nprovide { std.sys.MemFs, std.sys.Clock.Fixed, neotales.db.sqlite.SqliteDb(neotales.db.sqlite.SqliteConfig.in_memory()) } {\n    neotales.db.Db.execute(\"CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)\", [])?\n    let rows = neotales.db.Db.query(\"SELECT v FROM t\", [])?\n}\n```\n\n**Pool file connections and use savepoints.** 🏊 `SqlitePool` reuses verified idle connections and rolls back leftovers on release. Connections also expose `savepoint`, `rollback_to_savepoint`, and `release_savepoint` inside a transaction.\n\n```blood\nprovide { std.sys.Host } {\n    let pool = neotales.db.sqlite.SqlitePool.new(\n        neotales.db.sqlite.SqlitePoolConfig.new(\n            neotales.db.sqlite.SqliteConfig.new(\"app.db\")).with_max_size(2u64))?\n    defer neotales.db.sqlite.SqlitePool.close_all(move pool)\n    var conn = pool.acquire()?\n    conn.begin()?\n    conn.savepoint(\"sp1\")?\n    conn.execute_params(\"INSERT INTO t (v) VALUES (?)\", [neotales.db.Value.text(\"x\")])?\n    conn.rollback_to_savepoint(\"sp1\")?\n    conn.commit()?\n    pool.release(move conn)\n}\n```\n\nSee the [recipes](docs/recipes.md) and the [reference](docs/reference.md) for error handling, type mapping, and the supported vs not yet supported table.\n\n## Licence\n\n[MIT](../../../LICENSE.md)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "neotales/blood/lib/vaults",
+    "neotales/blood/tools/xplat_tests",
+    "vaelworks/vaeljs/pkgs/sqlite"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

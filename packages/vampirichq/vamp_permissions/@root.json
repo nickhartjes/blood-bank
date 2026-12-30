@@ -1,0 +1,37 @@
+{
+  "key": "vampirichq/vamp_permissions",
+  "owner": "VampiricHQ",
+  "repo": "vamp_permissions",
+  "path": "",
+  "repo_id": 1517020261,
+  "first_party": false,
+  "name": "vamp_permissions",
+  "version": "0.0.1",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Tenant-aware permissions and collection scopes for Vampiric",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "ae9ed29ae1a07841a1466f3f95092ef072610a89",
+  "latest_commit": 1798598804,
+  "versions": [
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# vamp_permissions\n\nDefine CanCanCan-style abilities in a Vampiric policy. One decision drives controller guards, view checks and collection scopes. The Blood package has no dependencies or runtime capabilities. Your app owns identity, role assignment, and the mapping from each model to a tenant and an owner.\n\n## Install\n\nRun in a Vampiric app on Blood 0.0.24.\n\n```sh\nblood pkg add github:VampiricHQ/vamp_permissions@v0.0.1\nvamp check\nvamp test\n```\n\n## Define one policy per resource\n\nIn `app/policies/event.blood`, derive the rules from the current membership. A reviewer can approve events owned by others. A member can edit only their own events.\n\n```blood\npriv fn event_rules(reviewer: bool) -> Vec<vamp_permissions.Rule> {\n    let rules: Vec<vamp_permissions.Rule> = [\n        .Allow(\"read\", \"event\", .Tenant),\n        .Allow(\"update\", \"event\", .Owned),\n    ]\n    if reviewer {\n        rules.push(.Allow(\"approve\", \"event\", .Tenant))\n        rules.push(.Deny(\"approve\", \"event\", .Owned))\n    }\n    rules\n}\n```\n\nBuild `Actor` from a verified identity and a current, active membership in the selected tenant. Use persistent values for each `Record`. Keep actor, tenant, owner, role, action and subject under server control. A guest has no actor. A zero ID or inactive actor has no access.\n\n```blood\ntest \"a reviewer cannot approve their own event\" {\n    let actor = vamp_permissions.Actor { id: 8, tenant: 2, active: true }\n    let rules = event_rules(true)\n    let mine = vamp_permissions.Record { tenant: 2, owner: 8 }\n    let another = vamp_permissions.Record { tenant: 2, owner: 9 }\n    assert vamp_permissions.can(actor, rules, \"update\", \"event\", mine)\n    assert !vamp_permissions.can(actor, rules, \"approve\", \"event\", mine)\n    vamp_permissions.authorize(actor, rules, \"approve\", \"event\", another)?\n}\n```\n\n`can` returns a boolean for display. `authorize` fails with `vamp_permissions.Denied` for a blocked operation. Use the latter before acting, even when the UI hides the control. Resolve fresh identity and membership when performing a write or delivering a job, download or live update. The package stores no permissions between calls.\n\n### Rules and precedence\n\n* Each rule names an exact operation and resource. Use 1–64 lowercase ASCII letters, digits or underscores with a leading letter. A malformed declaration invalidates the whole rule set.\n* `.Owned` matches a record belonging to the actor in their current tenant. `.Tenant` matches any positive owner in that tenant. Neither grants access to ownerless or global records.\n* `.Allow(\"manage\", \"event\", .Tenant)` grants every operation on events in this tenant, including any added later. Reserve it for roles that should receive future actions. Checks always name a concrete operation. Calling `can` with `\"manage\"` returns false.\n* A matching denial overrides every grant in either declaration order. This differs from policies that rely on later declarations to restore access. No matching grant means denial.\n\n## Scope before loading\n\nUse `vamp_permissions.scope_for(actor, rules, \"read\", \"event\")` in `app/models/event.blood`. On `.None` return no rows. On `.Some(allowed)` bind both the tenant and ownership condition into the count, list and detail queries. Apply sorting, pagination and record ID restrictions inside that scope.\n\n| `allowed.ownership` | Required SQL predicate for event rows |\n| --- | --- |\n| `.Any` | `tenant_id = :tenant AND owner_id > 0` |\n| `.Only(owner)` | `tenant_id = :tenant AND owner_id = :owner` |\n| `.Except(owner)` | `tenant_id = :tenant AND owner_id > 0 AND owner_id <> :owner` |\n\nBind `:tenant` to `allowed.tenant` and `:owner` to the matched positive owner. Check that each ID fits the database type before conversion. Scope mutations using their own action, including a check of the proposed owner and tenant if those fields can change.\n\nFor a small collection already held in memory, `accessible_by` preserves input order. The projection tells the policy which fields represent tenant and owner.\n\n```blood\npriv fn editable(actor: vamp_permissions.Actor, rules: [vamp_permissions.Rule],\n    events: [Event]) -> Vec<Event> {\n    vamp_permissions.accessible_by(actor, rules, \"update\", \"event\", events, |event: Event|\n        vamp_permissions.Record { tenant: event.tenant_id, owner: event.owner_id })\n}\n```\n\nUse `allowed.contains(record)` to reuse one decision within a request. For a generated `vamp_web.AccessPolicy`, map each supported operation explicitly to a resource and action. Return false for unsupported operations. Keep public reader rules separate.\n\nRun `blood check && blood lint && blood test --engine native` from this checkout.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

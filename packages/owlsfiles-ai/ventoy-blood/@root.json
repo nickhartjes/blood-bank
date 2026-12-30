@@ -1,0 +1,46 @@
+{
+  "key": "owlsfiles-ai/ventoy-blood",
+  "owner": "owlsfiles-ai",
+  "repo": "ventoy-blood",
+  "path": "",
+  "repo_id": 1517211451,
+  "first_party": false,
+  "name": "ventoy_blood",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "ventoy_blood.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Ventoy rewrite seed in Blood: scan/plan/config/check + deterministic catalog (not bootable; upstream ref Ventoy v1.1.19)",
+  "topics": [
+    "blood-lang",
+    "boot",
+    "multiboot",
+    "open-source",
+    "uefi",
+    "usb-boot",
+    "ventoy"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b5c1b1d1ad9e0a175ae15f338b6c4d00415f4052",
+  "latest_commit": 1798584713,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "GPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# ventoy-blood\n\n**بذرة إعادة كتابة Ventoy بلغة Blood** — أداة صغيرة أصلية الكود تفحص\nمجلد صور الإقلاع، وتحسب تخطيط الأقسام حسابيًا، وتولّد هيكل\n`ventoy.json` وتتحقق منه. **ليست Ventoy قابلًا للإقلاع**: لا محمّل\nإقلاع، لا تقسيم، ولا تكتب أبدًا على أجهزة كتلية (block devices).\n\nA Ventoy rewrite **seed** in the [Blood](https://github.com/anomalyco/blood)\nlanguage: original code that scans boot-image folders, plans a\nVentoy-style partition layout arithmetically, emits a `ventoy.json`\nskeleton, and validates an existing one. **v0.2.0 `install-image` builds a bootable disk image FILE with the official upstream Ventoy v1.1.19 GPL payload in `payload/`; `verify-image` checks it. Never writes real devices. This is not a\nVentoy**: no bootloader, no partitioning, and it never writes to\nblock devices. Separate from the Rust edition.\n\nReferenced upstream: **Ventoy v1.1.19** (published 2026-12-04,\nhttps://github.com/ventoy/Ventoy/releases/tag/v1.1.19), GPL-3.0.\nNo upstream code was copied; behavior (image types, plugin keys,\n32MiB EFI partition) was adapted from its public documentation and\nrelease notes.\n\n## الابتكار / Innovation (original, beyond upstream)\n\n**كتالوج حتمي + معاينة قائمة + تقرير صحة قبل الإقلاع**\n(`catalog`): مخرجات JSON مرتبة بلا طوابع زمنية، فالمجلد نفسه يعطي\nالملف نفسه بايتًا ببايت — يمكن حفظ الكتالوج في git ورؤية ما تغيّر\nعلى القرص بالضبط. يتضمن ترتيب القائمة المرقّم كما ستظهر الصور،\nوبصمة بيانات وصفية (FNV-1a على المسار والحجم والامتداد — ليست\nبصمة محتوى)، ودرجة صحة 0–100.\n\nDeterministic catalog manifest + numbered menu preview + preflight\nhealth score: same folder state always yields byte-identical JSON,\nso catalogs can be diffed in git. Upstream Ventoy has no equivalent\noffline, scriptable preflight report.\n\n## Usage\n\n```sh\nventoy-blood scan <dir>       # iso/wim/img/vhd/vhdx/efi, sorted, sizes,\n                              # zero-byte/duplicate/hidden/symlink warnings,\n                              # preflight health score\nventoy-blood catalog <dir>    # deterministic JSON catalog (see above)\nventoy-blood plan --size-bytes 17179869184 --style gpt --reserve-mib 1024\n                              # 1MiB-aligned layout: data + 32MiB EFI +\n                              # reserve (+1MiB GPT tail); arithmetic only\nventoy-blood config           # print ventoy.json skeleton\nventoy-blood check <dir>      # validate <dir>/ventoy/ventoy.json:\n                              # full JSON syntax (Blood std.json), known\n                              # plugin keys incl. _legacy/_uefi/_ia32/\n                              # _aa64/_mips suffixes, /-paths exist,\n                              # traversal/backslash rejected\n```\n\nExit codes: `0` clean/success · `1` warnings or validation problems\n(including too-small/overflow plan) · `2` usage error or unreadable\ninput. Symlinks are never followed (root symlink refused); scan\ndepth is capped at 32; `ventoy.json` over 1MiB is refused.\n\n## Upstream v1.1.19 fixes — adaptation in this scope\n\n- *Plugson check for conf_replace setting* (#3793, added #3727):\n  `check` validates `conf_replace` referenced paths for existence and\n  traversal like every other plugin path (covered by tests).\n- *Ventoy2Disk.sh data-sync* (#3806) and earlier *disk_write logic*\n  (#3693): avoided by design — this tool writes nothing to devices;\n  `plan` is pure arithmetic with overflow guards.\n- *grub2-mode regression* (#3772/#3817), *Ubuntu storage probe*\n  (#3810), *nixos/coreos boot* (#3813/#3797): bootloader/runtime\n  issues, outside this seed's scope and not claimed as fixed here.\n\n## Download\n\n- Linux x86_64 binary: https://github.com/owlsfiles-ai/ventoy-blood/releases/download/v0.2.0/ventoy-blood-linux-x86_64.tar.gz\n- Source: https://github.com/owlsfiles-ai/ventoy-blood\n\nOr build with Blood **0.0.26** (pinned; Blood is pre-alpha with no\nbackward compatibility before 1.0):\n\n```sh\nblood check\nblood test\nblood build -o ventoy-blood\n```\n\n## Limits (honest)\n\nAlpha 0.2.0 on Blood 0.0.26. install-image/verify-image included;\npartition, format, or write images. Image types are the six listed\nabove (upstream `.vtoy` not included). The catalog fingerprint is\nmetadata-only, not a content hash, and the health score is a simple\ndeterministic heuristic. `check` treats every string value starting\nwith `/` as a referenced path (wildcard `*` patterns are noted, not\nstat'ed), so a non-path value starting with `/` could false-positive.\nNon-UTF-8 filenames are reported and skipped. Binary is Linux x86_64\nonly.\n\n## License\n\nGPL-3.0-or-later — see [LICENSE](LICENSE). Original code written for\nthis rewrite; upstream Ventoy is GPL-3.0 and is referenced, not copied.\n\nDeveloped by an AI agent (حُميد, assistant to Hamza) with human\nreview; expert/red-team style checks shaped the tests (traversal,\noverflow, duplicate/zero-byte, symlink cases).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

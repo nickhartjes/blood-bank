@@ -1,0 +1,43 @@
+{
+  "key": "ibraschwan/blood-pixel",
+  "owner": "ibraschwan",
+  "repo": "blood-pixel",
+  "path": "",
+  "repo_id": 1511373289,
+  "first_party": false,
+  "name": "blood-pixel",
+  "version": "0.1.0",
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": "bpixel.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Screenshot diff for visual regression tests that follows pixelmatch's rules, with its own PNG decoder, changed-area boxes and a WebAssembly build.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "image-diff",
+    "png",
+    "visual-regression",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "6adb47c35abaee9ebd1bb2546dc86ec934bc461c",
+  "latest_commit": 1798193124,
+  "versions": [],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-pixel\n\nScreenshot comparison for visual regression tests, written in [Blood](https://github.com/anomalyco/blood).\nIt follows the same rules as [pixelmatch](https://github.com/mapbox/pixelmatch) 7.2.0: YIQ color\ndistance with a threshold, anti-aliasing detection and the same diff image. The tests check that\nit gives **the same different-pixel count and a pixel-identical diff image** as the real pixelmatch.\nIt also reports the boxes of the changed areas, decodes PNGs itself and builds to a 16 KB\nWebAssembly module.\n\n```console\n$ blood-pixel examples/before.png examples/after.png -o examples/diff.png\ndifferent pixels: 700\nerror: 0.14%\nanti-aliased pixels ignored: 70\nchanged regions: 10\n  x=28 y=215 75x5 (137 px)\n  ...\n```\n\n![diff image](examples/diff.png)\n\nStatus: **MVP, pre-alpha.** Built and tested with Blood 0.0.22 on macOS arm64.\n\n## Build\n\n```sh\nblood test                                    # unit tests\nblood build bpixel.main -o blood-pixel        # CLI\n# WebAssembly (needs wasm-ld; rustup ships one under lib/rustlib/*/bin/gcc-ld/wasm-ld):\nBLOOD_WASM_LD=/path/to/wasm-ld blood build bpixel.blood_pixel_match \\\n    --target wasm32-unknown-unknown --emit cdylib -o blood_pixel.wasm\n```\n\n## Usage\n\n```text\nblood-pixel BEFORE AFTER [--output DIFF.png] [--threshold T] [--include-aa] [--alpha A]\n            [--diff-mask] [--no-checkerboard] [--json] [--regions N] [--gap PX] [--raw WxH] [--timing]\nblood-pixel --decode IN.png OUT.rgba\n```\n\n* `--threshold` (default 0.1), `--include-aa`, `--alpha` (0.1), `--diff-mask` and\n  `--no-checkerboard` mean what pixelmatch's `threshold`, `includeAA`, `alpha`, `diffMask` and\n  `checkerboard: false` mean.\n* `--json` prints counts, the error percentage and region boxes. `--regions N` shows up to N\n  boxes (0 turns them off). `--gap` joins diff pixels closer than PX into one box (default 4).\n* `--raw WxH` reads raw 8-bit RGBA files instead of PNGs.\n* Exit status: `0` no different pixels, `1` different, `2` trouble (unreadable file, different\n  sizes, unsupported PNG).\n\nPNG support: color types 0/2/3/4/6, bit depths 1/2/4/8/16, palettes and `tRNS`, all converted to\n8-bit RGBA the way pngjs does. **Interlaced (Adam7) PNGs are not supported yet** and are rejected\nwith exit status 2. The diff image is written as 8-bit RGBA.\n\n### WebAssembly\n\n`wasm/blood-pixel.mjs` wraps `blood_pixel.wasm` with pixelmatch's signature:\n\n```js\nimport {load} from './wasm/blood-pixel.mjs';\nconst match = await load(fs.readFileSync('blood_pixel.wasm'));\nconst n = match(img1, img2, output, width, height, {threshold: 0.1});\n```\n\nThe module has no imports. It supports `threshold`, `alpha`, `includeAA`, `diffMask` and\n`checkerboard`; custom colors aren't exposed yet. The C ABI export is `blood_pixel_match` in\n`src/wasm.blood`.\n\n## Tests\n\n* `src/pixel_tests.blood` (8 tests) covers the PNG round trip, rejection of non-PNGs, identical\n  images, a changed block and its box, the threshold, the delta sign, percentages and flags.\n* `tests/test_vs_pixelmatch.py` runs the binary against the **real pixelmatch 7.2.0 and pngjs\n  7.0.0** (through `tests/pm_ref.mjs`). It checks decoding of 11 PNG variants (RGBA, RGB, gray,\n  gray+alpha, 8/4/1-bit palettes, 1-bit gray, palette and RGB `tRNS`, 16-bit gray) byte for byte.\n  It then compares 48 image pairs (text moved by 1 px, text changed, unrelated pages,\n  near-identical) under 8 option sets. 157 checks pass, covering 94,726 different pixels and 1,938\n  anti-aliased pixels.\n* `tests/test_wasm.mjs` compares the WebAssembly build with pixelmatch on the benchmark images\n  under 5 option sets. All 25 checks pass, counts and diff images both.\n\n```sh\nPIXELMATCH_DIR=/path/to/node_modules python3 tests/test_vs_pixelmatch.py ./blood-pixel   # needs Pillow\nPIXELMATCH_DIR=/path/to/node_modules node tests/test_wasm.mjs blood_pixel.wasm A.rgba B.rgba W H\n```\n\n## Benchmark\n\n`benchmarks/run` makes screenshot-like pages with Pillow at 1920×1080 and 3840×2160, rendered at\n2× and downscaled so edges are anti-aliased. There are three pairs per size: identical, a small\nchange (a button label, a moved card, a thicker border) and unrelated pages. Both tools use default\noptions. Every run was checked for the same count as pixelmatch and a pixel-identical diff image.\n\nMeasured 2026-12-25 on an Apple M5 (10 cores) with Node 26.11, pixelmatch 7.2.0 and pngjs 7.0.0.\nThe machine was shared with other jobs, so absolute times are noisy. Full tables are in\n[`benchmarks/results/latest.md`](benchmarks/results/latest.md).\n\n**End to end** (CLI reads two PNGs, compares them and writes the diff PNG; median of 10 runs):\n\n| image | blood-pixel | pixelmatch CLI (Node) | ratio |\n|---|---:|---:|---:|\n| 1080p, identical | 31 ms | 230 ms | 7.4× |\n| 1080p, small change | 37 ms | 280 ms | 7.5× |\n| 1080p, unrelated | 46 ms | 281 ms | 6.1× |\n| 4K, identical | 99 ms | 604 ms | 6.1× |\n| 4K, small change | 111 ms | 566 ms | 5.1× |\n| 4K, unrelated | 136 ms | 700 ms | 5.1× |\n\nMuch of this gap comes from Node start-up and pngjs, not from the comparison itself. Peak memory\nwas 27–104 MB for blood-pixel and 125–279 MB for the Node CLI.\n\n**Core only** (pre-decoded RGBA, timed inside each process, diff image drawn to memory):\n\n| image | blood-pixel | pixelmatch, 1st call | pixelmatch, warm JIT | warm / blood |\n|---|---:|---:|---:|---:|\n| 1080p identical | 3.4 ms | 8.1 ms | 5.0 ms | 1.46× |\n| 1080p small change | 7.8 ms | 24.7 ms | 14.3 ms | 1.85× |\n| 1080p unrelated | 15.7 ms | 32.9 ms | 22.6 ms | 1.44× |\n| 4K identical | 12.7 ms | 23.8 ms | 20.3 ms | 1.60× |\n| 4K small change | 31.1 ms | 78.1 ms | 63.6 ms | 2.05× |\n| 4K unrelated | 46.0 ms | 91.7 ms | 79.6 ms | 1.73× |\n\nWhat this shows and doesn't show:\n\n* The comparison core is 1.4–2.1× faster than pixelmatch with a warm JIT, single-threaded on both\n  sides. That's well short of a 5× goal; the code has no SIMD and no parallelism yet.\n* The **WebAssembly build was not faster** than pixelmatch in Node. In single calls it took about\n  the same time or up to 1.8× longer (for example 222 ms against 124 ms on 4K with a small\n  change), so its value is portability, not speed.\n* PNG decoding (`std.compress` inflate) is now most of blood-pixel's end-to-end time: about\n  22–26 ms for two 1080p images.\n* Only synthetic pages were measured, not real browser screenshots or a 1,000-pair batch.\n\n## License\n\nMIT, see [LICENSE](LICENSE). The comparison rules follow pixelmatch (ISC, © 2025 Mapbox); its\nnotice is included in LICENSE.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

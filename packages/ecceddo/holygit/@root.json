@@ -1,0 +1,50 @@
+{
+  "key": "ecceddo/holygit",
+  "owner": "ecceddo",
+  "repo": "holyGit",
+  "path": "",
+  "repo_id": 1509215713,
+  "first_party": false,
+  "name": "holygit",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "holygit.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "tui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "22eac045f8f26b3892aa1ed62f16408ffdb35ad7",
+  "latest_commit": 1798062763,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# holyGit\n\n> your agents commit the sins. holyGit shows you the graph.\n\nA read-mostly Git graph visualizer TUI written in [Blood](https://github.com/anomalyco/blood), for a developer whose AI agents do the committing. See `AGENTS.md` for the full spec.\n\n## Build and run (one command each)\n\nLinux (Arch VM, arm64) and macOS Apple Silicon (Ghostty on both). Blood 0.0.20 is pinned; install Blood first:\n\n```sh\ncurl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n```\n\nLinux:\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"; blood build holygit.main -o ./holy && ./holy /path/to/repo\n```\n\nmacOS (Apple Silicon, same command; rebuild there — a Linux binary does not run on macOS):\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"; blood build holygit.main -o ./holy && ./holy /path/to/repo\n```\n\nPass the repo path as the first argument (or run from inside the repo with no argument). `q` quits, `Ctrl-C` quits.\n\nTests: `blood check && blood test` (headless, no terminal needed). They create throwaway repos under `/tmp`; they never touch your real repos.\n\n## Keys\n\n| Key | Graph | Worktrees | Diff |\n|---|---|---|---|\n| `j` / `k` | move down / up | move card | scroll |\n| `g` / `G` | top / bottom | top / bottom | top / bottom |\n| `Ctrl-d` / `Ctrl-u` | half page | | half page |\n| `Tab` | worktrees | graph | |\n| `/` | search (substring over subject + hash) | | |\n| `y` | copy full hash (OSC 52) | | |\n| `Enter` | open diff | filter graph to branch | |\n| `r` | revert confirmation modal | | |\n| `u` | undo holyGit's own last revert | | |\n| `R` | refresh | refresh | |\n| `Esc` | clear filter | clear filter | back to graph |\n| `?` | help | help | |\n| `q` | quit | quit | back to graph |\n\n## Safety model\n\n- Read-mostly. The only writes are `git revert --no-edit <hash>` (after a confirmation modal showing the exact command) and `u`, which reverts the revert commit holyGit itself just made.\n- Merge commits are refused with a clear message (reverting a merge needs `-m 1`, not in the MVP).\n- No `reset --hard`, no force, no destructive command exists anywhere in the codebase.\n- Git failures (not a repo, missing binary, bad hash) are surfaced in the status bar; the UI stays alive.\n- Reads use `git log --all --topo-order`, `git worktree list --porcelain`, `status --porcelain`, `rev-list --left-right --count`, `show`, `rev-parse`; nothing takes the index lock.\n\n## Layout\n\nTwo full-screen views and a one-line status bar; no sidebars. No emoji. Lane colors come from a fixed six-color palette, stable per lane column.\n\n## Binary name\n\nThe built binary is `holy` (`blood build holygit.main -o ./holy`).\n\n## Blood version and workarounds\n\nPinned Blood: **0.0.20** (repo commit `78fbca7d3a2039fabeca2322023fe77c1a821568`).\n\nNo compiler breakages to report, so `repros/` is empty. Two deliberate workarounds, all in lane code (grep `BLOOD-WORKAROUND`):\n\n- `// BLOOD-WORKAROUND:` none required. `holygit.filtered_commits` originally returned empty for an empty filter; fixed at contract level instead of worked around.\n- Subprocess capture uses `std.sys.Process.run_status` with `provide { std.sys.SystemProcess }`; this is the supported API, not a workaround.\n\n## Cut at the 60-minute timebox\n\n- Syntax highlighting in the diff (plain red/green + header/hunk colors).\n- Same-file conflict warning between worktrees (`has_conflict` is conservative `false`).\n- Live background polling of `.git` — refresh is on `R` (and on startup); structure left for a wake-channel task.\n- Fuzzy search replaced by case-insensitive substring search over subjects and hashes.\n\n\n## Pixel graph (Kitty graphics, default auto)\n\nIn Ghostty (Linux VM and macOS), `./holy [repo]` automatically detects Kitty\ngraphics + cell pixels (`CSI 16 t`) and draws the graph gutter as a 2x\nsupersampled RGBA image (anti-aliased Bezier merges, centered `●`/`○` dots).\nText stays the normal TUI.\n\n- `--graph=auto` (default): pixels when Ghostty/Kitty supports it, otherwise\n  silent fallback to the cell renderer.\n- `--graph=pixels`: attempt pixels (falls back if unsupported or no tty).\n- `--graph=cells`: force the cell renderer (byte-identical fallback).\n\nBuild/run on Linux and macOS:\n`blood build -o ./holy && ./holy /path/to/repo`\n\n### Pixel spacing tunables\n\n`--lane-pitch=3.0` (lane pitch = value * cell_w), `--dot-scale=1.0`\n(dot radius 0.26*cell_h * scale), `--line-scale=1.0` (line stroke\nmax(2px, 0.10*cell_h) * scale). Ranges: dot 0.5-2.0, pitch 1.5-4.0,\nline 0.5-2.5; invalid values are ignored.\n\nCrossing halo: through lanes are drawn first; connectors are stroked with an\nopaque dark halo (stroke+3px) before their slot color; dots get a +2px halo;\nselection ring is drawn last. Default lane pitch 3.0*cell_w (2.35 below 110 cols), cap 20 cols.\n\nSeamless canvas: one RGBA buffer per viewport (no scaling: s=pxw,v=pxh,\nc=cols,r=rows). Vertical lanes are drawn once as continuous paths; connectors\nuse destination-out alpha-erase halos (never painted background); dots erase\nonly inside their radius so curves stay attached; selection ring drawn last.\n\n\n## Repository layout\n\n- `src/app/`: `main.blood`, `shell.blood`, `contracts.blood`\n- `src/git/`: `git.blood`, `watch.blood`, `conflicts.blood`, `fuzzy.blood`\n- `src/graph/`: `graph_core.blood`, `graph_render.blood` (Gitunia port, MIT)\n- `src/pixel/`: `pixel_raster.blood`, `pixel_protocol.blood`, `pixel_integration.blood`, `graphics_probe.blood`\n- `src/views/`: `view_graph.blood`, `view_worktrees.blood`, `view_diff.blood`, `view_dirty.blood`\n- `tests/`: all `*_tests.blood` suites; `fixtures/` holds the fixture contract/script\n- `snapshots/`: current golden snapshots only; `holy` binary is no longer tracked\n  (build with `blood build -o ./holy`).\n\nPixel renderer is edge-based: one path per parent-child relation, crossings get a\ntransparent erase disc only at computed intersections, dots drawn last, selection\nring last. No rails, no painted background halos.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/pruning-trusted-data-transport",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/pruning-trusted-data-transport",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_pruning_trusted_data_transport",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_peer_header_transport",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_peer_block_body_transport",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_peer_message_stream",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/pruning-trusted-data-transport/README.md",
+  "readme": "# Pruning trusted data transport (bounded Blood offline replay)\n\nV0.10. Bridges the missing actual protobuf representations for the existing\npruning-point IBD coordinator's typed metadata stage. This new package\nproduces conditional evidence; it **does not modify previous coordinator\ncode, perform consensus import, contact any peer or open any real DB**.\n\n## Pinned source contract\n\nRusty Kaspa 2.3.0 bundled source:\n- `protocol/p2p/proto/p2p.proto` (231–300): DaaBlockV4 (header/ghostdag),\n  BlockGhostdagDataHashPair (hash/ghostdag), GhostdagData (score, variable BE\n  Uint192 work, selected parent, merge-set blues/reds and anticone sizes),\n  PruningPointsMessage, BlockWithTrustedDataV4Message (block, repeated u64\n  deprecated indices), TrustedDataMessage and TrustedDataChunkMessage.\n- `protocol/p2p/proto/messages.proto`, message oneof 37, 40, 47, 51, 52, 56,\n  66, 67 and request/response IDs 102/101.\n- `protocol/p2p/src/convert/{messages,ghostdag,trusted,block}.rs`: required\n  nested values, variable-width big-endian Uint192 (max 24 bytes including\n  allowed zero padding), KType u16 conversion, required BlockMessage header;\n  an empty transaction list is header-only. See also\n  `math/src/uint.rs::{to_be_bytes_var,from_be_bytes_var}`.\n- `protocol/flows/src/ibd/trusted_data.rs`: legacy unchunked 52 or V11\n  metadata chunks 66 until 67, empty chunk forbidden, default 120-second per\n  read timeout; 240-second accumulated metadata receive time and <1 GiB\n  in Rust. This lab uses much narrower byte/item caps.\n- `protocol/flows/src/ibd/streams.rs::TrustedEntryStream`: received entry 51,\n  done 37, blank RequestNextPruningPointAndItsAnticoneBlocks 56 every 99\n  accepted entries. `protocol/flows/src/ibd/flow.rs::\n  sync_and_validate_pruning_proof`: history genesis first and proof pruning\n  point last, consistency with proof-root pruning references, independent\n  finality, first trusted entry full pruning block, full bodies before\n  header-only chain segment. Header-proof path requires V11; V10 support\n  here is only the legacy trusted-data transport representation.\n- `protocol/p2p/src/convert/model/trusted.rs::build_trusted_subdag`: map\n  ghostdag metadata (DAA entries override standalone); link full entries,\n  include additional DAA header-only blocks; prune missing references;\n  unknown selected parent → ORIGIN, known parent must have strictly less\n  blue work; stable topological ordering by header blue work.\n  Header-only chain segment remains separate. ORIGIN is 32 bytes 0xfe from\n  `consensus/core/src/blockhash.rs`.\n\n## Implementation\n\n- `wire.blood`: exact field numbers, strict bounded protobuf decoder.\n  `decode_points`, `decode_ghostdag`, `decode_daa`, `decode_pair`,\n  `decode_metadata`, `decode_entry`. Actual prior Blood\n  `kaspa.peerheader.decode_header` computes exact canonical BlockHash;\n  for full blocks actual prior `kaspa.peerblockbody.decode_block` validates\n  the canonical full-transaction-hash Merkle root. Header-only entries\n  explicitly have no body check. Supports packed and unpacked repeated\n  uint64 indices, preserves but deliberately does not interpret them: Rust\n  states these indices are no longer used in its trusted sub-DAG rewrite.\n- `session.blood`: V10/V11 typed actual prior peerstream Envelope. Requires\n  caller-supplied independently authenticated proof pin (genesis, exact\n  pruning hash, exact claimed UTXO commitment, referenced pruning roots);\n  validates canonical history identities against that pin. Enforces\n  field order, blank routing, both time bounds and strict cumulative bytes.\n  First entry must contain the exact pruning point with a valid body\n  commitment; later full bodies cannot follow header-only entries.\n  Requires next-batch request after the 99th entry before any subsequent\n  response, including Done. Duplicate entries, duplicate per-tier metadata,\n  incompatible canonical metadata, wrong pin and interrupted streams fail\n  closed and erase internal review/evidence.\n- Done links actual canonical header/body identities to metadata. Legacy\n  standalone ghostdag can be linked to a full entry lacking a DAA row;\n  DAA-only headers retained separately from full bodies. Header blue score/\n  work must equal matching metadata. Missing metadata for any full body is\n  a terminal error. Pruning of absent merge-set/anticone references and\n  ORIGIN fallback are explicit/countable, matching upstream behavior; known\n  selected parent must strictly decrease in blue work, then stable work\n  sort. Header-only chain segment retained independently in arrival order.\n- Review is not permission to import. `authorize` additionally requires\n  exact pin and independently supplied finality, metadata context validation\n  and consensus application readiness. False/missing assertion refuses and\n  erases internal review; evidence is inaccessible before authorization.\n  The success type remains an offline evidence value, **not a validated\n  consensus snapshot, authenticated proof or DB commit**. True assertions\n  are only caller attestations; a dishonest caller can lie.\n\nBounds: whole session payload strictly below 2 MiB, header wire and retained\ncanonical preimage at most 256 KiB each (prior decoder has its own expanded\nparent limits), ≤128 metadata/history/entry items and linked blocks,\n≤128 merge-set/anticone refs, ≤256 combined indices; prior body/transaction\ndecoder limits retained. Strict supported subset: rejects unknown fields,\nnon-minimal varints, duplicate singular fields, duplicate entries,\nduplicate or cross-colored references and ambiguous conflicting legacy/DAA\nsame-hash metadata instead of relying on prost's permissive merge semantics.\nBounds are materially smaller than full Kaspa and reject legitimate large\ninputs. Metadata total timeout in this lab also applies when receiving End.\nNo trusted metadata consensus calculation, DAA window proof validation,\nfull PoW, finality, selected-chain validation of header-only tail, network\nauthentication, live transport, staging consensus apply/persistence or\ncoordinator replacement is asserted.\n\n## Independent fixtures and checks\n\n`python generate_fixtures.py` constructs 47 actual pinned-protobuf/public-\nsynthetic and malformed vectors: system protoc for inner and outer messages;\nexisting verified historical public genesis and artificial pp/sink headers,\nbody roots and UTXO fixture from prior independent coordinator oracle;\nindependent Python BLAKE2b canonical hash for 3 selected nonce-distinct\nsynthetic header-only entries, no nonce search or network. Metadata and\ntrusted blocks are artificial, not real chain proofs. Includes padded work,\nmax u64 packed/unpacked deprecated indices, malformed lengths/missing fields,\nbody root mismatch, wrong route, missing metadata, inconsistent work,\nduplicate refs, first/last point and actual blank request bytes.\n\nFixture regeneration byte-identical SHA-256:\n- fixtures.blood: `c5c0a1fb7b72c6ba7fe5e18ad4cf4eab169893e7f7ab17e9cdbac73aaf7ebf00`\n- fixtures.json: `d5bd15f12d1e976829128a971adf5e294afdaab14067ac137750e9ae6baed19e`\n\nBlood 0.0.22: **17/17 selected VM, 19/19 native tests pass, check passed,\nlint zero**. Pure VM/native cover complete synthetic V11 and V10 streams,\nlinking, sorting, prune/fallback, standalone legacy metadata, header-only\ntail, exact outer protobuf, route/time/pin/authority negatives, missing\nmetadata refusal and actual full bodies. Two extra native tests exercise\nthe full 99-entry continuation boundary and 100-entry Done, and rejection\nof premature Done before requested continuation. Three selected boundary\nidentities also pass VM.\n\n`python run_tests.py /path/to/blood vm`, `python run_tests.py /path/to/blood native`\nwith dedicated workspace TMPDIR, native staged clang/LLVM 19. Harness assembles\nshared declared workspace from actual prior decoder copies and verifies\nbyte equality of overlapping snapshots. No previous module was modified,\nno new dependency downloaded, and no real state read or written.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-retained-ghostdag-context",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-retained-header-context",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-trusted-witness-loopback/common",
+    "mrzeku2000xttt/blood-kaspa/blood-port/genesis-wire-pruning-authority",
+    "mrzeku2000xttt/blood-kaspa/blood-port/peer-pruning-wire-sync/app",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-snapshot-advance",
+    "mrzeku2000xttt/blood-kaspa/blood-port/trusted-pruning-window-cover",
+    "mrzeku2000xttt/blood-kaspa/blood-port/peer-pruning-wire-sync/core",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-trusted-staging",
+    "mrzeku2000xttt/blood-kaspa/blood-port/pruning-snapshot-evidence",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-pruning-ibd-end-to-end/app",
+    "mrzeku2000xttt/blood-kaspa/blood-port/archive-observed-trusted-retained-context"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

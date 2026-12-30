@@ -1,0 +1,85 @@
+{
+  "key": "sxndmxn/septum",
+  "owner": "sxndmxn",
+  "repo": "septum",
+  "path": "",
+  "repo_id": 1511919953,
+  "first_party": false,
+  "name": "septum",
+  "version": "0.1.0",
+  "toolchain": "0.0.25",
+  "caps": [
+    "Env",
+    "Fs",
+    "Process",
+    "Stdio"
+  ],
+  "entry": "septum.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "color",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "mermaid",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Dependency checker for Blood projects: say which part may use which, get the file and line of each break, and a picture of the links.",
+  "topics": [
+    "architecture",
+    "blood",
+    "blood-lang",
+    "cli",
+    "dependency-graph",
+    "developer-tools",
+    "linter",
+    "static-analysis"
+  ],
+  "default_branch": "master",
+  "latest_sha": "a09e6c086e34756f537422be3892a958026ac399",
+  "latest_commit": 1798389945,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Septum\n\nSeptum keeps the parts of a Blood project apart. You say which part may use which. Septum names the file and the line of each use that breaks a rule. Septum is a dependency checker. A *septum* is the wall between the two sides of a heart. It is written in Blood.\n\n`blood lint` takes no rules of your own, and `blood check` lets a package call another one of its workspace that its `package.blood` does not list.\n\n```sh\njust install\n```\n\nYou need Blood 0.0.25, Clang and `just`.\n\n## Use it\n\n```sh\nseptum start > septum.toml    # first rules, which allow what the code does now\nseptum check                  # name each break\nseptum draw > parts.svg       # a picture of the real links, with breaks in red\n```\n\nThe picture leaves out an allowed link when other arrows already connect the two parts. Its title says how many. This is Septum itself:\n\n<img src=\"art/septum.svg\" alt=\"The six parts of Septum, and the packages that they use\">\n\nEach command takes a folder as its last word. Without one, it uses the current folder. Septum only reads a project. Blood itself can write its store in a `.blood` folder there.\n\nA break looks like this:\n\n```\nweb/page.blood:4: web may not use store: store.made\n```\n\nThe status is 0 without breaks and 1 with breaks. It is 2 when Septum cannot tell, such as when the code does not compile.\n\n## The rules\n\n`septum.toml` is in the top folder of the project.\n\n```toml\nignore = [\"*_tests.blood\"]\n\n[parts]\npage = [\"web/\"]\ndoor = [\"web/server.blood\"]\nstore = [\"store.blood\"]\n\n[outside]\ndatabase = [\"bsqlite\"]\nnetwork = [\"http\", \"std.sys.Net\"]\n\n[may_use]\ndoor = [\"page\", \"store\", \"network\"]\nstore = [\"database\"]\n```\n\n`parts` holds files, folders and patterns with `*`. When more than one place fits a file, the most exact one wins: a file before a folder, and a folder before a pattern. A file with code that is in no part is a break, so a new file cannot slip past the rules.\n\n`outside` names packages and names of the library, down to one service such as `std.sys.Net`. Septum does not check other outside code.\n\n`may_use` lists what each part may use. A part without a line may use no other part. `\"*\"` is everything.\n\n`ignore` holds files that Septum does not check. Only a part with `\"*\"` may use an ignored file.\n\n`accept` holds single uses that you looked at and allow, as `\"FILE: NAME\"`:\n\n```toml\naccept = [\"web/page.blood: store.Box.open\"]\n```\n\nA name or a place that fits nothing gives status 2, because such a rule protects nothing. An `accept` line does the same after its use is gone.\n\n## Add it to a project\n\nIn the `check` recipe of the `justfile`, after `blood lint`:\n\n```\nseptum check\n```\n\nIn CI, build Septum before that recipe:\n\n```sh\ngit clone --depth 1 --branch v0.1.0 https://github.com/sxndmxn/septum\ncd septum && BLOOD_TOOLCHAIN_AUTO=1 blood build septum.main -o septum\n```\n\nSeptum needs Blood 0.0.25 for this build. The second command downloads Blood if necessary. Septum then runs the `blood` version that your project uses. Septum supports projects on Blood 0.0.20, 0.0.23 and 0.0.25.\n\n## How it knows\n\nSeptum asks the compiler: `blood map` lists the definitions, and `blood show --callers` lists what uses each one. So it also finds a method call that does not name its package. A large project takes about 5 seconds.\n\nA break that ends with `(a method call)` can be wrong. For a call such as `x.len()`, the compiler sometimes cannot tell the type of `x`. Then it lists methods of that name on other types too. Look at the line, and put a wrong one in `accept`. The rules from `septum start` can hold such a link too.\n\nIt cannot see these uses:\n\n1. A program that starts by name, an HTTP call to your own server, and WebAssembly that loads by address.\n2. Access through a bundle. When a function needs a bundle that holds `std.sys.Net`, and only passes it on, Septum sees the bundle and not the network. Direct use of the network is always seen. To control the bundle too, name it, such as `std.sys.Host`.\n3. A type that another part passes on. When `web` may use only `door`, and `door.row()` gives a `store.Row`, then `web` can read `door.row().n`. A method call on that value is seen.\n4. A file that `package.blood` lists in `unloaded`.\n\nEach line names the first use in a definition. The same definition can hold more.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

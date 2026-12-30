@@ -1,0 +1,42 @@
+{
+  "key": "ndilanka/shh/files/git",
+  "owner": "NDilanka",
+  "repo": "shh",
+  "path": "files/git",
+  "repo_id": 1516228067,
+  "first_party": false,
+  "name": "files.git",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Process",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "SSH, rearranged. Your agents stay quiet until they need you.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "528de1a36d64588d73023f379fb3cdc4c27d6655",
+  "latest_commit": 1798622843,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "files/git/README.md",
+  "readme": "# Git and rsync over SHH\n\n**Experimental. Use only a paired loopback test host with throwaway files.**\nThese jobs need the **exec** right, not just file access. The remote account\nmust have Git or rsync in its PATH. No SSH keys, SSH daemon or global Git\nconfiguration changes are needed. An interrupted push has an unknown outcome:\ncheck the remote ref before deciding whether to push again.\n\n## Use the command directly\n\nUse a paired `shh` with explicit `--tool` support. Git's scp-style syntax\npasses one shell command. Git can probe locally and request protocol v2;\nset `GIT_SSH_VARIANT=simple` only when intentionally avoiding that probe.\n\n```sh\nGIT_SSH_COMMAND=\"shh --tool\" git clone box:project.git\ngit -C project -c core.sshCommand=\"shh --tool\" fetch origin\ngit -C project -c core.sshCommand=\"shh --tool\" push origin HEAD\nrsync -ais -e \"shh --tool\" ./data/ box:backup/\n```\n\nDo not quote Git's shell command a second time. Give rsync `shh --tool` as\none `-e` argument. The dispatcher joins rsync's remote words once with\nspaces. `-s` protects the remote paths by sending them over the rsync\nprotocol. Plain `rsync -e shh` is not the tool interface.\n\n## Use `shh://`\n\nBuild `blood build files.git.main -o git-remote-shh` and put it next to the\ntrusted `shh` executable in an **absolute** directory on PATH. The helper\nadvertises Git's `connect` capability and replaces itself with `shh alias --\ngit-upload-pack /path` or `shh alias -- git-receive-pack /path`. It never\nbuilds a command string from the URL.\n\n```sh\ngit clone shh://box/absolute/path/to/repo.git\ngit -C repo fetch\ngit -C repo push origin HEAD\n```\n\nThe URL supplies a paired alias, not a username, password, host address or\nport. Repositories use absolute UTF-8 paths, with percent encoding for reserved\ncharacters. Alias characters are ASCII letters, digits, dot, underscore and\nhyphen, starting with a letter or digit. Unsupported Git service requests,\noptions in the host position and malformed URLs fail closed. This does not\nmake an SSH-only hosting service understand SHH.\n\n## Check an interrupted push without pushing twice\n\nThe same binary offers two optional commands by invocation name. In a fresh\ntools directory on PATH alongside the test `shh`, link the names without\nreplacing any installed command:\n\n```sh\nln -s git-remote-shh git-shh-push\nln -s git-remote-shh shh-sync\ngit shh-push shh://box/absolute/path/to/repo.git review\n```\n\n`git shh-push` resolves HEAD to a commit and prints the exact object ID and\ndestination branch before making **one** ordinary, non-forced push. A failed\npush stays nonzero. After failure it runs one read-only `ls-remote` and says\nwhether that branch currently points to the pinned commit, points elsewhere,\nwas not advertised, or could not be checked. If disconnected, repeat only\nthe read with `git shh-push --check shh://box/absolute/path/to/repo.git review\n<object-id>` using the printed ID. A match proves the current tip, **not**\nwhich push set it or whether a hook ran. Only `--check` returns zero for an\nobserved match without a push acknowledgment.\n\n## Resume a sync and check equal-size changes\n\n```sh\nshh-sync ./tree/ box:backup/\nshh-sync box:backup/ ./restored/\n```\n\nThis runs rsync over SHH with checksums, protected arguments, itemized changes,\nstatistics and a private partial directory. Repeat the command to reuse data\nafter a drop. The previous complete file stays visible during transfer. Use\nonly private trees and **reserve `.shh-rsync` for temporary data** in each\ndirectory; rsync excludes this name from the source. It copies regular files,\npermissions, modification times, directories and symlinks, without deleting\nunrelated entries. Checking contents costs extra reads. These are rsync\nfeatures, not a new delta algorithm: an expert using the same options on\nanother transport can get the same behavior. Use `rsync -e \"shh --tool\"`\ndirectly for other layouts and options.\n\n## Linux ZIP staging\n\nBuild the helper once from the same revision as the packaged client. In\nthe fresh release staging directory, stage all three as executable regular\nfiles so extraction doesn't depend on symlink support. No system install:\n\n```sh\nblood build files.git.main -o build/git-remote-shh\ninstall -m 0755 build/git-remote-shh build/git-shh-push\ninstall -m 0755 build/git-remote-shh build/shh-sync\nsha256sum build/git-remote-shh build/git-shh-push build/shh-sync\n```\n\nInclude those paths in `SHA256SUMS` with the other payload files. Verify\nthe hashes and executable modes again after a fresh extraction. Require\npaired `--tool` support before shipping `shh-sync`. Do not bundle the\nfixture, SSH credentials, Git or rsync; users need Git or rsync installed\non the relevant endpoints. `git-remote-shh` and `git shh-push` still use\nliteral `shh alias -- program path`, not `--tool`.\n\n## Reproduce the local checks\n\nFrom the checkout root with Blood 0.0.26, Python 3, Git and rsync installed.\nThe `forward` fixture supplies the ordinary command stream. The driver creates\nits own temporary home and a test-only dispatcher for the `fixture` alias. It\ncopies a public commit from the checkout into a private bare repository,\npushes a large random blob under a tag, then checks the remote blob, the\ncheckout, all mirror refs and the resulting files after three rsync runs.\nIt then withholds the final receive-pack reply after updating a real ref,\ncounts receive-pack starts and independently checks the remote ref. It\ninterrupts an upload in progress, reports sender bytes after restart and\nchecks for repair of a same-size, same-time corruption, comparing default\nrsync, `shh-sync` and manually matched rsync options. These fault injections\nare local controls only.\n\n```sh\nblood pkg fetch\nblood test --engine native files/git/\nblood check files/git/\nblood lint files/git/\nblood build files.git.main -o ./git-remote-shh\nblood build forward.local.main -o ./exec-local\npython3 files/encrypted/loopback.py python3 files/test_tools.py --exec-local ./exec-local --helper ./git-remote-shh --mib 128\n```\n\nTo exercise the same paths over QUIC, build `forward.encrypted.main` instead\nof `forward.local.main` and pass that binary to `--exec-local`. The driver\nstill uses a test-only alias and synthetic repositories, not paired CLI\nproof.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

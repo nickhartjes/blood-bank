@@ -1,0 +1,60 @@
+{
+  "key": "danieljohnmorris/blood-nats",
+  "owner": "danieljohnmorris",
+  "repo": "blood-nats",
+  "path": "",
+  "repo_id": 1515947666,
+  "first_party": false,
+  "name": "blood_nats",
+  "version": "0.1.2",
+  "toolchain": "0.0.26",
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood, caps: [], zero-FFI sans-I/O NATS Core & JetStream protocol library for Blood v0.0.26",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "blood-so",
+    "jetstream",
+    "messaging",
+    "nats",
+    "pubsub",
+    "sans-io"
+  ],
+  "default_branch": "main",
+  "latest_sha": "191c68790d9a734f4b2a93e9a7b0a4196accf32b",
+  "latest_commit": 1798582241,
+  "versions": [
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-nats\n\nPure-Blood, zero-capability (`caps: []`), zero-FFI sans-I/O **NATS Core & JetStream** wire protocol engine for [Blood](https://blood-lang.org) `v0.0.26`.\n\n[![CI](https://github.com/danieljohnmorris/blood-nats/actions/workflows/ci.yml/badge.svg)](https://github.com/danieljohnmorris/blood-nats/actions/workflows/ci.yml)\n[![blood.so](https://img.shields.io/badge/blood.so-listed-dc1f3a)](https://blood.so/project/danieljohnmorris--blood-nats/?utm_source=github&utm_medium=badge)\n\n## Features\n\n- **Pure Blood, `caps: []`, zero C/FFI:** deterministic sans-I/O protocol engine that integrates with any socket, TLS stack, or deterministic test harness.\n- **NATS Core wire protocol:** `INFO`, `CONNECT`, `PUB`, `HPUB`, `SUB`, `UNSUB`, `MSG`, `HMSG`, `PING`, `PONG`, `+OK`, `-ERR`, with UTF-8 subject support.\n- **Stateful incremental streaming parser:** safe down to 1-byte TCP chunks without reparsing control lines, enforces coherent buffer & payload bounds (`max_buffer >= max_payload + MAX_CONTROL_LINE_BYTES + 4`), rejects bare CR/LF and control bytes, and transitions to a terminal failed state on framing errors until `reset()`.\n- **Strict `NATS/1.0` header codec:** incremental byte-level parser with `MAX_HEADER_BLOCK_BYTES` (64 KiB) and `MAX_HEADERS` (128) limits, exact case-sensitive (`get_exact` / `get_all_exact`) and case-insensitive (`get` / `get_all`) lookup, plus `503 No Responders`, `100 Idle Heartbeat`, and `408 Request Timeout`.\n- **Hardened `ClientSession` state machine:**\n  - Caller-supplied unique per-session `inbox_prefix` (prevents cross-client reply collisions; reply subjects are not authentication mechanisms).\n  - Secure-by-default TLS gating: requires verified TLS whenever the server requires TLS, `opts.tls_required` is set, or credentials are configured (unless `allow_plaintext_credentials: true` is explicitly set). Enforces strict parser epoch isolation across TLS upgrade.\n  - Explicit handshake epoch barrier (`HandshakeQueued` → `take_outbound()` → `AwaitHandshakeResponse` → `Connected`), rejecting inbound bytes until handshake frames are drained.\n  - Separate bounded keepalive `PONG` tracking (`MAX_PENDING_PONGS = 64`) so server `PING`s never abort a session under full application outbound backpressure.\n  - Transactional `request()` with `RequestHandle`, `cancel_request()`, sans-I/O `expire_requests(now_ms)`, and strictly wire-ordered `deferred_unsubs` (always emitted after queued `SUB`s) on `take_outbound()`.\n  - Explicit `PollResult` (`Event`, `NeedInput`, `NeedOutput`, `Yield`, `Closed`) for clean sans-I/O host scheduling.\n- **JetStream support:** `parse_pub_ack()` with structured `JsApiError` envelope handling, `JsAck` (`+ACK`, `-NAK`, `+WPI`, `+TERM`), and validated stream/consumer API subject builders.\n- **Credential redaction & diagnostic sanitization:** `ConnectOpts`, `ServerInfo`, `Message`, `RequestHandle`, `Error`, `ServerOp`, and `SessionEvent` omit credentials and payloads in `Show` (note: raw outbound `CONNECT` wire bytes contain credentials when configured and must never be logged; diagnostic sanitization prevents log injection rather than redacting arbitrary printable secrets).\n\n## Scope & Memory Notes\n\n- **Protocol scope:** `ClientSession` supports static credentials (`user`, `pass`, `auth_token`, static `jwt`/`sig`) over TLS or plaintext; dynamic server-nonce NKey/JWT challenge signing is outside the `caps: []` session helper (use `encode_connect` after inspecting `ServerInfo.nonce`). Numeric positive SIDs (`>= 1`), `MAX_CONTROL_LINE_BYTES` (4096), `MAX_HEADER_BLOCK_BYTES` (64 KiB), `MAX_HEADERS` (128), 128-byte header names, and 4096-byte header values are enforced as connection-fatal local safety ceilings.\n- **Memory behavior:** `blood-nats` encodes outbound frames into `std.bytes.Bytes`, appends them into the session's bounded outbound queue (`max_outbound_bytes`, preflighted before large payload allocations), and returns a `Vec<u8>` on `take_outbound()`. Inbound messages copy validated payload bytes into `Message.payload`.\n\n## Installation\n\n```bash\nblood pkg add github:danieljohnmorris/blood-nats\n```\n\n## Quickstart\n\n```blood\nimport nats\n\nlet opts = nats.ConnectOpts {\n    name: \"order-worker\"\n    headers: true\n    no_responders: true\n}\n// Generate a unique per-session inbox prefix from host entropy.\nlet session = nats.ClientSession.new(opts, \"_INBOX.9f4c2a8b7e1d4c3a\")?\n\n// Feed bytes from your TCP/TLS socket:\nsession.feed_inbound(socket_bytes)?\nwhile true {\n    match session.next_event()? {\n        .Event(ev) => match ev {\n            .TlsUpgradeRequired(_info) => {\n                // Perform TLS handshake + peer verification on socket, then:\n                session.mark_tls_established()?\n            }\n            .Connected(_info) => {\n                let handle = session.request(\"orders.validate\", payload, .Some(now_ms + 5000))?\n            }\n            .Reply { request, message } => { /* correlate by request */ }\n            .NoResponders(request) => { /* handle 503 No Responders */ }\n            .Message(msg) => { /* handle subscription delivery */ }\n            .InfoUpdated(_info) => {}\n            .ServerError { message, fatal } => { /* if fatal, close socket */ }\n            .Pong => {}\n        }\n        .Yield => continue\n        .NeedOutput => {\n            // Flush outbound bytes to socket before continuing to poll:\n            let out = session.take_outbound()\n            /* write `out` to socket */\n        }\n        .NeedInput => break\n        .Closed => break\n    }\n}\n\n// Flush queued outbound bytes to your socket (also advances HandshakeQueued -> AwaitHandshakeResponse):\nlet out = session.take_outbound()\n```\n\n## Verification\n\n```bash\nblood check --all-errors\nblood lint\nblood test\nBLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1 blood test --release\n```\n\n## License\n\nMIT License — Copyright (c) 2026 Daniel John Morris. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

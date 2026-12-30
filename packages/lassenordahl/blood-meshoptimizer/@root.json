@@ -1,0 +1,70 @@
+{
+  "key": "lassenordahl/blood-meshoptimizer",
+  "owner": "lassenordahl",
+  "repo": "blood-meshoptimizer",
+  "path": "",
+  "repo_id": 1510537956,
+  "first_party": false,
+  "name": "blood_meshoptimizer",
+  "version": "0.1.1",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Mesh simplification, levels of detail (LOD), and vertex cache, overdraw and vertex fetch optimization for the Blood language. A port of meshoptimizer",
+  "topics": [
+    "3d",
+    "3d-graphics",
+    "blood",
+    "blood-lang",
+    "blood-language",
+    "computational-geometry",
+    "decimation",
+    "game-development",
+    "geometry",
+    "gpu",
+    "level-of-detail",
+    "lod",
+    "mesh",
+    "mesh-optimization",
+    "mesh-processing",
+    "mesh-simplification",
+    "meshoptimizer",
+    "triangle-mesh",
+    "vertex-cache"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1874081245703e19efa092d10584dfbec61b6eb2",
+  "latest_commit": 1798586865,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-meshoptimizer\n\n[![A human heart with its arteries and veins in red, with its triangles outlined.](site/preview/card.png)](https://lassenordahl.github.io/blood-meshoptimizer/)\n\nA [Blood](https://blood-lang.org) port of [meshoptimizer](https://github.com/zeux/meshoptimizer),\na library that simplifies triangle meshes and reorders them for faster rendering.\n\nIt returns the same indices as meshoptimizer 1.3 ([comparison](#output-compared-with-meshoptimizer)).\nIncluded in 0.1:\n\n- Simplification, with normals, colors and texture coordinates taken into account\n- Levels of detail (LOD)\n- Vertex cache, overdraw and vertex fetch optimization\n- Meshlets, with bounds for culling\n- Merging of duplicate vertices\n- Vertex cache and vertex fetch analysis\n\nTriangle strips, compression and some other parts are [not included](https://github.com/lassenordahl/blood-meshoptimizer/blob/main/PLAN.md).\nTo decode meshes compressed with meshoptimizer, such as glTF files with `EXT_meshopt_compression`, use\n[blood-meshopt](https://github.com/TON14/blood-meshopt).\n\n[Demo](https://lassenordahl.github.io/blood-meshoptimizer/) · [API reference](https://lassenordahl.github.io/blood-meshoptimizer/docs/)\n\n## Install\n\n```sh\nblood pkg add github:lassenordahl/blood-meshoptimizer@v0.1.1 --name=blood_meshoptimizer\nblood pkg add math\n```\n\nThe package is named `blood_meshoptimizer` because Blood package names can't contain hyphens.\n\n## Use\n\n```blood\nnamespace hills\n\npub fn main() needs { std.sys.Host } fails { std.sys.IoError, blood_meshoptimizer.Error } {\n    // Hills on a 100 by 100 grid: 20,000 triangles.\n    let points: Vec<math.Vec3> = []\n    let indices: Vec<u32> = []\n    for i in 0u64..101 * 101 {\n        let (x, y) = ((i % 101).to_f32() * 0.1, (i / 101).to_f32() * 0.1)\n        points.push(math.Vec3.new(x, y, std.f32.sin(x) * std.f32.cos(y)))\n        if i % 101 == 100 || i / 101 == 100 { continue }\n        let a = i.to_u32()\n        for corner in [a, a + 1, a + 102, a, a + 102, a + 101] { indices.push(corner) }\n    }\n\n    // Down to 1,000 triangles. The indices still refer to `points`.\n    let small = blood_meshoptimizer.simplify(points, indices, 1000)?\n    std.sys.Stdio.write_out(\"${small.indices.len() / 3} triangles, error ${small.error}\\n\")?\n\n    // Order the triangles for the GPU, then drop the vertices that are no longer used.\n    let ordered = blood_meshoptimizer.optimize_vertex_cache(points.len(), small.indices)?\n    let remap = blood_meshoptimizer.optimize_vertex_fetch(points.len(), ordered)?\n    let (new_points, new_indices) = (remap.vertices(points), remap.indices(ordered))\n    std.sys.Stdio.write_out(\"${new_points.len()} vertices, ${new_indices.len()} indices\\n\")?\n}\n```\n\n| Task | Call |\n|---|---|\n| Simplify a mesh to a number of triangles | `simplify(points, indices, 1000)?` |\n| As few triangles as possible, up to an error of 1% of the size | `simplify(points, indices, 0, Options { max_error: 0.01 })?` |\n| As few triangles as possible, up to an error in the units of the points | `simplify(points, indices, 0, Options { max_error: 0.05, absolute_error: true })?` |\n| Make levels of detail | `lods(points, indices, 5)?` |\n| Simplify a part of a larger mesh | `simplify(points, indices, 1000, Options { lock_border: true })?` |\n| Simplify many meshes with the same memory | `Simplifier.new()`, then `simplifier.simplify(points, indices, 1000)?` |\n| Simplify with normals, colors or texture coordinates | `simplifier.simplify_with(count, indices, 1000, weights, locks, options) { vertex, k => ... }?` |\n| Merge vertices with the same position | `weld(points, indices)?` |\n| Merge vertices with the same position and attributes | `weld_with(count, indices, words) { vertex, k => ... }?` |\n| Order triangles for the vertex cache | `optimize_vertex_cache(points.len(), indices)?` |\n| Order triangles for less overdraw | `optimize_overdraw(points, indices)?` |\n| Order vertices, and drop unused ones | `optimize_vertex_fetch(points.len(), indices)?` |\n| Split a mesh into meshlets, for mesh shaders and cluster culling | `build_meshlets(points, indices)?`, then `meshlets.optimize()` |\n| Get the sphere and normal cone of a meshlet | `meshlets.bounds(i, points)` |\n| Measure the order of a mesh | `analyze_vertex_cache(points.len(), indices)?`, `analyze_vertex_fetch(points.len(), indices, size)?` |\n\n[`examples/pipeline`](https://github.com/lassenordahl/blood-meshoptimizer/blob/main/examples/pipeline/pipeline.blood)\nextrudes a polygon with [blood-earcut](https://github.com/lassenordahl/blood-earcut), simplifies it,\nand builds a [bloodvh](https://github.com/lassenordahl/bloodvh) tree from the result.\n\n## Notes\n\n- `indices` has three indices into `points` per triangle. Simplified indices refer to the original\n  `points`, so all levels of detail can share one vertex buffer.\n- Use `weld` first if a mesh has separate vertices for every triangle. Separate vertices at the same\n  position are a seam, and seams limit simplification.\n- `simplify` can return more triangles than requested. It stops when no edge can collapse without\n  flipping triangles or breaking borders and seams. With a low target and no `max_error`, a small\n  mesh can lose all its triangles.\n- `error` is an estimate, not an upper bound. It is a fraction of the longest side of the bounding\n  box, or in the units of the points with `Options.absolute_error`. With attributes, it includes\n  their error.\n- The bounding box includes points that no triangle uses. For a part of a larger mesh, use\n  `absolute_error`, or drop the unused points with `optimize_vertex_fetch`.\n- `simplify_with` takes vertices in any layout. `value(vertex, 0)` to `value(vertex, 2)` are the\n  position, and the attributes follow. Weights of about 1 suit normals and colors, and 10 to 100\n  texture coordinates.\n- Optimize in this order: `simplify`, `optimize_vertex_cache`, `optimize_overdraw`,\n  `optimize_vertex_fetch`.\n- The slice returned by a `Simplifier` is valid until its next call. The other functions return a\n  `Vec`.\n- Indices out of range are rejected with an `Error`. The simplifier also rejects NaN and infinite\n  coordinates.\n\n## Speed\n\nTimes in milliseconds; lower is better. Best of three to nine runs, single-threaded, on an Intel\ni9-11900K under Linux.\n\n| Job | blood-meshoptimizer | [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3, C++ | [meshopt-pure](https://crates.io/crates/meshopt-pure) 1.3.0, Rust | [meshoptimizer-rs](https://crates.io/crates/meshoptimizer-rs) 0.2.20, Rust | [meshoptimizer](https://www.npmjs.com/package/meshoptimizer) 1.3.0, npm |\n|---|---:|---:|---:|---:|---:|\n| 6,173,694 triangles to 617,360 | **3,740** | 12,360 | 13,093 | 13,269 | 14,521 |\n| 999,698 triangles to 99,969 | **256** | 332 | 348 | 359 | 396 |\n| 999,698 triangles to 9,995 | **291** | 373 | 376 | 386 | 414 |\n| 150,000 triangles to 37,500, with normals and UVs | **107** | 139 | 140 | 148 | 166 |\n| 288 triangles to 143, 1,000 times | 28 | **27** | 30 | 29 | 44 |\n| Merge the vertices of a mesh without indices | **38** | 53 | 47 | 48 | – |\n| Vertex cache order, 999,698 triangles | 76 | **69** | 77 | 73 | – |\n| Vertex cache order, 6,173,694 triangles | 2,792 | **2,589** | – | – | – |\n| Overdraw order, 999,698 triangles | 17 | **12** | 13 | 14 | – |\n| Vertex fetch order, 999,698 triangles | 5.9 | **3.5** | 4.1 | 3.9 | – |\n\nThe first mesh is a [3D scan](#credits), and the one with normals is a smaller version of it. The\nothers are generated. All libraries return the same triangles.\n\n- For the first row, most of the difference is from sorting the vertices of the scan before\n  simplifying. The other libraries work in the order of the file.\n- With normals, and for the small mesh, blood-meshoptimizer and meshoptimizer-rs reuse their memory\n  between runs. The C++ allocates it on every call. For the vertex cache and overdraw, the C++ reuses\n  its output buffer, and blood-meshoptimizer does not.\n- The C++ is built with Clang, `-O3`, for x86-64-v3. Fused multiply-adds are off, because they\n  change the result. The Rust ports are built for x86-64-v3 as well.\n- The npm package is the C++ library compiled to WebAssembly, run in Node.\n- The [meshopt](https://crates.io/crates/meshopt) crate calls the C++ library, so it has no column of\n  its own.\n- The C++ is faster at simplifying small meshes and at ordering triangles and vertices.\n\n`bench/run.sh` runs the benchmark.\n\n### Output compared with meshoptimizer\n\n`bench/same.sh` compares every index and error with meshoptimizer 1.3 in C++, bit for bit, for\nsimplification, vertex cache, overdraw, vertex fetch, vertex merging and analysis:\n\n| Meshes | Different |\n|---|---:|\n| 24 fixed: the meshes above, with different options | 0 |\n| 12,000 random, some of them damaged | 0 |\n\n## Credits\n\n- [meshoptimizer](https://github.com/zeux/meshoptimizer) by Arseny Kapoulkine\n  ([MIT license](https://github.com/zeux/meshoptimizer/blob/master/LICENSE.md)). Every algorithm here is ported\n  from it. For large meshes with vertices in a scattered order, this port sorts a copy along a Morton\n  curve first, which does not change the result.\n- Simplification is based on [Surface Simplification Using Quadric Error Metrics](https://www.cs.cmu.edu/~garland/Papers/quadrics.pdf)\n  by Michael Garland and Paul Heckbert, and attributes on [New Quadric Metric for Simplifying Meshes with Appearance Attributes](https://hhoppe.com/newqem.pdf)\n  by Hugues Hoppe.\n- Vertex cache optimization is based on [Linear-Speed Vertex Cache Optimisation](https://tomforsyth1000.github.io/papers/fast_vert_cache_opt.html)\n  by Tom Forsyth, and overdraw optimization on [Fast Triangle Reordering for Vertex Locality and Reduced Overdraw](https://gfx.cs.princeton.edu/pubs/Sander_2007_%3ETR/tipsy.pdf)\n  by Pedro Sander, Diego Nehab and Joshua Barczak.\n- Demo mesh: [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html), © The Database\n  Center for Life Science licensed under [CC Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).\n  Its parts are joined into one mesh and simplified.\n- Benchmark mesh: [Abraham Lincoln Mills Life Mask](https://3d.si.edu/object/3d/abraham-lincoln-mills-life-mask:c02c239d-5ebf-4a7a-a368-e2288bbf4b31),\n  Smithsonian Institution, listed as CC0 on [its Sketchfab page](https://sketchfab.com/3d-models/abraham-lincoln-mills-life-mask-a888a9926abb4691a0b91d4eee24b61e).\n\n## Related libraries\n\n- [bloodvh](https://lassenordahl.github.io/bloodvh/): raycasts, overlap tests and closest points on triangle meshes\n- [blood-earcut](https://lassenordahl.github.io/blood-earcut/): polygon triangulation and extrusion\n- [geo](https://github.com/adonm/blood-geo): GeoJSON, WKT and WKB, polygon clipping and joining, map projections\n- [geoio](https://github.com/adonm/blood-geoio): Shapefile, FlatGeobuf, GeoPackage and other map files\n- [pmtiles](https://github.com/adonm/blood-pmtiles): PMTiles and MBTiles map tiles\n\n## Versions\n\nTested with Blood 0.0.19, 0.0.22 and 0.0.26. 0.1.x releases have no breaking changes. See the\n[changelog](https://github.com/lassenordahl/blood-meshoptimizer/blob/main/CHANGELOG.md).\n\n## License\n\n[MIT](https://github.com/lassenordahl/blood-meshoptimizer/blob/main/LICENSE). The licenses of\n[meshoptimizer](https://github.com/zeux/meshoptimizer) and of the demo mesh are in\n[`NOTICE`](https://github.com/lassenordahl/blood-meshoptimizer/blob/main/NOTICE). This project is not\naffiliated with meshoptimizer.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

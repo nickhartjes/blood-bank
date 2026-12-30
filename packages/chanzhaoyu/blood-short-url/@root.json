@@ -1,0 +1,86 @@
+{
+  "key": "chanzhaoyu/blood-short-url",
+  "owner": "Chanzhaoyu",
+  "repo": "blood-short-url",
+  "path": "",
+  "repo_id": 1516017167,
+  "first_party": false,
+  "name": "blood-short-url",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": "blood_short_url.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "config",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Lightweight short link service in Blood with SQLite persistence, LRU caching, click analytics, and a React admin console.",
+  "topics": [
+    "blood-lang",
+    "short-url"
+  ],
+  "default_branch": "main",
+  "latest_sha": "57c92ffb0ae77eae0ca0f2a24a5620dadcf0898e",
+  "latest_commit": 1798618533,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "> [!WARNING]\n> Early pre-alpha software: APIs, configuration, database schema, and behavior may change incompatibly. It has not been hardened for production use.\n\n# Blood Short URL\n\nEnglish | [简体中文](README.zh-CN.md)\n\nA lightweight short link service written in Blood: SQLite persistence, in-memory LRU redirect cache, public 302 redirects, management API, password login, click analytics, and static frontend hosting.\n\n## Screenshots\n\n| Admin console | API docs |\n| --- | --- |\n| ![Admin console](docs/screenshots/admin.png) | ![API docs](docs/screenshots/docs.png) |\n\nThe admin console supports link management, search and filtering, bulk actions, QR codes, import/export, and click statistics. API docs are rendered locally from `/openapi.json` with Chinese/English switching and no CDN dependencies.\n\n## Performance\n\nLocal loopback measurements (Apple Silicon arm64, macOS, Blood v0.0.26 release build). These are order-of-magnitude references, not a production SLA.\n\n### Build size\n\n| Artifact | Raw | gzip | brotli |\n| --- | ---: | ---: | ---: |\n| Backend release binary | 5.58 MB | 2.85 MB | 2.09 MB |\n| Frontend `web/dist` (all files) | 716 KB | 220 KB | 192 KB |\n| On-demand docs chunk `DocsPage-*.js` | 139 KB | 40.5 KB | — |\n\n- Startup to a healthy `/health` response: ~16 ms.\n- `/docs` loads only the local `DocsPage` chunk and `/openapi.json` (~26 KB); Scalar is not used.\n- `/` is an inlined status page (~4.6 KB) served directly by the backend, independent of `WEB_DIR`.\n\n### Runtime resources\n\n| Scenario | Result |\n| --- | ---: |\n| Idle RSS / phys_footprint | ~5.8 MiB / 1.6 MB |\n| After 1000 cached links and clicks | phys_footprint plateaus at ~24 MB |\n| SQLite size (1000 links + 1000 clicks) | ~291 KB (~130–150 B per click) |\n\n### Throughput and latency\n\n| Endpoint | Method | Result |\n| --- | --- | ---: |\n| `GET /health` | sequential | p50 ≈ 0.085 ms, ~9,200 req/s |\n| `GET /health` | `ab -c 20 -n 5000` | ~29,000 req/s |\n| `GET /{uniqueCode}` | sequential, 1000 requests | p50 ≈ 19 ms, p95 ≈ 29 ms, ~49 req/s |\n| `GET /{uniqueCode}` | `ab -c 20 -n 500` | ~51 req/s |\n| `POST /api/url/shorten` | sequential, 1000 requests | ~22 ms/request, ~45 req/s |\n\nEach redirect records a click synchronously in SQLite; on this machine `fsync` takes ~20 ms and blocks the single-threaded event loop, so redirect throughput is ~50 req/s. Read paths are sub-millisecond. For high-concurrency redirects, consider async/batched click recording or SQLite write tuning.\n\n## Quick Start\n\nRequirements: Blood toolchain (pinned to `v0.0.26`), Clang, Node.js 22+, and pnpm.\n\n```sh\n# Backend (run from the repo root; reads .env from the current directory)\ncp .env.example .env        # set SECRET_KEY; optionally set ADMIN_PASSWORD\nblood run .                 # compile and run\nblood run . -- init         # initialize the database explicitly\nblood check\nblood test\nblood lint\n\n# Frontend (in a separate terminal)\ncd web\npnpm install --frozen-lockfile\npnpm dev                    # Vite dev server, proxies /api to 127.0.0.1:9031\npnpm typecheck\npnpm build                  # builds to web/dist/\npnpm gen:api                # regenerate types after editing openapi.json\n```\n\nRelease build:\n\n```sh\nblood build --release blood_short_url.main -o release/short-url\ncd web && pnpm build\n```\n\nArguments for `blood run` go after `--`. The OpenAPI contract lives in `web/public/openapi.json` and is validated against backend routes by `blood test`.\n\n## Configuration\n\nConfiguration is loaded from `.env` in the current working directory. See `.env.example`.\n\n| Key | Description |\n| --- | --- |\n| `DATABASE_URL` | Required, `file:<path>`; relative path in development, absolute path in production |\n| `SECRET_KEY` | Required, at least 16 characters; weak and placeholder values are rejected |\n| `ADMIN_PASSWORD` | Optional, at least 12 characters, must differ from `SECRET_KEY`; password login is disabled when unset |\n| `WEB_DIR` | Optional frontend build directory; enables `/admin`, `/admin/*`, `/docs`, `/assets/*`, and `/openapi.json` when it contains `index.html` |\n| `DOMAIN` | Origin used to generate `shortUrl`; defaults to `http://localhost:<PORT>` |\n| `HOST` | Listen address; defaults to `127.0.0.1`; non-production allows only `127.0.0.1` or `localhost` |\n| `PORT` | Listen port; defaults to `9031` |\n| `CACHE_TTL` / `CACHE_MAX_KEYS` | Redirect cache TTL in seconds (default `7200`; `0` disables the default TTL) and max entries (default `5000`) |\n| `NODE_ENV` | Set to `production` to enable production database checks |\n\nDatabase initialization:\n\n- `short-url init` (or `blood run . -- init` in development) idempotently creates the database, `Urls`/`Clicks` tables, and indexes, including parent directories.\n- Development auto-creates a missing database; production requires the database to exist and to be initialized first.\n- Only the initial schema is supported; migrations are not performed. Production refuses to start if `Urls` or `Clicks` is missing.\n\nAuthentication: management APIs accept either the `Secret-key` header or `Authorization: Bearer <token>`. `POST /api/auth/login` exchanges `ADMIN_PASSWORD` for an 8-hour in-memory token (invalidated on restart); `POST /api/auth/logout` revokes it. Failed logins are rate-limited (5 failures per 60 seconds → 429).\n\n## Deployment\n\nDeploy the `short-url` binary together with `web/dist/` from the same build. Example production `.env`:\n\n```sh\nNODE_ENV=production\nDATABASE_URL=file:/var/lib/short-url/short-url.db\nSECRET_KEY=<at-least-16-random-characters>\n# ADMIN_PASSWORD=<at-least-12-characters-and-different-from-SECRET_KEY>\nDOMAIN=https://s.example.com\nHOST=0.0.0.0\nPORT=9031\nWEB_DIR=/usr/local/share/short-url/web\n```\n\nInitialize the database once from the `.env` directory:\n\n```sh\ncd /var/lib/short-url\n/usr/local/bin/short-url init\n```\n\nRun with PM2:\n\n```sh\ncd /var/lib/short-url\npm2 start /usr/local/bin/short-url --name short-url --interpreter none\npm2 save\npm2 startup\n```\n\nUseful commands: `pm2 logs short-url`, `pm2 restart short-url`, `pm2 stop short-url`. Replace both the binary and frontend directory together when upgrading or rolling back.\n\n## Routes\n\n- `GET /` — minimal status page served directly by the backend; checks SQLite and returns `All systems operational` (200) or `Service unavailable` (503), independent of `WEB_DIR`.\n- `GET /health` — public JSON health check (`SELECT 1`).\n- `GET /{uniqueCode}` — public 302 redirect; records clicks on GET.\n- `POST /api/auth/login`, `POST /api/auth/logout` — password login and bearer logout.\n- `/api/url/*` — protected management API (create, list, detail, update, delete, stats).\n- `GET /admin`, `/admin/*`, `/docs` — frontend SPA routes; `GET /assets/*` and `GET /openapi.json` serve static assets when `WEB_DIR` is available.\n\n`/admin`, `/api`, `/assets`, `/docs`, `/health`, `/openapi.json` are reserved and cannot be used as short codes.\n\n## Project Layout\n\n```text\napp.blood              # routes, request handling, auth, static serving, SQLite init\nauth/                  # .env config, Secret-key checks, in-memory sessions and rate limits\nhome/                  # backend-served status page HTML/CSS\nurl/                   # cache, links, filters, models, click statistics\nweb/                   # React admin console and API docs\n  public/openapi.json  # OpenAPI contract source\n  src/                 # pages, components, API client, i18n, generated types\ndocs/screenshots/      # README screenshots\n.env.example\npackage.blood\npackage.lock\nAGENTS.md\n```\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

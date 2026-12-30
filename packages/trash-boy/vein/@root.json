@@ -1,0 +1,105 @@
+{
+  "key": "trash-boy/vein",
+  "owner": "trash-boy",
+  "repo": "vein",
+  "path": "",
+  "repo_id": 1514939846,
+  "first_party": false,
+  "name": "vein",
+  "version": "0.1.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": "vein.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "pty",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Process",
+        "Stdio"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "vt",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "terminal",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Process",
+        "Stdio",
+        "Tty"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Formally verified terminal runtime for coding agents — written in Blood (2.1 MB CLI/daemon/TUI + 1.8 MB native GPU desktop monitor)",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "coding-agents",
+    "formal-verification",
+    "pty",
+    "terminal-multiplexer",
+    "tui"
+  ],
+  "default_branch": "main",
+  "latest_sha": "80f64d084bfc1b5799965f87f84276d333daa478",
+  "latest_commit": 1798461829,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# vein\n\n**A formally verified terminal runtime for coding agents — written in [Blood](https://blood-lang.org).**\n\n**English** · [简体中文](README.zh-CN.md)\n\n`vein` keeps your coding agents (Claude Code, Codex, OpenCode, interactive shells, build watchers) alive inside persistent pseudo-terminals behind a single-threaded `kqueue`/`epoll` daemon. Detach without stopping work, see at a glance which agent is **working**, **blocked**, or **idle**, let agents coordinate over a local Unix socket (`wait --output`, `keys`, `events`), or monitor everything in a **1.8 MB native GPU desktop window** or **interactive TUI**.\n\n<p align=\"center\">\n  <img src=\"docs/vein-ui.png\" alt=\"Vein native GPU desktop monitor written in Blood pkg/ui\" width=\"880\"><br>\n  <sub><code>vein-ui</code> — 1.8 MB native GPU desktop monitor built with Blood's <code>pkg/ui</code> (zero Electron).</sub>\n</p>\n\n## Highlights\n\n- **Tiny & instant:** `vein` CLI + daemon + VT + TUI is **2.1 MB** (**~2.5 ms** median startup, **3.0 MB** idle daemon RSS); `vein-ui` native GPU monitor is **1.8 MB**.\n- **Formally verified session lifecycle:** exhaustive state-space model checking via Blood's `pkg/verify` (`deadlock: true`) plus shrinking `std.Tape` property tests.\n- **Statically linear PTY ownership:** Blood's linear type checker proves at compile time that every `pty.Pty` handle is closed cleanly on every exit path.\n- **Built-in VT100 & `OSC 133` emulation:** powered by Blood's `pkg/vt` for clean plain-text `read`, instant styled screen replay on `attach`, and prompt-mark tracking.\n- **Dual-signal `blocked` detection:** combines kernel `pty.LineMode.CanonicalNoEcho` (`ICANON` + `!ECHO` for password prompts) with screen-tail approval heuristics (`[y/N]`, `Allow once`, `Do you want to proceed`, etc.).\n- **Agent-native primitives:** `wait --until blocked|idle|ready|exited`, `wait --output <text>`, `keys <name> enter esc up ctrl+c`, live NDJSON `events` stream, plus ready-to-use [`skills/vein/SKILL.md`](skills/vein/SKILL.md).\n\n> **Platform support:** macOS (Apple Silicon, macOS 15+) and Linux (`x86_64` / `arm64`), matching Blood's tier-1 POSIX targets. Tested on Blood `0.0.25`.\n\n---\n\n## Quick Start\n\n### 1. Build from source\n\nInstall [Blood](https://github.com/anomalyco/blood#get-started), then:\n\n```sh\ngit clone https://github.com/trash-boy/vein && cd vein\n\n# Build CLI + daemon + TUI (2.1 MB, works on macOS & headless Linux)\nblood pkg fetch\nblood check --all-errors && blood test && blood lint\nblood build vein.main -o ./vein\n\n# Optional: build native GPU desktop monitor (1.8 MB, macOS Metal / Linux Vulkan)\ncd desktop && blood pkg fetch && blood build vein_ui.main -o ../vein-ui && cd ..\n```\n\n### 2. Run, detach, monitor\n\n```sh\n# Start coding agents or long-running tasks in the background (auto-starts daemon)\n./vein run --bg --name claude -- claude\n./vein run --bg --name tests  -- cargo watch -x test\n\n# See who is working, blocked, or idle\n./vein ls\n# NAME              STATE      PID      ATT  DETAIL\n# claude            ▲ blocked  69798    0    [approval prompt] Do you want to proceed? [y/N]\n# tests             ● working  69790    0    Compiling...\n\n# Attach interactively — Ctrl+\\ or Ctrl+B d detaches without stopping the process\n./vein attach claude\n\n# Open the interactive TUI dashboard\n./vein tui\n\n# Or launch the native GPU desktop monitor\n./vein-ui\n```\n\n### 3. Agent-to-agent coordination\n\n```sh\n# Start a dev server and wait for exact readiness text\nvein run --bg --name api -- npm run dev\nvein wait api --output \"listening on :8730\" --timeout 30\n\n# Spawn a sub-agent, wait until it asks for approval or settles, inspect, answer with named keys\nvein run --bg --name reviewer -- codex\nvein wait reviewer --until ready --timeout 180 --json\nvein read reviewer --lines 60\nvein keys reviewer y enter\n\n# Stream real-time lifecycle events as NDJSON\nvein events\n```\n\n### 4. Runnable examples\n\nThe [`examples/`](examples/) directory includes self-contained scripts you can run right after building `./vein`:\n\n- [`examples/agent-handoff.sh`](examples/agent-handoff.sh) — spawn an agent, block on `wait --until blocked`, inspect VT output, reply with `vein keys y enter`, wait for exit.\n- [`examples/dev-server-wait.sh`](examples/dev-server-wait.sh) — start a server in the background, wait deterministically via `wait --output \"listening on ...\"`, interrupt cleanly with `keys ctrl+c`.\n- [`examples/event-watcher.sh`](examples/event-watcher.sh) — stream real-time NDJSON lifecycle events via `vein events`.\n\n```sh\n./examples/agent-handoff.sh\n./examples/dev-server-wait.sh\n./examples/event-watcher.sh\n```\n\n---\n\n## CLI Reference\n\n| Command | Description |\n| --- | --- |\n| `vein` | Open interactive TUI dashboard (falls back to `ls` when piped) |\n| `vein run [--bg] [--name N] [--cwd D] [-- CMD...]` | Spawn a persistent PTY session (attaches unless `--bg` or non-TTY) |\n| `vein ls [--json]` | List sessions with live `starting / working / blocked / idle / exited` state |\n| `vein attach <name>` | Attach interactively with VT replay (`Ctrl+\\` or `Ctrl+B d` detaches) |\n| `vein read <name> [--lines N] [--raw]` | Read clean VT plain text (default 50 lines) or raw VT stream |\n| `vein send <name> [--no-enter] [--ctrl-c] <text...>` | Send text or Ctrl-C to a running session |\n| `vein keys <name> <key...>` | Send named keys (`enter`, `esc`, `up`, `down`, `left`, `right`, `tab`, `space`, `bs`, `ctrl+c`, ...) |\n| `vein wait <name> [--until ...] [--output TEXT] [--timeout S] [--json]` | Block until target state, substring output match, or exit |\n| `vein events [--session NAME] [--count N]` | Stream live session lifecycle events (`started`, `state`, `exited`, `killed`, `attached`, `detached`) as NDJSON |\n| `vein kill <name \\| --all>` | Terminate one or all sessions |\n| `vein tui` | Multi-session TUI (`↑/↓/j/k` select, `Enter` attach, `s` send, `n` new, `x` kill, `q` quit) |\n| `vein daemon [start\\|stop\\|status\\|--foreground]` | Manage the background PTY daemon |\n| `vein-ui [--socket PATH] [--demo] [--screenshot OUT.png]` | Native GPU desktop monitor window (`desktop/`) |\n\nGlobal flags: `--socket PATH` (overrides `$VEIN_SOCKET` / `~/.vein/vein.sock`), `-V/--version`, `-h/--help`.\n\n---\n\n## Architecture\n\n```text\n  vein CLI  ·  vein tui  ·  vein-ui (pkg/ui GPU)  ·  Coding Agents\n                            │\n                            │ NDJSON over Unix Domain Socket (0o600)\n                            ▼\n  ┌──────────────────────────────────────────────────────────────┐\n  │  vein daemon (single-threaded std.sys.Poll event loop)       │\n  │                                                              │\n  │  • Linear Vec<Session> owning pty.Pty handles (0 leaks)      │\n  │  • pkg/vt Terminal per session (OSC 133 + clean snapshots)   │\n  │  • Pure SessionMachine FSM + Dual-Signal Activity Classifier │\n  │  • Waiter queue (--until / --output) + NDJSON event stream   │\n  └──────────────────────────────────────────────────────────────┘\n                            │\n                            ▼\n        Persistent Child PTYs (Claude Code, Codex, OpenCode, Shells)\n```\n\n### Repository Layout\n\n| Path | Role |\n| --- | --- |\n| [`state.blood`](state.blood) | Pure `SessionMachine` FSM & multi-signal agent activity detector (zero I/O) |\n| [`verify_tests.blood`](verify_tests.blood) | Exhaustive `pkg/verify` model checking + `std.Tape` property tests |\n| [`proto.blood`](proto.blood) | `@derive(std.Json)` NDJSON wire protocol, Base64 framing & named key encoder |\n| [`daemon.blood`](daemon.blood) | Single-threaded `kqueue`/`epoll` PTY multiplexer daemon |\n| [`client.blood`](client.blood) | Detached daemon auto-launcher, RPC/event client & raw-TTY `attach` |\n| [`tui.blood`](tui.blood) | Interactive multi-session TUI built on `pkg/terminal` |\n| [`main.blood`](main.blood) | CLI entrypoint & Unicode-aligned table formatting |\n| [`desktop/`](desktop/main.blood) | Native GPU desktop monitor app (`vein-ui`) built on `pkg/ui` + `pkg/ui/app` |\n| [`skills/vein/SKILL.md`](skills/vein/SKILL.md) | Ready-to-use Coding Agent skill |\n| [`scripts/e2e.sh`](scripts/e2e.sh) | 10-stage live PTY / Unix socket / TUI end-to-end test suite |\n\n---\n\n## Formal Verification (`pkg/verify`)\n\n[`verify_tests.blood`](verify_tests.blood) exhaustively explores the full reachable state space of `SessionMachine` (`deadlock: true`) across client attach/detach, output/approval/password/idle transitions, multi-target waiters, and process exit/kill, proving all 6 safety invariants:\n\n1. **Monotonic termination** — an exited session never resurrects into `working`, `blocked`, or `idle`.\n2. **Detach isolation** — detaching a client never kills or mutates a live session's state.\n3. **Zero waiter starvation on exit** — when a session exits or is killed, every pending waiter wakes (`total_waiters == 0`).\n4. **Immediate waiter soundness** — no waiter remains held while its condition is already satisfied.\n5. **Bounded attachment count** — attached client count never underflows or exceeds bounds.\n6. **Consistent block metadata** — `block_reason` is always `None` outside `AgentState.Blocked`.\n\nRun the full verification gate:\n\n```sh\nblood check --all-errors\nblood test\nblood lint\nblood build vein.main -o ./vein\n./scripts/e2e.sh ./vein\n```\n\n---\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "key": "vampirichq/vamp_pagination",
+  "owner": "VampiricHQ",
+  "repo": "vamp_pagination",
+  "path": "",
+  "repo_id": 1516904985,
+  "first_party": false,
+  "name": "vamp_pagination",
+  "version": "0.0.1",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Named offset pages, forward keysets and HTML pagination for Vampiric Web in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "b929a9f859ab1220a9da9663187ffa3ee485e092",
+  "latest_commit": 1798598798,
+  "versions": [
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# vamp_pagination\n\nBlood 0.0.24 package for named Pagy-style lists. Use forward keysets for changing data and numbered pages for short lists with a known count. The package has no runtime effects.\n\n## Install\n\nRun from a generated Vampiric app with Blood 0.0.24.\n\n```sh\nblood pkg add github:VampiricHQ/vamp_pagination@v0.0.1\nvamp check\nvamp test\n```\n\nFor a vendored alternative, copy the package's `package.blood`, `pagination.blood` and `navigation.blood` to `vendor/vamp_pagination/`. Add `\"vendor/vamp_pagination\"` to the generated app's `workspace.blood` members and `Dep { name: \"vamp_pagination\", caps: [] }` to the app's `package.blood` dependencies. Run `blood pkg lock`, `blood check` and `blood test` in the app. To work on this package itself, run `blood check && blood lint && blood test` here.\n\n## A task list\n\nIn `app/models/task.blood`, keep authorization and ordering together. This example assumes a user authorized to see every task in one organization. For narrower permissions, include the same visibility predicate on every page. Store UTC timestamps in one fixed-width format with microseconds. Use an index on `(organization_id, created_at, id)`.\n\n```blood\n@derive(sql.Row)\npriv struct Task { id: str, created_at: str, title: str }\n\npriv fn task_position(row: Task) -> vamp_pagination.Cursor {\n    vamp_pagination.Cursor { value: row.created_at.clone(), id: row.id.clone() }\n}\n\npriv fn visible_tasks(org: str, window: vamp_pagination.Keyset) -> Vec<Task>\n    needs { sql.Db } fails { sql.Error } {\n    let scope = sql.where_all([\n        sql\"organization_id = $org\",\n        sql.opt(window.after, |c| sql\"(created_at, id) < (${c.value}, ${c.id})\"),\n    ])\n    sql\"SELECT id, created_at, title FROM tasks $scope\n        ORDER BY created_at DESC, id DESC LIMIT ${window.fetch}\".query_as<Task>()?\n}\n```\n\nIn `app/controllers/tasks.blood`, supply the organization from authenticated request context. Ask for one extra row to detect whether another page exists. `finish` removes that extra row and uses the last visible task for the cursor.\n\n```blood\npriv fn tasks_index(req: http.Request, org: str) -> http.Response needs { sql.Db } {\n    if req.query().len() > 4096 { return http.Response.status(400) }\n    let raw = std.bytes.to_str(req.query()) ?? return http.Response.status(400)\n    let fields = http.parse_query_pairs(raw) ?? return http.Response.status(400)\n    let window = vamp_pagination.keyset(fields, key: \"tasks_page\") ?? return http.Response.status(400)\n    let rows = visible_tasks(org, window) ?? return http.Response.status(500)\n    let links = vamp_pagination.finish(window, mut rows, task_position) ?? return http.Response.status(500)\n    return http.Response.html(200, render_tasks(rows, links) ?? return http.Response.status(500))\n}\n```\n\nIn `app/views/tasks.blood`, supply a local route path without a query or fragment. To keep a search or another list's position, pass its allowed decoded key/value pairs as the third argument to `navigation`. The helper encodes the values, replaces the current list's page key and escapes translated text.\n\n```blood\npriv fn render_tasks(rows: [Task], links: vamp_pagination.Links) -> html.Html fails { html.Error } {\n    let items: Vec<html.Html> = []\n    for row in rows { items.push(html\"<li>${row.title}</li>\") }\n    let nav = vamp_pagination.navigation(links, \"/tasks\", [], label: \"Tasks\", next: \"Older tasks\")?\n    html\"<ul>${html.Html.concat(items)}</ul>$nav\"\n}\n```\n\nThe cursor is reversible base64url text. Anyone can modify it. Bind both values as query data, validate typed values in the model, and keep sensitive fields out of URLs. A cursor carries no authority. Use a unique final sort key and reverse the comparison for ascending order. Existing Pagy cursor URLs need a fresh first page.\n\n## Numbered pages\n\nFor separate agenda and task lists, use `vamp_pagination.offset(fields, agenda_count, key: \"agenda_page\", limit: 20)?`. Bind `page.limit` and `page.offset` in the same scoped, stably sorted query used for the count. Pass `page.links` to the view. Page one of an empty list is valid. The offsets stop at 100,000 even if `page.pages` is higher.\n\nBoth modes default to `page` and 50 visible rows, allow sizes 1 through 100, and reject duplicate page parameters. The app chooses keys, limits and filters. Malformed or out-of-range input fails with `PageError` before the list query.\n",
+  "claim_file": null,
+  "first_seen": 1798571175,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

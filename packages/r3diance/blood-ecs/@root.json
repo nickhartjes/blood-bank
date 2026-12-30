@@ -1,0 +1,70 @@
+{
+  "key": "r3diance/blood-ecs",
+  "owner": "R3DIANCE",
+  "repo": "blood-ecs",
+  "path": "",
+  "repo_id": 1511685351,
+  "first_party": false,
+  "name": "ecs",
+  "version": "0.2.1",
+  "toolchain": "0.0.23",
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "eventemitter",
+      "source": "git",
+      "url": "https://github.com/R3DIANCE/blood-eventemitter.git",
+      "tag": "v0.3.0",
+      "branch": null,
+      "rev": null,
+      "path": "eventemitter",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "eventemitter.shared",
+      "source": "git",
+      "url": "https://github.com/R3DIANCE/blood-eventemitter.git",
+      "tag": "v0.3.0",
+      "branch": null,
+      "rev": null,
+      "path": "shared",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Entity component system for the Blood language: typed, compact and allocation-free once warm",
+  "topics": [
+    "blood-lang",
+    "ecs",
+    "entity-component-system",
+    "gamedev"
+  ],
+  "default_branch": "main",
+  "latest_sha": "79ca981a7b7fd1ba049cbeb8e6164200f3808f72",
+  "latest_commit": 1798283058,
+  "versions": [
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-ecs\n\nAn entity component system for [Blood](https://blood-lang.org/). Your world is a plain struct of\ntyped stores, and one derive ties them together.\n\n```sh\nblood pkg add github:R3DIANCE/blood-ecs@v0.2.1 --name ecs\n```\n\n```blood\nnamespace app\n\n@derive(Copy)\nstruct Vec2 { x: f32 = 0.0, y: f32 = 0.0 }\n\n@derive(ecs.World)\nstruct Game {\n    entities: ecs.Entities = ecs.Entities.new(),\n    position: ecs.Column<Vec2> = ecs.Column.new(),\n    velocity: ecs.Column<Vec2> = ecs.Column.new(),\n    frozen: ecs.Tag = ecs.Tag.new(),\n    on_entity: ecs.Observers<Game> = ecs.Observers.new(),\n    score: u64 = 0,\n}\n\nfn spawn_ball(mut g: Game, x: f32) -> ecs.Entity {\n    let e = g.entities.spawn()\n    g.position.insert(e, Vec2 { x })\n    g.velocity.insert(e, Vec2 { x: 1.0 })\n    e\n}\n\nfn movement(mut g: Game, dt: f32) {\n    let q = ecs.Query.new()\n    while q.next2(g.position, g.velocity) {\n        if g.frozen.has(q.entity) { continue }\n        let p = g.position.at(q.a)\n        p.x += g.velocity.at(q.b).x * dt\n        g.position.put(q.a, p)\n        if p.x > 100.0 { ecs.despawn(mut g, q.entity) }\n    }\n}\n\n/// Tells the observers what has happened, once a frame.\nfn observe(mut g: Game) {\n    while g.entities.next_change() is .Some(change) {\n        let walk = g.on_entity.walk()\n        while g.on_entity.next(mut walk, change) is .Some(call) { call(mut g, change.entity) }\n    }\n}\n\nfn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n    let g = Game {}\n    g.entities.watch()\n    g.on_entity.on(.Despawned) { mut g, _ => g.score += 1 }\n\n    for i in 0u32..10 { spawn_ball(mut g, i.to_f32() * 10.0) }\n    g.frozen.add(g.entities.at(9))\n    for _ in 0..35 {\n        movement(mut g, 1.0)\n        observe(mut g)\n    }\n    std.sys.Stdio.write_out(\"${g.score} balls are out, ${g.entities.len()} are left\\n\")?\n}\n```\n\n```text\n2 balls are out, 8 are left\n```\n\nIt needs no permissions (`caps: []`). Its one dependency is\n[eventemitter](https://github.com/R3DIANCE/blood-eventemitter), which needs none either; `blood pkg add`\ngets it with this package. If you use `eventemitter` yourself, take v0.3.0, because Blood allows only one\nversion of it in a project.\n\n## What is in it\n\n| | |\n|---|---|\n| `Entities`, `Entity` | 8-byte handles with generations: an old handle never reaches the slot's next owner |\n| `Column<T>` | one component type, packed densely; any `T`, including ones that own memory |\n| `Tag` | a component with no data, one bit per entity |\n| `Query` | `next`, `next2`, `next3`, `next4`, `next_tagged`, `next_entity` |\n| `Tree` | parents and children, with a walk that visits parents first |\n| `Events<T>` | messages between systems that last one frame |\n| `Observers<W>` | functions to call when entities or components come, change or go |\n| `Edits<T>` | inserts and removals to make later |\n| `World` | the derive behind `despawn`, `despawn_tree`, `sweep`, `clear`, `compact` and `memory` |\n\n## Queries\n\n`q.next2(a, b)` steps to the next entity that has both components. `q.entity` is that entity, and\n`q.a` and `q.b` are its rows in the two columns: read them with `at` (a copy) or `view_at` (a\nborrow), write with `put`.\n\n- **It picks the order for you.** A query walks the smallest column, so its cost follows the\n  rarest component.\n- **It notices columns that line up.** Columns filled in the same order are read side by side\n  without an index. `a.align(b)` lines up two that are not.\n- **The whole world stays usable in the loop.** Nothing is borrowed between steps. You may spawn,\n  change any column, and despawn the entity you stand on.\n- **For any other entity, wait.** `g.entities.doom(e)` marks it and `ecs.sweep(mut g)` despawns\n  everything marked.\n\nSkip entities with an `if` and `continue`, as `movement` does with `frozen`.\n\n`Column.each` and `Column.update` take a closure and suit a pass over one column. A closure cannot\nuse other fields of the same world, so prefer a `Query` when you need them.\n\n## Changes\n\n```blood\ng.position.track()\nlet seen: u32 = 0\n// each frame\nlet q = ecs.Query.new()\nwhile q.next(g.position) {\n    if g.position.changed(q.a, seen) { upload(q.entity, g.position.at(q.a)) }\n}\nseen = g.position.next_tick()\n```\n\nA row counts as changed when it is written, not when it is read. Columns you do not track pay\nnothing for it.\n\n## Observers\n\n`g.entities.watch()` notes every spawn and despawn from then on, and `g.health.watch()` every insert,\nchange and removal in that column. You take the notes out where it suits your frame, for example\nafter `sweep`:\n\n```blood\nwhile g.health.next_change() is .Some(change) {\n    match change.what {\n        .Inserted => show_bar(mut g, change.entity),\n        .Changed => update_bar(mut g, change.entity),\n        .Removed => hide_bar(mut g, change.entity),\n        _ => (),\n    }\n}\n```\n\nIf plugins should be able to subscribe, keep `Observers` in the world and call them, as `observe`\ndoes in the first example. What is subscribed gets the world and the entity:\n`g.on_health.on(.Changed, update_bar)`. `off` ends it.\n\nThe rules:\n\n- **Nothing is called in the middle of an insert or a despawn.** A column does not know the world it\n  is in. For something that must happen at once, call it after the `insert`.\n- **Whoever is told may change the world in any way.** What that causes is noted behind what waits\n  already, and the same loop tells about it. So a loop in which each change of a component leads to\n  another change of it never ends. Take only `g.health.changes()` of them if you need that.\n- **In order, but for each store by itself.** You choose which store comes first.\n- **It is the past.** By the time you are told, the entity may be gone. Ask with `get` or `is_alive`.\n  Of a removed component the value is gone, so keep what you have to release somewhere else.\n- **Many writes are one change.** A component that was written several times since the last round is\n  told once. `next_tick` starts a new round for this, too.\n- A `Tag` and a `Tree` cannot be watched.\n\nA watched column costs what a tracked one does, and 16 bytes for each note until you take it. Notes\nthat nobody takes pile up. A store that nobody watches notes nothing.\n\n## Over a network\n\nAn `Entity` means something only in its own world. Give what you send a number of your own: a\n`Column<NetId>` on the server, and a `Map` from the number to the `Entity` on the client.\n[network_tests.blood](network_tests.blood) does this with\n[eventemitter.shared](https://github.com/R3DIANCE/blood-eventemitter/tree/main/shared): the changes of a\nwatched column become events for all clients, and what a client sends changes the world of the\nserver. That takes some 80 lines, which depend on your game, so there is no package for it. `ecs`\nitself does not depend on `eventemitter.shared`.\n\n## Hierarchy\n\n```blood\ng.tree.attach(wheel, car)\ng.tree.descend(car, |part, depth| { .. })\necs.despawn_tree(mut g, car)\n```\n\n`attach` refuses to make an entity its own ancestor. Despawning only the parent turns its children\ninto roots.\n\n## Memory\n\n| | bytes |\n|---|---|\n| entity | 4, plus 4 while its slot waits for reuse |\n| component | its own size + 8 + 4 |\n| tracked component | 4 more |\n| tag | 1 bit per entity in the world |\n| entity in a `Tree` | 28 |\n\nThe index of a column is paged, 1 KB for each run of 256 entities that uses it, so a component that\nonly a few entities have stays small in a world of any size. Storage grows by doubling;\n`ecs.compact(mut g)` gives the spare part back, and `ecs.memory(g)` tells you what a world uses.\n\nOnce a world has reached its working size, a frame of queries, spawns, despawns and events does not\nallocate, watched or not. Tests check that.\n\n## Speed\n\nOn an i7-14700KF:\n\n| | per entity |\n|---|---|\n| position += velocity, 10,000 entities | 1.0 ns |\n| the same, 1,000,000 entities | 1.1 ns |\n| 1,000,000 entities, columns in different orders | 7 to 13 ns |\n| the same after `align` | 1.1 ns |\n| position += velocity for 100 entities in 10,000 | 1.8 ns per match |\n| look up a component by entity | 2.2 ns |\n| spawn with two components, then despawn | 12 ns |\n\n[BENCHMARKS.md](BENCHMARKS.md) has more numbers, and how they were measured.\n\n## Worlds\n\n`@derive(ecs.World)` covers each field that is a store of this package, a store of your own that\nimplements `ecs.World`, or another world. Other fields, like `score`, are left alone.\n\nA `Tag` keeps no generations. If a handle may be out of date, ask `g.entities.is_alive(e)` before\nusing it with a tag, and before inserting a component.\n\n## Licence\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

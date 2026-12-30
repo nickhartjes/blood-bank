@@ -1,0 +1,75 @@
+{
+  "key": "kcc989/bloodsport/scripts/conformance/causeway",
+  "owner": "kcc989",
+  "repo": "bloodsport",
+  "path": "scripts/conformance/causeway",
+  "repo_id": 1514544344,
+  "first_party": false,
+  "name": "causeway",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "assets",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "physics",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "bloodsport.nav",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "fda4ff86fd1679eca49d992a53cebfa96f85b9c9",
+  "latest_commit": 1798515855,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "scripts/conformance/causeway/README.md",
+  "readme": "# Causeway\n\nA headless application moves a dynamic ball across a 40 m deck\nand back. The application owns the 60 Hz clock, five geometry chunks,\ntwo resident tiles, speed policy and body handles. The native build uses\n`physics`, `bloodsport.nav` and `assets`. The installer checks that\n`bnav` and `bloodshot` are their only additional packages and that no\npackage has FFI access. This path installs no browser package.\n\n## Install and run\n\nUse Linux x86-64 with the [Blood toolchain prerequisites](../../../README.md#run-the-first-example),\nGNU coreutils and nm. The native Python driver uses\nthe standard library.\nRun from the repository root with a new destination.\n\n```sh\nscripts/conformance/causeway/install.sh ../my-causeway\npython3 ../my-causeway/run.py --chunk 1 --substeps 4 --trace ../my-causeway/run.csv\npython3 ../my-causeway/run.py --stress\n```\n\nThe [installer](install.sh) exports a host kit from committed HEAD and\ncopies the application sources from the checkout. It audits the installed\nfiles before and after running the example. Each native build compares service\nnames with the FFI lists and static archives, including functions this\napp leaves unused. This checks names only. The native build runs Blood checks\nand tests inside a disposable staging directory. To change the policy, edit\n`app/main.blood` in the exported project, then rebuild locally.\n\n```sh\nexport PATH=\"$PWD/.tools/blood:/usr/lib/llvm-19/bin:$PATH\"\n(cd ../my-causeway && ./build.sh && python3 run.py --check)\n```\n\n## Compare with Chromium\n\nFor an independent two-target project, add Python Playwright,\nChromium with WebAssembly Promise Integration (JSPI). Use `CHROMIUM` to override\n`/usr/bin/chromium`. The optional build adds no package.\nFrom the repository root, choose a fresh destination.\n\n```sh\nscripts/conformance/causeway/install.sh ../paired-causeway --web\npython3 ../paired-causeway/browser.py --soak 500 > ../paired-causeway/soak.json\n```\n\nThe [browser builder](build-web.sh) compiles the same Blood loop and\n[navigation code](lane.blood) with the [browser transport](browser.blood.in).\nAfter editing the application, run `./build.sh`,\n`./build-web.sh` and `python3 browser.py` inside the external project with\nBlood on PATH.\n\nThe [test server](browser.py) listens on loopback. [The host](trip.mjs)\nrequests five BSC1 files concurrently, then joins them in manifest order.\nA superseded delivery and a bit flip must fail before a world opens. All\nfive chunks arrive before the first physics step. Only two baked tiles\nstay live during travel.\n\nIn the default test at tick 40, the browser suspends the Blood call for one HTTP range per\ntick. Each receipt records generation, tick, offset, requested length,\nHTTP status and whether an exact range arrived. A well-formed reply can\nstill fail the catalog's generation or digest check. An earlier generation\nis deliberately delivered after cancellation. A bad digest, a malformed\nfinal Content-Range and a final 404 each preserve the original pace. The\nsimulation clock pauses while awaiting the host. This exercises real\nasynchronous transport without promising uninterrupted wall-clock updates.\n\n`browser.py` compares all eight columns of every tick with native output.\nFor missing and malformed responses it uses the native corrupt-file\nfallback as the reference for movement and reservations. The soak checks\nthe default trace digest and receipts for every trip, refuses a tile swap\nevery tenth trip and verifies world retirement each time.\nEvery 25 trips it clears resource timing entries, requests garbage\ncollection and records JS heap usage, backing storage and WASM buffer\nsizes in application and solver order. A fixed buffer size can\nhide allocations inside the buffer. The samples exclude process RSS.\n\n## Overlap delivery with simulation\n\nRun these after the [native](#install-and-run) or [paired](#compare-with-chromium)\ninstall respectively. The paired command also benchmarks the native host.\n\n```sh\npython3 ../my-causeway/overlap.py --trips 400 > ../my-causeway/native.json\npython3 ../paired-causeway/browser.py --overlap 400 > ../paired-causeway/paired.json\n```\n\nHere the [application](main.blood) reserves eight bytes for an incoming\npace and owns one eight-byte staging slot. The [native worker](overlap.py)\nuses a private Unix datagram socket per trip. The simulation polls it\nwithout blocking. The [browser host](trip.mjs) issues loopback HTTP reads\nand retains their replies in a trip-local inbox. Workers never own a\nsolver handle, a borrowed WASM view or a live catalog.\n\n| Tick | Caller policy |\n| ---: | --- |\n| 40 | Start reading a cancelled generation and its replacement. Continue stepping and steering at 4 m/s. |\n| 160 | Release the replies for polling, at most one per tick. Reject the cancelled generation. Stage only a current candidate. |\n| 240 | Validate the staged bytes through the catalog. Publish 6 m/s only on success. Release a failed or expired reservation and retain 4 m/s. |\n| 260 | Send a duplicate or a deliberately delayed reply. The consumed or expired request must reject it. |\n\nThe gate at 160 makes the simulation cross a real slab and tile transition\nbefore it can use a reply. The observed distance measures progress while\ndelivery was pending, not transport latency. The four cases cover success,\nbad digest, unavailable file or HTTP 404, and arrival after the deadline.\nThe full movement and contact trace of each rejected case must match the\nothers. Each accepted update remains visible through the rest of the trip.\n**Acceptance ends the decision.** There is no rollback of a published\nspeed or a committed mesh. The separate tile refusal case checks cleanup\nof an unpublished body and continued use of the previous corridor.\n\nThe two drivers yield for a requested millisecond every eight ticks from\n40 through 312 regardless of readiness. This gives workers time on an\naccelerated simulation. No tick waits for the request to finish. The initial\nreference cases require the expected delivery order. Measured trips\ncount unexpected deadline misses as `expirations` and compare the entire\nresult with the late-reply reference. Deliberately omitted and delayed\ncandidates do not count as unexpected deadline misses. Stale and\npost-decision receipts must still be observed before tick 600. `receipt_ticks` lists the stale, staged,\nlate and publication ticks. Zero denotes no such event.\n\nThe reports give whole-trip p95 wall time including pacing. Linux also\nmeasures calling-thread CPU time and samples process RSS and open file\ndescriptors. Chromium records time spent yielding, post-collection JS heap\nand WASM buffer sizes. The browser clock starts after geometry fetch and\nstops before hashing. These measurements include different host work.\nDo not use them as solver-only timings or display frame rates. Five source\ngeometry files still load before travel. Only the pace reload overlaps.\n\n### Paired overlap results\n\nAt [ba851c9](https://github.com/kcc989/bloodsport/commit/ba851c9999ac4c2757769ee91d7e796dfb8242d4),\n`browser.py --overlap 400` completed 100 trips per case on each host.\nEach host advanced 401,900 measured ticks with zero unexpected deadline\nmisses. The first window swap occurred at tick 121. The ball advanced\n7.997 m from the end of tick 39 through tick 159. Good data activated at\ntick 240 and finished in 797 ticks. The three rejected cases reproduced\none identical 1,074-tick trace. The longest gap in end-of-tick contact\nwas 11 ticks with the new speed and six with the original speed.\n\n| Host | Paced trip p95 | Separate observation | Memory at first and last sample |\n| --- | ---: | --- | --- |\n| Linux x86-64 | 66.54 ms | Calling thread CPU p95 of 23.95 ms | Process RSS 31,404 → 31,484 KiB, 11 descriptors at both ends |\n| Chromium 156.0.8078.79 | 224.70 ms | Scheduled yields took 145.50 ms at p95 | Collected JS heap 2,979,560 → 3,118,428 bytes |\n\nThe three WASM buffers stayed at 17, 19 and 1,024 pages across 17\nsamples. The Linux process also hosted the test server and Playwright.\nThe observations cover one short run and do not establish leak freedom.\n\n## What each budget controls\n\n| Option | Default | Scope |\n| --- | ---: | --- |\n| `--budget` | 8 | Bytes the asset catalog can reserve. Each pace resource needs eight. |\n| `--chunk` | 2 | Maximum replacement bytes supplied per tick, starting at tick 40. |\n| `--recipe-bytes` | 448 | BSN2 assembly capacity for five 140-byte BSC1 files. |\n| `--changes` | 2 | Maximum tile changes per live swap. Cold setup loads two tiles separately. |\n| `--bodies` | 4 | One actor and two slabs, with a fourth body during publication. |\n| `--substeps` | 2 | Equal physics subdivisions per tick, from 1 to 8. |\n\nTry `python3 ../my-causeway/run.py --changes 1`. Expect exit 2 after\nthe rejected swap. The client removes the incoming body and verifies\nthat both original slabs and the prior corridor remain usable. It stops\nat the first refusal. A body limit of three rejects staging before\ninsertion. These limits cover individual operations. They do not cap\ntotal memory, solver time, temporary mesh storage or I/O.\n\n## Read the trace\n\n* [The host](run.py) generates five ordered, tagged quads and their CRCs\n  in memory. [The client](main.blood) assembles one verified recipe,\n  rasterizes only the initial two tiles and plans from measured body\n  poses. Each swap retires one tile and rasterizes one. Re-entry repeats\n  that work. All source geometry stays in memory. See\n  [navigation windows](../../../packages/nav/README.md).\n* One immutable box shape supplies all fixed instances. A new slab is\n  staged before switching the mesh. The old corridor must become stale.\n  The client retires the old slab and replans from the same actor. The\n  caller sets horizontal velocity toward the next corner and preserves\n  vertical solver velocity. This demonstrates straight segments and\n  one reversal. The two services have no shared transaction.\n* [The catalog](../../../packages/assets/CATALOG.md) verifies the original\n  pace and its replacement against digests embedded in the app. It rejects\n  a delayed response from an earlier generation. Only a completed,\n  verified replacement changes the speed. The default native host reads both\n  tiny files before the run. The overlapping test below requests the new\n  file during travel. Neither example watches the file system.\n* CSV rows pair the selected target and speed with the **post-step**\n  position and end-of-step contact. A missing contact at a seam can occur\n  while the route remains valid. Check the reported gap length separately\n  from position continuity. The raw trace digest is a same-build replay\n  check, with no cross-platform determinism guarantee.\n\nThe `--check` path repeats the trace, rejects damaged navigation and initial\npace data, tests insufficient capacities and keeps the old speed after a\ncorrupt replacement. `--stress` also runs 100 replays, 100 refused swaps\nand all 128 combinations of range sizes, substep counts and replacement\nvalidity. This exercise checks repeated teardown through the public APIs.\nIt does not measure allocator residency or replace a long soak.\n\n## Observed on Linux\n\nAll six swap ticks report contact, and so do all other ticks of the trip.\nThis example tests caller-managed residency and rollback.\n\n### Contact and geometry at the seams\n\nWith two-byte deliveries, the same ball went out and back in 731 ticks\nwith every subdivision count. All six swap ticks reported contact. The\ntable uses the final pose and contact flag at each tick. Below and above\nare maximum excursions of the bottom of the sphere relative to the deck\nplane. They do not sample intermediate solver poses.\n\n| Substeps | Contact ticks | Longest gap (ticks) | Below (mm) | Above (mm) |\n| ---: | ---: | ---: | ---: | ---: |\n| 1 | 731 | 0 | 0.18 | 0.00 |\n| 2 | 731 | 0 | 0.09 | 0.00 |\n| 3 | 731 | 0 | 0.08 | 0.00 |\n| 4 | 731 | 0 | 0.08 | 0.00 |\n| 5 | 731 | 0 | 0.07 | 0.00 |\n| 6 | 731 | 0 | 0.07 | 0.09 |\n| 7 | 731 | 0 | 0.07 | 0.02 |\n| 8 | 731 | 0 | 0.07 | 0.00 |\n\nThe ball stays on the deck at the seams for all subdivision counts.\nRerun the browser check after changing the collider or the velocity policy.\n\n### Sustained browser activity\n\nAt [a9b348f](https://github.com/kcc989/bloodsport/commit/a9b348f765e7cc5262a28710b452c733bbe0ed1a)\nthe paired install passed 165 Blood tests and 12 byte-identical trace\ncomparisons in Chromium 156.0.8078.79 and Linux x86-64. To repeat the longer\nrun from the checkout, use the paired install above followed by\n\n```sh\npython3 ../paired-causeway/browser.py --soak 1000 > ../paired-causeway/long.json\n```\n\nThe additional 1,000 complete trips covered 731,000 ticks, 6,000 tile\nwindow swaps and 100 extra refused trips. The command took 87 seconds.\nThat run used the earlier JavaScript navigation adapter. The application,\nsolver and Recast buffers stayed at 17, 19 and 1,024\nWASM pages of 64 KiB each across 41 samples. The reported tile cache\npeaked at 2,400 bytes per default trip. Post-collection JS heap went\nfrom 2,997,488 to 3,115,512 bytes, peaking at 3,116,828. These observations\ncover a short accelerated workload. They cannot establish leak freedom\nor replace a 30-minute real-time test.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

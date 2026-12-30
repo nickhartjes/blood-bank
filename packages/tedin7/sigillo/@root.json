@@ -1,0 +1,43 @@
+{
+  "key": "tedin7/sigillo",
+  "owner": "tedin7",
+  "repo": "sigillo",
+  "path": "",
+  "repo_id": 1517424876,
+  "first_party": false,
+  "name": "sigillo",
+  "version": "0.1.0",
+  "toolchain": "0.0.24",
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Linux Landlock LSM (ABI v1–v6) process sealing bindings for Blood",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "landlock",
+    "linux",
+    "security"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1585011aec0f057465bddb86a22eff3d1a23f122",
+  "latest_commit": 1798594003,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# sigillo\n\n[![BloodPkg](https://bloodpkg.org/badge/tedin7/sigillo.svg)](https://bloodpkg.org/pkg/tedin7/sigillo/)\n\nSafe, idiomatic [Blood](https://github.com/anomalyco/blood) bindings for the Linux **Landlock LSM** (ABI v1–v6), letting a process restrict its own filesystem and TCP port access with zero privileges and no `std.Unsafe` in Blood code.\n\nIndependent project, not part of Blood.\n\n## Capabilities and Safety Guarantees\n\n- **Zero host capabilities (`caps: []`):** the library package declares no filesystem, network, env, process, or stdio capabilities. Tests declare `test_caps: [.Fs, .Env]` solely to create temporary directories.\n- **FFI isolated in a small C11 shim (`allow_ffi`):** raw `landlock_create_ruleset`, `landlock_add_rule`, `landlock_restrict_self`, and `prctl(PR_SET_NO_NEW_PRIVS)` syscalls live in `c/sigillo_shim.c` (~150 lines, `-std=c11 -Wall -Wextra` clean). A separate test-only helper `c/sigillo_test_probe.c` runs live kernel enforcement checks in a forked child so the test runner stays unsealed.\n- **Zero `std.Unsafe`:** Blood code converts paths through `std.ffi.CStr.from_str` inside a scoped `std.mem.Arena` and returns typed `Error` values.\n- **Ruleset fd always closed:** `Ruleset.seal` closes the ruleset file descriptor with `defer`, including when adding rules or calling `restrict_self` fails.\n- **Injectable backend seam (`sigillo.Backend`):**\n  - `sigillo.Linux` (with `sigillo.Shim`) talks to the Linux kernel via `c/sigillo_shim.c`.\n  - `sigillo.Fake` (paired with `sigillo.FakeControl`) records every call, handled mask, rule, fd lifecycle, and seal order in memory for offline, cross-platform, unprivileged tests.\n- **Single-file safety:** `sigillo_add_path_rule` inspects the opened `O_PATH` descriptor with `fstat` and masks out directory-only rights on non-directories, so `allow_read(\"/etc/hosts\")` works instead of failing with `EINVAL`.\n\n## Install\n\n```sh\nblood pkg add github:tedin7/sigillo@v0.1.0 --name sigillo --allow-ffi\nblood pkg lock\n```\n\nOr add the dependency directly in `package.blood`:\n\n```blood\ndeps: [\n    Dep {\n        name: \"sigillo\"\n        source: .Git { url: \"https://github.com/tedin7/sigillo.git\", tag: \"v0.1.0\" }\n        allow_ffi: true\n    }\n]\n```\n\nRequires Blood `0.0.24` (pinned in `package.blood`) and Clang 16+ on Linux to compile `c/sigillo_shim.c`.\n\n## Quickstart\n\n### Offline unit test with `sigillo.Fake`\n\n```blood\ntest \"seal policy clamps to kernel ABI v3\" {\n    provide { sigillo.Fake } {\n        sigillo.FakeControl.set_abi(3)\n\n        let report = sigillo.Ruleset.best_effort()\n            .allow_read(\"/etc\")\n            .allow_rw(\"/tmp/work\")\n            .allow_tcp_connect(443)\n            .seal()?\n\n        assert report.applied\n        assert report.abi == 3\n        assert report.fs_rules == 2\n        assert report.net_rules == 0\n    }\n}\n```\n\n### Real Linux process sealing with `sigillo.Linux`\n\n```blood\npub fn main() -> u8 {\n    provide { sigillo.Shim, sigillo.Linux } {\n        let report = try {\n            sigillo.Ruleset.strict()\n                .allow_read(\"/etc\")\n                .allow_read(\"/usr\")\n                .allow_rw(\"/tmp/work\")\n                .allow_tcp_connect(443)\n                .seal()?\n        } catch {\n            e => return 1\n        }\n        if report.applied { 0 } else { 1 }\n    }\n}\n```\n\n### API overview\n\n- **Access masks:** `FsAccess` (`none`, `from_bits`, `execute`, `write_file`, `read_file`, `read_dir`, `remove_dir`, `remove_file`, `make_char`, `make_dir`, `make_reg`, `make_sock`, `make_fifo`, `make_block`, `make_sym`, `refer`, `truncate`, `ioctl_dev`, `read_only`, `read_write`, `all_for_abi`, `with`, `intersect`, `is_empty`, `contains`) and `NetAccess` (`none`, `from_bits`, `bind_tcp`, `connect_tcp`, `all`, `all_for_abi`, `with`, `intersect`, `is_empty`, `contains`).\n- **Modes & errors:** `Mode` (`Strict`, `BestEffort`), `Error` (`Unsupported`, `InvalidPath`, `InvalidPort`, `EmptyRuleset`, `OsError { code: i32, op: str }`).\n- **Builder:** `Ruleset.new()`, `strict()`, `best_effort()`, `no_new_privs(bool)`, `handle_fs(FsAccess)`, `handle_net(NetAccess)`, `allow_path(str, FsAccess)`, `allow_read(str)`, `allow_rw(str)`, `allow_tcp_connect(u64)`, `allow_tcp_bind(u64)`, `seal() -> SealReport needs { Backend } fails { Error }`.\n- **Probe:** `abi_version() -> u32 needs { Backend } fails { Error }`.\n- **Services & layers:** `Backend`, `Shim`, `Linux`, `FakeControl`, `Fake`, `FakeState`, `FakeOpKind`.\n\n## Limits\n\n- **Linux 5.13+ required** for Landlock filesystem restrictions (ABI v1+). TCP port rules (`bind_tcp`, `connect_tcp`) require **Linux 6.7+ (ABI v4+)**. `REFER` requires ABI v2+, `TRUNCATE` requires ABI v3+, and `IOCTL_DEV` requires ABI v5+.\n- **Irreversible per-thread/process:** once `restrict_self` succeeds, restrictions cannot be removed and are inherited by child threads and `execve` children. `Ruleset.seal` enables `PR_SET_NO_NEW_PRIVS` by default (required for unprivileged callers).\n- **ABI v6 scope flags** (`LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`, `LANDLOCK_SCOPE_SIGNAL`) are not yet exposed in `v0.1.0`.\n- **Non-Linux platforms:** `sigillo.Fake` works anywhere for policy unit tests; the C shim is configured under `ffi.linux` only.\n- **Pre-existing file descriptors:** Landlock checks path opens and socket bind/connect after sealing; descriptors opened before `seal()` retain their access.\n\n## AI Assistance\n\nParts of the implementation, C shim, tests, and documentation were developed with AI assistance and verified with `blood check --all-errors`, `blood lint`, `blood test --release`, and live Linux kernel Landlock enforcement tests.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

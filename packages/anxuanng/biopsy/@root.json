@@ -1,0 +1,48 @@
+{
+  "key": "anxuanng/biopsy",
+  "owner": "anxuanng",
+  "repo": "biopsy",
+  "path": "",
+  "repo_id": 1517119405,
+  "first_party": false,
+  "name": "biopsy",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "biopsy.main.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Fast Windows screen snipping tool written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "628d9d514785399a59763f68ab0a0a299b3a9d7e",
+  "latest_commit": 1798574551,
+  "versions": [],
+  "license": null,
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# biopsy\n\n`biopsy` is a standalone [Blood](https://github.com/anomalyco/blood) port of `oh-snap`. It replaces Windows Snipping Tool with a 1.50 MB native binary powered by pure-Blood DXGI Desktop Duplication and Direct2D GPU rendering.\n\n![biopsy overlay preview](docs/overlay.png)\n\n## Status: v0.2.0\n\nShipped on Windows:\n\n- **Zero-CPU-roundtrip GPU overlay**: pure-Blood `ID3D11Device` + DXGI Desktop Duplication (`CreateSharedBitmap` directly in VRAM) + Direct2D SwapChain presentation (`src/platform/d2d.blood`) over a persistent hidden `biopsy.overlay` HWND. Frame 1 executes entirely on the GPU with zero CPU readback, zero CPU shading, and zero GDI `BitBlt`.\n- **Fast capture and PNG encoding**: GPU thread priority (`IDXGIDevice.SetGPUThreadPriority(7)`), `ABOVE_NORMAL_PRIORITY_CLASS`, DXGI auto-recovery on topology/access changes, GDI `BitBlt` fallback, Per-Monitor DPI v2, and a direct BGRA -> PNG encoder using `Sub` filtering + deflate level 1 (auto-drops alpha when opaque).\n- **Interactive glass overlay**: GPU charcoal shade, cached-metric Light/Dark pill toolbar with hairline logo divider and rounded `<kbd>` chips, opposite-half docking, drag-triggered opposite-edge dodge with soft dimming, `Tab` flip, 48 px ghost peek, loupe with swatch border, crosshair, Space pan, Shift square lock, lazy window pick, freeform lasso with polygon cutout masking, and particle feedback.\n- **Markup editor**: viewport-clamped editor with pen, arrow, box, highlighter, pixelation hide box, color swatches, undo/redo, and save.\n- **Redesigned preview card**: non-blocking bottom-right card with edge-to-edge aspect-fit thumbnail, `W x H` metadata pill, frosted close pill, centered `edit` / `pin` / `copy` / `dir` buttons, hover pause (> 4 px movement), 4.5 s countdown bar, and instant close on repeat capture.\n- **Tray daemon and hotkeys**: single-instance `biopsy.daemon` with `WM_COPYDATA` IPC, Print Screen / `Win+Shift+S` / `Win+Shift+R` hook, tray menu, `%APPDATA%\\biopsy\\settings.ini`, cached monitor/theme state, `biopsy install` (copies icon and bundled fonts) / `uninstall`, and `biopsy quit`.\n- **Offscreen test mode**: `--offscreen` runs the real Win32 daemon, overlay, and card pipeline offscreen without touching the primary display or tray.\n- **Pin, OCR, record, GIF**: always-on-top pin window, local Windows OCR (`biopsy text`), MP4 recording via ffmpeg pipe (`biopsy record`), and GIF export (`biopsy gif`).\n\n| Markup editor | Post-capture preview card |\n| --- | --- |\n| ![biopsy markup preview](docs/markup.png) | ![biopsy preview card](docs/card.png) |\n\n## Benchmarks (Windows 11, 1920x1080)\n\nMeasured head-to-head in warm steady state (10 rounds, identical `WM_COPYDATA` IPC, tight +/-0.1 ms `IsWindowVisible` spin for `window_shown`, and 16x16 `BitBlt` luminance probe for `screen_dimmed`):\n\n| Metric | biopsy (Blood v0.2.0) | oh-snap (Rust) | Windows 11 Snipping Tool |\n| --- | ---: | ---: | ---: |\n| Release binary size | 1,573,376 B (1.50 MB) | 1,861,632 B (1.78 MB) | UWP / XAML package |\n| Window shown (median) | 3.03 ms (min 2.61 ms) | 5.39 ms (min 4.95 ms) | 380.70 ms (min 345.06 ms) |\n| Screen dimmed (best / DWM floor) | 12.23 ms (median 17.98 ms) | 11.68 ms (median 12.26 ms) | n/a |\n| Speedup vs Snipping Tool | 125.76x faster | 70.64x faster | 1.00x |\n| Speedup vs Rust oh-snap | 1.78x faster open / 15.5% smaller | 1.00x | n/a |\n\nMicro-benchmarks (1920x1080, 1 output, `biopsy bench 5`):\n\n- DXGI capture: median `1.332 ms` (`min 1.138 ms`, vs Rust `oh-snap` median `1.6 ms`)\n- Direct BGRA -> PNG encode (level 1, `Sub` filter): median `8.922 ms` to `10.586 ms` (`min 5.805 ms`, `228 KB` output vs Rust `6.5 ms` / `396 KB`)\n- Full-screen LUT shade (DIB fallback): median `2.016 ms` (`min 1.994 ms`)\n- GDI capture fallback: median `15.545 ms` to `19.572 ms`\n\nOn per-round raw distribution (`n=10`), 6 of 10 `biopsy` rounds hit the exact `12.48 ms` to `13.04 ms` DWM compositor floor alongside Rust `oh-snap` (`12.33 ms` to `12.95 ms`). The remaining 4 rounds landed one 6 ms `BitBlt` poll later because `biopsy` finished `window_shown` ~1.5 ms earlier before DWM latched the frame.\n\n## Prerequisites\n\n- Blood `0.0.25+` (`blood` on `PATH`)\n- LLVM Clang 16+ and `lld-link` (`BLOOD_CC` pointing to `clang.exe`)\n- Windows 10/11 x64 SDK\n- Optional: `ffmpeg` on `PATH` for `record` and `gif`\n\n## Build and fast offscreen tests\n\nRun the full zero-disruption suite (typecheck, native unit tests, build, CLI smoke checks, preview renders, and persistent warm offscreen overlay lifecycle):\n\n```powershell\npowershell -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1\npowershell -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1 -Release\n```\n\n`-Release` builds with `--release --lto full`. Warm dev runs finish in ~1.5 s with zero windows on the primary screen.\n\nManual release build:\n\n```powershell\nblood pkg lock\nblood check\nblood test --engine native\nblood build biopsy.main.main --release --lto full -o biopsy.exe\n```\n\n## Usage\n\n```powershell\n.\\biopsy.exe                                         # start tray daemon with hooks\n.\\biopsy.exe daemon --no-hooks --offscreen            # isolated test daemon\n.\\biopsy.exe screens --json\n.\\biopsy.exe capture --screen 0 --out shot.png --json\n.\\biopsy.exe capture --rect 0,0,640,360 --format jpg --no-clipboard --out crop.jpg\n.\\biopsy.exe edit shot.png\n.\\biopsy.exe pin shot.png\n.\\biopsy.exe text shot.png\n.\\biopsy.exe record --rect 0,0,640,360 --seconds 5 --fps 30 --out clip.mp4\n.\\biopsy.exe gif clip.mp4 --fps 15 --width 960 --out clip.gif\n.\\biopsy.exe preview docs\n.\\biopsy.exe bench 5\n.\\biopsy.exe bench compare 5\n.\\biopsy.exe install | uninstall | quit\n```\n\n## Architecture\n\n```text\nsrc/\n  main.blood            CLI entrypoint and subcommand dispatch\n  app/\n    compare.blood       New-HWND latency benchmark vs Windows Snipping Tool\n    daemon.blood        Single-instance tray daemon, IPC, hotkeys, GPU/DIB warm cache, settings INI\n    install.blood       Install/uninstall helpers, asset copy, and IPC verb parser\n    ocr.blood           Windows local OCR runner\n    preview.blood       Offscreen preview generator for docs/\n    recorder.blood      Screen recording and GIF export via ffmpeg\n  core/\n    annotate.blood      Annotation stack, undo/redo, flatten\n    core_tests.blood    Pure Blood unit tests (14 cases incl. opaque + transparent PNG)\n    geometry.blood      PixelRect, intersection, Shift square lock, freeform bounds\n    image_ops.blood     Direct BGRA->PNG level-1 encoder, crop, DIB header, pixelate, polygon mask\n    mode.blood          Mode and Tool enums plus parsing\n    palette.blood       Light/Dark monochrome design tokens\n    particles.blood     Trail and burst particle physics\n    settings.blood      Settings INI round-trip\n    sound.blood         Synthesized RIFF WAV shutter sound\n    toolbar.blood       Opposite-half dock, drag dodge, proximity ghost, keycap sizing\n  platform/\n    cb_addrs.c          12-line symbol-address getter for Blood @c_fn callbacks\n    com.blood           Pure-Blood COM @indirect vtable wrapper\n    d2d.blood           Pure-Blood Direct2D + DXGI SwapChain GPU overlay presenter\n    dxgi.blood          Pre-warmed DXGI Desktop Duplication capturer (GPU-only + lazy readback)\n    win32.blood         DPI, priority, monitors, BitBlt, DWM attributes, clipboard, theme\n    win32_ui.blood      Win32 windows, hooks, tray icon, IPC, shell execution\n  ui/\n    canvas.blood        Premultiplied AA SDF renderer with fast-path and vector icons\n    card.blood          Post-capture preview card with hover pause and countdown\n    dib_surface.blood   DIB surface, bundled Inter/JetBrains Mono fonts, cached toolbar metrics\n    markup.blood        Viewport-clamped interactive annotation editor window\n    overlay.blood       GPU Direct2D overlay + persistent warm HWND + DIB fallback + offscreen mode\n    pin.blood           Always-on-top pin window with safe monitor guard\nscripts/\n  test.ps1              Fast offscreen verification suite\nassets/\n  biopsy.ico            App icon embedded via package.blood\n  biopsy.svg            Crop-frame and sparkle mark\n  fonts/                Bundled Inter (SIL OFL) and JetBrains Mono subsets\n```\n\nSee [PORTING.md](PORTING.md) for parity status against `oh-snap`.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

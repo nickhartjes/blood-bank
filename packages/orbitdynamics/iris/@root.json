@@ -1,0 +1,80 @@
+{
+  "key": "orbitdynamics/iris",
+  "owner": "OrbitDynamics",
+  "repo": "iris",
+  "path": "",
+  "repo_id": 1515717718,
+  "first_party": false,
+  "name": "iris",
+  "version": "0.12.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "iris.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A tiny MCP host written in Blood: spawns your stdio MCP servers and serves every tool behind one Streamable HTTP endpoint.",
+  "topics": [
+    "agents",
+    "blood",
+    "blood-language",
+    "llm",
+    "mcp",
+    "model-context-protocol"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d831e75c814ee175377cf95d35811fb650adde60",
+  "latest_commit": 1798560029,
+  "versions": [
+    "v0.12.0",
+    "v0.11.0",
+    "v0.10.0",
+    "v0.9.0",
+    "v0.8.0",
+    "v0.7.0",
+    "v0.6.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"assets/banner.png\" alt=\"iris — one endpoint. every MCP server.\" width=\"100%\">\n</p>\n\n<h1 align=\"center\">iris</h1>\n\n<p align=\"center\"><em>One endpoint. Every MCP server. Written in <a href=\"https://blood-lang.org\">Blood</a>.</em></p>\n\n<p align=\"center\"><a href=\"https://orbitdynamics.github.io/iris/\"><b>Website</b></a> · <a href=\"#quickstart\">Quickstart</a> · <a href=\"docs/benchmarks.md\">Benchmarks</a></p>\n\n<p align=\"center\">\n  <a href=\"LICENSE\"><img alt=\"MIT\" src=\"https://img.shields.io/badge/license-MIT-f43f5e\"></a>\n  <img alt=\"Blood 0.0.26\" src=\"https://img.shields.io/badge/Blood-0.0.26-f43f5e\">\n  <img alt=\"binary ~1.2 MB\" src=\"https://img.shields.io/badge/binary-~1.2%20MB-f43f5e\">\n  <img alt=\"RSS ~3 MB\" src=\"https://img.shields.io/badge/RSS-~3%20MB-f43f5e\">\n</p>\n\nIris is a small **MCP host**: it spawns your stdio MCP servers and serves every tool they expose behind a single HTTP endpoint. Instead of every agent client spawning its own copy of every server, one tiny Blood binary owns the child processes and answers `POST /mcp` for all of them.\n\n- **~1.2 MB** native binary, **~2–3 MB** RSS.\n- **Zero runtime dependencies.** One process, one config file.\n- **stdio → HTTP**, in Blood, with no `unsafe`.\n\n```\n   stdio · server A ──╮\n   stdio · server B ──┼──▶  iris  ──▶  POST /mcp  (Streamable HTTP · JSON-RPC)\n   stdio · … ─────────╯\n```\n\n## Why\n\nA single MCP client handles a stdio server fine. The problem starts when you run *many* clients or profiles: each one spawns its own copy of every server, and the memory adds up.\n\nOn a real setup — three stdio MCP servers and several client profiles — the MCP stack measured **~30 processes and ~1 GB**. Pointing every client at one Iris instance brought it to **8 processes and ~500 MB**, with Iris itself the smallest process in the list:\n\n| | Before | After |\n|---|---|---|\n| Processes | ~30 | 8 |\n| RSS (whole MCP stack) | ~1 GB | ~500 MB |\n| Host process | — | **~3 MB** (~1.2 MB binary) |\n| Tools exposed | scattered | every tool, one endpoint |\n\nWhat's left is mostly the Node backends themselves (three of them, ~60–70 MB each). The point of Iris is to stop multiplying *those*, and to stop multiplying wrappers.\n\nSee [`docs/benchmarks.md`](docs/benchmarks.md) for the measurement method and caveats.\n\n## Quickstart\n\nPrebuilt binary: **[Releases](https://github.com/OrbitDynamics/iris/releases/latest)**. Or build from source with **Blood 0.0.26** (Clang 16+, Linux x86-64-v3 or arm64) — see the [Blood install guide](https://github.com/anomalyco/blood).\n\n```sh\nblood pkg lock\nblood build            # -> ./iris  (~1.2 MB)\ncp iris.example.json iris.json\n./iris                 # iris on http://127.0.0.1:8796/mcp\n```\n\n`iris` listens on `127.0.0.1:8796` by default:\n\n- `POST /mcp` — MCP over HTTP (JSON-RPC 2.0).\n- `GET /health` — `{\"status\":\"ok\"}`.\n\n### Configure the backends\n\n`iris.json` — or pass another path on the command line: `./iris /path/to/iris.json`.\n\n```json\n{\n  \"port\": 8796,\n  \"bind\": \"loopback\",\n  \"backends\": [\n    { \"name\": \"time\", \"argv\": [\"uvx\", \"mcp-server-time\"] },\n    { \"name\": \"filesystem\", \"argv\": [\"npx\", \"-y\", \"@modelcontextprotocol/server-filesystem\", \"/tmp\"], \"cwd\": \"/tmp\" }\n  ]\n}\n```\n\n| Field | Meaning |\n|---|---|\n| `backends[].name` | Backend label (for your own reference; tool names come from the servers) |\n| `backends[].argv` | Command to run. The server must speak MCP over stdio. |\n| `backends[].cwd` | Optional working directory for the command. |\n| `backends[].env` | Optional array of `\"KEY=VALUE\"` strings. They are prepended to the command through `/usr/bin/env`. |\n| `port` | Optional, default `8796`. |\n| `bind` | Optional: `\"loopback\"` (default, `127.0.0.1`) or `\"any\"` (`0.0.0.0`). |\n| `timeout_ms` | Optional, default `30000`. If a tool call exceeds it, or the backend dies, that backend is restarted and the call returns an error. |\n| `audit_log` | Optional path. Appends one line per `tools/call`: `owner=<token> tool=<name> status=ok|denied|unknown|error`. No rotation. |\n| `token` | Optional. When set, every `/mcp` request must send an `Authorization: Bearer` header whose value is that token. `/health` stays open. |\n| `tokens` | Optional array of `{\"token\": \"...\", \"allow\": [\"tv_*\", ...], \"deny\": [\"...\"], \"rpm\": 60}`. Each token only sees and calls the tools its patterns match (empty `allow` = all; `deny` wins). `rpm` caps requests per minute for that token (fixed 60 s window; over the cap answers `429` with `Retry-After: 60`). |\n\nThe backends are started lazily on the first request (with the same timeout for the handshake), then kept alive. A tool name is routed back to the backend that declared it. If a backend stops answering or disappears, Iris restarts it and fails that one call.\n\n### Tenants\n\nOne token per client, with only the tools it needs:\n\n```json\n{\n \"tokens\": [\n  { \"token\": \"tv-secret\", \"allow\": [\"tv_*\"] },\n  { \"token\": \"guest-secret\", \"allow\": [\"*\"], \"deny\": [\"echo\", \"house_*\"] }\n ],\n \"backends\": [ { \"name\": \"any\", \"argv\": [\"...\"] } ]\n}\n```\n\nPatterns are exact names or prefixes ending in `*`. `allow` empty means all tools; `deny` wins over `allow`. `tools/list` returns only what the token may call, and `tools/call` on anything else answers the same `unknown tool` error as a missing one. Sessions opened with a token belong to it (another token using that `Mcp-Session-Id` gets `404`). The plain `token` field still works and grants full access. A tenant may also set `\"rpm\": 60` to cap its requests per minute (fixed 60 s window); over the cap Iris answers `429` with `Retry-After: 60`.\n\n### Point a client at it\n\nAny MCP client that accepts a Streamable HTTP URL:\n\n```yaml\n# any Streamable HTTP MCP client, in YAML form\nmcp_servers:\n  iris:\n    url: http://127.0.0.1:8796/mcp\n```\n\n```sh\ncurl -s http://127.0.0.1:8796/mcp -H 'Content-Type: application/json' \\\n  -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}'\n```\n\n## What it speaks\n\n`initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`. Something like:\n\n```\nPOST /mcp   {\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\n             \"params\":{\"name\":\"echo\",\"arguments\":{\"text\":\"hi\"}}}\n```\n\nis routed to the backend that owns `echo`, and its JSON-RPC response comes back as `application/json`.\n\nRun it as a user service: see [`deploy/iris.service`](deploy/iris.service).\n\n## Limitations (alpha)\n\nIris is deliberately small and honest about what it does not do yet:\n\n- **Sessions in memory.** `initialize` answers with an `Mcp-Session-Id`; later requests may echo it (unknown ids get `404`), and `DELETE /mcp` closes it. Sessions are not persisted: after a restart clients re-initialize. `GET /mcp` (server-initiated stream) returns `405`; `POST` replies are JSON, or a single SSE `message` event when the client accepts only `text/event-stream`.\n- **Per-backend queueing.** Calls to the same backend run one at a time over its stdio stream; different backends run in parallel on a small worker pool, so a slow tool does not block `tools/list` or other backends. A hung backend is killed after `timeout_ms` and restarted.\n- **No tool-name collision handling.** Backends' tool names are passed through as-is.\n- **Tokens with a per-minute cap and a plain-text audit file.** Auth is a shared `token` (full access) and/or `tokens` entries with per-token `allow`/`deny` patterns and an optional `rpm` cap (fixed 60 s window). `audit_log` appends one line per `tools/call` (no rotation, no timestamps); there is no per-tool cost model, and tokens compare as plain strings. `\"bind\": \"any\"` with no tokens at all exposes every tool to your network.\n- **Pre-alpha Blood.** Pin the toolchain (0.0.26). Built on glibc 2.35+; rebuild on older distros or set `BLOOD_CPU=generic` for CPUs without AVX2.\n\n## Roadmap\n\n- Backend supervision (restart on exit) and health reporting.\n- Request-body limits.\n- Rewrite the hot parts of our own MCP servers in Blood (that's where the next 200 MB are).\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n\n<p align=\"center\"><img src=\"assets/logo.png\" alt=\"iris\" width=\"120\"></p>\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

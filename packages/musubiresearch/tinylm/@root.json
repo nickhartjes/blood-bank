@@ -1,0 +1,43 @@
+{
+  "key": "musubiresearch/tinylm",
+  "owner": "MusubiResearch",
+  "repo": "tinylm",
+  "path": "",
+  "repo_id": 1515816585,
+  "first_party": false,
+  "name": "tinylm",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "tinylm.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A tiny character-level language model (transformer + MLP) written from scratch in Blood. No ML libraries.",
+  "topics": [
+    "blood-lang",
+    "from-scratch",
+    "language-model",
+    "machine-learning",
+    "transformer"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9fddf45342bbf74b01dd3106b76797dfbd848b34",
+  "latest_commit": 1798499717,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# tinylm\n\n**A tiny character-level language model written from scratch in [Blood](https://blood-lang.org/).**\n\n[![tinylm demo video](media/tinylm-poster.png)](media/tinylm-demo.mp4)\n\ntinylm learns to write text one character at a time. It comes in two sizes: a small MLP\n(the original baseline) and a tiny transformer with causal self-attention. There are no ML\nlibraries anywhere: the matrix math, the forward pass, backpropagation, layer norm, attention,\nthe Adam optimizer, sampling and the weight file format are all hand-written Blood. The point\nis to show, end to end and in a few hundred readable lines, what a language model actually\ncomputes, and to put a young systems language through a real numeric workload.\n\n## How it works\n\nBoth models read a window of previous characters and output a probability for each of the\n65 characters that could come next. Training nudges every weight to make the real next\ncharacter more likely (cross-entropy loss, Adam).\n\n**Transformer (default)**, in `gpt.blood`:\n\n1. Each of the last 64 characters becomes a 64-number vector (a learned\n   character embedding plus a learned position embedding).\n2. 2 blocks, each with:\n   - layer norm, then **causal self-attention** with 4 heads: every position looks back\n     at earlier positions (never ahead) and mixes in what it finds relevant;\n   - layer norm, then a small MLP (64 → 256 → 64, GELU);\n   - residual connections around both.\n3. A final layer norm and a linear layer give a score per character; softmax turns the scores\n   into probabilities.\n\nTraining uses windows of 64 characters (every position predicts its next character),\nbatches of 32 windows, gradient-norm clipping at 1, and Adam with a 200-step warmup then\nlinear decay. A batch is split over 8 worker jobs with `std.tasks.par_map`; each job returns\nits own gradient and the gradients are summed, so the result does not depend on the thread count.\n\n**MLP (baseline)**, in `model.blood`: the previous 8 characters → 24-number embeddings each\n(concatenated) → one hidden layer of 256 tanh units → softmax. This is the classic neural\nlanguage model of Bengio et al. (2003).\n\nEvery gradient is checked against a numeric derivative in the tests, for both models.\n\n## Quick start\n\nYou need [Blood](https://blood-lang.org/) (tested with Blood 0.0.26) on your `PATH`, plus `curl`.\n\n```sh\n./scripts/get-data.sh                 # downloads Tiny Shakespeare to data/input.txt (1.1 MB)\nblood test                            # 17 tests, including gradient checks\nblood build --release -o tinylm       # native binary\n\n./tinylm train gpt                    # transformer, 12,000 steps, saves gpt.tlm (about 21 min on 8 threads in our run)\n./tinylm chat                         # type a line, the model continues it; `quit` exits\n./tinylm sample \"ROMEO:\" gpt.tlm 3    # one 400-character sample, seed 3, temperature 0.8\n```\n\nOther options:\n\n```sh\n./tinylm train mlp 40000 data/input.txt mlp.tlm   # the MLP baseline (about 5.5 min, one core)\n./tinylm chat 0.6 gpt.tlm 300                     # temperature 0.6, 300 characters per reply\n./tinylm sample \"JULIET:\" mlp.tlm 7               # any weights file works; the format is detected\nBLOOD_THREADS=4 ./tinylm train gpt                # cap the worker threads\n```\n\nTo skip the 21-minute training run, download the trained transformer weights (`gpt.tlm`, about 0.9 MB) from the [v0.1.0 release](https://github.com/MusubiResearch/tinylm/releases/tag/v0.1.0) into the repo folder, then run `./tinylm chat`.\n\n`chat` and `sample` use `gpt.tlm` by default. Weights are saved during training, so a stopped\nrun still leaves a usable file.\n\n## Results\n\nTiny Shakespeare (1,115,394 characters), first 90% for training, last 10% for validation.\nLosses are in nats per character; a uniform guess over 65 characters scores ln 65 = 4.17.\n\n| | MLP (before) | Transformer (after) |\n|---|---|---|\n| parameters | 67,673 | 112,065 |\n| context | 8 characters | 64 characters |\n| training | 40,000 steps × 32 examples | 12,000 steps × 32 windows × 64 characters |\n| wall time | 5 min 27 s, one core | 20 min 50 s, 8 worker threads |\n| **train loss** | **1.5633** | **1.3675** |\n| **validation loss** | **1.7757** | **1.5967** |\n\nFinal losses are measured on the full training and validation sets. The MLP is scored with a\nfull 8-character context at every position. The transformer is scored on non-overlapping\n64-character windows, so early positions in each window see less context; that makes its\nnumber slightly pessimistic, not flattering. Full logs: `train-mlp.log`, `train-gpt.log`.\n\nSample from the transformer (`./tinylm sample \"ROMEO:\" gpt.tlm 3`, temperature 0.8, unedited):\n\n```\nROMEO:\nSo forthwater, be sorrow.\n\nLUCIO:\nFirst thou take the king let of the blood,\nIn in that custoing the time other bear him suspected:\nWhich God knows do up the sun: beseech a beauty\nThe duke and come in the orable of the right.\n\nLEONTES:\nI had indistance this.\n\nClown:\nAway, shall not shall be seconds are to her.\nIf In that, and there, come and they in England.\n\nKING RICHARD II:\nMaster, and Warwises\n```\n\n## Honest limits\n\n- It is tiny. It has learned spelling, names, punctuation, line breaks and the shape of a play\n  script, but not meaning: words are sometimes invented and sentences rarely hold together.\n- It only sees 64 characters back (the MLP sees 8), so it cannot keep track of anything longer.\n- \"Chat\" is continuation: it continues your line in the style of the training text. It does not\n  answer questions or remember earlier turns.\n- It overfits a little: train 1.37 vs validation 1.60 (the MLP: 1.56 vs 1.78). Dropout, weight decay or more data would help.\n- Plain f64 loops, no SIMD or matrix kernels. Characters outside the 65-character vocabulary are\n  read as spaces.\n- Blood 0.0.26 warns that Clang 23.1.5 has a known loop-vectorization miscompile at -O2/-O3.\n  The gradient checks and the falling losses show the math is right here, but use a newer Clang\n  if you can.\n\n## Files\n\n- `gpt.blood`: transformer: weight layout, layer norm, attention, GELU MLP, forward, backward,\n  parallel batches, save/load (`TLM2`), sampling\n- `model.blood`: MLP, random numbers (splitmix64), softmax, cross-entropy, Adam, vocabulary,\n  save/load (`TLM1`), sampling\n- `main.blood`: the `train`, `chat` and `sample` commands\n- `model_tests.blood`, `gpt_tests.blood`: tests\n- `scripts/get-data.sh`: downloads the training text\n- `train-mlp.log`, `train-gpt.log`: logs of the runs above\n- `media/`: demo video and poster\n\n## Credits\n\n- Training text: Tiny Shakespeare, from Andrej Karpathy's\n  [char-rnn](https://github.com/karpathy/char-rnn).\n- The MLP follows the neural language model idea of Bengio, Ducharme, Vincent and Jauvin,\n  \"A Neural Probabilistic Language Model\" (2003).\n- The transformer follows \"Attention Is All You Need\" (Vaswani et al., 2017), in the\n  pre-norm, decoder-only form used by GPT-style models.\n- [Blood](https://blood-lang.org/) is made by anomalyco.\n\nMade by Musubi Research.\n\n## License\n\nApache License 2.0. See [LICENSE](LICENSE). Copyright 2026 Musubi Research.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

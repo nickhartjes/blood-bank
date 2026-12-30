@@ -1,0 +1,42 @@
+{
+  "key": "lordemonad/bloodsynth/engine",
+  "owner": "LordEmonad",
+  "repo": "bloodsynth",
+  "path": "engine",
+  "repo_id": 1514620229,
+  "first_party": false,
+  "name": "engine",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Sound design in Blood for Apple silicon. Standalone studio, Project Director, AU, VST3 and CLAP instruments. Early development.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "dee673e5ee1f8ddbce69034b3a476ea050fd155a",
+  "latest_commit": 1798597084,
+  "versions": [],
+  "license": "MIT",
+  "stars": 34,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/README.md",
+  "readme": "# Reference block engine\n\nG0 tickets 0.04 and 0.05. Call `engine.proof()` to check sample 129 without a device. This package has no dependencies, I/O or production grants. Only the test that starts a dedicated worker requires scheduler permission.\n\n```blood\nlet driver = engine.Driver.new(0)\nlet hit = engine.Event { at: 129, action: .Hit, value: 1.0 }\nassert driver.push(hit) == .Accepted\nlet pcm: [f32; 512] = [0.0; 512]\nassert driver.render(0, mut pcm)\nassert pcm[258] == 1.0 && pcm[259] == 1.0\n```\n\n## Timing and admission\n\n- Signed 48 kHz frame positions. Output is interleaved stereo float32. Both channels carry the same reference signal. A block owns [start, end). A zero-length block is valid. A mismatched start, odd scalar count or overflowing end returns false, clears the supplied span and preserves queued events and position. Correct the call or panic and restart.\n- Eight independent sources accept finite values from −1 through 1. Hit adds one frame. Hold sets a persistent diagnostic level. Release clears that level and ignores the value field. Gain scales the source, initially by one. No clipping, dither, filtering or gain smoothing. **Never route this test signal directly to speakers.** Overlapping impulses can exceed full scale and Hold produces DC.\n- Pushes use a bounded insertion sort. Ties apply Release, Gain, then Hit and Hold. Each group orders by source then arrival. An ordinary late event is rejected. A late release moves to the next writable sample. The driver reserves 16 releases independently of 64 ordinary events. A further release forces emergency silence. Panic cancels pending work, clears holds, resets gains, advances the generation and remains muted until `restart(currentGeneration, first)`. Do not restart from a queued control message.\n- Check every Admission, every render result and the driver's cumulative `stats()`. Counts distinguish rejected, late, clamped, cancelled, applied and malformed work. Record event IDs and misses in the host if individual trace reconstruction is required.\n\n## Producer and consumer\n\nCreate `let (tx, rx) = engine.pipe()` outside rendering. Move each linear endpoint to one owner. Use `tx.send(hit)` to transfer an event and `rx.drain(mut driver)` before rendering. Submission to a ring does not reserve space in the driver's future schedule. Check producer full, invalid and emergency counters alongside driver counters. Keep the owner's generation synchronized after restart. Observe transport boundaries explicitly. Submissions racing a drain can arrive in the next block.\n\nTwo fixed rings use atomic payload fields and separate 128-byte aligned index owners. Release publication precedes acquire consumption. Release retirement precedes producer reuse. The producer's panic generation bypasses both rings. Each drain samples it before and after at most 16 releases and 64 ordinary events. Multiple requests may coalesce. A panic racing the final check takes effect on the next drain. Stop producers, drain or cancel pending work, then close both handles off the audio thread using `Producer.close(move tx)` and `Consumer.close(move rx)`.\n\n## Verification\n\nRun `blood test --engine native --release`, `blood check` and `blood lint`. The suite compares impulse placement across all 261 two-way splits of a 260-frame window, every planned lab size and 128 seeded partitions. It exercises signed boundaries, sustained releases, overflow, stale generations, starvation and 50,000 cross-thread transfers. Private budget wrappers enforce zero heap allocations and buffer copies during exercised operations. The worker retries full sends only in the stress harness. No production endpoint waits or retries. Device callback safety, scheduler deadlines and the cost of foreign-thread entry remain separate tests.\n\n## Device clock\n\n`ClientClock.advance` consumes client frame counts and retains the division remainder. Across a run of N host frames the sum of its return values equals floor(N × 48000 / client rate). Reinitialize at a rate change. Use the signed absolute time conversion in `session.Time` for picture anchors, which round to the nearest sample. These operations answer different questions.\n\n`check_span` partitions a contiguous range into at most 128 frames per block. It runs the dry driver and verifies both channels without an external PCM destination. [The output probe](../device/README.md) uses this path at live callback cadence. The measured clock has no PCM interpolation or anti-aliasing stage.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "lordemonad/bloodsynth/app",
+    "lordemonad/bloodsynth/device",
+    "lordemonad/bloodsynth/resonance",
+    "lordemonad/bloodsynth/session",
+    "lordemonad/bloodsynth/studio"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

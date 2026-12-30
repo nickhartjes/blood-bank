@@ -1,0 +1,66 @@
+{
+  "key": "mickaelfree/bloodstudio/studio/inspect",
+  "owner": "mickaelfree",
+  "repo": "BloodStudio",
+  "path": "studio/inspect",
+  "repo_id": 1517362848,
+  "first_party": false,
+  "name": "inspect",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Stdio",
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "lz4",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Build Roblox games with AI agents. Give each agent a separate Rojo project, edit Luau through MCP or the CLI, and verify RBXL builds. Includes Jump Lab and reproducible RAM and throughput benchmarks. An experimental port of Rustudio to Blood.",
+  "topics": [
+    "benchmark",
+    "blood-lang",
+    "game-development",
+    "gtk4",
+    "linux",
+    "luau",
+    "roblox",
+    "rojo",
+    "rustudio",
+    "scene-editor",
+    "ai-agents",
+    "mcp-server"
+  ],
+  "default_branch": "main",
+  "latest_sha": "18f017dfa6921f5b90468d591ef3f80bff649906",
+  "latest_commit": 1798611420,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "studio/inspect/README.md",
+  "readme": "# Roblox binary inspector\n\nThis module reads the outer structure shared by binary RBXL places and RBXM models. It emits JSON without running Luau, loading the instance tree or decompressing any chunk.\n\n## Build and run\n\nFrom the repository root, build the CLI and run these checks.\n\n```sh\nmake studio\npython3 studio/inspect/check_cli.py build/bloodstudio\nbuild/bloodstudio --inspect example.rbxl\nbuild/bloodstudio --classes example.rbxl\n```\n\nThe `--inspect` mode walks chunks. The separate [class decoder](CLASSES.md) handles `--classes`.\n\nThe program takes one file. Exit status 0 means the outer structure passed, 1 indicates an I/O or format error, and 2 means invalid arguments. On success, stdout contains one JSON object. The CLI accepts regular files up to 256 MiB and follows symlinks. The parser accepts up to 65,536 chunks including the terminal chunk. Both limits are local resource policies.\n\n## What the report means\n\n- `classes` and `instances` are the two unsigned counters declared by the header. The parser never uses those counts for allocation.\n- `offset` points to the chunk's 16-byte header. `stored_bytes` is the payload length on disk. `uncompressed_bytes` is the size declared for the decoded data.\n- `compression_hint` follows the reference reader's choice of decoder. A zero compressed length means raw bytes. Otherwise the Zstandard magic selects Zstandard, and other payloads are labelled LZ4. Only the framing has been verified.\n- `name` shows printable tags and displays the NUL-terminated end tag as `END`. Other binary tags appear as `?`. The unsigned little-endian `tag_le` always preserves all four bytes.\n- As in Rustudio, parsing stops at the first complete `END\\0` chunk and accepts its payload without checking the closing text. `trailing_bytes` counts any remaining data.\n\nThe reader checks the magic, signature, version 0, reserved fields, header and payload bounds and the presence of the end marker. It does not distinguish an RBXL from an RBXM, check payload semantics, reconcile header counts, read XML, or support saving. The CLI reads the bounded file into memory before scanning it.\n\n## Reproduce the fixture checks\n\nThe optional second argument to the Python test selects an existing checkout of [Rojo's test files](https://github.com/rojo-rbx/rbx-test-files/tree/59479fdb7ab62996ab5510060329346f6ccee61f). The script checks the SHA-256 of each input, then compares every JSON field with an independent Python framing reader. No fixture files are bundled.\n\n```sh\nout=$(mktemp -d)\ngit clone https://github.com/rojo-rbx/rbx-test-files.git \"$out/fixtures\"\ngit -C \"$out/fixtures\" checkout --detach 59479fdb7ab62996ab5510060329346f6ccee61f\npython3 studio/inspect/check_cli.py build/bloodstudio \"$out/fixtures\"\npython3 studio/inspect/check_classes.py \"$out/fixtures\" build/bloodstudio --classes\n```\n\n| Upstream fixture | Classes | Instances | Chunks including END |\n| --- | ---: | ---: | ---: |\n| default-inserted-folder | 1 | 1 | 7 |\n| three-nested-folders | 1 | 3 | 7 |\n| baseplate-413 | 42 | 47 | 370 |\n| baseplate-566 | 60 | 60 | 796 |\n\n## Format sources\n\nThe parser was written in Blood using the layout in [Rustudio's vendored rbx_binary 3.0.1](https://github.com/rustudio-org/rustudio/tree/a00f0eb849499ad604bdab700d1cd259e004e2df/vendor/rbx_binary/src), in particular `core.rs`, `deserializer/header.rs`, `chunk.rs`, `deserializer/mod.rs` and `deserializer/state.rs`. Compare the [upstream Rojo implementation](https://github.com/rojo-rbx/rbx-dom/tree/1dc23ee7d9c29fe68a0860389c0ee2a4daef4037/rbx_binary/src). The upstream MIT notice is preserved in [LICENSE-rbx_binary.txt](LICENSE-rbx_binary.txt).\n\n## Binary Explorer\n\nThe current source candidate displays read-only binary files in the main viewport with a docked Explorer. Search by instance name, class or referent. The window shows 100 matching rows per page and indents up to 12 levels. Hover over the name for its actual depth. Opening the hierarchy does not replace the editable scene or run scripts.\n\n`inspect.hierarchy(data)` returns a `Vec<inspect.Node>` or fails with `inspect.Invalid`. Each node contains `depth`, `class_name`, `name`, `referent` and `parent`. Roots have depth 0 and parent −1. The function reconstructs signed instance referents from the interleaved delta columns of each INST, then resolves the two PRNT columns. An iterative traversal lists parents before children and preserves sibling order. Duplicate IDs, duplicate placement, missing references, unsupported PRNT versions, inaccurate counts and disconnected cycles fail before the viewer receives any rows.\n\nThe optional string property `Name` overrides the class name. The Blood reader decodes CFrame transforms, Size vectors and Anchored and CanCollide flags on supported objects, and UTF-8 Source on script classes. Missing values are tracked separately. The native inspector candidate displays the decoded fields and read-only script text. The separate preview uses oriented bounds and preserves the original row index across filtering. Other property types remain opaque. This is a structure viewer with no binary editing or conversion. The reader is stricter than Rustudio for missing or duplicate columns, invalid UTF-8, control bytes and oversized input.\n\nFor the part classes recognized by `part_class`, the `Color3uint8` property uses [type 0x1A and three byte planes in INST order](https://github.com/rustudio-org/rustudio/blob/a00f0eb849499ad604bdab700d1cd259e004e2df/vendor/rbx_binary/src/deserializer/state.rs#L1291-L1314). `Node.rgb` stores the resulting `0xRRGGBB` integer with the original instance before the PRNT traversal. A missing value is −1, black is 0 and white is 16,777,215. Duplicate columns, a wrong tag or an incorrect byte count fail the read. Float Color3, palette BrickColor and unrelated properties remain opaque. This field is for display and does not change the file or the CLI framing report.\n\n| Resource | Reader limit |\n| --- | ---: |\n| Input | 256 MiB |\n| Classes | 4,096 |\n| Instances | 65,536 |\n| Stored bytes per INST, PROP or PRNT | 16 MiB |\n| Decoded bytes per INST, PROP or PRNT | 8 MiB |\n| Combined decoded bytes | 64 MiB |\n| Combined script text | 8 MiB |\n| Class or instance name | 1,024 UTF-8 bytes |\n| Expanded class names, fallback names and explicit names combined | 16 MiB |\n\nThe desktop file picker can enforce a smaller input limit. The following test compiles a temporary release probe with Blood 0.0.26. It verifies all 111 rows across the four pinned files against an independent Python and system liblz4 decoder. The optional Rustudio check only runs the verified three-folder fixture in an isolated offline session and checks all three paths through server-side Luau.\n\n```sh\npython3 studio/inspect/check_hierarchy.py \"$out/fixtures\" --rustudio \"$(command -v rustudio)\"\n```\n\nFor synthetic typed columns run `python3 studio/inspect/check_typed.py --blood`.\nAdd `--rustudio /path/to/rustudio` to re-read two reference exports and verify\nall 24 compact orientations. Imported scripts are treated as data.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "mickaelfree/bloodstudio/studio/app"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

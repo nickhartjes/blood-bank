@@ -1,0 +1,63 @@
+{
+  "key": "vampirichq/vamp_mcp",
+  "owner": "VampiricHQ",
+  "repo": "vamp_mcp",
+  "path": "",
+  "repo_id": 1517122406,
+  "first_party": false,
+  "name": "vamp_mcp",
+  "version": "0.0.1",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Typed Model Context Protocol tools for Vampiric websites in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "287bdad2c4d21af96ba4593193aca73dfef74196",
+  "latest_commit": 1798598808,
+  "versions": [
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# vamp_mcp\n\nGive an assistant a small set of app operations. One Blood declaration describes each tool and validates its arguments before a handler runs. The design follows [FastMCP’s explicit tool registration](https://gofastmcp.com/servers/tools). No controller, model, shell command or database table is exposed automatically.\n\n## Install\n\nIn a Vampiric app using Blood 0.0.24, run `vamp add mcp`. Review the generated `app/services/vamp_mcp.blood` and the package lock. The starter includes a read-only `site_status` tool. It denies access by default and leaves routing to your app.\n\nFor the package alone, run `blood pkg add github:VampiricHQ/vamp_mcp@v0.0.1 --caps Clock,Fs,Net,Process,Random,Scheduler`. The HTTP dependency uses the same capability grants as a generated Vampiric application.\n\n## Connect a website\n\nIn `config/routes.blood`, add this entry to the route list in `app_routes` alongside the health checks.\n\n```blood\nRoute {\n    method: .Post, info: vamp_web.RouteInfo {\n        method: \"POST\", pattern: \"/mcp\", name: \"mcp\",\n        handler: \"extension_mcp\", origin: \"config/routes.blood\",\n    },\n},\n```\n\nIn `app_response` just after the route lookup, call the generated service.\n\n```blood\nif info.name == \"mcp\" { return extension_mcp(req) }\n```\n\nRun `vamp check` and `vamp test`. Verify that POST requests receive 403. Now replace the invocation with `extension_mcp(req, allowed)`, where `allowed` is the result of your server’s authorization check for this caller on **every** request. The package does not implement an identity provider. Validate credentials, token audience and scopes in your app. Use TLS, enforce host and size limits before buffering, and apply rate limits. Cookie-based hosts also need CSRF protection. Browser requests require an exact configured origin such as `https://garden.example`. An absent Origin never grants access.\n\n## Add a command\n\nThe following service illustrates a second tool. Replace the example lookup with a query scoped to the authenticated caller. Only include tools this caller may discover and invoke. Enforce permissions on the selected record inside the handler too.\n\n```blood\npriv layer SiteTools: vamp_mcp.Handler {\n    fn call(name: str, args: std.json.Value) -> vamp_mcp.Outcome {\n        if name == \"site_status\" { return .Text(\"Ready\") }\n        if name == \"event\" {\n            let id = args.get(\"id\") ?? return .Error(\"Missing event ID\")\n            if id.as_i64() == .Some(7) { return .Text(\"Saturday garden walk\") }\n        }\n        .Error(\"Unavailable\")\n    }\n}\n\npriv fn extension_mcp(req: http.Request, authorized: bool = false) -> http.Response {\n    let server = vamp_mcp.Server {\n        name: \"garden\", version: \"1.0.0\",\n        tools: [\n            .{ name: \"site_status\", description: \"Show service status\", read_only: true },\n            .{ name: \"event\", description: \"Find a public event\", read_only: true,\n               inputs: [.{ name: \"id\", kind: .Integer, description: \"Public event ID\" }] },\n        ],\n    }\n    provide { SiteTools } {\n        vamp_mcp.respond(req, server, .{ authorized, origin: \"\" })\n    }\n}\n```\n\nThe schema supports string, integer (i64), number and boolean fields, required unless marked `required: false`. Missing, unknown, duplicate and mistyped arguments are rejected. `read_only` is an annotation for clients and does not restrict handler effects. Both `.Text` and `.Error` messages reach the caller. Keep diagnostic and private details out of them.\n\n## Try it\n\nConnect a Streamable HTTP client to `/mcp` with the credentials your host requires. For a [2025-11-25 client](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), after initialization, POST these requests individually with `Content-Type: application/json`, `Accept: application/json, text/event-stream` and `MCP-Protocol-Version: 2025-11-25`.\n\n```json\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n```\n\n```json\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"site_status\",\"arguments\":{}}}\n```\n\nThe call returns `Ready`. An unknown tool returns JSON-RPC error −32602. A handler returning `.Error` produces a tool result with `isError: true`.\n\n## Scope\n\n- Stateless JSON replies over POST. GET streaming is disabled. Notifications receive HTTP 202 and never run handlers. No SSE, sessions, prompts, resources or subscriptions.\n- Legacy initialization for 2025-03-26, 2025-06-18 and 2025-11-25. The [2026-07-28 transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) supports `server/discover` and checks version, method and plain ASCII tool headers against the request body.\n- Up to 32 tools with 16 scalar inputs each. Names use ASCII letters, digits, dots, hyphens and underscores. Request bodies are limited to 64 KiB and JSON nesting to 32 levels. No batch requests.\n- For a trusted stdio host, pass one line to `vamp_mcp.dispatch(server, line)` within the same `provide` block. Write a returned string followed by a newline and emit nothing for `.None`. This lower-level API assumes authentication is complete.\n- Check the package with `blood check --frozen`, `blood lint` and `blood test --engine native`.\n\nMIT licensed. Experimental software.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

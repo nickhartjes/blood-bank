@@ -1,0 +1,84 @@
+{
+  "key": "r3diance/blood-eventemitter/net",
+  "owner": "R3DIANCE",
+  "repo": "blood-eventemitter",
+  "path": "net",
+  "repo_id": 1511881673,
+  "first_party": false,
+  "name": "eventemitter.net",
+  "version": "0.3.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Net",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "eventemitter.shared",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "net",
+      "source": "git",
+      "url": "https://github.com/R3DIANCE/blood-net.git",
+      "tag": "v0.1.1",
+      "branch": null,
+      "rev": null,
+      "path": "net",
+      "caps": [
+        "Clock",
+        "Net",
+        "Random"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Event emitter, typed event bus and publish/subscribe for Blood (observer pattern): topics, queues, derived state, and shared events for client and server",
+  "topics": [
+    "blood-lang",
+    "event-bus",
+    "event-driven",
+    "event-emitter",
+    "events",
+    "observer-pattern",
+    "publish-subscribe",
+    "pubsub",
+    "reactive",
+    "client-server",
+    "networking",
+    "tcp"
+  ],
+  "default_branch": "main",
+  "latest_sha": "cf1d766752cf083feff0cfe6c49ba8d1d9206026",
+  "latest_commit": 1798283063,
+  "versions": [
+    "v0.3.0",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "net/README.md",
+  "readme": "# eventemitter.net\n\nEvents between a client and a server over TCP, for [Blood](https://blood-lang.org/): it carries\n[eventemitter.shared](../shared/README.md) with the event loop of\n[blood-net](https://github.com/R3DIANCE/blood-net), and connects again when a connection breaks.\n\n```sh\nblood pkg add github:R3DIANCE/blood-net@v0.1.1 --path net --caps Clock,Net,Random\nblood pkg add github:R3DIANCE/blood-eventemitter@v0.3.0 --path net --name eventemitter.net --caps Clock,Net,Random\n```\n\nThe order matters. Blood lets nobody but your project give a package access to the network, and the first\ncommand does that for `net`.\n\n```blood\nnamespace app\n\n@derive(bind.Pack, eventemitter.shared.Contract)\nenum ToServer { Say(str) }\n\n@derive(bind.Pack, eventemitter.shared.Contract)\nenum ToClient { Said(str) }\n\nfn main() needs { net.System, std.sys.Stdio } fails { net.Error, std.sys.IoError, std.os.Errno } {\n    let limits = eventemitter.shared.Limits { clients: 100 }\n\n    // The server.\n    let secret = std.sys.Random.bytes(32)?\n    let server: eventemitter.shared.Server<ToServer, ToClient> = eventemitter.shared.Server.new(limits, secret.view_of())\n    let host = eventemitter.net.Host.new()\n    let its_loop = net.Loop.open(eventemitter.net.config(limits))?\n    defer { its_loop.close() }\n    let port = its_loop.listen(std.sys.SocketAddr.localhost(0))?\n\n    // A client. Usually this is another program.\n    let client: eventemitter.shared.Client<ToServer, ToClient> = eventemitter.shared.Client.new(limits)\n    let guest = eventemitter.net.Guest.new(std.sys.SocketAddr.localhost(port))\n    let my_loop = net.Loop.open(eventemitter.net.config(limits))?\n    defer { my_loop.close() }\n    client.send(.Say(\"Hello\"))\n\n    while !client.is_over() {\n        host.turn(mut its_loop, mut server, 5)?\n        while server.next() is .Some(got) {\n            if got is .Event { event: .Say(text), .. } { server.send(.All, .Said(text)) }\n        }\n\n        guest.turn(mut my_loop, mut client, 5)?\n        while client.next() is .Some(got) {\n            if got is .Event { event: .Said(text), .. } {\n                std.sys.Stdio.write_out(\"$text\\n\")?\n                client.leave()\n            }\n        }\n    }\n}\n```\n\n```text\nHello\n```\n\nYour project's manifest needs `caps: [.Clock, .Net, .Random]` too, and `.Stdio` for this program.\n\n## How it works\n\n`turn` sends what is there to send, waits up to so many milliseconds for packets, and hands them to\nyour `Server` or `Client`. Then you take out of `next` what has happened. In a program that only\nserves, wait some 50 milliseconds: a packet ends the wait at once, and it should not be more than a\ntenth of a second.\n\n- **Connecting again.** A `Guest` tries again after a quarter of a second, then after twice as long\n  each time, up to 15 seconds, and each client waits somewhat differently. What was sent meanwhile\n  arrives then, once and in order. `Guest.with` takes a `Backoff` with other times. It stops when the\n  session is over, for example because the contract is another one.\n- **Slow and greedy clients.** `Limits` of `eventemitter.shared` decide who sends too much or takes too\n  little. `config` sets those of the loop to match. You may change others in what it returns, but not\n  `framing`.\n- **Other connections in the same loop.** Call `net.Loop.turn` yourself, and hand `event` the events\n  that belong here and `flush` the loop.\n\n## Limits\n\n- **Nothing is encrypted**, as neither package encrypts. Use it on one computer, in a network you\n  trust, or through a tunnel.\n- `Guest` takes an address, not a name. `std.sys.Dns` finds the address.\n- In front of each packet stands its length in 4 bytes, highest first. Use it on both sides:\n  `Stream` of `eventemitter.shared` has the lowest first.\n- TCP only. For UDP or WebSockets call `Server` and `Client` as\n  [their guide](../shared/README.md#your-connection) shows.\n\nTests run both sides over real connections that break again and again, with a server that comes late,\nwith another contract, and with strangers who send nonsense.\n\n## Licence\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

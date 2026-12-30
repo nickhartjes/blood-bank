@@ -1,0 +1,72 @@
+{
+  "key": "alanbk101/tanda-blood",
+  "owner": "Alanbk101",
+  "repo": "tanda-blood",
+  "path": "",
+  "repo_id": 1509162927,
+  "first_party": false,
+  "name": "tanda",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "tanda.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Tanda (ahorro rotativo) escrita en Blood, el nuevo lenguaje de Anomaly. Efectos, layers y refinement types con tutorial en español.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "espanol",
+    "programming-language",
+    "tutorial"
+  ],
+  "default_branch": "main",
+  "latest_sha": "edb0f193f4e12f5af20a6dbbd97df87c9bdaf8e1",
+  "latest_commit": 1798609283,
+  "versions": [],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Tanda en Blood\n\nSimulador de una **tanda** (ahorro rotativo entre 10 personas) escrito en [Blood](https://github.com/anomalyco/blood), el lenguaje de sistemas de Anomaly. Es un proyecto de práctica para mostrar las ideas centrales de Blood con un ejemplo cotidiano: **efectos con `service` / `layer` / `provide`** y **refinement types**.\n\n![Blood](https://img.shields.io/badge/Blood-0.0.27-8b0000)\n![Estado](https://img.shields.io/badge/estado-pr%C3%A1ctica-blue)\n![Pruebas](https://img.shields.io/badge/pruebas-7%20pasando-brightgreen)\n\n## Qué hace\n\nDiez personas aportan $1,000 cada semana. Cada semana un número distinto cobra la bolsa completa ($10,000). Al final de las 10 semanas, la caja debe quedar en $0.\n\nEl programa corre la misma lógica dos veces, con dos implementaciones distintas de la caja:\n\n| Implementación | Qué hace |\n|---|---|\n| `CajaConsola` | Lleva el saldo e imprime quién cobra cada semana |\n| `CajaAuditor` | No imprime nada; revisa que todo lo que entró haya salido |\n\n```text\n=== Tanda de 10 numeros, $1000 por semana ===\nSemana 1: cobra el numero 1 -> $10000\nSemana 2: cobra el numero 2 -> $10000\n...\nSemana 10: cobra el numero 10 -> $10000\nSaldo final de la caja: $0\nAuditoria OK: todo lo que entro, salio.\n```\n\n## Cómo funciona\n\n### 1. La lógica solo pide una `Caja`\n\n`Caja` es un **service**: dice qué operaciones existen, pero no cómo se hacen. La lógica de la tanda declara que la usa con `needs { Caja }` y no sabe nada de consolas ni auditorías.\n\n```rust\nservice Caja {\n    fn aportar(semana: u64, persona: u64, monto: Aportacion)\n    fn pagar(semana: u64, persona: u64, monto: u64)\n    fn resultado() -> u64\n}\n\nfn correr_semana(semana: u64, personas: u64, aportacion: Aportacion) needs { Caja } {\n    for persona in 1..=personas {\n        Caja.aportar(semana, persona, aportacion)\n    }\n    let bolsa: u64 = personas * aportacion\n    Caja.pagar(semana, semana, bolsa)\n}\n```\n\n### 2. Cada `layer` implementa la caja a su manera\n\n```rust\nlayer CajaAuditor: Caja {\n    let entro: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)\n    let salio: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)\n\n    fn aportar(semana: u64, persona: u64, monto: Aportacion) {\n        entro.with_mutex(|mut e: u64| { e = e + monto })\n    }\n    fn pagar(semana: u64, persona: u64, monto: u64) {\n        salio.with_mutex(|mut s: u64| { s = s + monto })\n    }\n    // ...\n}\n```\n\n### 3. `main` elige cuál usar con `provide`\n\n```rust\nlet saldo_final: u64 = provide { CajaConsola } {\n    correr_tanda(personas, aportacion)\n    Caja.resultado()\n}\n\nlet diferencia: u64 = provide { CajaAuditor } {\n    correr_tanda(personas, aportacion)\n    Caja.resultado()\n}\n```\n\nMismo código de negocio, dos comportamientos, sin mocks ni herencia.\n\n### 4. Un refinement type impide aportaciones de $0\n\n```rust\ntype Aportacion = u64 where self > 0\n```\n\nSi alguien escribe `let aportacion: Aportacion = 0`, el programa **no compila** (`contract_violation_static`).\n\n## Requisitos\n\n| Sistema | Necesita |\n|---|---|\n| Linux x86-64 / WSL2 | glibc 2.27+, Clang 16+, CPU con AVX2 (Intel Haswell / AMD Zen o más nueva) |\n| macOS 15+ Apple Silicon | Xcode Command Line Tools |\n| Windows nativo | Experimental; se recomienda WSL2 con Ubuntu 24.04 |\n\n## Instalación\n\nEn Ubuntu (o WSL2 con Ubuntu 24.04):\n\n```sh\nsudo apt update && sudo apt install -y clang curl git\ncurl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh\nsh install.sh\n```\n\nAgrega Blood al `PATH`:\n\n```sh\n# fish\nfish_add_path ~/.blood/bin\n\n# bash\necho 'export PATH=\"$HOME/.blood/bin:$PATH\"' >> ~/.bashrc && source ~/.bashrc\n```\n\nComprueba con `blood --version`.\n\n## Uso\n\n```sh\ngit clone https://github.com/Alanbk101/tanda-blood.git\ncd tanda-blood\nblood run            # corre la tanda en la terminal\nblood run web.main   # abre el sitio en http://localhost:3000\nblood test    # corre las pruebas\nblood lint    # revisa el estilo\n```\n\nLa primera compilación tarda unos segundos; las siguientes reutilizan la caché en `.blood/`.\n\n## El sitio web\n\n`blood run web.main` levanta una página donde eliges personas, aportación, periodo y tu número, y la libreta marca cuándo cobras. El servidor y el HTML están en Blood, el diseño es CSS y no usa JavaScript.\n\nLa página corre la misma `correr_tanda` que la terminal. Solo cambia la capa: `CajaLibreta` anota cada cobro para dibujar el calendario y `CajaAuditor` confirma que la cuenta cuadre.\n\nPara publicarlo, el `Dockerfile` compila con una versión fija de Blood y deja el servidor en el puerto 3000 (se cambia con `PORT`). `/salud` responde `ok`. El HTTPS lo pone el proxy de enfrente, por ejemplo el de Dokploy.\n\n## Pruebas\n\n| Prueba | Qué comprueba |\n|---|---|\n| `la caja cuadra` | Con `CajaAuditor`, lo que entra es igual a lo que sale |\n| `la aportacion debe ser mayor a 0` | `Aportacion.check(0)` es `.None` y `Aportacion.check(1000)` es `.Some` |\n| `pesos pone comas` | El formato de las cantidades |\n| `la libreta anota un cobro por persona y cuadra` | Un cobro por persona y diferencia de $0 |\n| `el pedido se corrige en vez de tronar` | Los datos fuera de rango o mal escritos se ajustan |\n| `la pagina muestra el cobro de tu numero` | El HTML trae los montos y el periodo correctos |\n| `lo que escribe la persona no se cuela como HTML` | Nadie puede inyectar código desde el formulario |\n\n## Estructura\n\n```text\ntanda-blood/\n├── package.blood   # nombre del paquete y función de entrada (tanda.main)\n├── tanda.blood     # service, layers, lógica, main y pruebas\n├── libreta.blood   # datos del formulario y capa CajaLibreta\n├── pagina.blood    # HTML de la página\n├── servidor.blood  # rutas y servidor web\n├── sitio.blood     # entrada del sitio (web.main)\n├── public/         # estilos, ícono y fuentes (Archivo y Kalam, licencia OFL)\n├── Dockerfile      # para publicarlo con Docker o Dokploy\n├── package.lock    # versiones exactas de los paquetes\n├── TUTORIAL.md     # tutorial completo del lenguaje Blood\n└── .gitignore      # ignora la caché de compilación .blood/\n```\n\n## Ejercicios\n\n1. Agrega una layer `CajaComision` que cobre 2% de cada pago y regrese cuánto se juntó.\n2. Usa `type Personas = u64 where self >= 2 && self <= 20` en `correr_tanda` y prueba con 1 y con 25.\n3. Cambia el orden de cobro (la semana 1 cobra el número 10) y escribe un `test` que lo confirme.\n\n## Aviso\n\nBlood está en **pre-alpha**: la sintaxis puede cambiar entre versiones y no hay compatibilidad hacia atrás antes de la 1.0. Este proyecto se probó con Blood 0.0.27.\n\n## Recursos\n\n- [Tutorial completo de Blood en español](TUTORIAL.md): de cero a tu primer programa\n- [Repositorio de Blood](https://github.com/anomalyco/blood)\n- [Guía del lenguaje](https://github.com/anomalyco/blood/blob/main/docs/guide/language.md)\n- [Guía de efectos](https://github.com/anomalyco/blood/blob/main/docs/guide/effects.md)\n- Documentación offline: `blood guide`\n\n## Autor\n\n**Alan Enríquez**, desarrollador fullstack en Ensenada, B.C.\n\n[GitHub @Alanbk101](https://github.com/Alanbk101) · [X @ACrypt0b](https://x.com/acrypt0b)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "key": "mynameistito/faderbird/packages/library",
+  "owner": "mynameistito",
+  "repo": "faderbird",
+  "path": "packages/library",
+  "repo_id": 1494018677,
+  "first_party": false,
+  "name": "library",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mixmodel",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../mixmodel",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native desktop audio mixer with per-source processing, monitoring, and local automation",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1ac6d74b0de8f4fca31eb00aa9f1c1207fef19a8",
+  "latest_commit": 1798358058,
+  "versions": [
+    "v0.10.0",
+    "v0.9.2",
+    "v0.9.1",
+    "v0.9.0",
+    "v0.8.0",
+    "v0.7.1",
+    "v0.7.0",
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/library/README.md",
+  "readme": "# Library\n\n`library` is the Blood 0.0.22 persistence package for the Faderbird mixer. It uses the VoxArc session JSON, version 1 profile document, and array of saved presets. The package uses `mixmodel` for session decoding and validation.\n\nNames retain the earlier Unicode lowercase matching, including contextual Greek sigma. See the [Unicode data notice](UNICODE-NOTICE.txt).\n\n## Settings and filesystem\n\nUse `SettingsPaths.platform_default()` with `std.sys.Env` to locate the existing settings under `%LOCALAPPDATA%\\VoxArc` on Windows or `$HOME/.config/voxarc` on macOS and Linux. For an alternate directory, call `SettingsPaths.in_dir(dir)` and pass its `session`, `profiles`, and `presets` paths to the respective stores. Both helpers only compute paths.\n\nTests should provide `std.sys.SystemFs` and `std.sys.SystemEnv`, create a directory with `std.r#test.TempDir.with_prefix`, and supply its path to `SettingsPaths.in_dir`. To test without disk I/O, use `std.sys.MemFs` and pass paths directly to the store operations. See [the isolated tests](src/__tests__/library_tests.blood).\n\n```blood\nlet paths = library.SettingsPaths.in_dir(settings_directory)\nlet (store, outcome) = library.SessionStore.open(paths.session)\nlet profiles = library.Profiles.open(paths.profiles)\nlet presets = library.Presets.open(paths.presets)\n```\n\nFile operations require `std.sys.Fs`. Fallible operations return `library.Error { message: str }`. When declaring `library` as a dependency, grant it `.Fs` and include `.Env` if calling `SettingsPaths.platform_default`.\n\n## Sessions and recovery\n\n| API | Behavior |\n| --- | --- |\n| `parse_session(json: str) -> mixmodel.Session` | Decode and normalize a saved session. |\n| `load_from(path: str) -> LoadOutcome` | Return `.Loaded(session)`, `.Missing`, or `.Failed(message)`. |\n| `save_to(path: str, session: mixmodel.Session)` | Export a session to an explicit path. Session-only app sources are excluded. |\n| `SessionStore.open(path: str) -> (SessionStore, LoadOutcome)` | Load once and record whether autosave needs recovery. |\n| `SessionStore.ephemeral() -> SessionStore` | Start a store without a persistence path. |\n| `store.save(session)` | Save immediately when recovery allows it. |\n| `store.resume_mix() -> bool` and `store.remember_mix(running: bool)` | Read and update the sibling `session.running` marker. |\n| `store.schedule(now_ms: u64)` and `store.pending_at() -> Option<u64>` | Debounce writes by 350 ms and expose the current deadline. |\n| `store.flush_due(now_ms, session) -> bool` | Run due work. The result signals that the autosave warning should be refreshed. |\n| `store.flush_now(now_ms, session) -> bool` | Flush pending changes immediately. The success result indicates whether a prior warning was cleared. |\n| `store.flush_for_update(now_ms, session)` and `store.flush_on_exit(now_ms, session)` | Flush pending work from the updater or application exit. A failed update flush is returned to the caller. |\n| `store.retry_load(now_ms) -> LoadOutcome` | Retry from disk after repair. If a previously unreadable file is gone, reschedule any deferred edit. |\n| `store.backup_and_replace(session) -> Option<str>` | After caller confirmation, keep an exclusive backup of any original bytes and publish the replacement. Return the backup path when one was made. |\n\nSupply monotonic milliseconds to every deadline operation, for example `std.sys.Clock.now() / 1000000`. Failed saves retry after 5 seconds. Use `store.is_blocked()`, `store.load_error()`, `store.save_error()`, and `store.file_name()` for local UI. `store.autosave_status()` returns a JSON-serializable state, pending flag, and message for clients. `store.confirm_replace` holds the local UI confirmation state and is reset when retrying or replacing.\n\nAtomic publication stages an exclusive sibling file, writes and flushes it, closes it, and renames it over the destination. Existing symlinks to regular files are followed and checked again before publication. Dangling links and invalid stores surface as errors.\n\n## Profiles\n\n`Profiles.open(path)` loads the version 1 document. Use `problem() -> Option<str>`, `items() -> Vec<Profile>`, `len() -> u64`, `is_empty() -> bool`, and `find(name) -> Option<Profile>` to query it. An unreadable file pauses mutations until the file is repaired and the store reopened.\n\n- `profiles.save(session, name, replace: bool) -> SaveSummary` returns the saved name, whether it replaced an existing entry, and counts of excluded app sources and bypassed plugins.\n- `profiles.remove(name) -> str` removes and returns the saved name.\n- `profiles.prepare_recall(name) -> mixmodel.Session` returns a validated full mix with VST3 inserts bypassed.\n- `Profile.validate_name(name)` checks the original 1–32 character name rule. `Profile.snapshot(session)` returns `(session, excluded_apps, bypassed_plugins)`. `profile.matches_session(session) -> bool` compares the persistent settings.\n- `profile.review(devices, options: ProfileReviewOptions) -> ProfileReview` supplies endpoint availability, fallback and send information, plugin counts, and `missing_count()`. Set `options.virtual_mic_available` and `options.native_playback_capture` from the backend's capabilities.\n\n## Presets\n\n`Presets.open(path)` loads saved presets and the three built-ins. Use `problem() -> Option<str>`, `items() -> Vec<Preset>`, `find(name) -> Option<Preset>`, and `current(channel) -> Option<str>` to query it. `Preset.validate_name(name)`, `preset.built_in()`, `preset.effects()`, and `preset.matches(channel)` describe and check individual presets. `factory_presets()` returns the three built-ins.\n\n- `presets.save(channel, name, replace: bool)` and `presets.remove(name)` edit the persisted library. An unreadable file pauses mutations until it is repaired and reopened.\n- `presets.apply(mut channel, name) -> Option<Vec<mixmodel.Stage>>` applies a preset. Keep the previous tuning returned on change with the channel in application state. Pass it to `library.swap_tuning(mut channel, previous)` to switch A/B and receive the other tuning. Use `presets.alternate(previous) -> str` to label it and `library.tuning(channel)` to read the current portable chain.\n- `presets.preview(channel, name) -> Option<PresetPreview>` creates a preview for a different tuning. Use `presets.overlay_preview(mut live_session, input_index, preview) -> bool` on a live copy of the mix. `presets.preview_valid(channel, preview) -> bool` checks the source, original chain, and current preset. `presets.commit_preview(mut channel, preview)` applies a valid preview and returns the prior tuning on change.\n\nEcho and plugin stages stay in their original slots when portable effects are applied, previewed, or swapped. Callers own temporary preview and A/B state.\n\n## Profile and preset tool dispatch\n\n`Sounds.open(paths: SettingsPaths) -> Sounds` opens both stores. It exposes `profiles: Profiles`, `presets: Presets`, `preview: Option<PresetPreview>`, and `alternates: Map<str, Vec<mixmodel.Stage>>`. Use `Sounds` when dispatching the profile and preset tools or when the two stores share transient state.\n\n```blood\nlet sounds = library.Sounds.open(paths)\nlet reply = sounds.dispatch(mut session, devices, context, tool_name, arguments_json)?\nlet live_session = sounds.effective(session)\n```\n\n`dispatch(mut session: mixmodel.Session, devices: mixmodel.Devices, ctx: mixmodel.Context, name: str, args: str) -> Reply` needs `std.sys.Fs` and fails with `library.Error`. Each tool accepts its named JSON object schema. The returned `.Data(json)` contains the tool response. For `.Status`, supply a status report. For `.Chain(input_id)`, supply the input's effect-chain report.\n\n| Tools | Reply |\n| --- | --- |\n| `list_profiles`, `save_profile`, `delete_profile` | `.Data` |\n| `list_presets`, `save_preset`, `delete_preset` | `.Data` |\n| `recall_profile`, `preview_preset`, `finish_preset_preview` | `.Status` |\n| `apply_preset`, `swap_preset` | `.Chain` |\n\nUse the committed `session` for autosave and `sounds.effective(session)` for live audio. Call `sounds.revalidate(session) -> bool` after other session edits. It prunes alternates for removed inputs and returns whether it canceled an invalid preview. `sounds.cancel()` ends only the preview. `sounds.reset()` discards preview and A/B state when reloading a session. Successful profile recall also resets both.\n\nDesktop confirmations can check each profile or preset's `revision` before dispatch. A successful save assigns a fresh revision. Use `sounds.preview_generation` to distinguish auditions of the same preset on the same input. These values are local to the open library and stay out of saved files and MCP replies.\n\n## Verification\n\nFrom the Blood workspace root, run `blood test packages/library`, `blood check packages/library`, and `blood lint packages/library`.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "mynameistito/faderbird/packages/app",
+    "mynameistito/faderbird/packages/desk"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

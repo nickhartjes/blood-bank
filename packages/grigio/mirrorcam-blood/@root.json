@@ -1,0 +1,53 @@
+{
+  "key": "grigio/mirrorcam-blood",
+  "owner": "grigio",
+  "repo": "mirrorcam-blood",
+  "path": "",
+  "repo_id": 1511826458,
+  "first_party": false,
+  "name": "mirrorcam",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "mirrorcam.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "ui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "A borderless camera overlay in Blood, ported from Rust/GTK4",
+  "topics": [
+    "blood",
+    "bloodlang"
+  ],
+  "default_branch": "master",
+  "latest_sha": "4b42d1fc5fa974539774a994ceaab5d7b277162a",
+  "latest_commit": 1798370142,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# MirrorCam (Blood port)\n\n<p align=\"center\"><img src=\"./mirrorcam.png\" alt=\"MirrorCam screenshot\"></p>\n\nA minimal, borderless camera overlay with auto-hiding panels, ported from\nGTK4 + libadwaita + GStreamer (Rust) to [Blood](https://blood-lang.org)\nv0.0.25 with the native Blood UI package.\n\n## Quick start\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\n# Build\nblood build mirrorcam -o mirrorcam\n\n# Optimised release build (966 KB)\nblood build mirrorcam -o mirrorcam --release --opt z --lto full\n\n# Run\n./mirrorcam\n\n# Tests (55 passing)\nblood test tests/model_tests.blood\nblood test tests/app_tests.blood\nblood test tests/scratch_tests.blood\n```\n\n**Requirements:** Blood v0.0.25, Clang, GStreamer 1.0 development headers and\nplugins (`gstreamer`, `gst-plugins-base`, `gst-plugins-good` for `jpegdec`,\n`videoconvert`, `videocrop`, `videoscale`, `appsink`), `libdrm` and\n`wayland-client` headers for the UI package, and a Wayland compositor (or X11).\nThe C camera shim links `gstapp`, `gstvideo`, `gstbase`, `gstreamer`, `gobject`\nand `glib`.\n\n## Usage\n\n| Key / action | Effect |\n|---|---|\n| `q`, `Q`, `Esc` | Quit (Esc closes overlay first) |\n| `m`, `M` | Toggle horizontal mirror |\n| Pointer on top edge | Reveal header (auto-hides after 1.6 s) |\n| Pointer on right / bottom / corner | Drag to resize |\n| Pointer on video | Drag to move (Super+drag on Wayland) |\n\nCamera and resolution menus only appear when more than one device or format\nis available.\n\n## Project layout\n\n| Path | Purpose |\n|---|---|\n| `main.blood` | Entry point |\n| `src/app.blood` | State machine, draw/update, overlays |\n| `src/model.blood` | Pure functions: auto-hide, labels, key actions |\n| `src/camera.blood` | Camera service trait + Live (FFI) + Fake (tests) |\n| `src/sys.blood` | Extern FFI wrappers for the C shim |\n| `src/camera_shim.c` | GStreamer device scan, V4L2 pipeline, crop/scale/convert, frame copy |\n| `tests/` | Model tests (15), headless app tests (37), scratch tests (3) |\n\nThe preview pipeline is\n`v4l2src -> capsfilter -> [jpegdec] -> videocrop -> videoscale -> videoconvert -> RGBA capsfilter -> appsink`.\nCover-crop, scaling and colour conversion run in GStreamer, with the viewport\nreconfigured on resize and `appsink` capped at one queued frame. The C shim\nonly copies the already-sized RGBA frame (and reverses rows when mirrored).\n\n## Why Blood instead of Rust + GTK4\n\nBoth versions implement the same app, but they sit on very different UI\nstacks. The Rust original is a thin orchestration layer over GTK4,\nlibadwaita, GLib/GIO, Pango/Cairo/HarfBuzz, Graphene, gdk-pixbuf and\nGStreamer's GTK/play plugins. The Blood port compiles its layout, styling,\ndraw-tree and render-plan engine directly into one native binary, depends on\none first-party `ui` package, and keeps GStreamer behind a small C shim.\n\nWhat that buys in practice:\n\n- **Much smaller dependency footprint.** The Blood binary imports a 27.4 MB\n  shared-library closure instead of 113.6 MB for Rust + GTK4 (about 4.1x\n  smaller), cutting the complete on-disk stack from 114.0 MB to 28.4 MB.\n- **Explicit UI instead of a widget/CSS runtime.** Application state is a plain\n  struct, updates are messages, and each frame is built from a small draw tree.\n  There is no GObject widget hierarchy, CSS cascade, or GLib main loop in the\n  app itself; GStreamer/GLib stay contained in the camera backend.\n- **Far fewer threads and less virtual memory.** Steady-state preview uses 12\n  threads versus 28, 132.8 MiB of virtual data (`VmData`) versus 243.5 MiB, and\n  161.7 MiB of mapped libraries (`VmLib`) versus 188.7 MiB. That is less\n  allocator and scheduler state to manage for an always-on overlay.\n- **Headless, deterministic tests.** The `Camera` service has Live and Fake\n  layers, timers run on a test clock, and logs are captured in-process. All 55\n  tests run without a display server, GPU or physical camera.\n- **One language for app logic.** State, layout, input handling and tests are\n  Blood; only the GStreamer camera backend is C.\n\n## Benchmarks against Rust + GTK4\n\nMeasured on the same machine (Xiaomi Book Pro 14, CachyOS, Intel Arc B390,\nCOSMIC Wayland with `cosmic-comp --no-xwayland`, one XiaoMi WebCam) streaming\n`1920x1080@30` MJPEG into the default `480x320` window. Both apps were clean\nrelease builds with no user interaction.\n\nMethodology: 3 alternating runs per app, 6 s warmup to reach steady-state\npreview, then 12 one-second samples per run (median reported). Memory comes\nfrom `/proc/<pid>/smaps_rollup` and `/proc/<pid>/status`, CPU from\n`/proc/<pid>/stat`. Sizes below use 1 KB = 1024 bytes and 1 MB = 1024 KB.\n\n### Size\n\n| | Rust + GTK4 | Blood |\n|---|---:|---:|\n| Binary on disk | 425 KB | 966 KB |\n| Shared-library closure (`ldd`, unique resolved files) | 113.6 MB | 27.4 MB |\n| **Total app + shared-library closure** | **114.0 MB** | **28.4 MB** |\n\nThe Blood executable is larger because it embeds the UI engine, render plans\nand source maps, but the full dependency stack is about a quarter of the GTK4\none. The closure includes common system libraries (libc, GStreamer, etc.) and\nexcludes GPU driver modules loaded with `dlopen` at runtime, which both apps\nuse; on this machine those add the same Mesa/Vulkan/LLVM mappings to both.\n\nBlood binary sections (release build):\n\n| Section | Size | Contents |\n|---|---:|---|\n| `.text` | 738 KB | UI engine, layout/style/render code, camera shim |\n| `.rodata` | 69 KB | Constants, string literals, font tables |\n| `.blood_loc` | 57 KB | Source location tables |\n| `.blood_blame` | 38 KB | Source maps for diagnostics |\n| `.bss` | 522 KB | Pre-allocated UI/render static buffers (no disk cost) |\n| `.eh_frame` | 16 KB | Unwind metadata |\n\nUpgrading from Blood v0.0.23 to v0.0.25 and applying `--opt z --lto full`\nreduced the release executable from 1,194 KB (1,222,464 bytes) to 966 KB\n(989,480 bytes), about 19% smaller.\n\n### Runtime resources\n\n| Metric | Rust + GTK4 | Blood | Difference |\n|---|---:|---:|---:|\n| PSS (proportional RAM) | 79.8 MiB | 83.3 MiB | +3.6 MiB (+4.4%) |\n| RSS (resident set) | 130.3 MiB | 121.4 MiB | -8.9 MiB (-6.8%) |\n| Private dirty | 29.5 MiB | 35.0 MiB | +5.6 MiB |\n| Virtual data (`VmData`) | 243.5 MiB | 132.8 MiB | -110.7 MiB (-45.5%) |\n| Mapped libraries (`VmLib`) | 188.7 MiB | 161.7 MiB | -27.0 MiB (-14.3%) |\n| Threads | 28 | 12 | -16 |\n| Process CPU (one core) | 12.1% | 15.0% | +2.9 pp |\n\nInterpretation:\n\n- **RSS favours Blood** because it maps far fewer shared libraries. **PSS is\n  the fairer shared-memory metric** and is 3.6 MiB higher for Blood, because\n  its private anonymous footprint is larger (wgpu state, static UI buffers and\n  per-frame texture upload) even as file-backed shared mappings shrink.\n- **Virtual memory and thread count strongly favour Blood**: about 45% less\n  `VmData`, 14% less `VmLib`, and 12 threads instead of 28.\n- **CPU is the trade-off**: steady preview costs about 2.9 percentage points\n  more of one core in Blood on this machine (15.0% vs 12.1%), roughly 24% more\n  process CPU. That is the cost of the current wgpu upload path and GStreamer\n  crop/scale stage; it is visible and is the main remaining optimization target.\n\n### Bottom line\n\nThe Blood port cuts the on-disk dependency stack by roughly 4x, uses 16 fewer\nthreads, nearly halves virtual data, and keeps steady RSS below the GTK4 build,\nwhile staying within 4.4% on PSS and 3 percentage points on CPU. For a small\nalways-on overlay, dropping the GTK/GLib/CSS runtime and exposing a plain\nstate-to-draw-tree model is a large simplification. The remaining gaps are\nconcrete and documented in [`BLOCKERS.md`](BLOCKERS.md): compositor-side move\nand resize, zero-copy external textures, and persistent GPU image uploads.\n\n## See also\n\n- [`BLOCKERS.md`](BLOCKERS.md) - gaps between this port and the GTK4 original\n- [Original Rust codebase](https://github.com/grigio/mirrorcam)\n- [Blood language](https://blood-lang.org)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

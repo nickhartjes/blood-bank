@@ -1,0 +1,55 @@
+{
+  "key": "yusakman/blood-webgl",
+  "owner": "yusakman",
+  "repo": "blood-webgl",
+  "path": "",
+  "repo_id": 1509576015,
+  "first_party": false,
+  "name": "webgl",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "WebGL2 bindings and a testable host contract for Blood: an extern service for the calls a 3D scene needs, a checked constant table, and an in-VM record host.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "webgl2",
+    "graphics"
+  ],
+  "default_branch": "master",
+  "latest_sha": "94ffd0ce783234cdedd3251f0a6d9bae3e0d6c63",
+  "latest_commit": 1798534461,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-webgl\n\n[![BloodPkg](https://bloodpkg.org/badge/yusakman/blood-webgl.svg)](https://bloodpkg.org/pkg/yusakman/blood-webgl/)\n\nWebGL2 bindings and a testable host contract for [Blood](https://github.com/anomalyco/blood):\nan `extern service` for the WebGL2 calls a 3D scene needs, a checked constant\ntable, and an in-VM record host so the bindings can be tested without a browser.\n\n## Install\n\n```sh\nblood pkg add github:yusakman/blood-webgl@v0.2.0\n```\n\nYour package declares the WebAssembly half, because a wasm-only\n`--allow-undefined` link needs its own package (`blood guide ffi`):\n\n```blood\nPackage {\n    name: \"web\"\n    entry: \"web.main\"\n    deps: [Dep { name: \"webgl\", source: .Git { url: \"https://github.com/yusakman/blood-webgl\", tag: \"v0.2.0\" } }]\n    ffi: Ffi { symbols: [\"gl_*\"], common: Link { ld_flags: [\"--allow-undefined\"] } }\n}\n```\n\nThen call the service inside a `provide { webgl.WebGl }` block:\n\n```blood\nnamespace game\n\nfn draw_scene() needs { webgl.WebGl } {\n    webgl.WebGl.viewport(w, h)\n    webgl.WebGl.clear(0.0, 0.0, 0.0, 1.0)\n    webgl.WebGl.draw_elements(count, webgl.GL_TRIANGLES, 0)\n}\n```\n\n## What's covered\n\n| Group | Calls |\n| --- | --- |\n| Context | `create_context` |\n| Shaders | `make_shader`, `shader_source`, `compile_shader`, `make_program`, `attach_shader`, `link_program`, `use_program` |\n| Buffers | `make_buffer`, `bind_buffer`, `buffer_data_f32`, `buffer_data_u16`, `buffer_data_u32` |\n| Geometry | `make_vertex_array`, `bind_vertex_array`, `enable_attrib`, `attrib_pointer`, `attrib_pointer_int` |\n| Frame | `viewport`, `clear`, `draw_elements`, `draw_arrays` |\n| Textures | `active_texture`, `bind_texture` |\n| Uniforms | `uniform_matrix4fv`, `uniform4f`, `uniform3f`, `uniform2f`, `uniform1f`, `uniform1i` |\n| State | `enable_depth`, `enable_cull`, `disable_cull`, `enable_blend`, `disable_blend`, `blend_func`, `depth_mask` |\n\nThat is the **whole** surface of v0.2 — 37 calls and 35 constants\n(`src/consts.blood`), on purpose — see \"Why it stops here\".\n\n## Why it stops here\n\nBlood is pre-alpha (`v0.0.26`): the ffi shape can change, and a package that\ntries to mirror all ~250 WebGL2 calls and ~1200 constants would be mostly\nsurface that cannot be tested without a browser. This release does the two\nthings that are hard and that every later layer needs:\n\n- **a controlled boundary** between Blood and the JavaScript host (§`src/host.blood`),\n  with the reference host in `host.js` (`createHost(gl, memory, { onError })`),\n- **a checked constant table** instead of guessed decimal numbers.\n\nFunctions are added when a real consumer calls for them, under the rule in\n`plan/PLAN.md` §3.3. The gap list (`plan/PLAN.md` §3.2) names what is missing\nand what will need it: UBOs for skinning, textures, framebuffers for a post\nchain, introspection, context loss.\n\n## Testing\n\n```sh\nblood check\nblood lint\nblood test\nnode tools/host-table-check.mjs\n```\n\nThe point of the record host is that the binding layer is exercised without a\nbrowser: an exact call sequence — every draw preceded by its `use_program`, no\nzero handle minted, an unknown handle a no-op rather than a trap — is a test\nfailure, not a rendering artifact someone notices later. `host-table-check.mjs`\ndoes the same for the JS half: `src/gl.blood` and `host.js` must match\none-to-one, and a stub context checks the handle, unbind, `memory.grow` view,\nand single-log rules in `Node`.\n\n`consts_tests.blood` checks the 35 enum values (especially the\neasily-transposed pairs), `record_tests.blood` checks one exact call sequence\nper group plus the handle edge cases and two `verify.property` invariants, and\n`src/record.blood` is the in-VM host they install with `provide { Record =\nFake(log) }`. The record host is a second service rather than a layer: Blood\nrefuses to install a layer over an `extern service`.\n\n## Conventions\n\n- Handles are `u32` ids minted by the host; `0` means failed or none and is\n  never bound. One counter per page: a consumer that creates GL objects from\n  JS registers them with the host's `mint(kind, object)`, so ids never collide.\n- Data crosses as `[f32]` / `[u32]` / `[u16]` slices `(ptr, len)`; strings are\n  `std.ffi.CStr`.\n- The host rebuilds its typed-array views from `memory.buffer` on every call,\n  so a `memory.grow` cannot leave a stale view.\n\n## Non-goals\n\nNo renderer, no scene graph, no glTF, no shader compiler, no math (`blood-math3d`\ncovers that), and no WebGPU (`bgpu` is that path). `blood-render3d` and\n`blood-gltf` build on this.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

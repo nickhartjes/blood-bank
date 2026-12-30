@@ -1,0 +1,39 @@
+{
+  "key": "elianiva/quorum/packages/simulation/solver",
+  "owner": "elianiva",
+  "repo": "quorum",
+  "path": "packages/simulation/solver",
+  "repo_id": 1423295995,
+  "first_party": false,
+  "name": "solver",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": "solver.root",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "The on-call simulator. Try designing your system to survive.",
+  "topics": [
+    "game",
+    "system-design"
+  ],
+  "default_branch": "main",
+  "latest_sha": "96735b546140458a8a8db68fa4e557cf38f05ac6",
+  "latest_commit": 1798613152,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 101,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/simulation/solver/README.md",
+  "readme": "# Solver\n\nThe game's solve, written in [Blood](https://github.com/anomalyco/blood) and compiled to\n`wasm32-unknown-unknown`. It takes a Game and returns the Ledger and the Bottleneck. It has no\n`unsafe` code and no dependencies.\n\n`packages/simulation/src/solver.ts` is the host side. It copies a Game into the\nsolver's memory and decodes the Ledger. The Simulation package names no host globals, so each host\nloads the module and passes `installSolver` a function that instantiates it. A trap leaves an\ninstance unusable, so the host side replaces it with a fresh one and rethrows the trap.\n\n| Host              | Loads the module with                                         |\n| ----------------- | ------------------------------------------------------------- |\n| `host/node.ts`    | `readFileSync` on `@quorum/simulation/solver.wasm`            |\n| `host/browser.ts` | `fetch` on a `new URL(..., import.meta.url)` asset            |\n| `host/worker.ts`  | a `.wasm` module import, which Workers compile at deploy time |\n\nWhen no solver is installed, the solve throws. There is no TypeScript fallback.\n\n## Build\n\n```sh\n./build.sh\n```\n\nThe game loads `src/solver.wasm`, which is built, not committed. `pnpm --filter @quorum/simulation\ncontent` writes `src/catalog.blood` with qmc and then runs `build.sh`, which builds the module and\ncopies it there. `pnpm dev`, `check`, `typecheck`, `test`, and `build` run that step first.\n`scripts/install-blood.sh` installs the pinned compiler. Every clean build gives\nthe same bytes. A build after an edit can inline differently, so its bytes differ but its figures do\nnot. Before you commit a change to the solver, run these:\n\n```sh\nblood check\nblood test --release\n```\n\nThe Solver workflow (`.github/workflows/solver.yml`) runs both when this directory, the content, or\nqmc changes.\n\n`test/solver-catalog.test.ts` compares the `CATALOG_HASH` in `src/catalog.blood` with the one\n`solver.wasm` exports through `catalog_hash`, so it fails when a module left over from an older\ncatalog is still in place.\n\n## The ABI\n\n`solver_open` returns a handle to one solver: its compiled Design, its last Game, and the storage\nthat every solve reuses. The other functions take that handle. The host passes each list as an\naddress and a length in memory it gets from `blood_alloc`. The run functions return a status code\nfrom `solver.status` in `src/abi.blood`, and 0 means OK. A short list, an Edge that names a missing\nNode, or an unknown incident returns a code. The host never reads a figure that only looks right.\n\n| Export                         | What it does                                                 |\n| ------------------------------ | ------------------------------------------------------------ |\n| `solver_open`                  | Makes a solver and returns its handle                        |\n| `design_set`                   | Compiles the Design's routing tables once, and keeps them    |\n| `design_touch`                 | Moves the compiled Design to a new time, with no new compile |\n| `solve_run`                    | Runs the pass loop and keeps the Ledger                      |\n| `ledger_len`, `ledger_take`    | The length of the last Ledger, and a copy of it              |\n| `bottleneck_run`               | Runs the Bottleneck search on the last solve                 |\n| `scalar_len`, `node_field_len` | The row layouts, so the host can check them                  |\n| `catalog_hash`                 | The `CATALOG_HASH` the solver was built with                 |\n\n`solver.ts` mirrors the scalar slots in `src/inputs.blood` and the Ledger stream in\n`src/ledger.blood`. When one side changes, change the other too. `installSolver` checks the\nscalar count and the Node row length, so a slot added on one side only fails at start. The host fills\nthe Game's slots in the first Node's row only, because `game_of` reads no other.\n\n## Layout\n\n| File                 | Owns                                                                |\n| -------------------- | ------------------------------------------------------------------- |\n| `src/catalog.blood`  | Every catalog constant and table, generated by qmc (`packages/qmc`) |\n| `src/dist.blood`     | The outcome algebra: success, latency, and failure shares           |\n| `src/model.blood`    | The shared vocabulary: Node, Model, Game, and the size tables       |\n| `src/inputs.blood`   | The rows the host writes, read into Nodes and the Game              |\n| `src/server.blood`   | The App Server, Worker, and Function models                         |\n| `src/database.blood` | The Database, Replica, and sharding models                          |\n| `src/flat.blood`     | Every other Component's model, the cache, and the WAF               |\n| `src/routing.blood`  | The compiled Design and the routing splits                          |\n| `src/pass.blood`     | The forward pass: arriving rates per Node and kind                  |\n| `src/outcomes.blood` | The outcome tree for each Users Node and request kind               |\n| `src/score.blood`    | How well each request kind does, and what it earns                  |\n| `src/ledger.blood`   | The Ledger figures, and the stream the host decodes                 |\n| `src/bill.blood`     | The bill and its cost lines                                         |\n| `src/solve.blood`    | The pass loop, the convergence test, and the Bottleneck search      |\n| `src/abi.blood`      | The exported functions and the status codes                         |\n\n[`docs/research/rust-solver.md`](../../../docs/research/rust-solver.md) records the data layout, which came from an earlier solver in Rust, and the bugs that port found.\n\n## Performance\n\nMeasured on an orb with 2 cores, module against module, with the Rust solver this one replaced.\n[ADR 0036](../../../docs/adr/0036-blood-builds-the-solver-qmc-and-the-models.md) has the build times.\n\n| What                         | Rust     | Blood    |\n| ---------------------------- | -------- | -------- |\n| Solve, 200 Nodes             | 1.65 ms  | 0.82 ms  |\n| Bottleneck search, 200 Nodes | 0.83 ms  | 0.40 ms  |\n| Design compile, 200 Nodes    | 0.026 ms | 0.039 ms |\n| Solve, a 5-Node game board   | 0.040 ms | 0.020 ms |\n| Solve, random 5 to 20 Nodes  | 0.272 ms | 0.155 ms |\n\nThe Design compiles once per change to the board, and each Step solves.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

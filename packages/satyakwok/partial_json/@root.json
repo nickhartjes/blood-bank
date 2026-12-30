@@ -1,0 +1,56 @@
+{
+  "key": "satyakwok/partial_json",
+  "owner": "satyakwok",
+  "repo": "partial_json",
+  "path": "",
+  "repo_id": 1511652743,
+  "first_party": false,
+  "name": "partial_json",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Read JSON while it is still arriving. A partial and streaming JSON parser for Blood.",
+  "topics": [
+    "blood-lang",
+    "json",
+    "llm",
+    "streaming"
+  ],
+  "default_branch": "main",
+  "latest_sha": "85e752d3f3baea0439bf7096d776ed34f620bb0c",
+  "latest_commit": 1798229810,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# partial_json\n\nRead JSON while it is still arriving. For [Blood](https://github.com/anomalyco/blood).\n\n[![ci](https://github.com/satyakwok/partial_json/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/satyakwok/partial_json/actions/workflows/ci.yml)\n\n[Try it in your browser](https://satyakwok.github.io/partial_json/). It runs this parser on your own JSON.\n\n## What you get\n\nA model sends tool call arguments a few bytes at a time. After each chunk\nyou can read the document as far as it has arrived:\n\n```text\nchunk  {\"city\": \"Jak\nreads  {\"city\":\"Jak\"}\nchunk  arta\", \"no\nreads  {\"city\":\"Jakarta\"}\nchunk  te\": \"bring an\nreads  {\"city\":\"Jakarta\",\"note\":\"bring an\"}\nchunk   umbrella\"}\nreads  {\"city\":\"Jakarta\",\"note\":\"bring an umbrella\"}\n```\n\nThis is the output of `blood run tool_call.main`. A test compares it with\nthis file.\n\n## Install\n\n```sh\nblood pkg add github:satyakwok/partial_json@v0.1.0\n```\n\n## Example\n\n```blood\nnamespace short\npub fn main() -> u8 needs { std.sys.Stdio } {\n    let limits = partial_json.Limits.new()\n    let s = partial_json.Streamer.with_snapshot(limits)\n    try {\n        s.feed(\"{\\\"city\\\": \\\"Jak\")?\n        let _ = s.advance()?\n        let .Some(doc) = s.snapshot() else { return 1 }\n        std.sys.Stdio.write_out(\"${doc.to_json()}\\n\")?\n        0\n    } catch {\n        partial_json.Error { .. } => 1,\n        std.sys.IoError { .. } => 2,\n    }\n}\n```\n\nIt prints `{\"city\":\"Jak\"}`. Run it with `blood run short.main`. A test\ncompares this block with `examples/short/main.blood`.\n\n[examples/openrouter](examples/openrouter) shows the file a model is writing\nwhile its tool call is still arriving. It runs offline, with no key.\n\n## Why use it\n\n- **Strict.** Invalid JSON is an error with its byte offset, line and\n  column. It never guesses a repair. Check: `blood test -k limit` and\n  `blood test -k fixture`.\n- **Linear time.** A document fed one byte at a time costs 61 to 63 ns per\n  byte for events and 79 to 83 ns per byte with the document kept, at 10 KB,\n  100 KB and 1 MB. Check: `blood run --release partial_json_bench.main`.\n- **Same results as the Rust parser.** Same events, errors and final values\n  as `PushStreamer` of [reliakit-json](https://github.com/satyakwok/reliakit)\n  on 7,310 inputs. Check: `blood test -k fixture`.\n- **No access to your machine.** The package declares `caps: []`, so the\n  Blood compiler checks that it cannot touch files or the network. Check:\n  `package.blood` and `blood check`.\n- **No dependencies, and limits on depth and size.** Check: `package.blood`\n  and the table below.\n\n## When not to use it\n\n- You want broken JSON repaired. This library reports the error and stops.\n- You have the whole document already. Use `std.json`.\n\n## API\n\n```blood\npartial_json.Streamer.new(limits)            // events\npartial_json.Streamer.with_snapshot(limits)  // events and the document so far\ns.feed(chunk)       // store bytes, any split\ns.finish()          // no more input\ns.next_event()      // next Event, or NeedMoreData, or Eof after finish\ns.advance()         // parse all fed bytes, return NeedMoreData or Eof\ns.snapshot()        // Option<Value>, a view you can read but not change\n```\n\n| Call on a `Value` | Result |\n|---|---|\n| `v.kind()` | `Null`, `Bool`, `Number`, `String`, `Array` or `Object` |\n| `v.get(key)` | member of an object |\n| `v.len()` | items of an array or members of an object so far |\n| `v.item(index)` | item of an array, or the value at that place in an object |\n| `v.key_at(index)` | key at that place in an object, in arrival order |\n| `v.as_str()` | text of a string |\n| `v.as_number()` | exact source text of a number |\n| `v.as_f64()`, `v.as_i64()`, `v.as_u64()` | the number, or `.None` if it does not fit |\n| `v.as_bool()`, `v.is_null()` | literals |\n| `v.to_json()` | compact JSON text |\n\nWalk an object with `len`, `key_at` and `item`. A `Value` borrows the\nstreamer, so read what you need before the next `feed`, `next_event` or\n`advance`.\n\nWhat the document shows while it arrives:\n\n- An array or object shows at its opening bracket and grows.\n- A string shows at its opening quote and grows. It never ends in half a\n  UTF-8 character or half an escape.\n- A number shows when it is complete. `12` may still become `123`, so it\n  needs the byte after it, or `finish`.\n- `true`, `false` and `null` show when complete.\n- A key shows when its value shows. An object never holds a key without a\n  value.\n- After an error the document stays as it was.\n\n## Limits\n\nEvery streamer takes a `Limits` value. The defaults are those of the Rust\ncrate. They are set in `src/limits.blood`, and `blood test -k defaults`\nchecks them.\n\n| Field | `Limits.new()` | `conservative()` | `permissive()` |\n|---|---|---|---|\n| `max_input_bytes` | 1 MiB | 64 KiB | 64 MiB |\n| `max_depth` | 64 | 32 | 128 |\n| `max_string_bytes` | 256 KiB | 16 KiB | 16 MiB |\n| `max_key_bytes` | 16 KiB | 1 KiB | 256 KiB |\n| `max_number_bytes` | 256 | 64 | 1,024 |\n| `max_array_items` | 100,000 | 4,096 | 5,000,000 |\n| `max_object_members` | 100,000 | 4,096 | 5,000,000 |\n| `max_total_nodes` | 200,000 | 16,384 | 10,000,000 |\n| `max_total_decoded_string_bytes` | 1 MiB | 64 KiB | 64 MiB |\n\nChange single fields like this:\n\n```blood\nlet limits = partial_json.Limits { max_depth: 8, ..partial_json.Limits.new() }\n```\n\nGoing over a limit is an error of kind `LimitExceeded(...)`. Bytes past\n`max_input_bytes` are not stored. Nesting does not use the call stack, so\ndepth is bounded by `max_depth` and nothing else.\n\n## Errors\n\n`partial_json.Error` has `kind`, `offset` (bytes from 0, across all chunks),\n`line` and `column` (from 1, column counts bytes) and `path` (like\n`$.a[1]`). `e.message()` gives one line:\n`unexpected byte at byte 5, line 2, column 2, path: $[1]`.\n\nAfter an error, every later call returns the same error.\n\nBefore `finish`, running out of input is not an error: `next_event` returns\n`NeedMoreData`. It also returns `NeedMoreData` after a complete document\nuntil `finish`, because a later byte could still be trailing data.\n\nSize, UTF-8 and a byte-order mark at the start are checked when the parse\nreaches the byte, not up front.\n\n## Timings\n\nTime to parse a document of tool calls fed one byte at a time, with a parse\nafter every byte. Command: `blood run --release partial_json_bench.main`,\nrun three times on Blood 0.0.23 on one idle x86-64 machine (Xeon Gold 6138).\nThe table holds the middle run. Each run reports its fastest pass.\n\n| Mode | Bytes | ms | ns per byte |\n|---|---|---|---|\n| events | 10,135 | 0.613 | 60.5 |\n| events | 100,059 | 6.134 | 61.3 |\n| events | 1,000,133 | 62.820 | 62.8 |\n| snapshot | 10,135 | 0.805 | 79.4 |\n| snapshot | 100,059 | 8.100 | 80.9 |\n| snapshot | 1,000,133 | 83.470 | 83.4 |\n\n`blood test -k linear` feeds 1 MiB one byte at a time and checks that no\nmore than 4 looks per byte happen.\n\nLooking up a key with `get` checks each key of that object in turn. Each new\nkey is checked against the other keys of its object: one by one up to 32\nkeys, then with a few binary searches over sorted runs. No hashing is used,\nso chosen keys cannot slow it down.\n\n## How it is tested\n\nRun `blood check`, `blood test` and `blood lint`. `blood test` runs 47 tests.\n\n- **Against Rust.** `tests/fixtures/rust_push.tsv` holds the events, errors\n  and final values the Rust `PushStreamer` gives for 7,310 inputs. Each input\n  runs in many chunkings, including every split into two chunks.\n  `blood test -k fixture`.\n- **Every cut point.** Four tool calls are cut at every byte. The document\n  must stay valid JSON, never shrink, and show keys, numbers and literals at\n  the right byte. `blood test -k \"cut point\"`.\n- **Random bytes, deep nesting, every limit.** `blood test -k random`,\n  `blood test -k nesting`, `blood test -k limit`.\n- **This file.** The output block and the example above are compared with\n  the real examples. `blood test -k README`.\n- **A property test.** `src/verify_tests.blood` uses Blood's `verify`\n  package, as a test dependency. It draws random documents, about half of\n  them broken, and feeds each one whole and in random chunks. Both runs must\n  give the same events, the same error and the same final value. 2,000\n  trials with the default limits and 2,000 with tight limits.\n  `blood test -k verify`.\n\nWhat the property test does not prove: that the result is the same for every\ninput, or that the result is the right one. Sampled runs are evidence, not\nproof. Whether the result is right is checked by the Rust fixture.\n\nDifferences from the Rust version: numbers are carried as their source text,\nthe document is a flat `Value` view and not a tree, `Limits` is a plain\nstruct without `with_*` builders, `Error.path` is text, and there is no\n`parse` in this package to compare with.\n\nTested on Blood 0.0.23.\n\nExperimental: Blood is pre-alpha and may break this.\n\nSee [CONTRIBUTING.md](CONTRIBUTING.md) to send a change and [SECURITY.md](SECURITY.md) to report a security problem.\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "satyakwok/partial_json/bench"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

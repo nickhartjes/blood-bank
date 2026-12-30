@@ -1,0 +1,44 @@
+{
+  "key": "superintelligenceco/uuid",
+  "owner": "superintelligenceco",
+  "repo": "uuid",
+  "path": "",
+  "repo_id": 1507878735,
+  "first_party": false,
+  "name": "uuid",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "High-performance, zero-allocation UUID (RFC 9562 v4/v5/v7), ULID, and NanoID library for Blood (6.7ns format, 11.1ns parse, 0 heap allocs).",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "nanoid",
+    "ulid",
+    "uuid",
+    "zero-allocation"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7082d5d7426cf974863cd09a25e3042120f1788b",
+  "latest_commit": 1797983136,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# uuid (Blood)\n\nHigh-performance, zero-allocation **UUID** (RFC 9562 v4 / v5 / v7 + `MonotonicV7`), **ULID** (Crockford Base32 + `MonotonicUlid`), and **NanoID** library written in pure **Blood**.\n\n## Why `uuid`?\n\n- **Sub-12ns zero-allocation parsing & formatting** — branchless 256-byte lookup tables for Hex and Crockford Base32 (`write_hyphenated`, `write_simple`, `parse_bytes`, `Ulid.write_into`, `Ulid.parse_bytes`), verified with Blood's `@budget(max_heap_allocs: 0)` in tests.\n- **16-byte inline value types (`hi: u64, lo: u64`)** — big-endian layout so derived `std.Ord` matches exact canonical lexicographic and chronological ordering for UUIDv7 and ULID.\n- **Effect-typed & deterministically testable** — parsing, formatting, and UUIDv5 are pure (zero `needs`); random and time constructors declare `needs { std.sys.Random }` / `needs { std.sys.Clock }`, letting tests inject `provide { std.sys.Clock.Fixed, std.sys.Random.Fixed }`.\n- **Zero external dependencies**, `0` `blood lint` findings, property-tested with `std.Tape`.\n\n## Benchmarks\n\nMeasured on Linux `aarch64` (4-core ARM, Blood `v0.0.19 -O3` via `blood bench --samples 25`, Python `3.9.25`, Bun `1.4.2`):\n\n| Operation | `uuid` (Blood `-O3`) | Python 3.9 `uuid` | Bun 1.4.2 |\n| --- | ---: | ---: | ---: |\n| UUID parse (36-byte hyphenated, 0 alloc) | **11.1 ns** (~90M/s) | 1,736 ns (**156x slower**) | 4,363 ns (JS BigInt) |\n| UUID format (zero-alloc `write_hyphenated`) | **6.7 ns** (~148M/s) | 1,401 ns (`str(u)`, **208x slower**) | 1,897 ns (JS string) |\n| UUIDv5 (SHA-1 RFC 9562) | **139.9 ns** (~7.1M/s) | 5,191 ns (**37x slower**) | — |\n| Monotonic UUIDv7 (`MonotonicV7.next_at`) | **4.3 ns** (~230M/s) | — | 307 ns (`Bun.randomUUIDv7`, w/ OS RNG+alloc) |\n| ULID format (zero-alloc `write_bytes`) | **6.5 ns** (~153M/s) | — | — |\n| ULID parse (`Ulid.parse_bytes`) | **9.1 ns** (~109M/s) | — | — |\n\nReproduce locally:\n\n```sh\nblood check && blood lint && blood test && blood bench --samples 25\n```\n\n## Installation\n\nAdd `uuid` directly from GitHub:\n\n```sh\n# Full library (UUIDv4/v7, ULID, NanoID + pure parse/format/v5):\nblood pkg add github:superintelligenceco/uuid@v0.1.0 --caps=Clock --caps=Random\n\n# Pure zero-capability mode (parse, format, UUIDv5, from_parts — zero OS permissions):\nblood pkg add github:superintelligenceco/uuid@v0.1.0\n```\n\n## Quick Start\n\n```blood\nnamespace app\n\npub fn main() needs { std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.os.Errno, std.sys.IoError, uuid.ParseError } {\n    // Time-ordered UUIDv7 & random UUIDv4\n    let id7 = uuid.Uuid.v7()?\n    let id4 = uuid.Uuid.v4()?\n\n    // Deterministic UUIDv5 (RFC 9562 SHA-1)\n    let dns = uuid.Uuid.v5(uuid.NS_DNS, \"superintelligence.co\")\n\n    // Strictly monotonic UUIDv7 generator (even within the same millisecond)\n    let gen = uuid.MonotonicV7.new()\n    let a = gen.next()?\n    let b = gen.next()?\n    // a < b is guaranteed\n\n    // Zero-allocation formatting into a stack buffer\n    let buf: [u8; 36] = [0u8; 36]\n    id7.write_hyphenated(mut buf)\n\n    // Parse hyphenated (36B), compact (32B), {braced} (38B), or urn:uuid: (45B)\n    let parsed = uuid.Uuid.parse(id7.to_str())?\n\n    // ULID (Crockford Base32, 26 chars, zero-cost conversion to/from Uuid)\n    let ulid = uuid.Ulid.new()?\n    let nano = uuid.nanoid21()?\n\n    std.sys.Stdio.write_out(\"v7=$id7 v4=$id4 v5=$dns ulid=$ulid nano=$nano eq=${parsed == id7}\\n\")?\n}\n```\n\n## API Overview\n\n| Type / Function | Description |\n| --- | --- |\n| `uuid.Uuid` | 16-byte inline RFC 9562 UUID (`Copy`, `Eq`, `Ord`, `Hash`, `Show`) |\n| `Uuid.v4`, `Uuid.v4_from_parts` | Random UUIDv4 (`needs { std.sys.Random }`) |\n| `Uuid.v5` | Deterministic SHA-1 UUIDv5 (`NS_DNS`, `NS_URL`, `NS_OID`, `NS_X500`) |\n| `Uuid.v7`, `Uuid.v7_from_parts` | Time-ordered UUIDv7 (`needs { std.sys.Clock, std.sys.Random }`) |\n| `Uuid.parse`, `Uuid.parse_bytes` | Zero-alloc parser accepting 36B hyphenated, 32B simple, 38B `{braced}`, 45B `urn:uuid:` |\n| `Uuid.write_hyphenated`, `Uuid.write_simple` | Zero-alloc stack-buffer formatters |\n| `Uuid.to_str`, `Uuid.to_simple_str` | String formatters |\n| `uuid.MonotonicV7` | Strictly monotonic UUIDv7 generator (`next`, `next_at`) |\n| `uuid.Ulid`, `uuid.MonotonicUlid` | 16-byte inline ULID with Crockford Base32 parse/format & overflow-checked monotonicity |\n| `uuid.nanoid21`, `uuid.nanoid` | URL-safe 64-symbol NanoID (`needs { std.sys.Random }`) |\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

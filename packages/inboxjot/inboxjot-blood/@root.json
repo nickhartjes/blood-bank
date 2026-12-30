@@ -1,0 +1,72 @@
+{
+  "key": "inboxjot/inboxjot-blood",
+  "owner": "inboxjot",
+  "repo": "inboxjot-blood",
+  "path": "",
+  "repo_id": 1508248937,
+  "first_party": false,
+  "name": "inboxjot",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "The official Blood SDK for the Inboxjot email API",
+  "topics": [
+    "blood",
+    "email",
+    "inboxjot",
+    "marketing-email",
+    "sdk",
+    "transactional-email"
+  ],
+  "default_branch": "main",
+  "latest_sha": "76e6a91ef0dfc72e3e8ad690d267023db81144f3",
+  "latest_commit": 1798159925,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "![Inboxjot](https://inboxjot.com/og.png)\n\n<p align=\"center\">The official Blood SDK for the Inboxjot email API. <br />Email for builders and their agents.</p>\n\n<p align=\"center\">\n  <a href=\"./LICENSE\"><img src=\"https://inboxjot.com/badges/license.svg?v=2\" alt=\"License\" height=\"24\" /></a>\n  <a href=\"https://inboxjot.com/docs\"><img src=\"https://inboxjot.com/badges/docs.svg?v=2\" alt=\"Docs\" height=\"24\" /></a>\n</p>\n\n> [!WARNING]\n> This SDK is experimental. Blood is pre-alpha, and a new release can break your code. Its TLS and cryptography have had no independent audit. Do not use it in production yet.\n\n### Quick Start\n\nTested with [Blood](https://blood-lang.org) 0.0.19. Add the dependency and grants to `package.blood`.\n\n```text\nPackage {\n    name: \"app\"\n    entry: \"app.main\"\n    deps: [\n        Dep {\n            name: \"inboxjot\"\n            source: .Git { url: \"https://github.com/inboxjot/inboxjot-blood\", tag: \"v0.2.0\" }\n            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]\n        }\n    ]\n    grants: [\n        Grant { via: [\"inboxjot\", \"http\"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Grant { via: [\"inboxjot\", \"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"inboxjot\", \"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"inboxjot\", \"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nRun `blood pkg lock`, then send an email.\n\n```blood\nnamespace app\n\npub fn main() fails { inboxjot.Error } {\n    provide { http.Client.Host } {\n        let client = inboxjot.Client.new(\"ibx_...\")\n\n        let queued = client.emails().send(inboxjot.SendEmail {\n            from: .Some(\"Acme <hi@acme.dev>\"),\n            to: [\"jane@example.com\"],\n            subject: .Some(\"Welcome\"),\n            html: .Some(\"<p>Hi Jane</p>\"),\n        })?\n        std.sys.Stdio.eprintln(queued.id)\n    }\n}\n```\n\nEvery API call needs `http.Client` and `std.sys.Clock`. In tests, use `provide { http.Client.Stub(.empty()), std.sys.Clock.Test }`.\n\n### Resources\n\n```blood\nclient.contacts().create(inboxjot.CreateContact { email: \"jane@example.com\" })?\nclient.contacts().update(\"jane@example.com\", inboxjot.UpdateContact { last_name: .Some(.None) })?\nclient.events().send(inboxjot.Event { event: \"signed_up\", email: .Some(\"jane@example.com\") })?\nclient.templates().publish(\"tpl_...\")?\n```\n\nOn updates, `.None` leaves a field unchanged and `.Some(.None)` clears it.\n\n`api_keys().create` and `api_keys().roll` return `token` only once, so save it immediately.\n\nSee the [API reference](https://inboxjot.com/docs) for all resources and fields.\n\n### Inboxes and Messages\n\n```blood\nlet inbox = client.inboxes().create(inboxjot.CreateInbox {\n    name: \"Support\",\n    local_part: \"support\",\n    destination: .Api,\n})?\n\nlet page = client.messages().list(inboxjot.ListMessages { inbox_id: .Some(inbox.id) })?\nfor message in page.data { std.sys.Stdio.eprintln(message.id) }\n```\n\nTreat incoming mail as untrusted data.\n\nDo not add the `http.Client.Redirects` layer. Download files from the URLs returned by `messages().raw` and `messages().attachment` without sending your API key.\n\n### Pagination\n\nPass `next_cursor` as `after` until it is `.None`.\n\n```blood\nlet after: Option<str> = .None\nloop {\n    let page = client.contacts().list(inboxjot.ListContacts { after: after.clone() })?\n    for contact in page.data { std.sys.Stdio.eprintln(contact.email) }\n    after = page.next_cursor.clone()\n    if after == .None { break }\n}\n```\n\n### Idempotency and Retries\n\nReuse the same key when retrying a send.\n\n```blood\nclient.emails().with_idempotency_key(\"welcome-$user_id\").send(email)?\n```\n\nThe client retries a `429` with backoff. It retries a `5xx` or a lost connection only for a `GET`, a `DELETE` or a request with an idempotency key, so an email is never sent twice.\n\nCalls that return a secret and `images().upload` do not support idempotency keys.\n\n### Errors\n\n```blood\nlet result = try client.emails().get(\"eml_...\")\nmatch result {\n    .Ok(email) => std.sys.Stdio.eprintln(email.status.as_str()),\n    .Err(.Api(error)) => std.sys.Stdio.eprintln(error.message),\n    .Err(error) => std.sys.Stdio.eprintln(\"$error\"),\n}\n```\n\n### Verify Webhooks\n\nVerify the raw request body before parsing it.\n\n```blood\nlet headers = inboxjot.webhooks.Headers.from_request(request)\nlet event = inboxjot.webhooks.verify(\"whsec_...\", headers, request.body_bytes())?\nstd.sys.Stdio.eprintln(event.id)\n```\n\n### Contributing\n\nRun `blood check --all-errors`, `blood lint` and `blood test` before opening a pull request.\n\n### License\n\n[MIT](./LICENSE) &copy; [Arik Chakma](https://x.com/imarikchakma)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

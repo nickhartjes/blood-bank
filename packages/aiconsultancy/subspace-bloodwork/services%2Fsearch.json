@@ -1,0 +1,70 @@
+{
+  "key": "aiconsultancy/subspace-bloodwork/services/search",
+  "owner": "aiconsultancy",
+  "repo": "subspace-bloodwork",
+  "path": "services/search",
+  "repo_id": 1511208858,
+  "first_party": false,
+  "name": "search",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Experimental port of the Subspace Framework to Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f68f7becc5de5a9fd947a60af0863be32d1d0960",
+  "latest_commit": 1798227907,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "services/search/README.md",
+  "readme": "# search\n\nPort of `subspace-search`: private, opt-in, local full-text search over board scopes, on SQLite\nthrough `bsqlite`.\n\nProvide `search.Index.Live(root, app, boards)`. It needs `std.sys.Fs`, `Clock`, `Random`,\n`search.Visibility` (`.None` hides nothing) and `search.Reranker` (`.None` has no reranker).\n`search.ReferenceKinds.Live` holds the app's reference kinds.\n\n## Why there is no FTS5\n\nThe FTS5 of `bsqlite` has `MATCH` with `AND` only. It has no `bm25()`, `snippet()` or prefix\nindex, and its tokenizer is private. It also has no `max_page_count`, `secure_delete`,\n`auto_vacuum` or progress handler, and refuses to write auto-vacuum files. So:\n\n- The index is ordinary tables: `terms(term, document, title, body, metadata)` with counts,\n  a length per document and totals. The last query word is a range scan.\n- BM25 is computed with SQLite's formula (k1 1.2, b 0.75, IDF floor 1e-6, weights 5, 1, 2;\n  smaller is better). As in SQLite, document and average counts cover all stored documents.\n- Excerpts follow `snippet()` with 32 tokens.\n- The quota is checked with `PRAGMA page_count` in the write transaction before commit.\n- Deadlines are checked between statements and rows, so one long statement is not interrupted.\n\n## Differences from Rust\n\n- New format: files end in `.search.sqlite`, `PRAGMA user_version` is 1. Rust files are not\n  read or migrated.\n- Tokens follow `unicode61 remove_diacritics 2` approximately. Accents are folded with\n  `core.search.fold`, which also applies compatibility forms (`ﬁ` matches `fi`, `²` matches\n  `2`).\n- A writer excludes readers. A read from another instance or process during a write waits up to\n  2 s and then fails; Rust reads the previous snapshot.\n- The revision file is 16 bytes under an advisory lock, not a memory map. The guarantees are\n  the same, across processes too. A check that cannot lock or read it answers invalid.\n  `change_stamp` can fail for the same reason.\n- `sweep` runs `VACUUM` when pages are free, instead of `incremental_vacuum(128)`. A full\n  `VACUUM` rewrites the file.\n- Storage usage counts file lengths, not allocated blocks.\n- Each call opens its own connection. Writers use the trusted open, which does not verify every\n  page first.\n- `set_hidden` and `set_hidden_scoped` are the `Visibility` service. `set_reranker` is the\n  `Reranker` layer, chosen before the index opens.\n- Reference kinds last as long as their layer, not the process.\n- `ReferenceIdentity::of_kind` is `from_kind` and `SearchResponse` is `Response` (lint).\n- `visibility_changed` fails when the revision file cannot be written. Rust ignores it.\n- The file does not shrink on eviction. After a quota is lowered below the current size, writes\n  fail until `clear`, or a `sweep`, frees the pages.\n\n## Security\n\n- **Deleted content can stay in the database file.** Rust sets `secure_delete=ON`. `bsqlite`\n  cannot overwrite: after a remove, an expiry, an eviction or a replacement, the old bytes stay\n  in free pages and free blocks. `clear` and disabling a policy run `VACUUM`, which leaves them\n  out of the new file, and `sweep` does the same when pages are free. A small deletion inside a\n  page can survive until then.\n- No overwrite of the disk: rollback journals are unlinked, not wiped, and `VACUUM` does not\n  wipe the blocks of the old content.\n- The directory is 0700 and the database and revision files are 0600. Symbolic links in place of\n  the storage are refused. Journal files get the default mode of `bsqlite` and the umask; only\n  the 0700 directory protects them.\n\n## Tests\n\nThe titles match the Rust names, except the two dropped tests. Both test migrations of the Rust\nschema, which `bsqlite` cannot write (auto-vacuum):\n\n- `previous_schema_rebuilds_stored_documents_once`\n- `a_policy_chosen_before_version_three_is_kept_from_a_board_default`\n\nAdapted:\n\n- `minimum and default quotas admit a fresh windows store write` asserts the 131,072 byte\n  allocation and quota floor, not Rust's 24 pages.\n- `reader cannot mint valid permit from old sql snapshot during writer transaction` expects the\n  reads to fail instead of returning the old document.\n- `expired deadline interrupts queries and drop removes the handler` checks the deadline of a\n  query; there is no handler to remove.\n- Child processes run the same test again with an environment variable.\n\nThe process, crash and file mode tests use the real disk. The others use `MemFs`.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "aiconsultancy/subspace-bloodwork/services/agent-tools",
+    "aiconsultancy/subspace-bloodwork/host/mcp"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

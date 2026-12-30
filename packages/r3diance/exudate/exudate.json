@@ -1,0 +1,98 @@
+{
+  "key": "r3diance/exudate/exudate",
+  "owner": "R3DIANCE",
+  "repo": "exudate",
+  "path": "exudate",
+  "repo_id": 1511732589,
+  "first_party": false,
+  "name": "exudate",
+  "version": "0.4.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "schedule",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "exudate.kit",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A modular web framework for the Blood language",
+  "topics": [
+    "blood-lang",
+    "http",
+    "router",
+    "web-framework"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c8cd8898c92904439bf67a9fd6d4df14c2642c34",
+  "latest_commit": 1798297433,
+  "versions": [
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "exudate/README.md",
+  "readme": "# exudate\n\nA web framework for [Blood](https://github.com/anomalyco/blood), made of parts you stack. Blood's own `http` package turns a service into routes, a typed client and a contract. exudate adds what surrounds them: sign-in, sessions, input checks, limits, caching, compression, API docs, WebSockets, jobs, logs and metrics.\n\nYou pay only for the parts you name. The program below is 855 KB, 125 KB more than the same on Blood's `http` alone, and the server runs in 7 MB of memory.\n\n> [!WARNING]\n> This is a first version for an early language. Sign-in, sessions and tokens rest on Blood's `std.crypto` and `tls`, which are pre-alpha and **have not been audited**. Do not protect anything valuable with it yet.\n\n```blood\nfn main() fails { exudate.ServeError } {\n    provide { exudate.Routes(exudate.get(\"/hello/{name}\") { c => c.text(\"Hello, ${c.path(\"name\")}!\") }), exudate.Usual } {\n        exudate.run()?\n    }\n}\n```\n\n```sh\ncurl http://127.0.0.1:8080/hello/Ada\n```\n\nIt answers `Hello, Ada!`, with a request id and safe headers. Each further feature is one more line in `provide`, such as `exudate.Compress(.{})`.\n\n## Install\n\nPut this into `package.blood`. The `grants` are part of it: Blood asks you to approve what a package may do, and stops with \"authority approval required\" without them.\n\n```blood\nPackage {\n    name: \"app\"\n    version: \"0.1.0\"\n    toolchain: \"0.0.23\"\n    deps: [\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Dep { name: \"exudate\", source: .Git { url: \"https://github.com/R3DIANCE/exudate.git\", tag: \"v0.4.0\", path: \"exudate\" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n    ]\n    grants: [\n        Grant { via: [\"exudate\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nThen run `blood pkg lock` and `blood run main`. Without a line `caps`, your own code may use everything; add one to restrict it. Or let Blood write the lines; it lists the `grants` to add before it changes anything:\n\n```sh\nblood pkg add github:R3DIANCE/exudate@v0.4.0 --path exudate --caps Clock,Fs,Net,Process,Random,Scheduler\n```\n\n## A small API\n\nNotes with API keys, checked input, a rate limit, compression, readable errors and a description at `/docs`:\n\n```blood\n@derive(std.Json, exudate.kit.Valid)\nstruct NewNote {\n    @exudate.kit.Valid(format: .NotBlank, max: 500)\n    text: str,\n}\n\n@derive(std.Json)\nstruct Note { id: u64, author: str, text: str }\n\n/// What the functions share.\n@derive(exudate.State)\nstruct Notes { kept: Vec<Note> = [] }\n\nfn main() fails { exudate.ServeError } {\n    let routes = Notes\n        .get(\"/notes\") { n, c => c.json(n.kept) }\n        .post(\"/notes\") { n, c =>\n            let new = c.input<NewNote>()?\n            n.kept.push(Note { id: n.kept.len() + 1, author: c.user(), text: new.text })\n            c.created(n.kept[n.kept.len() - 1])\n        }\n    provide {\n        // Each layer wraps those above it, so a request passes them from the bottom up.\n        Notes.Routes(exudate.shared(Notes {}), move routes),\n        exudate.Require(paths: .{ only: [\"/notes\"] }),\n        exudate.Keys(exudate.keys([(\"ada\", \"key-of-ada\")]), .{}),\n        exudate.AtMost(per_minute: 60, burst: 20, by: .Header(\"X-Api-Key\")),\n        exudate.ApiDocs(title: \"Notes\"),\n        exudate.Compress(.{}),\n        exudate.Usual,\n    } {\n        exudate.run()?\n    }\n}\n```\n\n```sh\ncurl -X POST http://127.0.0.1:8080/notes -H \"X-Api-Key: key-of-ada\" -H \"Content-Type: application/json\" -d '{\"text\":\" \"}'\n```\n\n```json\n{\"title\":\"Unprocessable Content\",\"status\":422,\"instance\":\"urn:uuid:01a2aee3-87e9-7001-9b4b-de6192271b67\",\"errors\":[{\"path\":\"text\",\"message\":\"must not be blank\"}]}\n```\n\n`c` is the request. It reads with `path`, `number`, `query`, `form`, `header`, `cookie`, `input`, `body`, `user` and `session`, and answers with `text`, `html`, `json`, `created`, `done`, `go`, `no` or `send`. What a client got wrong ends the function at the `?` with the right status. One request at a time has the shared value, so change it as you like.\n\n`exudate.run(port: 9000)?` takes another port. It listens on this computer only, until you say `everywhere: true`. Tests call the same stack with `http.call(.Get, \"/notes\")`, without a socket.\n\n## One line each\n\n| Line in `provide` | What you get |\n| --- | --- |\n| `exudate.Compress(.{})` | gzip and zstd |\n| `exudate.Etags` | 304 for what the client has already |\n| `exudate.Cors(allow_origins: [\"https://app.example\"])` | Pages of that site may call |\n| `exudate.Csrf(.{})` | Pages of other sites may not change anything |\n| `exudate.AtMost(per_minute: 60)` | A rate limit for everyone together; `by:` counts by address, header or caller |\n| `exudate.Keys(exudate.keys([(\"ada\", secret)]), .{})` | Sign-in with API keys: `c.user()` |\n| `exudate.Require(.{})` | Only callers who signed in |\n| `exudate.SessionsInMemory` | `c.session(\"cart\")`, `c.put_session(\"cart\", \"7\")` |\n| `exudate.ApiDocs(title: \"Shop\")` | `/docs`, `/openapi.json`, `/llms.txt` |\n| `exudate.Files(folder: \"public\")` | Static files |\n| `exudate.Ready.Live`, `exudate.Health(.{})` | `/livez` and `/readyz` |\n| `exudate.ReplyCache.Memory(1_000_000)`, `exudate.Cached(ttl: 60)` | Replies from memory |\n| `exudate.MemoryOnce(10_000)`, `exudate.Once(.{})` | `Idempotency-Key` |\n| `exudate.Languages([\"en\", \"de\"], \"lang\")` | `c.language()` |\n| `exudate.Timed(\"app\")` | `Server-Timing` |\n| `log.Stderr(.{})` after `exudate.Usual` | A log on the screen, with Blood's `log` package |\n\n`.{}` means the defaults: Blood has none for the arguments of a layer.\n\n## Typed services\n\nA service instead of functions gives you a typed client, argument types in the docs, and errors the compiler knows. All layers are the same. This is the API from above with a service, and with everything `Usual` and `run` stand for written out:\n\n```blood\n@derive(std.Json, exudate.kit.Valid)\nstruct NewNote {\n    @exudate.kit.Valid(format: .NotBlank, max: 500)\n    text: str,\n}\n\n@derive(std.Json)\nstruct Note { id: u64, author: str, text: str }\n\n/// Notes of a team.\n@derive(http.Api)\nservice Notes {\n    /// All notes.\n    @http.get(path: \"/notes\")\n    fn list() -> Vec<Note>\n    @http.post(path: \"/notes\", status: 201)\n    @http.body(note)\n    fn add(note: NewNote) -> Note fails { exudate.Invalid }\n}\n\nlayer NotesLive: Notes needs { exudate.Visit } {\n    let kept: std.sync.Mutex<Vec<Note>> = std.sync.Mutex.new<Vec<Note>>([])\n\n    fn list() -> Vec<Note> { kept.with { k => k.clone() } }\n\n    fn add(note: NewNote) -> Note fails { exudate.Invalid } {\n        exudate.check(note)?\n        let author = match exudate.Visit.caller() { .Some(c) => c.id.clone(), .None => \"\" }\n        kept.with { mut k =>\n            let made = Note { id: k.len() + 1, author, text: note.text.clone() }\n            k.push(made.clone())\n            made\n        }\n    }\n}\n\nfn main() fails { std.os.Errno, exudate.ServeError, exudate.kit.BadRate } {\n    let keys = exudate.kit.ApiKeys.new()\n    keys.add(exudate.kit.ApiKeys.hash(\"key-of-ada\"), exudate.kit.KeyInfo { owner: \"ada\" })\n    let docs = exudate.ApiDocsConfig { title: \"Notes\", contracts: [Notes.Http.contract()] }\n    provide {\n        std.sys.Host, std.Log.Null, exudate.Visit.Live, NotesLive, Notes.Http.App,\n        // Each layer wraps those above it, so a request passes them from the bottom up.\n        exudate.Require(exudate.RequireConfig { paths: exudate.Paths { only: [\"/notes\"] } }),\n        exudate.Keys(move keys, exudate.KeysConfig {}),\n        exudate.Limit(exudate.LimitConfig { rate: exudate.kit.Rate.per_minute(60), burst: 20, by: .Header(\"X-Api-Key\") }),\n        exudate.ApiDocs(move docs),\n        exudate.Compress(exudate.CompressConfig {}),\n        exudate.Problems,\n        exudate.Requests(exudate.RequestsConfig {}),\n    } {\n        exudate.serve(8080)?\n    }\n}\n```\n\nA service is also a little faster: functions and `run` take 0.2 to 0.5 us longer per request, which is 3 to 6% for a route that does nothing else. [BENCHMARKS.md](https://github.com/R3DIANCE/exudate/blob/main/BENCHMARKS.md) says why. `exudate.AlsoRoutes(exudate.get(..) { .. })` adds functions to an app with services.\n\nThe compiler checks the stack: a layer that needs a session store does not compile without one. It cannot see what a function uses, so `c.session` without a sessions layer is found when it runs: the answer is 500, and `std.Log` says why.\n\n## Handlers that wait\n\nA function that waits gives its thread back, so one thread can have thousands of requests waiting. `c.work` hands slow work, such as a query of a blocking database client, to other threads:\n\n```blood\n/// Runs on other threads, where it may block.\nlayer Database: exudate.Worker needs { std.sys.Clock } {\n    fn run(job: exudate.Job) -> Result<str, str> {\n        std.sys.Clock.sleep(std.time.millis(50))\n        .Ok(\"${job.input.len()}\")\n    }\n}\n\nfn main() fails { exudate.ServeError } {\n    let routes = exudate.get(\"/reports/{name}\") { c =>\n        let rows = c.work(\"count\", c.path(\"name\"))?\n        c.text(\"${c.path(\"name\")} has $rows rows\")\n    }\n    provide { exudate.Routes(move routes), Database, std.tasks.PoolTasks, exudate.Usual } {\n        exudate.run_and_work()?\n    }\n}\n```\n\n`curl http://127.0.0.1:8080/reports/sales` answers `sales has 5 rows`.\n\n| In a function | In a service | Waits for |\n| --- | --- | --- |\n| `c.work(name, input)?` | `exudate.work(name, input)?`, `exudate.work_all(jobs)?` | Jobs on other threads |\n| `c.sleep(duration)?` | `exudate.sleep(duration)?` | Time |\n| | `exudate.readable(socket, within)?` | Bytes on a socket of yours |\n\nBlood cannot pause a function. So after a wait the handler **runs again from the start**, and the waits it has finished return their results at once. Do nothing before a wait that must not happen twice, and put it into a job instead: jobs run once. Database clients such as `sql` block, so call them in a job.\n\nAt most 10,000 requests wait at once, each for 30 seconds; beyond that the client gets 503 or 504. When a client leaves, its wait ends. `ServeConfig` changes the limits.\n\nOn Linux the server uses io_uring where the system allows it, and epoll elsewhere. It tells `std.Log` which: write `exudate.Usual, log.Stderr(.{})`, with Blood's `log` package, to see it. Docker's default rules forbid io_uring: run with `--security-opt seccomp=unconfined`, or with a profile that allows `io_uring_setup`, `io_uring_enter` and `io_uring_register`, and with `--ulimit memlock=-1` if memory for it is refused. `ServeConfig { system: .Poll }` turns it off.\n\n## Packages\n\n| Package | For | May use |\n| --- | --- | --- |\n| [`exudate`](https://github.com/R3DIANCE/exudate/tree/main/exudate) | The layers around an app | clock, files, network, process, random, threads: what `http` asks for |\n| [`exudate.kit`](https://github.com/R3DIANCE/exudate/tree/main/kit) | Parts without a server: checks, tokens, passwords, webhooks, uploads, caches, jobs, translations | nothing |\n| [`exudate.observe`](https://github.com/R3DIANCE/exudate/tree/main/observe) | Access log, Prometheus metrics, traces | as `exudate` |\n| [`exudate.data`](https://github.com/R3DIANCE/exudate/tree/main/data) | Sessions, idempotency keys, jobs, locks and workflows in SQL | clock |\n| [`exudate.socket`](https://github.com/R3DIANCE/exudate/tree/main/socket) | WebSockets with rooms, server-sent events with topics | as `http` |\n\n## Layers of exudate\n\n| Layer | What it does |\n| --- | --- |\n| `Routes`, `AlsoRoutes`, `Usual` | Functions as routes; the host, no log, and what layers know about a request |\n| `Requests`, `Problems`, `Timed` | Request ids, security headers with a Content-Security-Policy nonce; errors as problem details (RFC 9457); `Server-Timing` |\n| `Cors`, `Csrf`, `Hosts`, `Addresses` | Which pages, sites, host names and networks may call |\n| `Basic`, `Keys`, `Tokens`, `Require` | Finding out who calls, by password, API key or JWT, and which roles and scopes a path needs |\n| `Sessions`, `SessionsInMemory`, `CookieSessions` | Sessions in memory, in SQL, or encrypted in the cookie |\n| `AtMost`, `Limit`, `Once` | Rate limits with `Retry-After`, and `Idempotency-Key` |\n| `Compress`, `Etags`, `Cached` | gzip and zstd, 304 answers, replies from memory |\n| `Files`, `Storage`, `Mailer` | Static files, uploads in a folder with signed links, mail through Resend or Postmark |\n| `Health`, `ApiDocs`, `Languages` | `/livez` and `/readyz`; OpenAPI 3.1, a page and `llms.txt`; the language of a request |\n| `Timetable`, `send_webhook`, `Browser` | Cron times, signed webhooks, a client with cookies for tests |\n\n`exudate.check(input)?` checks input by the rules on its type.\n\n[FEATURES.md](https://github.com/R3DIANCE/exudate/blob/main/FEATURES.md) lists every feature, and what is missing.\n\n## How fast it is\n\nRequests per second over loopback, one server process on one core, 64 connections, Intel Core i7-14700KF on Windows 11.\n\n| Request | Requests/s |\n| --- | --- |\n| Text | 96,000 |\n| Path and query, JSON out | 90,000 |\n| JSON in, checked, JSON out | 94,000 |\n| CORS | 95,000 |\n\nIt uses 7 MB of memory after this load. The machine did other work too, and the load generator is near its own limit at 110,000. [BENCHMARKS.md](https://github.com/R3DIANCE/exudate/blob/main/BENCHMARKS.md) has the spread, the commands, and how each part was chosen: common ways to do the same thing were built in Blood and measured against each other.\n\n## Blood packages it builds on\n\n| Package | For |\n| --- | --- |\n| `http` | Server, routing, client, cookies, static files, server-sent events, WebSocket frames |\n| `schedule` | Cron expressions for `Timetable` |\n| `sql` | `exudate.data`. Tests use `sql.sqlite` |\n| `log`, `log.otlp` | Tests of `exudate.observe` only. You choose where logs go |\n\nNone of the packages Blood marks as early is a direct dependency. One comes in through `http`: `html`. `http` also brings `tls` and `tls.io`, which are unaudited.\n\n## Limits\n\n- One thread answers the requests. A handler that computes for long or blocks holds up the others: give such work to `exudate.work`. On Linux, `exudate.on_cores` runs a copy of the app on every core.\n- A client that closes its sending side while its request waits counts as gone.\n- The wait for a socket is for reading only. Blood runs about 250 blocked threads per process, so that many jobs can block at once.\n- `run` puts `Requests` and `Problems` around the app; `serve` does not. Both listen on this computer only, without TLS. End HTTPS at a proxy in front.\n- Schemas in the OpenAPI document name your types but do not list their fields, because Blood's contract does not carry them.\n- Sign-in with keys of big identity providers (RS256, JWKS) is not possible.\n- Tested on Windows and Linux with Blood 0.0.23. Not tested on macOS.\n\nMIT licence.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "r3diance/exudate/bench",
+    "r3diance/exudate/observe"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

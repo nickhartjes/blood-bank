@@ -1,0 +1,42 @@
+{
+  "key": "port1991/porchserve",
+  "owner": "port1991",
+  "repo": "porchserve",
+  "path": "",
+  "repo_id": 1517348227,
+  "first_party": false,
+  "name": "porchserve",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "porchserve.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "porchserve is an independent project by zatoshi.dev, built with the Blood programming language. It is not affiliated with or endorsed by the Blood project.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "file-server",
+    "http-server",
+    "static-site",
+    "zatoshi-dev"
+  ],
+  "default_branch": "main",
+  "latest_sha": "23932414bf6db55cdcdb45ce020d0c800e312ea7",
+  "latest_commit": 1798588182,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# porchserve\n\n[![CI](https://github.com/port1991/porchserve/actions/workflows/ci.yml/badge.svg)](https://github.com/port1991/porchserve/actions/workflows/ci.yml)\n\nA small static HTTP file server with directory listings, written in Blood. It serves files from one directory, with MIME types, byte ranges, gzip, ETags and protection against path traversal and symlinks that leave the root.\n\nporchserve is an independent project by zatoshi.dev, built with the Blood programming language. It is not affiliated with or endorsed by the Blood project.\n\n![Directory listing served by porchserve](examples/listing.png)\n\n## Features\n\n- **Static files.** Serves `index.html` when a directory has one, otherwise a directory listing. A directory URL without a trailing slash gets a `301` redirect.\n- **Directory listing.** An HTML page with breadcrumbs, human-readable sizes and UTC modification times. Turn it off with `--no-listing` (directories then return `403`).\n- **Path traversal protection.** `..` segments, including percent-encoded ones such as `%2e%2e` and `..%2f`, are rejected with `403`. Malformed escapes and NUL bytes get `400`.\n- **Symlink protection.** A symlink is followed only if its resolved target stays inside the served root. Links that point outside, including links to directories, return `403`. `--follow-outside` turns this check off.\n- **MIME types.** A built-in table for common web, text, image, audio, video and font types. Unknown types are `application/octet-stream`.\n- **Byte ranges.** Single ranges (`bytes=a-b`, `bytes=a-`, `bytes=-n`) return `206 Partial Content`; unsatisfiable ranges return `416`. Multi-range requests get the full file.\n- **gzip.** Compresses text, JSON, XML, SVG and similar responses when the client sends `Accept-Encoding: gzip`.\n- **Caching.** Sends an `ETag` based on size and modification time and answers `If-None-Match` with `304 Not Modified`.\n- **Concurrency.** One thread per connection. Only `GET` and `HEAD` are allowed; other methods get `405`.\n\n## Install\n\nInstall Blood 0.0.26:\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh\n```\n\nThen build:\n\n```sh\ngit clone https://github.com/port1991/porchserve\ncd porchserve\nblood build porchserve.main -o porchserve\n./porchserve examples/site\n```\n\nOpen http://127.0.0.1:8080/.\n\n## Usage\n\n```text\nporchserve - a static file server with directory listing, written in Blood\n\nUsage: porchserve [OPTIONS] [DIRECTORY]\n\nOptions:\n  -p, --port PORT        port to listen on (default 8080; 0 picks a free port)\n  -b, --bind ADDRESS     IPv4 address to bind (default 127.0.0.1)\n      --no-listing       return 403 instead of a directory listing\n      --no-gzip          do not compress responses\n      --follow-outside   serve symlinks that point outside the root (off by default)\n  -q, --quiet            do not log requests\n  -h, --help             show this help\n  -V, --version          show the version\n```\n\nThe default bind address is `127.0.0.1`, so the server is only reachable from the same machine unless you pass `-b 0.0.0.0`.\n\n## Demo\n\n`examples/demo.sh` starts the server on [`examples/site`](examples/site), runs these requests with curl and stops it again. Real output:\n\n```text\n$ curl -s -D - -o /dev/null http://127.0.0.1:18095/\nHTTP/1.1 200 OK\nContent-Type: text/html; charset=utf-8\nContent-Length: 256\nVary: Accept-Encoding\nAccept-Ranges: bytes\nETag: \"256-1798587547483608320\"\nX-Content-Type-Options: nosniff\nConnection: close\n\n$ curl -s -o /dev/null -D - http://127.0.0.1:18095/docs\nHTTP/1.1 301 Moved Permanently\nLocation: /docs/\n$ curl -s http://127.0.0.1:18095/docs/   (directory listing, HTML shortened)\n<title>Index of /docs/</title>\n<a href=\"/\">root</a>\n<a href=\"/docs/\">docs</a>\n<a href=\"../\">../</a>\n<a href=\"data.json\">data.json</a>\n<a href=\"guide.md\">guide.md</a>\n$ curl -s -H 'Range: bytes=0-43' http://127.0.0.1:18095/big.txt\nHTTP/1.1 206 Partial Content\nContent-Range: bytes 0-43/54000\n\nThe quick brown fox jumps over the lazy dog.\n$ curl -s -o /dev/null -w ... -H 'Accept-Encoding: gzip' http://127.0.0.1:18095/big.txt\nplain: 54000 bytes\ngzip:  237 bytes\n$ curl -s -o /dev/null -w '%{http_code}' -H 'If-None-Match: \"82-1798587547483608320\"' http://127.0.0.1:18095/style.css\n304\n$ curl -s -o /dev/null -w '%{http_code}' --path-as-is 'http://127.0.0.1:18095/../../etc/passwd'\n403\n$ curl -s -o /dev/null -w '%{http_code}' --path-as-is 'http://127.0.0.1:18095/..%2f..%2fetc/passwd'\n403\n$ curl -s -o /dev/null -w '%{http_code}' --path-as-is 'http://127.0.0.1:18095/missing.txt'\n404\n$ curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18095/\n405\n```\n\nSymlinks were checked separately with a link inside the root (`sub/inner.txt -> a file.txt`, served with `200`) and links that leave it (`leak.txt -> /tmp/.../secret.txt`, `outdir -> ../outside`, `etcdir -> /etc`), which all returned `403`.\n\n## Benchmark\n\nMeasured with `wrk` 4.1.0 (Debian package) on an Intel Xeon box with 8 CPUs, loopback only, median of 3 runs of 5 seconds each. Compared against `python3 -m http.server` (Python 3.13.5, `ThreadingHTTPServer`). Both servers close the connection after each response, and requests were sent without `Accept-Encoding`, so gzip was not involved.\n\n| Request | Connections | porchserve req/s | python req/s |\n| --- | ---: | ---: | ---: |\n| `small.txt` (136 B) | 1 | 541 | 488 |\n| `medium.txt` (108 KB) | 1 | 561 | 407 |\n| `large.bin` (8 MB) | 1 | 85 | 72 |\n| `many/` listing (200 files) | 1 | 247 | 268 |\n| `small.txt` (136 B) | 16 | 1,215 | 667 |\n| `medium.txt` (108 KB) | 16 | 1,056 | 553 |\n| `large.bin` (8 MB) | 16 | 313 | 218 |\n| `many/` listing (200 files) | 16 | 647 | 423 |\n\nporchserve was faster in every case except the directory listing with one connection, where Python was slightly ahead. With 16 connections it was roughly 1.4x to 1.9x faster. The numbers vary between runs on a shared machine (see [`examples/benchmark-raw.txt`](examples/benchmark-raw.txt)), so treat them as a rough comparison, not a precise ranking. porchserve does not support keep-alive, HTTP/2 or TLS, so it is not meant to compete with production servers such as nginx.\n\n## Tests\n\n```sh\nblood check\nblood lint\nblood test\n```\n\nThere are 10 unit tests covering request parsing, percent-decoding, MIME types, byte ranges, HTML escaping, URL encoding, size and date formatting, argument parsing and error pages. Path traversal, symlink handling and the HTTP responses are covered by the end-to-end demo above, because Blood tests cannot request filesystem access.\n\n## Limitations\n\n- HTTP/1.1 responses always send `Connection: close`; there is no keep-alive.\n- Only `GET` and `HEAD`, IPv4 only, no TLS.\n- Only one byte range per request.\n- Whole files are read into memory before sending.\n\n## Related projects\n\n[BloodExpress](https://github.com/EdwardJoke/BloodExpress) is another HTTP server written in Blood, aimed at file sharing.\n\n## License\n\nMIT. Copyright (c) 2026 MadScientist / zatoshi.dev.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

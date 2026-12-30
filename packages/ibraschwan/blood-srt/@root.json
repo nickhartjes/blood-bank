@@ -1,0 +1,41 @@
+{
+  "key": "ibraschwan/blood-srt",
+  "owner": "ibraschwan",
+  "repo": "blood-srt",
+  "path": "",
+  "repo_id": 1511373527,
+  "first_party": false,
+  "name": "blood-srt",
+  "version": "0.1.0",
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": "bsrt.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Streaming SRT and WebVTT tool: shift timings, convert between formats, fix overlaps, merge tracks and report reading speed.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "srt",
+    "subtitles",
+    "webvtt"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1158211c68e73eb8e6af94668821d01a16c9ea40",
+  "latest_commit": 1798193124,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-srt\n\nA streaming subtitle tool for SRT and WebVTT, written in [Blood](https://github.com/anomalyco/blood).\nIt shifts timings, converts between the two formats, fixes overlapping cues, merges two tracks\nand reports reading-speed statistics. It reads in 1 MiB pieces, so memory stays flat however long\nthe file is.\n\n```console\n$ blood-srt movie.srt --shift +2.5s\n1\n00:00:03,700 --> 00:00:06,500\n<i>Previously, on the night shift...</i>\n...\n$ blood-srt movie.srt --to vtt --fix-overlaps -o movie.vtt\n$ blood-srt movie.srt --stats\ncues:              4\noverlapping cues:  1\nreading speed:     10.3 chars/s average, 13.1 max (cue 2)\n...\n```\n\nStatus: **MVP, pre-alpha** (like Blood itself). Built and tested with Blood 0.0.22 on macOS arm64.\n\n## Build\n\n```sh\nblood test                                 # unit tests (Blood)\nblood build bsrt.main -o blood-srt         # release binary\npython3 tests/test_cli.py ./blood-srt      # black-box tests (uses ffmpeg if installed)\n```\n\n## Usage\n\n```text\nblood-srt INPUT [--shift T] [--to srt|vtt] [--fix-overlaps] [--merge OTHER] [--stats] [-o OUT]\n```\n\n| Option | Effect |\n|---|---|\n| `--shift T` | moves every cue by `T`: `+1.5s`, `-500ms`, `2.25` (seconds) or `-00:00:01,250` |\n| `--to srt\\|vtt` | output format (default: the input's format) |\n| `--fix-overlaps` | a cue that runs into the next one now ends where the next starts |\n| `--merge OTHER` | interleaves the cues of a second file by start time |\n| `--stats` | prints counts instead of subtitles (see below) |\n| `-o OUT` | writes to a file instead of standard output |\n\nThe operations combine and run in this order: merge, shift, fix overlaps, then write or count.\nExit status: `0` ok, `2` bad arguments or an unreadable file.\n\nDetails:\n\n* Input: SRT or WebVTT (detected by the `WEBVTT` header), UTF-8 with or without a byte order\n  mark, LF or CRLF. Timestamps may be `HH:MM:SS,mmm`, `HH:MM:SS.mmm` or `MM:SS.mmm`, with more\n  than two hour digits allowed. Blocks without a timing line are skipped, and so are WebVTT\n  `NOTE`, `STYLE` and `REGION` blocks. Cue text is copied byte for byte, markup included.\n* SRT output is renumbered from 1. WebVTT output keeps cue identifiers and cue settings, but drops\n  SRT sequence numbers when converting from SRT. It also drops SRT `X1: X2: Y1: Y2:` coordinates,\n  which have no WebVTT meaning.\n* After `--shift`, a cue that would end before 0:00 is dropped, and one that would start before\n  0:00 starts at 0:00.\n* `--merge` assumes each input is already in time order, as players expect. It streams both files\n  and doesn't sort.\n* `--stats` reports: cue count, time span, total cue time, shortest and longest cue, overlapping\n  pairs, empty cues, reading speed (visible characters per second, without markup and line\n  breaks; average and maximum), cues over 17 and 21 characters per second (common subtitling\n  guideline limits), cues shorter than 0.83 s and cues longer than 7 s.\n\n`examples/run-examples.sh` runs every operation on `examples/movie.srt`. Its output is in\n`examples/output.txt`.\n\n## Tests\n\n* `src/srt_tests.blood` (10 tests): timestamp forms, shift amounts, argument parsing, SRT/WebVTT\n  block parsing (ids, settings, CRLF, NOTE and header blocks), visible-character counting, the\n  reader with chunk sizes of 7–64 bytes (blocks split across reads), and shift, convert, fix,\n  merge and stats run end to end on an in-memory file system.\n* `tests/test_cli.py` (617 checks) is independent of the Blood code. A separate Python parser\n  and writer models every operation. 300 random SRT and WebVTT files (CRLF, BOM, Unicode, markup,\n  ids, settings, NOTE/STYLE blocks, extra blank lines, no final newline, unsorted cues) go\n  through both, and the outputs must be byte-identical. Other cases cover merge, stats, two\n  4–4.6 MB files that span several read chunks, and SRT→VTT→SRT and shift+/shift− round trips.\n  **ffmpeg** converts the same files as a second implementation, and its cues must match. Exit\n  codes are checked too.\n* To confirm the test can fail, the model was altered to skip `--fix-overlaps`: 113 of 617\n  checks then failed.\n\n## Benchmark\n\n`benchmarks/generate-data` writes seeded SRT files with 10k, 100k and 1M cues (0.7, 7.1 and\n73.9 MB). The cues have one or two lines with some markup and Unicode, and about 10% overlap.\n`benchmarks/run` times three jobs (shift by +1.5 s, convert SRT to WebVTT, stats), each run 10\ntimes (5 for 1M cues), interleaved, after a warm-up. Every tool writes to a file. Every output was\nparsed by the test suite's independent parser and had exactly the expected cues, or the expected\nstats counts.\n\nCompetitors:\n\n* **python stdlib**: `competitors/py_srt.py`, the usual whole-file, regex-based script. pysubs2,\n  the obvious library, **isn't installed** on the test machine and wasn't measured.\n* **ffmpeg 9.0.2**: shift with `-itsoffset`, conversion by output extension. It has no stats mode.\n\nResults from 2026-12-25 on an Apple M5 (10 cores, 32 GB), macOS 27, warm page cache. **The\nmachine was shared with other jobs (load average ≈ 10–17 during the run)**, so absolute times are\nnoisy. Full tables are in [`benchmarks/results/latest.md`](benchmarks/results/latest.md).\n\n| job, 1M cues (73.9 MB) | blood-srt | python stdlib | ffmpeg |\n|---|---:|---:|---:|\n| shift +1.5 s | **253 ms**, 3.9 MB RSS | 3.59 s, 702 MB | 9.29 s, 324 MB |\n| SRT → WebVTT | **242 ms**, 3.9 MB | 3.48 s, 685 MB | 9.69 s, 324 MB |\n| stats | **232 ms**, 2.9 MB | 3.17 s, 620 MB | – |\n\nWhat this shows and doesn't show:\n\n* blood-srt was the fastest in all 8 cases. Against the Python script it was 7.9–8.9× faster at\n  10k cues (much of that is Python start-up) and 12–16× faster at 100k and 1M. Against ffmpeg it\n  was 15–40× faster. ffmpeg is a general media tool that decodes subtitles into its internal\n  format, so this isn't a fault in ffmpeg's subtitle code.\n* Memory stayed flat: peak RSS was 2.6–3.9 MB at every size. The Python script and ffmpeg grow\n  with the input (620–702 MB and 324 MB at 1M cues).\n* A dedicated library like pysubs2 or srt, or a Rust tool, could be much closer. None of them was\n  available to measure.\n* The stats labels were renamed after the run (\"total cue time\", \"shorter than 0.83s\"). That\n  changes only the label text, not the work.\n\n## Limits\n\n* No SSA/ASS, TTML or SBV, and no sorting of unsorted input.\n* WebVTT `STYLE`/`REGION` blocks and `NOTE`s are not carried over to the output.\n* Non-UTF-8 legacy encodings (Windows-1254 and others) pass through unchanged, but the\n  reading-speed count assumes UTF-8.\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

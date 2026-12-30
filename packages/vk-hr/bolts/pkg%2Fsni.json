@@ -1,0 +1,51 @@
+{
+  "key": "vk-hr/bolts/pkg/sni",
+  "owner": "vk-hr",
+  "repo": "bolts",
+  "path": "pkg/sni",
+  "repo_id": 1508225778,
+  "first_party": false,
+  "name": "sni",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "dbus",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "65f241ddb87b336a255e195b59f98324ab4e552e",
+  "latest_commit": 1798622353,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/sni/README.md",
+  "readme": "# sni\n\nTray items and their menus for any program, in pure Blood on top of [`dbus`](../dbus/README.md). It is both halves of a tray in the [StatusNotifierItem](https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/) protocol: the watcher, where programs register their items, and the host, which follows them. Menus are `com.canonical.dbusmenu`.\n\nIt does no I/O, has no clock and draws nothing. [`examples/tray-list`](../../examples/tray-list/main.blood) is a complete program.\n\nThis is a prototype: tested, but young, and its API can still change.\n\n## Add it\n\n```sh\nblood pkg add https://github.com/vk-hr/bolts.git --path=pkg/sni --rev=<commit>\n```\n\nIt brings `dbus` along, but add that too, since you make the connection.\n\n## Use\n\nThis prints the tray whenever it changes. Connect the socket as in [`dbus`](../dbus/README.md#use).\n\n```blood\nfn show_tray(socket: std.os.Fd) needs { std.sys.Clock, std.sys.Net, std.sys.Stdio } fails { std.sys.IoError, dbus.Invalid, dbus.Ended } {\n    let pid = std.os.current_pid()\n    let bus = dbus.Connection.new()\n    let watcher = sni.Watcher.new(mut bus, sni.host_name(pid))?\n    let host = sni.Host.new(mut bus, pid)?\n    loop {\n        while !bus.output().is_empty() { bus.sent(std.sys.Net.send_from(socket, bus.output(), 0)?) }\n        let bytes = std.bytes.Bytes.new()\n        if std.sys.Net.recv_upto(socket, mut bytes, 65536)? == 0 { return }\n        bus.feed(bytes.view_of())\n        let changes: Vec<sni.Change> = []\n        while bus.next()? is .Some(event) {\n            watcher.handle(mut bus, event)\n            changes.append_move(host.handle(mut bus, event, std.sys.Clock.now()))\n        }\n        if changes.is_empty() { continue }\n        for id in host.ids() {\n            if host.item(id) is .Some(item) { std.sys.Stdio.write_out(\"${item.label()}\\n\")? }\n        }\n    }\n}\n```\n\n- **Pass every event to the watcher first,** then to the host.\n- **After every call, send the connection's `output()`.** Nothing here waits for an answer. What programs answer comes later as a `Change`.\n- **Also wait for `host.wake_at()`,** and call `host.wake(mut bus, now)` then. Programs that never answer are given up there, after 5 seconds. The example above leaves this out.\n- **To stop while the connection goes on,** call `watcher.close(mut bus)` and `host.close(mut bus)`. Another program can then have the watcher's name.\n- **When the connection ends,** make a new `Watcher` and `Host` on the next one.\n\n**Only make a `Watcher` if the user wants your tray.** It takes a name that another desktop may look for. It never takes it from another program. The host works without it, with whichever watcher there is, and changes over when that one goes.\n\n## Items\n\n`host.ids()` are the items in the order in which they came, and `host.item(id)` is one of them. `Change.Item` says that it came, changed or went.\n\n- `label()` is the best text there is: the title, else the tooltip, else the name.\n- `icon` has a name, pixels, or both. Pixels are ARGB, and `Icon.pixmaps` has all sizes that were sent. Look for names in `icon_folder` first. Use `attention` instead while the status is `.NeedsAttention`, if it has something.\n- Don't show items that are `.Passive`.\n\nA left click calls `host.activate`. With `only_menu`, open the menu instead. Some programs don't say that they can't be activated. That shows on the first click, and `only_menu` is then true. The others are `secondary_activate` (middle click), `scroll`, and `context_menu`, for programs that draw their own menu (`has_menu` is false).\n\n## Menus\n\n```blood\nhost.open_menu(mut bus, id, now)       // then Change.Menu { id }, and host.menu(id) has the entries\nhost.choose(mut bus, id, entry.id)     // false if it isn't there, is off or is hidden\nhost.close_menu(mut bus, id)           // also after choosing\n```\n\nA menu is read when it opens, and followed until it closes. The entries of the last time stay until then, so there is something to show at once. Submenus that programs only fill when they open are asked for right away, so the whole tree arrives without more calls.\n\nLeave out entries that aren't `visible`. `png` is an icon as a PNG file, else `icon` is a name to look for in `Menu.icon_folders` and then in the item's `icon_folder`.\n\n## Limits\n\n- **Everything is untrusted.** Texts can be long and contain line breaks, icon names can be paths, and a `png` can be anything. Pixmaps have not been checked against their size.\n- **At most** 256 items, 16 pixmaps in an icon, and 1000 entries in 8 levels of a menu. The rest is left out.\n- **An item whose program doesn't answer at all** isn't in `ids()` until it does.\n- **Not covered:** overlay icons are passed on but not combined, animated attention icons (`AttentionMovieName`), activation tokens, and shortcuts in menus. Mnemonics are removed from labels.\n\n## Tests\n\nFrom the repository root:\n\n```sh\nnix develop -c blood test pkg/sni                # starts private buses, and needs $BOLTS_TEST_BUS from the shell\nnix develop -c examples/tray-list/try.sh         # with a GTK and a Qt program, in a compositor that nobody sees\n```\n\nNothing here connects to your own buses.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "vk-hr/bolts/examples/tray-list"
+  ],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

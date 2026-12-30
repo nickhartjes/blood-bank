@@ -1,0 +1,38 @@
+{
+  "key": "aligunesv/bpdf",
+  "owner": "aligunesv",
+  "repo": "bpdf",
+  "path": "",
+  "repo_id": 1513111129,
+  "first_party": false,
+  "name": "bpdf",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bpdf.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A zero-dependency, ultra-fast, single-binary PDF to Markdown converter and library written in Pure Blood (anomalyco/blood).",
+  "topics": [
+    "blood",
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1c0a93a3fcde2ca0390cefcc88264ee4c7c3151a",
+  "latest_commit": 1798326284,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bpdf\n\nA zero-dependency, ultra-fast, single-binary **PDF to Markdown** converter and library written in **Pure Blood** (`anomalyco/blood`).\n\n- **Zero external dependencies** — uses only Blood's standard library (`std`).\n- **Zero `unsafe` blocks** — memory-safe ownership checked at compile time.\n- **Single native binary** — compiles to ~603 KB on macOS arm64.\n- **Structured output** — Markdown for humans, RFC 8259 JSON for AI agents and pipelines.\n\n## Features\n\n- **PDF Parsing (`src/parser.blood`)**\n  - Classic `xref` tables with `/Prev` chains and PDF 1.5+ cross-reference streams (`/Type /XRef`) and object streams (`/Type /ObjStm`).\n  - Fallback linear object scanner for slightly malformed PDFs.\n  - Zero-copy stream offset references (embedded image payloads are never copied).\n  - Clear errors for encrypted (`/Encrypt`) and image-only/scanned PDFs.\n- **Stream Decompression (`src/deflate.blood`)**\n  - `/FlateDecode` (RFC 1950 zlib via `std.compress.deflate`, with raw RFC 1951 fallback and trailing-whitespace tolerance).\n  - PNG predictors (10–15: None, Sub, Up, Average, Paeth) and TIFF predictor 2.\n  - `/ASCIIHexDecode` and `/ASCII85Decode` support.\n- **Text Extraction & Encodings (`src/text_extractor.blood`)**\n  - `BT ... ET` text objects, `Tj`, `TJ`, `'`, `\"`, `Tf`, `Tm`, `Td`, `TD`, `T*`, `TL`, `Tc`, `Tw`, `Tz`, `q`/`Q`/`cm`.\n  - Recursive Form XObject (`/Subtype /Form`) traversal via `Do` with inline image (`BI ... ID ... EI`) skipping.\n  - `UTF-16BE`/`UTF-16LE`/`UTF-8` BOM, `PDFDocEncoding`, `WinAnsiEncoding`, `MacRomanEncoding`, `/Encoding /Differences` glyph maps, and `/ToUnicode` CMap (`beginbfchar`/`beginbfrange`), preserving Turkish (`ğ Ğ ş Ş ı İ ç Ç ö Ö ü Ü`) and European characters.\n- **Markdown & JSON Rendering (`src/markdown.blood`)**\n  - Weighted dominant body font size detection for `#`, `##`, `###` headings.\n  - Vertical gap analysis for paragraph merging (with basic de-hyphenation) and breaks.\n  - Bullet (`•`, `·`, `-`, `*`, `+`) and numbered (`1.`, `2)`) list normalization.\n  - Aligned X/Y column detection converted to Markdown tables (`| col1 | col2 |`).\n  - Structured JSON output (`page_count`, `title`, per-page `headings` and typed `blocks`).\n\n## Installation & Build\n\nRequires the [Blood toolchain](https://github.com/anomalyco/blood) (`v0.0.24+`).\n\n```bash\ngit clone https://github.com/aligunesv/bpdf.git\ncd bpdf\nblood build -o bpdf\n```\n\nRun tests, type-check, and lint:\n\n```bash\nblood test\nblood check\nblood lint\n```\n\n## CLI Usage\n\n```bash\n# Convert to stdout\n./bpdf document.pdf\n\n# Write Markdown to a file\n./bpdf document.pdf -o output.md\n\n# Convert a specific page range (1-based: 1-5, 3, 2-, -4)\n./bpdf document.pdf --pages 1-5\n\n# Emit structured JSON (ideal for AI agents / RAG pipelines)\n./bpdf document.pdf --json\n\n# Help and version\n./bpdf --help\n./bpdf --version\n```\n\n### Example JSON Output\n\n```json\n{\n  \"page_count\": 3,\n  \"title\": \"bpdf Teknik Rapor şğı\",\n  \"pages\": [\n    {\n      \"page\": 1,\n      \"headings\": [\"bpdf Technical Report\", \"Introduction\"],\n      \"blocks\": [\n        { \"type\": \"heading\", \"level\": 1, \"text\": \"bpdf Technical Report\" },\n        { \"type\": \"paragraph\", \"text\": \"bpdf converts PDF files into structured Markdown...\" }\n      ]\n    }\n  ]\n}\n```\n\n## Library API\n\nAdd `bpdf` as a Blood dependency and call its public entrypoints from `src/lib.blood`:\n\n```blood\npub fn pdf_to_markdown(bytes: [u8]) -> Result<str, PdfError>\npub fn pdf_to_markdown_with_options(bytes: [u8], opts: ConvertOptions) -> Result<str, PdfError>\npub fn pdf_to_json(bytes: [u8], opts: ConvertOptions) -> Result<str, PdfError>\npub fn parse_page_range(spec: str) -> Result<(u64, u64), PdfError>\n```\n\n## Project Layout\n\n```text\nbpdf/\n├── package.blood           # Blood package manifest\n├── src/\n│   ├── lib.blood           # Public library API & PdfError\n│   ├── parser.blood        # PDF binary parser, xref/objstm, stream decoding\n│   ├── deflate.blood       # FlateDecode, predictors, ASCIIHex/ASCII85\n│   ├── text_extractor.blood# Content stream interpreter & encodings/CMap\n│   ├── markdown.blood      # Layout heuristics, Markdown & JSON renderers\n│   ├── main.blood          # CLI entrypoint\n│   └── lib_tests.blood     # End-to-end integration tests\n├── LICENSE                 # MIT\n└── README.md\n```\n\n## Benchmarks\n\nMeasured on Apple Silicon (macOS arm64, `blood 0.0.24`, release build `blood build -o bpdf`, Python `3.14.2`, `pdfplumber 0.11.9`, `pdfminer.six 20251230`).\n\n### Binary & Output\n\n| Metric | `bpdf` (Pure Blood) | Python Stack (`pdfplumber` / `pdfminer.six`) |\n| --- | --- | --- |\n| Distribution | Single native binary (**603 KB**) | Python runtime + packages + dependencies |\n| External dependencies | **0** | Multiple (`pdfminer.six`, `Pillow`, `pypdfium2`, etc.) |\n| `unsafe` code | **0 blocks** | C extensions in runtime/bindings |\n| Output | Structured Markdown / JSON | Plain text (requires extra heuristics for Markdown) |\n\n### Speed Comparison (Median Time)\n\n| Tool | Mode | 3-page Real PDF (49 KB) | 50-page FlateDecode PDF (27 KB) |\n| --- | --- | ---: | ---: |\n| **`bpdf`** | Cold CLI (full startup + Markdown) | **3.35 ms** | **6.63 ms** |\n| `pypdfium2` (C++ PDFium) | Warm in-process (plain text) | 2.90 ms | 14.24 ms |\n| `pypdfium2` (C++ PDFium) | Cold Python CLI (plain text) | 48.04 ms | 83.03 ms |\n| `pdfminer.six` | Warm in-process (plain text) | 91.07 ms | 433.77 ms |\n| `pdfminer.six` | Cold Python CLI (plain text) | 157.68 ms | 493.16 ms |\n| `pdfplumber` | Warm in-process (plain text) | 150.80 ms | 1,233.98 ms |\n| `pdfplumber` | Cold Python CLI (plain text) | 228.63 ms | 1,494.77 ms |\n\n> On the 50-page PDF, **`bpdf`'s cold CLI** runs **2.1× faster than warm `pypdfium2`**, **12.5× faster than cold `pypdfium2`**, **74× faster than cold `pdfminer.six`**, and **225× faster than cold `pdfplumber`**.\n>\n> *Cold CLI: 10 runs for `bpdf`, 5 runs for Python CLIs (includes process startup, imports, file read, extraction, and stdout). Warm in-process: 1 warmup + 5–10 timed runs. Note that `bpdf` outputs structured Markdown (headings, merged paragraphs, lists, tables) while the Python baselines only called plain text extraction — giving the Python stack the easier workload.*\n\n## Limitations\n\n- Password-protected/encrypted PDFs (`/Encrypt`) are rejected with a descriptive error.\n- Scanned image-only PDFs without an embedded text layer require OCR and return `NoTextLayer`.\n- Complex multi-column layouts, rotated text, and nested/borderless tables use best-effort heuristics.\n- Legacy LZWDecode/CCITTFax/JBIG2 stream filters are not currently implemented.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

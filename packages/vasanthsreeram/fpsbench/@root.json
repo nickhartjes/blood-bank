@@ -1,0 +1,53 @@
+{
+  "key": "vasanthsreeram/fpsbench",
+  "owner": "vasanthsreeram",
+  "repo": "fpsbench",
+  "path": "",
+  "repo_id": 1504173802,
+  "first_party": false,
+  "name": "fpsbench",
+  "version": "0.2.0",
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": "fpsbench.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A benchmark for AI decision models: a repeatable 3D arena with a quiz, live matches and an aiming range. Written in Blood.",
+  "topics": [
+    "benchmark",
+    "blood",
+    "decision-models",
+    "game-ai",
+    "llm"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c1c889f8db3ca1225e030578c2536f5e124488e4",
+  "latest_commit": 1798221893,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# fpsbench\n\nA benchmark for decision models, written in [Blood](https://github.com/anomalyco/blood). Five players\nfight in a small 3D arena where every match can be repeated exactly. Models are tested in three ways:\n\n- **The quiz** (`fpsbench exam`) freezes moments from bot matches and asks a model what to do next.\n  The engine plays every option out 64 times, so it knows how good each one is. Nobody labels\n  anything, and a new seed makes questions that no model has seen.\n- **Live matches** (`fpsbench match`) let a model play in real time, where being slow costs lives.\n- **The practice range** (`fpsbench range`) makes the model aim by itself. Three targets pop up, one\n  color is called, and the model picks how far to turn and how high to aim. The targets move on for\n  as long as it thinks, so a hit takes good aim, a fast answer and a guess at where the target will be.\n\nThis is a rewrite of the Rust version, which is on the `rust` branch.\n\nLatest results: [results/leaderboard.md](results/leaderboard.md).\n\n## Start\n\n    blood build -o build/fpsbench\n    ./build/fpsbench match --duration 60 --seed 7 --replay --out-dir runs/demo\n    ./build/fpsbench exam --questions 200 --seed 1 --quiz bench/quiz-1\n\nWithout `--model`, `exam` only makes the quiz and shows what simple players score.\n\n## Test a model\n\n    ./build/fpsbench exam --questions 200 --seed 1 --quiz bench/quiz-1 \\\n        --provider openai --endpoint URL --model gpt-6-luna --input text --out-dir runs/exam/luna-text\n\n`--provider` is the shape of the request: `openai` (Decisions API), `gemini` (Gemini Decisions) or\n`systemone` (D1 and others behind MLX-VLM or SGLang). `--input` is `text`, `picture` or `both`.\nAdd `--resume` to ask only the questions that failed last time.\n`--kh-item ID` sends the request through Keyholder, so no key is ever in a file or on a command line.\n`tools/kh_relay.py` does that for a computer without Keyholder.\n\nHow the range works, what models see and its known weak points: [docs/range.md](docs/range.md).\n\nThe range takes the same options:\n\n    ./build/fpsbench range --calls 48 --seed 1 --provider openai --endpoint URL --model gpt-6-luna --out-dir runs/range/luna-text\n\n    tools/exam_all.sh NAME=PROVIDER,ENDPOINT,MODEL,INPUT,PARALLEL ...     several models at once\n    tools/live_matches.py NAME BRIDGE_PORT MODEL                          five real-time matches\n    tools/leaderboard.py                                                  the table in results/\n\nFor live matches, `scripts/intent_bridge.py` turns a model's answers into plans such as \"fight\" or\n\"go to where I last saw an enemy\". The game does the aiming, so this measures decisions, not reflexes.\n\n## Read the scores\n\n- **Decision**: 0 is what picking at random gets, 100 is always picking the best option.\n- **Survival and kill forecast**: how well the model's percentages match what happened in 64 plays.\n  0 is always saying the average, 100 is perfect, and below 0 is worse than saying the average.\n- **Habit**: the best score of a player that ignores the details and always does the same thing. A\n  model has to beat this to show that it reads the situation. It is picked after seeing the answers,\n  so it flatters itself a little.\n- What \"best\" means depends on how the bots and the reference player behave. It is the right answer\n  for this arena, not for every shooter.\n\n## See the results\n\n    (cd frontend && npm ci && npm run build)\n    ./build/fpsbench site                                  then open http://127.0.0.1:8790\n\nA local website, served by Blood: pick a model and it plays in the 3D arena right away, on the range or in a\nmatch. Each shot can be clicked. Range runs are played again from the saved clicks, so they need no replay file\n(add `--replay` if you want one for `film`). Matches need `--replay`. New runs show up by themselves. For other\ndevices, use `--host ADDRESS --allow IP,IP`. While a match runs, `--stream-port 8080` shows it in the browser.\n\n## Make a video\n\n    ./build/fpsbench film runs/live/d1-omni-2b/seed2/replay.json --out-file match.mp4\n\nThis draws any replay as a 1080p video at 60 pictures a second, in Blood, and hands the pictures to\n`ffmpeg`. In a match it follows the player that a model controls, and on the range it looks through\nits eyes. It draws about 75 pictures a second on a MacBook (M5) with all cores. To keep a laptop\ncool, start it with `taskpolicy -b`, which takes about six times as long. Run it from this folder, so\nthat it finds the portraits.\n\n## Speed\n\nAgainst the Rust version, on the same MacBook (M5), the middle of five runs:\n\n| Job | Rust | Blood | |\n|---|--:|--:|---|\n| 300 s match, results only | 8.57 s | 0.08 s | 111 times faster, because Blood skips pictures nobody looks at |\n| 300 s match with a replay | 4.42 s | 1.07 s | 4.1 times faster |\n| 20 s match with recording | 0.61 s | 0.37 s | 1.7 times faster |\n| 3 s broadcast in 1080p | 4.61 s | 3.95 s | 1.2 times faster |\n| Drawing alone, pictures a second | 850 | 733 | 14% slower |\n\n## Checks\n\n    blood test                                             20 tests\n    tools/compare.py RUST_BINARY BLOOD_BINARY              112 matches against the original in Rust\n    tools/compare_models.py RUST_BINARY BLOOD_BINARY       what models are asked, against the original\n\nThe matches come out identical to the last digit, except for measured times. Pictures are\nonly drawn when somebody looks at them, and `exam` and `range` are new.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

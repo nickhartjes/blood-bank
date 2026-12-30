@@ -1,0 +1,82 @@
+{
+  "key": "jaxjixmix/openroster-blood/blood",
+  "owner": "jaxjixmix",
+  "repo": "openRoster-blood",
+  "path": "blood",
+  "repo_id": 1517376423,
+  "first_party": false,
+  "name": "openroster",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "openroster.server.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "OpenRoster rewritten in Blood (blood-lang) — core roster/timesheet/payroll domain logic ported from the TypeScript + PocketBase app",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "ae4e1939e2629c93380119ce7a8158680a2786a0",
+  "latest_commit": 1798614167,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/README.md",
+  "readme": "# OpenRoster — Blood rewrite (experimental)\n\nThis is a copy of the OpenRoster repository with its roster/timesheet/payroll\ndomain logic **rewritten in [Blood](https://blood-lang.org)** (`blood-lang`, v0.0.26).\n\nEverything else (Next.js web app, PocketBase hooks/migrations, docs) is the\noriginal code, untouched — the Blood package is a parallel port of the pure\nbusiness rules so they can be compiled, tested and reasoned about on their own.\n\n## What is ported\n\n| Blood module | Ported from | Functions |\n| --- | --- | --- |\n| `blood/dates.blood` | `lib.js`, `web/src/lib/dates.ts` | `parse_date`, `format_date`, `add_days`, `weekday`, `week_start_date`, `week_key`, `minutes_of_day`, `round2`, `last_day_of_month`, `to_ms`, `overlaps` |\n| `blood/timesheet.blood` | `lib.js` | `compute_timesheet_hours` (daily then weekly overtime), `round_minutes`, `leave_days`, `availability_covers`, `Window` |\n| `blood/pay.blood` | `lib.js`, `web/src/lib/rates.ts` | `rate_on`, `pay_lines`, `usual_hours`, `build_stub` (stub lines, tax/deduction rules, employer taxes), `generate_pay_periods` (weekly/biweekly/semimonthly/monthly) |\n| `blood/punches.blood` | `lib.js`, `web/src/lib/punches.ts` | `current_punches`, `worked_ms`, `worked_minutes`, `worked_minutes_by_day` (punch pairing, breaks, rounding, shift day attribution), `shift_date` |\n| `blood/validation.blood` | `lib.js` | `certification_error`, `shift_assignment_error` (inactive/leave/availability/weekly cap), `distance_meters`, `paid_leave_by_day` |\n| `blood/kiosk.blood` | `lib.js` | `pin_is_weak` (4-8 digits, repeats, runs, phone/date hints), `lock_seconds`, `lock_label`, `timestamp` (PocketBase date format) |\n\nDate math uses Howard Hinnant's civil-date algorithms (days-from-civil), so\n`add_days`/`weekday` work without a date library.\n\n## HTTP + SQLite layer\n\n`server.blood` runs the API on `pkg/http` with `sql.sqlite` storage — the Blood\nstand-in for the PocketBase routes. One binary, no external services.\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\ncd blood\nblood build openroster.server.main -o ./openroster\n./openroster            # listens on :8080, creates ./openroster.db (WAL)\n```\n\nEndpoints (JSON):\n\n| Method | Path | Notes |\n| --- | --- | --- |\n| GET | `/health` | `{ok, service}` |\n| GET | `/api/openroster/employees` | list employees |\n| POST | `/api/openroster/employees` | create: `{first_name, last_name, pay_rate, pay_type?, max_weekly_hours?}` |\n| POST | `/api/openroster/clock` | punch: `{employee, kind: in\\|out\\|break_start\\|break_end, punched_at, client_id?}` |\n| GET | `/api/openroster/punches/{employee}` | punch list, oldest first |\n| POST | `/api/openroster/timesheets/generate` | `{employee, start_date, end_date, daily_limit?, weekly_limit?, week_starts_on?}` → computes hours from punches (daily→weekly overtime), stores a draft timesheet, returns `{regular, overtime}` |\n| GET | `/api/openroster/timesheets` | stored timesheets |\n\nModules:\n\n| File | Purpose |\n| --- | --- |\n| `db.blood` | SQLite DDL (`companies`, `employees`, `punches`, `shifts`, `time_off_requests`, `pay_rates`, `payroll_rules`, `timesheets`) + idempotent `migrate()` |\n| `store.blood` | typed queries (`sql.Row`) for employees, punches, timesheets |\n| `server.blood` | `@derive(http.Api)` service `Roster`, `Roster.Live` layer over `sql.Db`, `main` (opens `openroster.db`, runs the migration, serves on `ANY_ADDR:8080`) |\n\n`main` provides `std.sys.Host`, `sql.sqlite.Open(\"openroster.db\", .{})`, `Roster.Live` and\n`Roster.Http.App`. No auth yet — the PocketBase auth rules are not ported.\n\n## Run the Blood tests\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\ncd blood\nblood test\nblood check\n```\n\n30 tests mirror the original `tests/lib.test.cjs` expectations.\n\n## Not ported yet\n\n- Auth (users, roles, kiosk device auth) — the API endpoints are open.\n- Remaining routes: swaps, pay periods generate, payroll preview/run, PTO, shifts, demand.\n- Kiosk PIN hashing + pepper chain + lockout state (`std.crypto` in Blood is unaudited pre-alpha).\n- Notifications/email and the Next.js UI.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

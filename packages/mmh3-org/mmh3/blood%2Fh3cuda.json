@@ -1,0 +1,40 @@
+{
+  "key": "mmh3-org/mmh3/blood/h3cuda",
+  "owner": "mmh3-org",
+  "repo": "mmh3",
+  "path": "blood/h3cuda",
+  "repo_id": 1368117703,
+  "first_party": false,
+  "name": "h3cuda",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "A fast inference engine optimized to MiniMax H3 video and image.",
+  "topics": [
+    "cuda",
+    "rust",
+    "metal"
+  ],
+  "default_branch": "master",
+  "latest_sha": "8c2ffb3a78ebab34ea4f64bdbbbc0575ce1aa068",
+  "latest_commit": 1798567455,
+  "versions": [],
+  "license": "MIT",
+  "stars": 65,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/h3cuda/README.md",
+  "readme": "# h3cuda\n\nBlood 0.0.25 bindings to a subset of the existing 64-bit Linux CUDA kernels.\nThere is no Rust dependency. Run these commands from the repository root.\n\n## Host checks\n\n```sh\nexport BLOOD=\"$PWD/target/tenx/blood/blood\" BLOOD_JOBS=1\npython3 blood/h3cuda/abi.py\nbash blood/h3cuda/test-host.sh\n```\n\nThe script copies the package into ignored scratch space and links a C fixture\nthere. It tests allocation failures, device and size checks, byte copies, BF16\nconversion and a small FP32 product. Other kernels only check argument transport.\nThe production package never selects the fixture. A plain GPU test run needs\nthe native library.\n\nThe ABI check parses the 23 selected flat definitions in the kernel sources\nand compares their normalised C parameter lists and generated Blood declarations\nwith the checked-in file. Review source changes before using `abi.py --write`.\nDevice pointers and streams are opaque addresses. This does not preprocess CUDA,\ninspect compiled binaries, check kernel semantics or cover unselected exports.\n\n## Linux GPU smoke tests\n\nUse a Linux Blood installation, CUDA with cuBLASLt, a C++17 compiler and Python\n3.9+. The script compiles every .cu independently with the build.rs flags and\nmachine-code targets, producing a static archive and a shared library for Blood.\nIt rebuilds serially. Set MMH3_CUDA_ARCH to a comma-separated subset of the\ndefault sm_120f,sm_89 if required.\n\n```sh\nexport CUDA_HOME=\"${CUDA_HOME:-/usr/local/cuda}\" BLOOD_JOBS=1\nbash blood/h3cuda/build-linux.sh\nlib=\"$PWD/target/tenx/cuda-work/linux\"\nexport LIBRARY_PATH=\"$lib:${LIBRARY_PATH:-}\"\nexport LD_LIBRARY_PATH=\"$lib:$CUDA_HOME/lib64:${LD_LIBRARY_PATH:-}\"\n(cd blood/h3cuda && blood test)\n```\n\nThe two GPU cases upload little-endian bytes, run BF16 conversion for\n[1, −2, 0.5] and FP32 X Wᵀ for [1, 2] and [[3, 4], [2, −2]], then compare\nthe downloaded bytes with the expected results. They require a compatible GPU.\nThe standalone bindings passed the host fixture. The kernel archive and shared\nlibrary compiled and linked for `sm_89` on Linux ARM64 with CUDA 12.8. Runtime\nlibrary discovery and results on NVIDIA hardware remain unverified.\n\n## Calling from a model\n\nDeclare the model and h3cuda as workspace members and add\n`Dep { name: \"h3cuda\", allow_ffi: true }` to the model package.\nUse `provide { h3cuda.Native }` in main or tests. For example:\n\n```blood\npub fn project(input: [u8], weights: [u8], mut result: [u8]) needs { h3cuda.Native } fails { h3cuda.Error } {\n    if input.len() != 8 || weights.len() != 16 || result.len() != 8 {\n        fail h3cuda.Error.InvalidShape\n    }\n    let s = h3cuda.stream()?\n    defer h3cuda.destroy(move s)?\n    let x = h3cuda.allocate(input.len())?\n    defer h3cuda.free(move x)?\n    let w = h3cuda.allocate(weights.len())?\n    defer h3cuda.free(move w)?\n    let y = h3cuda.allocate(result.len())?\n    defer h3cuda.free(move y)?\n    h3cuda.upload(mut x, input)?\n    h3cuda.upload(mut w, weights)?\n    h3cuda.matmul(s, h3cuda.Product { m: 1, n: 2, k: 2 }, .F32, x, w, mut y)?\n    h3cuda.download(y, mut result)?\n}\n```\n\nFor repeated layers keep weights and intermediate buffers on the selected\ndevice. Use `device_count`, `current` and `select_device` on the calling thread.\nThe checked API synchronises each operation, including default-stream uploads\nand device copies. It prioritises predictable lifetimes over overlap.\nUse linear buffers and streams with deferred cleanup as above. NativeStatus\npreserves the kernel return code. Calling Native directly bypasses all checks.\n\n- Buffer sizes and copy lengths are bytes. Upload and download operate on a\n  prefix. The caller owns initialisation, element types and layout.\n- Product uses contiguous X[m,k], W[n,k], Y[m,n]. Matmul supports F32, F16\n  and Bf16 without bias. Matrix extents are positive with at most 2³¹−1\n  elements per checked matrix.\n- `attention_bf16` takes separate [tokens, heads, 128] tensors, one batch,\n  scale 1/√128. `swiglu` halves the last BF16 dimension.\n- `rotate_int8` takes BF16 rows with width divisible by 256 up to 32768.\n  `int8_matmul` uses config 0, group 1, n and k divisible by 128, one FP32\n  scale per input and weight row, and BF16 output.\n- `nvfp4_sizes` returns packed and tiled scale byte counts for k divisible by\n  256. Use `nvfp4_weights` on ConvRot INT8 weights with FP32 row scales and\n  a positive tensor scale. Use `nvfp4_activations` on BF16 with separate\n  four-byte tensor scale and maximum buffers. Pass both sets of packed data\n  and scales, the same tensor scales and eight bytes of alpha/beta scratch\n  to `nvfp4_matmul` for BF16 output. Hardware and cuBLASLt support still apply.\n\nThis package does not implement model scheduling, tuning, adapters, sparse\nattention, multi-device transfers or the full H3 inference pipeline.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

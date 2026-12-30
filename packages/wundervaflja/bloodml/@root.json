@@ -1,0 +1,61 @@
+{
+  "key": "wundervaflja/bloodml",
+  "owner": "wundervaflja",
+  "repo": "bloodml",
+  "path": "",
+  "repo_id": 1511366170,
+  "first_party": false,
+  "name": "bloodml",
+  "version": null,
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": "bloodml.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A microGPT experiment in Blood and Metal: one GPU dispatch per nonzero-budget completion on Apple Silicon.",
+  "topics": [
+    "apple-silicon",
+    "blood",
+    "experiment",
+    "metal",
+    "microgpt"
+  ],
+  "default_branch": "master",
+  "latest_sha": "1062516f81a505daa6f76cfec63dfe3637ae5aba",
+  "latest_commit": 1798452861,
+  "versions": [],
+  "license": "MIT",
+  "stars": 4,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# BloodML\n\n![BloodML: microGPT in Blood and Metal, one GPU dispatch per completion on Apple Silicon](assets/bloodml-card.png)\n\n**Can a tiny transformer generate a whole completion in one GPU dispatch?** BloodML tests that idea with [Blood](https://github.com/anomalyco/blood) and Metal on Apple Silicon. It serves a 4,192-parameter FP32 name generator based on [microGPT-Blood](https://github.com/vixhal-baraiya/microgpt-blood). Give it `mar` and it returns `ian`.\n\n> [!NOTE]\n> This is a local experiment, not production software. Use at your own risk. This repo includes the source and a script to generate the weights. It does not include the weights, training data, or raw benchmark data.\n\n## Inside the experiment\n\n1. Load the weights and build the Metal pipeline before the server listens. Reuse the command queue across requests.\n2. For a nonzero token budget, run greedy decoding inside one Metal dispatch. Return the entire suffix with one readback.\n3. Serve the result over local HTTP. The runtime uses Metal directly, without Apple MLX or a CPU fallback.\n\n## Build and run\n\nUse an Apple Silicon Mac with macOS 15 or later, Xcode Command Line Tools, Git, and [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22). Put `blood` on `PATH` or set `BLOOD` to the absolute path of the executable.\n\nFrom the BloodML repository root, clone the upstream trainer if you do not already have it. Set `UPSTREAM` if your checkout is in another location. The script uses pinned commit `4047c5838a7f32e91960b852d9f0c366e0990090`, trains the model locally, and generates the CPU reference fixture. Git ignores both generated files.\n\n```sh\n# Skip this clone if you already have the upstream checkout.\ngit clone https://github.com/vixhal-baraiya/microgpt-blood.git ../microgpt-blood\n\nexport BLOOD_TOOLCHAIN=local BLOOD_TOOLCHAIN_AUTO=0\nexport BLOOD_PKG_CACHE=\"${BLOOD_PKG_CACHE:-$PWD/.blood/pkgs}\"\nmkdir -p .blood\nsh tools/regenerate-checkpoint.sh \"${BLOOD:-blood}\" \"${UPSTREAM:-../microgpt-blood}\"\n\"${BLOOD:-blood}\" pkg fetch\n\"${BLOOD:-blood}\" build bloodml.main --release -o .blood/microgpt-server\n.blood/microgpt-server models/microgpt-fp32.bin 8080\n```\n\nIn a second terminal:\n\n```sh\ncurl --noproxy '*' --max-time 5 -fsS http://127.0.0.1:8080/v1/completions \\\n  -H 'Content-Type: application/json' \\\n  --data-binary '{\"model\":\"microgpt\",\"prompt\":\"mar\",\"max_tokens\":13}'\n```\n\nThe server binds only to `127.0.0.1`. It provides `GET /v1/models` and a small subset of `POST /v1/completions`. It does not provide authentication or streaming. Do not expose it through a proxy or port forward.\n\nTo verify the build, generate the checkpoint first and use the same environment. The HTTP test requires `curl` and `jq`; pass it an unused port.\n\n```sh\n\"${BLOOD:-blood}\" check\nMTL_DEBUG_LAYER=1 BLOOD_NO_VERDICT_CACHE=1 \\\n  \"${BLOOD:-blood}\" test --engine native --release\nsh tools/test-http.sh \"${BLOOD:-blood}\" 18080\n```\n\n## Qwen4 experiments\n\nBloodML checks the [complete Qwen4 decoder layer 0](docs/qwen4-layer0.md) against oMLX on two consecutive inputs. It checks routed expert IDs, both attention states, and the final residual. It reads only the required weights, including the eight selected routed experts per step. The [t6 projection](docs/qwen4-t6.md), [attention hyper-connection](docs/qwen4-attn-hc.md), and [recurrent attention](docs/qwen4-layer0-attention.md) also have separate probes. A [layer 3 probe](docs/qwen4-layer3-real.md) checks the dense attention sublayer with real weights and carried K/V across two steps. The HTTP server still serves only microGPT.\n\n## KV page-file proof\n\n`KvPageFile` stores opaque 4 KiB pages in append order, up to a caller-set limit. Give `create` an unused path in a private directory that you own. Use a trusted, resolved parent path. Exclusive creation refuses an existing file or a symlink at the final path component. The file has no header or index on disk.\n\nUse one caller-owned `std.bytes.Bytes` buffer with at least 4 KiB of capacity for `read`. A successful read replaces its contents with one page. Do not use the buffer contents after a failed read. Only complete writes advance the page count. Call `close` to release the descriptor, then remove the file and directory that you created. This API does not promise crash recovery or durable writes.\n\nThe native test calls `disable_cache` before I/O. The call fails if Darwin does not accept `F_NOCACHE` on the page file. It spills three synthetic pages, clears the staging buffer after each use, and reads five pages across two causal attention steps. It checks all restored bytes and compares the two outputs with an independent resident calculation. This verifies filesystem I/O, not physical SSD traffic or Qwen4 offload. No inference or HTTP path uses the API.\n\n## What we measured\n\nWe measured an earlier BloodML build on an Apple M5 Pro. Both implementations used the same FP32 checkpoint and five prompts, with 4,000 timed completions per path. A separate Qwen conversion ran in the background.\n\n| Path | Median | p95 |\n| --- | ---: | ---: |\n| BloodML, direct | **0.331 ms** | **6.312 ms** |\n| BloodML, loopback HTTP | 0.515 ms | 6.522 ms |\n| Apple MLX 0.31.2, compiled graph | 1.134 ms | 15.200 ms |\n| Apple MLX 0.31.2, eager graph | 1.400 ms | 15.250 ms |\n\nThe difference came from multi-step completions. This MLX baseline reads logits back after each token. On one-step requests, compiled MLX had the lower median: **0.194 ms** vs **0.210 ms** for BloodML.\n\n## Limits\n\nBloodML serves one model with a 16-token context and greedy decoding. These results compare two implementations of microGPT, not MLX and Metal in general. We did not benchmark oMLX. BloodML is not a general tensor framework, a chat server, or a replacement for MLX or oMLX.\n\n## License\n\nBloodML uses the [MIT License](LICENSE). The software comes as is, without warranty. See the [upstream MIT notice](models/LICENSE.microgpt-blood) for microGPT-Blood.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

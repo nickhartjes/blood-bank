@@ -1,0 +1,75 @@
+{
+  "key": "ditwrd/bloodpool",
+  "owner": "ditwrd",
+  "repo": "bloodpool",
+  "path": "",
+  "repo_id": 1511225878,
+  "first_party": false,
+  "name": "bloodpool",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Stdio",
+    "Clock",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": "bloodpool.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "bloodpool.config",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "bloodpool.server",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net",
+        "Process",
+        "Stdio",
+        "Clock",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "PG Pooler written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f92f0cda02b601f41f4f8764390f0304990ecfd2",
+  "latest_commit": 1798354519,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n<img src=\"assets/bloodpool-logo.svg\" alt=\"bloodpool logo\" width=\"380\">\n\n<h1>bloodpool</h1>\n\nA compact PostgreSQL connection pooler written in Blood.\n\n[![License](https://img.shields.io/github/license/ditwrd/bloodpool?style=for-the-badge)](https://github.com/ditwrd/bloodpool/blob/main/LICENSE)\n[![Stars](https://img.shields.io/github/stars/ditwrd/bloodpool?style=for-the-badge)](https://github.com/ditwrd/bloodpool/stargazers)\n\n</div>\n\n## What is this?\n\nBloodpool is a PostgreSQL connection pooler written in Blood. A connection pooler reuses connections to the upstream PostgreSQL server across clients. Bloodpool authenticates each client and shares bounded pools of authenticated backends (open connections to PostgreSQL) for each `(user, database)` key.\n\n> **Warning:** Do not use Bloodpool in production. It is pre-alpha software and is not hardened, audited, or a security boundary. User credentials are stored in the local TOML configuration. For non-loopback listeners, use client TLS, network access controls, and non-default credentials. The project tests against pinned PostgreSQL 18.7 and Blood 0.0.22.\n\n## Quick start\n\nPrerequisites:\n\n- Linux x86_64 with glibc 2.27 or newer.\n- [mise](https://mise.jdx.dev/) with the toolchain in `mise.toml` (Blood 0.0.22 and Clang 23.1.7).\n- Docker for the local PostgreSQL 18.7 setup.\n- You do not need a host `psql` binary. The quick start runs `psql` inside the PostgreSQL image.\n\nBuild Bloodpool with mise:\n\n```bash\nmise trust mise.toml\nmise install\nmise exec -- blood check\nmise exec -- blood lint\nmise exec -- blood test\nmise exec -- blood build bloodpool.main -o ./bloodpool\n```\n\nStart PostgreSQL 18.7 with the pinned image:\n\n```bash\ndocker run --rm --name bloodpool-pg \\\n  -e POSTGRES_PASSWORD=bloodpool_test \\\n  -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \\\n  -e POSTGRES_DB=postgres \\\n  -p 127.0.0.1:5432:5432 \\\n  postgres@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579\n```\n\nCopy the example configuration. Then start Bloodpool:\n\n```bash\ncp bloodpool.example.toml bloodpool.toml\n./bloodpool --config bloodpool.toml\n```\n\nConnect through the pooler on port 6432:\n\n```bash\ndocker run --rm --network host -e PGPASSWORD=bloodpool_test \\\n  postgres@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579 \\\n  psql \"host=127.0.0.1 port=6432 user=postgres dbname=postgres sslmode=disable\" \\\n  -c \"SELECT 1\"\n```\n\nStop Bloodpool with `Ctrl-C` or `SIGTERM`. The example configuration contains throwaway local credentials.\n\n## Features\n\nSee [docs/features.md](docs/features.md) for detailed behavior.\n\n**Pooling and protocol**\n\n- Pool modes: `session`, `transaction`, and `statement`.\n- PostgreSQL wire protocol 3.0: simple query, extended query, COPY, LISTEN/NOTIFY, and prepared statements.\n- Per-`(user, database)` pool limits, global backend limit, FIFO waiter queue, wait timeout, and idle expiry.\n- Exact and wildcard `[[databases]]` upstream mappings with fixed credentials, ports, and failover lists.\n- Safe backend reuse: `DISCARD ALL`-equivalent reset, `application_name` restore, discard of dirty sessions, and rollback recovery after disconnect.\n- Client idle and idle-in-transaction timeouts.\n- Prepared-statement tracking, rewriting, and LRU caching in transaction mode.\n- Forwarded startup parameters and `ignore_startup_parameters`.\n- Synthetic cancel keys mapped to upstream cancel requests in all pool modes.\n- Ordered failover and health checks over TCP, IPv6, hostname, and Unix socket endpoints.\n\n**Authentication and TLS**\n\n- Client auth modes: `cleartext`, `md5`, `scram-sha-256`, and `trust`.\n- `auth_query` lookups on a dedicated worker thread.\n- Upstream auth: trust, cleartext password, and SCRAM-SHA-256.\n- Client TLS modes: `disable`, `allow`, `prefer`, and `require`.\n- Upstream TLS modes: `disable`, `require`, `verify-ca`, and `verify-full`.\n\n**Operations**\n\n- Admin database (`SHOW POOLS`, `PAUSE`, `RESUME`).\n- Prometheus metrics endpoint.\n- `SIGHUP` reload for user credentials, `auth_query` credentials, admin users, and log level.\n- Dedicated cancel-forwarding worker thread.\n- Graceful `SIGTERM`/`SIGINT` shutdown.\n- Level-filtered stderr logs with no passwords, SQL text, or authentication payloads.\n\n## Not supported\n\nSee [docs/design.md](docs/design.md#unsupported-areas) for details.\n\n- Dynamic DNS re-resolution after startup; restart to pick up DNS or address changes.\n- GSS encryption and SCRAM channel binding.\n- PAM or certificate client authentication.\n- Replication protocol and CopyBoth (`W`) streaming.\n- Daemonization and multi-process execution.\n- Hot reload of the listen address, TLS, or pool size.\n- Production hardening and auditing.\n\n## Documentation\n\n| Resource | Description |\n|---|---|\n| [`docs/features.md`](docs/features.md) | Detailed feature behavior and limitations |\n| [`docs/configuration.md`](docs/configuration.md) | CLI, every configuration key, and reload behavior |\n| [`docs/design.md`](docs/design.md) | Connection path, protocol invariants, and backend reuse |\n| [`docs/development.md`](docs/development.md) | Project structure, checks, and contributing |\n| [`docs/market-pooler-techniques.md`](docs/market-pooler-techniques.md) | Pooler, PostgreSQL, and Linux research notes |\n| [`bloodpool.example.toml`](bloodpool.example.toml) | Annotated configuration example with every key |\n| [`package.blood`](package.blood) | Blood package manifest and dependencies |\n| [`AGENTS.md`](AGENTS.md) | Repository notes for agent-assisted development |\n| [`LICENSE`](LICENSE) | MIT license text |\n\n## Contributing\n\nSee [docs/development.md](docs/development.md).\n\n<a href=\"https://github.com/ditwrd/bloodpool/graphs/contributors\">\n  <img src=\"https://contrib.rocks/image?repo=ditwrd/bloodpool\" alt=\"Contributors\" />\n</a>\n\n## License\n\nBloodpool uses the MIT license. See [`LICENSE`](LICENSE).\n\n---\n\n<div align=\"center\">\n\n[![Star History Chart](https://api.star-history.com/svg?repos=ditwrd/bloodpool&type=Date)](https://star-history.com/#ditwrd/bloodpool&Date)\n\n</div>\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

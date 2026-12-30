@@ -1,0 +1,93 @@
+{
+  "key": "vampirichq/hemocortex/server",
+  "owner": "VampiricHQ",
+  "repo": "hemocortex",
+  "path": "server",
+  "repo_id": 1517255377,
+  "first_party": false,
+  "name": "hc_server",
+  "version": "0.0.1",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Stdio"
+  ],
+  "entry": "hc_server.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "hemocortex",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "hc_client",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Net"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "An experimental relational database in Blood with embedded and standalone builds.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "c6ab36f80318025cb6f96d6e38ef6435d017fa5d",
+  "latest_commit": 1798622794,
+  "versions": [
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "server/README.md",
+  "readme": "# Hemocortex loopback server\n\nRun from the workspace root with Blood 0.0.24.\n\n```sh\nblood build hc_server.main --release -o ./hc_server\n./hc_server --version\n./hc_server ./example.hcx 0\n```\n\nFor a bundled journal server, call `hc_server.serve_file(path, port)?` in your Blood launcher. This uses the engine directly and returns `Busy` to a competing writer immediately. Keep any admission retry on the client. A retry delay inside the listener stalls every session, including the writer that needs to commit before the lock can become available. The [handoff test](process_tests.blood) checks two real connections and verifies that the server requests no sleep.\n\nThe arguments are a server-owned database path and a decimal TCP port. Use\n0 to request an ephemeral port. The server opens and recovers the database,\nbinds only IPv4 loopback and registers the listener before writing one line\nto stdout.\n\n```text\nREADY 127.0.0.1:<port> <engine-version> <pid>\n```\n\n### Experimental page-backed SQL\n\nPass an explicit directory and a nonzero store identity to run the [ordered page catalog](../spec/catalog.md) instead of the logical journal. Use the create flag only once. Stop the first server before running the second command.\n\n```sh\n./hc_server --create-pages ./example-pages 74 0\n./hc_server --pages ./example-pages 74 0\n```\n\nThe same `hc_client.Open(port)` works with either backend. In an embedded host use `provide { hemocortex.Paged(path, 74, false) }` to reopen the closed directory. Pass `true` for an explicit fresh create. This provider walks the tree and decodes all catalog entries before readiness. The [mode tests](sql_modes_tests.blood) run the same typed queries in both modes and exercise listener admission, reader visibility, disconnection, missing replies and shutdown.\n\nBoth page-backed paths enforce protocol v1 limits of 1 MiB per body, at most 1,024 parameters or result columns, 16,384 rows and 65,536 result cells. They reject an oversized returning projection before staging the change. The [catalog size and transaction limits](../spec/catalog.md) apply separately. The entire bounded snapshot is materialized for each statement. Use small test data.\n\nAn invalid command exits 2. Open and listener failures exit 1 without\nannouncing readiness. SIGINT and SIGTERM stop admission and allow up to\n250 ms for queued replies before closing sessions and rolling back active\ntransactions. A signal can interrupt a pending reply.\nThe loop polls for shutdown at least every 100 ms while idle. Synchronous\nengine work completes before the loop handles the next event.\n\nThis prototype assumes a trusted local machine. Any local process that can\nreach the port can issue SQL. There is no authentication or encryption.\nNever expose or forward the port. Neither the greeting nor SQL requests\nselect a database path. There is no remote shutdown command or storage\nprobe.\n\n## Using the client\n\nGrant the `hc_client` dependency `[.Clock, .Net]` and the Blood `sql`\ndependency `[.Clock]`. A caller holding `std.sys.Net`, `std.sys.Poll`\nand `std.sys.Clock` can use the provider directly.\n\n```blood\npub fn label(port: u16, id: i64) -> str\n    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { sql.Error } {\n    provide { hc_client.Open(port) } {\n        sql\"SELECT label FROM entries WHERE id = $id\".scalar<str>()?\n    }\n}\n```\n\nTests can provide `std.sys.Net.Live`, `std.sys.Poll.Live` and\n`std.sys.Clock.Live`. The independent `hc_client.identity(port)` helper\nreturns the engine version and server PID from a fresh session. The SQL\ndialect is `.Postgres` for builder placeholders such as `$1`. The protocol\nis specific to Hemocortex. Prepared statement identifiers are ignored and\nthe SQL package runs batch operations sequentially.\n\n## Protocol 1\n\nThe client sends Hello first. Each frame starts with the bytes `48 43 00 01`\nand a big-endian 32-bit body size. The body starts with a big-endian 64-bit\nrequest number and a one-byte tag. Each connection counts requests from 1,\nwith one request outstanding. Replies echo the number. Zero is reserved\nfor a pre-request error such as admission or header rejection.\n\nThe codec in `client/codec.blood` defines commands and replies. Values and\nerrors in `client/values.blood` use explicit tags, length-prefixed fields,\nvalidated UTF-8, and lossless 64-bit integer and floating-point bit patterns.\nSQL errors preserve their category and any syntax offset or migration version.\n\n- A single nonblocking event loop admits up to 32 sockets. Engine calls\n  execute serially. Further peers receive a best-effort Busy reply then\n  close. A connection can have one active transaction. Its handle is checked\n  on every scoped operation. Use that handle for all operations while active.\n- Each body is at most 1 MiB. Parameters and columns are each limited to\n  1,024, rows to 16,384 and result cells to 65,536. The server checks output\n  size after the engine has executed the statement. An oversized result\n  returns Usage. A returning autocommit is checked before commit. Roll\n  back an explicit transaction on any statement or transport failure.\n- The client allows 3 seconds to connect and 5 seconds per exchange.\n  Server handshake, partial reads and writes have 5-second deadlines.\n  Idle sessions and active transactions expire after 60 seconds. The\n  client renews an idle connection before its next operation once it has\n  been idle for 30 seconds, provided there is no open transaction. SQL\n  execution itself has no preemptive deadline.\n- Close, disconnect and expiry release the session and roll back outstanding\n  changes. A transport failure invalidates the client. A missing commit\n  confirmation maps to non-retryable `sql.Error.Connection`. The commit may\n  have succeeded. Reconnect and reconcile a durable application identifier\n  before retrying any uncertain write. Request numbers are connection-local\n  and cannot deduplicate operations after reconnection.\n\n## Checks\n\n```sh\nblood check\nblood lint\nblood test client/codec_tests.blood server/process_tests.blood\n```\n\nThe process test builds a private release executable, uses temporary files\nand ephemeral ports, and exercises ownership conflicts, restart, pressure,\nmalformed greetings, disconnect, loss of a reply and transaction visibility.\nThe signal and process checks target Linux.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "vampirichq/nightwire/lib/standalone",
+    "vampirichq/coven/lib/standalone",
+    "vampirichq/fangmates/lib/standalone",
+    "vampirichq/hemocortex/pair_probe",
+    "vampirichq/vamp_hemocortex/tools/standalone"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

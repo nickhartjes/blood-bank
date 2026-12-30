@@ -1,0 +1,49 @@
+{
+  "key": "rohithgilla12/later",
+  "owner": "Rohithgilla12",
+  "repo": "later",
+  "path": "",
+  "repo_id": 1517597678,
+  "first_party": false,
+  "name": "later",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Stdio",
+    "Clock"
+  ],
+  "entry": "later.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Start local MCP servers only when a session first calls them. Five idle servers: 1,035 MB down to 14 MB",
+  "topics": [
+    "apple-silicon",
+    "blood",
+    "claude-code",
+    "macos",
+    "mcp",
+    "model-context-protocol"
+  ],
+  "default_branch": "main",
+  "latest_sha": "86859363b5799cbb9fa096e9bd6fbbb937b74b21",
+  "latest_commit": 1798606573,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# later\n\n`later` starts an MCP server only when a session first uses it. The session still sees every tool at once.\n\nClaude Code, and other MCP clients, start every local server when a session opens and keep it running until the session ends. Most sessions never call most of them. Put `later` in front of a server's command, and the server starts on its first real call.\n\n| Five servers with 212 tools | Without `later` | With `later` |\n|---|---|---|\n| Memory, one session just opened | 1,035 MB | 14 MB |\n| Memory, five sessions just opened | 5,181 MB | 73 MB |\n| Memory, one session left alone for ten minutes | 650 MB | 8.5 MB |\n| Every tool list ready | 2.4 s | 0.07 s |\n| First call to a server | 5 ms | 0.65 s, because it starts then |\n| Each call after that | 0.24 ms | 0.49 ms |\n\nMedians on one M2 Max, 2026-12-30, except the ten-minute row, which is one run. The Mac was busy, so read the times as rough and the memory as firm. [How it was measured](bench/20261230-results.md).\n\n## Install\n\nYou need a Mac with Apple silicon and macOS 15 or later.\n\n```\ncurl -fsSL https://raw.githubusercontent.com/Rohithgilla12/later/main/install.sh | sh\n```\n\nThis puts one 437 KB program in `~/.local/bin`. It changes no configuration.\n\n## Turn it on\n\nPut `later --as NAME` in front of the server's command. For example, in the `mcpServers` part of `~/.claude.json`:\n\n```json\n\"playwright\": {\n  \"command\": \"/Users/YOU/.local/bin/later\",\n  \"args\": [\"--as\", \"playwright\", \"npx\", \"@playwright/mcp@latest\"]\n}\n```\n\nKeep a server's `env` as it is. Servers with a `url` run somewhere else and do not need `later`.\n\nTo turn it off, remove what you added. There is no background program and no settings file.\n\n`--as` is optional. Use it because two servers can report the same name, and because the same command set up twice, for two accounts, needs two memories. Give every server its own name.\n\n`later list` shows what is running now.\n\n## How it works\n\nStep 1. The first session ever starts the server, passes its answers on, and writes them down.\n\n```\nagent <-> later <-> server\n            |\n          memory     what the server said about itself and its tools\n```\n\nStep 2. Ten seconds after the last list is read, a server that nobody called is stopped. Later sessions do not start it.\n\n```\nagent <-> later      server not running\n            |\n          memory\n```\n\nStep 3. The first real call starts it. `later` repeats the agent's opening, checks that the lists are still right, and then sends the call.\n\n```\nagent --call--> later --opening, list check, call--> server\n```\n\nStep 4. Once a day, the first session to use a memory gets its answers at once, and two seconds later the server is started to check them. If a list has changed, the agent is told. An untouched server is stopped again after ten seconds.\n\nStep 5. After the first call, every line passes through unchanged until the session ends. A used server is never stopped for being idle, because it may hold an open page or a history.\n\n## Choices and their costs\n\n| Choice | Gain | Cost |\n|---|---|---|\n| One `later` per server and session, no shared hub | A crash affects one server in one session. Folder and environment are right by themselves | About 2.8 MB each. No sharing, no limit across the whole Mac |\n| Remember lists, and check them once a day and at every start | Sessions open without starting anything | A new version's extra tools can stay unseen for up to a day |\n| Do not repeat a call after a crash | Nothing happens twice | The agent sees an error and has to call again |\n| Never write down commands, arguments, or results | Passwords stay out of the files | `later list` and the log show less |\n\n## When things go wrong\n\n- The server crashes: every waiting call gets an error with the exit code and the server's last output. The next call starts a new copy, without the old one's state.\n- The memory cannot be read or written: the server starts with the session, as it would without `later`.\n- `later` is told to end: the server and everything in its process group is asked to end, and forced after 0.35 seconds. Claude Code forces `later` itself to end after 0.5 seconds (measured with 2.1.358), so waiting longer would leave the server behind.\n- `later` is killed outright: the server sees its input close. One that ignores that stays, as it would today.\n\n## Known limits\n\n- A server whose tools depend on the folder it runs in shows the tools of another folder until the first call or the daily check. Only a command that names a file in the folder, such as `node server.js`, gets a memory for each folder. Use `--as` for the others.\n- The same goes for a server whose tools depend on its environment, such as an account or a list of toolsets. Use `--as`.\n- A login that has run out shows up at the first call, not when the session opens.\n- Several sessions opened together on the first use of a day may each start the servers for ten seconds.\n- macOS only.\n\n## Files\n\nEverything is in `~/Library/Application Support/Later`, or in `$LATER_DIR`. Only you can open the folder, and deleting it is safe.\n\n- `servers/<id>/`: the remembered answers, the name, and a log of starts, calls, times, and stops\n- `live/<pid>`: one small JSON file for each running `later`, for the window to read\n\n## Build and test\n\nInstall [Blood](https://blood-lang.org) 0.0.26, then:\n\n```\nblood build later.main -o bin/later\npython3 test/correct.py       # 12 s, a fake server that is awkward on purpose\npython3 test/real.py          # 16 s, five real servers, which npx must have run once before\npython3 test/real_claude.py   # 16 s, four short Claude Code sessions, uses your account\n```\n\n## Licence\n\nMIT. The released program also contains parts of Blood's standard library. See [THIRD-PARTY.md](THIRD-PARTY.md).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

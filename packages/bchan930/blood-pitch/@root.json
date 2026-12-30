@@ -1,0 +1,42 @@
+{
+  "key": "bchan930/blood-pitch",
+  "owner": "bchan930",
+  "repo": "blood-pitch",
+  "path": "",
+  "repo_id": 1517311635,
+  "first_party": false,
+  "name": "pitch",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pitch detection, note names and instrument tunings for the Blood language. Pure Blood, runs on WebAssembly too.",
+  "topics": [
+    "audio",
+    "blood",
+    "blood-lang",
+    "pitch-detection"
+  ],
+  "default_branch": "main",
+  "latest_sha": "19d9c37134989bddea2ee0e58e1183b6477fe09e",
+  "latest_commit": 1798585202,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-pitch\n\nPitch detection and note maths for [Blood](https://github.com/anomalyco/blood): which note is in this sound, how far out of tune is it, and when did it begin and end. It is for tuners, music games, practice tools and audio-to-MIDI. The package is called `pitch`. It is pure Blood with no FFI and no host access (`caps: []`), so it has no platform code. It has been run natively on Windows and as WebAssembly (`wasm32-wasi`). Bring your own samples: a microphone, a file or a socket.\n\n## Install\n\n```blood\ndeps: [\n    Dep { name: \"pitch\", source: .Git { url: \"https://github.com/bchan930/blood-pitch\", tag: \"v0.1.0\" }, caps: [] }\n]\n```\n\nThen run `blood pkg lock`. Inside a workspace, use `source: .Path { path: \"../blood-pitch\" }` instead. Written with Blood v0.0.25.\n\n## Example: a guitar tuner\n\n```blood\nnamespace tuner\n\n/// What a tuner shows for one window of microphone samples, best 2,048 of them.\nfn advice(samples: [f32], sample_rate: f64) -> str {\n    let .Some(heard) = pitch.detect(samples, sample_rate, .{}) else { return \"play a string\" }\n    let tuning: pitch.Tuning = pitch.Tuning.guitar()\n    let .Some(near) = pitch.nearest_string(heard.hz, tuning) else { return \"\" }\n    let .Some(note) = pitch.Note.from_hz(near.hz, .{}) else { return \"\" }\n    if std.f64.abs(near.cents) < 5.0 { return \"${note.full_name()} is in tune\" }\n    let turn: str = if near.cents < 0.0 { \"tighten\" } else { \"loosen\" }\n    \"${note.full_name()}: $turn, ${std.f64.round(near.cents).to_i64()} cents off\"\n}\n```\n\nFor notes over time, feed a `Tracker`:\n\n```blood\nlet tracker: pitch.Tracker = pitch.Tracker.new(48000.0, .{})\nfor e in tracker.push(block) {\n    match e {\n        .NoteOn { at, hz } => note_began(at, hz),\n        .NoteOff { at, .. } => note_ended(at),\n    }\n}\n```\n\n`examples/wav_notes` prints the notes in a 16-bit mono WAV file. From this folder: `blood run --release wav_notes.main -- FILE.wav`.\n\n## API\n\n| Item | What it does |\n|---|---|\n| `detect(samples, sample_rate, options) -> Option<Pitch>` | Pitch of one window of `f32` samples |\n| `Options { min_hz, max_hz, threshold, gate }` | Defaults: 60, 1200, 0.15, 0.005 |\n| `Pitch { hz, clarity, rms }` | Result. `clarity` is 0 to 1 |\n| `window_size(sample_rate, options) -> u64` | Fewest samples `detect` needs |\n| `from_pcm16(samples) -> Vec<f32>` | Converts `i16` samples |\n| `Tracker.new(sample_rate, TrackerOptions)` | Follows a stream |\n| `tracker.push(samples) -> Vec<Event>` | Takes a block of any size, returns `NoteOn` and `NoteOff` |\n| `tracker.pitch() -> Option<Pitch>` | The sounding note, smoothed |\n| `tracker.finish() -> Option<Event>` | Ends the stream and resets |\n| `hz_to_midi(hz, a4)`, `midi_to_hz(midi, a4)` | MIDI numbers with fractions. `A4` is 440 |\n| `cents_between(a, b)` | How far `b` is above `a` |\n| `Note.from_hz(hz, NoteOptions { a4, flats }) -> Option<Note>` | `Note { midi, name, octave, cents }` |\n| `note.full_name()` | Such as `F#3` |\n| `Tuning.guitar()`, `drop_d()`, `bass()`, `ukulele()` | Open strings. Make others with `Tuning { name, strings, a4 }` |\n| `nearest_string(hz, tuning) -> Option<StringMatch>` | `StringMatch { string, hz, cents }`. `string` counts from 0, the thick E on a guitar |\n| `fret_to_hz(tuning, string, fret) -> Option<f64>` | Frequency of a fretted note |\n\n## Accuracy and speed\n\nWorst error over 70 to 1,000 Hz in steps of 37 cents, at 44.1 and 48 kHz, with 2,048 samples. All signals are synthetic. The tests print these numbers (`blood test --show-output`) and fail above 5 cents.\n\n| Signal | Worst error |\n|---|---|\n| Sine | 0.014 cents |\n| Six decaying overtones, like a plucked string | 0.77 cents |\n| Fundamental missing | 0.11 cents |\n| Second harmonic three times as strong as the fundamental | 0.05 cents |\n\n100 windows of white noise gave no pitch.\n\nOne `detect` call on 2,048 samples at 48 kHz took about 0.46 ms for a low E and 0.64 ms for noise, the slowest case (`--release`, one desktop PC). Without `--release` it takes about 3 to 5 ms.\n\n## Limits\n\n- One note at a time. Chords give no pitch or a wrong one.\n- Not yet measured on recordings of real instruments. Real strings are slightly inharmonic, which these tests do not cover.\n- Striking the same note again without a gap does not start a new note.\n- A slide or bend beyond `change_cents` (80) starts a new note.\n- For a bass, set `min_hz` to about 38. Lower limits need a longer window, so they respond more slowly. `Tracker` lengthens its window by itself.\n- `at` in an event is the end of the analysis window in which the change was first seen, so it can lag the sound by some tens of milliseconds.\n\n## License\n\nMIT\n\n## Related\n\nBlood's official `pkg/audio` lists a `YinDetector` of its own. This package was written without having tried it; what it adds is the streaming tracker with note-on and note-off events, note names and cents, and instrument tunings, with no file-access permission needed (`caps: []`).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

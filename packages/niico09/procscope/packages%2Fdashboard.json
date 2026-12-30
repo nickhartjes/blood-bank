@@ -1,0 +1,71 @@
+{
+  "key": "niico09/procscope/packages/dashboard",
+  "owner": "niico09",
+  "repo": "procscope",
+  "path": "packages/dashboard",
+  "repo_id": 1504876578,
+  "first_party": false,
+  "name": "procscope.dashboard",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "procscope.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "ui.web",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Low-overhead Linux process-tree profiler (RAM, CPU, GPU/VRAM) with embedded local web dashboard",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "23b776f4eeb362a3e27f202c3bf3f659f658d890",
+  "latest_commit": 1798209423,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/dashboard/README.md",
+  "readme": "# procscope.dashboard\n\nThe procscope dashboard, written in Blood and compiled to WebAssembly. It lists recorded sessions, shows one session in detail, and compares two of them. It replaced a TypeScript and uPlot dashboard that lived in `ui/` up to commit `aac1c6d`; comments that name files in `ui/` refer to it.\n\nThe package performs no I/O. It asks its host page for resources of the local HTTP API and draws the answers. The HTTP server is a separate package.\n\n## Build\n\nRun every command from the workspace root. This one builds `procscope` with the dashboard inside, as a single program that needs no other file:\n\n```sh\npackages/dashboard/tools/build.sh ./procscope\n./procscope ui\n```\n\nIt needs `wasm-ld` and Clang 19 or newer, whose `#embed` puts the files into the program. A fresh checkout must also have its packages: `blood pkg lock` once, and after changing a dependency.\n\nThe script compiles the WebAssembly module to `web/embed/surface.wasm`, builds the program, and removes the module again. Any other build, such as `blood build procscope.cli.main`, therefore has no dashboard, and `procscope ui` shows a page that says so. It can never serve an outdated one. If the script is killed, it leaves `web/embed/` behind and refuses to run until that directory is removed.\n\nA new file of the page goes into `web/`, and into both lists in `web/embed.c`.\n\n## Run on fixtures\n\n```sh\nblood build procscope.dashboard --cdylib --target wasm32-unknown-unknown \\\n  -o packages/dashboard/web/surface.wasm\n```\n\n`packages/dashboard/web/` is then a complete static site. Git ignores the Wasm file, and `procscope` never embeds this copy. Serve the directory with any static file server and open `demo/`. The page answers every request from `demo/responses.json`, which holds the contract fixtures of `fixtures.blood`. `index.html` sends the same requests to `/api` on its own origin.\n\n## Test\n\nThis command runs every test of the workspace. Arguments go to `blood test`, for example `procscope.dashboard` for this package only:\n\n```sh\npackages/dashboard/tools/test.sh\n```\n\nOn Linux with desktop development headers installed (Wayland, X11, D-Bus), plain `blood test` runs the other packages but refuses every test that reaches `ui`. It prints `GNU-style inline assembly is disabled` for each C source and ends with a count such as `passed=156 failed=0 skipped=0 refused=136`. The C sources of `ui` use inline assembly when they find those headers, which Blood 0.0.22 does not allow. The script runs the same tests with a compiler root that lacks them. On other machines both commands do the same.\n\nTests need no browser. View tests lay out the real application on a headless scene, act on it by element identity, and read its text and outgoing messages.\n\nThe end-to-end check does need one. It records two real runs with a built program, serves them, and compares the screen of a headless Chromium with the API. Any console error, policy violation or failed request fails it. It needs Node.js 22 or newer, no package, and takes about ten seconds:\n\n```sh\nnode packages/dashboard/tools/e2e.mjs ./procscope [directory for screenshots]\n```\n\n## Structure\n\n| Module | Responsibility |\n| --- | --- |\n| `format`, `filters`, `markers`, `compare`, `chart_data`, `router` | Pure logic |\n| `api`, `contract` | Request URLs, response types, decoding and error mapping |\n| `sessions`, `detail`, `comparator` | State of each page; an update returns `command` values |\n| `app` | Routing, request bookkeeping, dispatch to the mounted page |\n| `chart`, `chart_model`, `chart_view` | Chart geometry and gestures, content, and painting on `ui.canvas` |\n| `widgets`, `*_view` | Palette, controls and page layout |\n| `host`, `bridge`, `frame` | JSON messages, their byte channel, and the Wasm exports |\n| `web/web`, `web/embed.c` | The package `procscope.dashboard.web`: the files of the page, embedded in the program |\n| `fixtures`, `testing` | Contract fixtures and the headless screen for tests |\n\n## Host page\n\n`web/boot.js` holds the JavaScript of this package. `web/main.js` only starts it, because the content security policy of the server refuses inline scripts. `boot.js` loads the Wasm module, sends requests, reads and writes the location hash, and supplies the time zone. Each message is JSON tagged by `type`:\n\n| Direction | Messages |\n| --- | --- |\n| Host to dashboard | `hash`, `zone`, `response`, `failure` |\n| Dashboard to host | `fetch`, `cancel`, `navigate` |\n\n`boot({ request })` replaces the transport. `request(url, signal)` resolves to `{ status, body }`.\n\n## Vendored files\n\n`web/vendor/blood-ui-web/` holds the browser host of `ui.web`, unmodified, under the MIT license in its `LICENSE` file. The JavaScript comes from upstream commit `c1d2aff183ae94d6973ac76dc04fa130418a2fd3`, because the host shipped with Blood 0.0.22 does not draw canvas strokes. `ui.wgsl` is the shader of the 0.0.22 `ui` package (`linux/shaders.wgsl.inc`). Replace the directory with the files of the first release that contains that commit.\n\n## Charts\n\n- Drag horizontally to zoom, double-click to reset, and click a marker to open it.\n- The charts of a session share cursor and zoom. Comparator charts do not.\n- A sample without a value breaks the line, and a value between two such samples is drawn as a dot.\n- Two runs, or two subprocesses, are rarely sampled at the same times. A line goes straight on where only others were sampled, and never reaches beyond its own first and last sample.\n- The pointer moves a cursor line, which shows no values.\n- Each pair of pixels keeps its lowest and highest sample, so spikes stay visible in long sessions. Level stretches are one stroke.\n- The Canvas 2D fallback of the browser host paints every stroke again on each pointer move, so its cost grows with the number of strokes.\n\n## Sources\n\n- [Blood language](https://blood-lang.org/)\n- [C23 `#embed`](https://en.cppreference.com/w/c/preprocessor/embed)\n- [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/)\n- Blood UI guide, `docs/guide/ui.md`, and FFI guide, `docs/guide/ffi.md`, in the Blood repository\n- `pkg/ui/README.md` and `pkg/ui/web/README.md` in the Blood repository\n- Dashboard specification: `odd/tasks/ui-dashboard.md`\n- Migration specification: `odd/tasks/blood-migration.md`\n- [Original dashboard](https://github.com/niico09/procscope/tree/aac1c6d/ui)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

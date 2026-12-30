@@ -1,0 +1,75 @@
+{
+  "key": "eshraw/rhesus",
+  "owner": "eshraw",
+  "repo": "Rhesus",
+  "path": "",
+  "repo_id": 1516672468,
+  "first_party": false,
+  "name": "rhesus",
+  "version": "0.1.0",
+  "toolchain": "0.0.25",
+  "caps": [
+    "Fs",
+    "Env",
+    "Stdio"
+  ],
+  "entry": "rhesus.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "A tiny FHIR R4 validator written in Blood. Checks the structure of Patient and Observation JSON and gives a verdict: Rh+ or Rh-. A hobby project, not for clinical use.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cli",
+    "fhir",
+    "fhir-r4",
+    "healthcare",
+    "healthcare-data",
+    "hl7",
+    "hl7-fhir",
+    "json",
+    "validator"
+  ],
+  "default_branch": "main",
+  "latest_sha": "5b2bb6c44d82ed6ee163eaf6d62be87a563effc0f83542f7a8db5e782384be2f",
+  "latest_commit": 1798561478,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Rhesus\n\n**A small FHIR® validator, written in [Blood](https://github.com/anomalyco/blood).** Yes, that is why it is called Rhesus. Good files are `Rh+`, bad files are `Rh-`.\n\nRhesus is a command-line tool that checks the structure of FHIR R4 (4.0.1) Patient and Observation resources in JSON. It is a native program, so it needs no JVM, and it does not use the network.\n\n> [!WARNING]\n> **This is a hobby project. Do not use it to decide whether clinical data is safe or correct.** It covers two resource types and only their structure, and Blood itself is pre-alpha. For real work, use [HL7's Java validator](https://github.com/hapifhir/org.hl7.fhir.core).\n\n## Example\n\nSave this as `patient.json`:\n\n```json\n{\n  \"resourceType\": \"Patient\",\n  \"birthDate\": \"2023-02-30\",\n  \"contact\": [{ \"nickname\": \"Al\" }]\n}\n```\n\n```console\n$ rhesus patient.json\nRh-\nPatient.birthDate: expected a real date as YYYY, YYYY-MM or YYYY-MM-DD\nPatient.contact[0].nickname: unknown field of Patient.contact\nNot checked: terminology, profiles, invariants, reference targets, unique ids, absolute URLs, narrative XHTML\n```\n\nEvery problem has the path of the element it is about. Messages describe the expected format and do not repeat the values in the file, which helps to keep patient data out of logs. Unknown field names do appear, because they are part of the path.\n\n## Results\n\n| First line | Meaning | Exit code |\n|---|---|---|\n| `Rh+` | No structure problems | 0 |\n| `Rh-` | At least one problem, each listed with its path | 1 |\n| none, only an error | The input could not be read, or its resource type is not supported yet | 2 |\n| `Rh+ (partial)` | No problems found, but some contained resources were skipped. Each is listed. | 3 |\n\nVerdicts go to standard output and errors go to standard error.\n\n## What it checks\n\n| Checked | Not checked |\n|---|---|\n| Unknown, duplicate and missing fields | Terminology: `\"gender\": \"banana\"` is `Rh+` |\n| Single values and arrays | Profiles, such as US Core |\n| Data types and primitive formats, including real calendar dates | FHIRPath invariants |\n| Choice types, such as `value[x]` | Whether references lead anywhere |\n| Extensions, including those on primitives (`_birthDate`) | Unique ids and absolute URLs |\n| Contained Patients and Observations | Narrative XHTML |\n\nBundles, other resource types, XML and other FHIR versions are not supported. Each run checks one file of up to 64 MiB.\n\n## Build\n\n1. [Install Blood](https://github.com/anomalyco/blood#get-started). `package.blood` pins version 0.0.25.\n2. Build Rhesus:\n\n   ```sh\n   git clone https://github.com/eshraw/rhesus.git\n   cd rhesus\n   blood pkg fetch\n   blood build -o build/rhesus\n   ```\n\n3. Check a file:\n\n   ```sh\n   build/rhesus patient.json\n   ```\n\nIf the build fails on macOS with `ld: tapi error ... unknown architecture arm64e.x1`, point it at an older SDK:\n\n```sh\nexport SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk\n```\n\n## How it works\n\nNo rule is written by hand for a particular resource. Rhesus turns HL7's own definitions into a table, then compares each file with that table.\n\n```mermaid\nflowchart LR\n    defs[\"HL7's R4 definitions\"] -->|generate.blood| table[\"Rule table<br>r4_table.blood\"]\n    file[\"JSON file\"] -->|read.blood| tree[\"JSON tree\"]\n    tree --> check[\"check.blood\"]\n    table --> check\n    check -->|run.blood| verdict[\"Verdict and exit code\"]\n```\n\nThe table is committed, so you only need HL7's definitions to run its tests or to change it. To add a resource type, add its name to `SUPPORTED` in `src/generate.blood` and run:\n\n```sh\ntools/fetch-definitions.sh\nblood run rhesus.generate.main\n```\n\n## Test\n\n```sh\ntools/fetch-definitions.sh   # HL7's definitions, needed once by the rule table tests\nblood test --release\ntools/test-cli.sh            # tests build/rhesus, so build it first\n```\n\n## How it compares with the Java validator\n\nOn structure checks alone, Rhesus and HL7's Java validator 7.0.11 gave the same result for:\n\n- **333 of 340 files (97.9%)** from HL7's examples and test cases. In 5 of the other 7, the Java validator crashed.\n- **790 of 800 files (98.8%)** made by adding one random defect to an HL7 example.\n\n[The full comparison](docs/comparison.md) lists every disagreement and every kind of Java error that was left out as out of scope. Claude Code chose that scope and judged each disagreement in favour of Rhesus. No person has reviewed those decisions yet, so corrections are welcome.\n\n<details>\n<summary>Repeat the comparison</summary>\n\nYou need Python 3, Java and:\n\n- HL7's [R4 examples](https://hl7.org/fhir/R4/examples-json.zip)\n- a clone of [fhir-test-cases](https://github.com/FHIR/fhir-test-cases)\n- the [Java validator](https://github.com/hapifhir/org.hl7.fhir.core/releases)\n\nRun the scripts in `tools/compare` in this order: `corpus.py`, `mutate.py`, `run.py` (once for each folder) and `report.py`. Each one explains its arguments at the top of the file. `report.py` reads the results of `run.py` from `build/compare.json` for HL7's files and `build/mutants.json` for the damaged ones.\n\n</details>\n\n## Project files\n\n- [`src/`](src/) is the validator, and [`tests/`](tests/) has a test for each scenario in the spec.\n- [`oprim/`](oprim/) holds the decisions, spec and design, written with [oprim](https://github.com/eshraw/open-product-primer).\n\n## License\n\nRhesus is under the [MIT License](LICENSE). The rule table is generated from the [FHIR R4 specification](https://hl7.org/fhir/R4/license.html), which HL7 publishes under CC0.\n\nHL7® and FHIR® are registered trademarks of Health Level Seven International, and their use does not imply endorsement by HL7. Rhesus is an independent project.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

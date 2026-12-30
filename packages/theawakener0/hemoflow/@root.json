@@ -1,0 +1,61 @@
+{
+  "key": "theawakener0/hemoflow",
+  "owner": "theawakener0",
+  "repo": "hemoflow",
+  "path": "",
+  "repo_id": 1511275256,
+  "first_party": false,
+  "name": "hemoflow",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "hemoflow.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "tui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "gguf",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "71969833eea30f4d820ce91e376b0d82862e1845",
+  "latest_commit": 1798196940,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Hemoflow — Local LLM Inference Predictor\n\nA native terminal instrument (written in [Blood](https://github.com/anomalyco/blood))\nthat inspects local GGUF models and host hardware, then estimates whether a\nmodel + context length fits in memory — before you ever launch an inference\nengine. Think `btop`'s density with `lazygit`'s keyboard flow, aimed at one\nquestion: *\"will this model, at this context, fit — and how fast?¹\"*\n\n¹ Speed prediction is not in yet (see roadmap). v0.1 is honest about that:\nevery number in the UI is tagged `MEASURED`, `ESTIMATE`, or\n`UNCALIBRATED`, and uncalibrated values render as `— UNCALIBRATED`, never as\ninvented tok/s.\n\n## Status: v0.2 — model explorer on a live-probe foundation\n\nImplemented and working:\n\n- Full-screen interactive TUI (`pkg/tui`): crimson-on-terminal theme,\n  tab bar, bordered panels, progress bar, context slider, help modal,\n  persistent key-hint footer, resize-aware, terminal restored on exit.\n- **Model explorer** (`2`): the startup scan probes up to 64 headers into a\n  catalog; browse with arrows or `j`/`k`, filter case-insensitively by\n  name/arch/path with `/`, and `Enter` opens the selection in the Overview.\n  A detail pane shows the selected model's full metadata.\n- **Live GGUF header probe** (`pkg/gguf`): reads only as much of the file\n  front as the header needs (64 KiB doubling to a 32 MiB cap) — weights are\n  never loaded. Extracts arch, name, version, tensor count, file type, and\n  arch-scoped KV metadata (`block_count`, `embedding_length`,\n  `attention.head_count`, `attention.head_count_kv`, `context_length`),\n  widening u8/u16/u32/i64… tags as needed.\n- **Live hardware probe** (Linux `/proc`): CPU model, logical threads,\n  physical cores, total/available RAM.\n- **Memory estimate**: weights (file size, measured) + KV cache\n  `2 · layers · kv_heads · head_dim · ctx · 2B` (f16; GQA handled via\n  `kv_heads`) + a declared 512 MiB overhead assumption. Compared against\n  *available* RAM with a fits/exceeds/unknown verdict.\n- Interactive context ladder (512 → 32K) updating the estimate immediately.\n\nNot yet: bandwidth benchmarks + profile persistence (v0.4), calibrated\ntok/s prediction (v0.5), `llama-bench` integration (v0.6), comparison\nscreen (v0.5+). Tabs 03–05 are explicit stubs saying so — no dead buttons.\n\n## Build & run\n\nRequires Blood 0.0.23+ (the version this repo is developed against) and\nClang 16+. If `blood` isn't on your `PATH`, it usually lives in\n`~/.blood/bin/blood`.\n\n```sh\nblood check          # typecheck + ownership\nblood test           # 26 tests (state, keys, explorer, KV math, live-fixture probe)\nblood lint           # style/dead-code lints\nblood build hemoflow.main -o ./hemoflow\n./hemoflow [--models=DIR] [DIR]\n```\n\nWith no directory given, Hemoflow scans `./models`, then\n`$HOME/Projects/OpenEye_00/models`, then `.`, and probes the `.gguf` files\nfound there (sorted, first 64) into the explorer catalog; the first becomes\nthe active model. Pass `--models=DIR` to be explicit. No GGUF found is a\nfirst-class state: the MODEL panel says so and the rest of the UI still works.\n\n## Keys\n\n| Key | Action |\n|---|---|\n| `1`–`5` | Switch view (Overview + Models functional; 3–5 are stubs) |\n| `←` `→`, `[` `]`, `-` `+` | Context length 512…32K (estimate updates live) |\n| `Tab` / `Enter` | Drive the `[-]` / `[+]` buttons |\n| `?` / `Esc` | Toggle / close help |\n| `q` / `Q` / `Ctrl-C` | Quit (terminal restored) |\n| **In Models (`2`):** | |\n| `↑` `↓` or `j` `k` | Move selection |\n| `/` then type | Live-filter by name, arch, or path (case-insensitive) |\n| `Enter` (while filtering) | Keep filter, stop typing |\n| `Esc` (while filtering) | Clear filter and stop typing |\n| `Enter` | Open selected model in the Overview |\n\n## How the estimate works (v0.1)\n\n```\nweights   = GGUF file size                                   (measured)\nKV cache  = 2 · layers · kv_heads · head_dim · ctx · 2 B     (f16, estimated)\noverhead  = 512 MiB assumed (arenas, compute/score buffers)  (assumption)\ntotal     = weights + KV + overhead, fits iff total ≤ MemAvailable\n```\n\n`head_dim = embedding_length / head_count` when it divides evenly.\nThe KV figure is `.None` → displayed `UNKNOWN` when any input is missing —\nincluding hybrid architectures like LFM2 whose `head_count_kv` is a per-layer\narray; the UI names that case instead of guessing a scalar.\n\n## Layout\n\nBlood packages are flat namespaces spread over folders; each folder here is\none cohesive module with its tests alongside:\n\n- `main.blood` (`hemoflow`) — entry point: directory picking, catalog\n  probing, event-loop wiring\n- `app/state.blood` (`hemoflow.app`) — `State`, `Msg`, all key/message\n  transitions (explorer navigation + filter state machine included)\n- `tui/theme.blood`, `tui/widgets.blood` (`hemoflow.tui`) — palette,\n  derived theme, reusable rows/panels/track\n- `screens/overview.blood`, `screens/models.blood` (`hemoflow.screens`) —\n  root layout + Overview screen, and the model explorer screen\n- `engine/gguf.blood` — header probe, catalog scan, pure filter matching\n- `engine/hardware.blood` — `/proc` host probe (the platform seam)\n- `engine/memory.blood` — pure KV/estimate math, context ladder, formatting\n- `package.blood` — deps: `tui` (caps `[.Env]`, `allow_ffi`) + grant for\n  transitive `terminal`, and `gguf`\n\n## Limitations & roadmap\n\n- Linux only (probes read `/proc`); platform code is isolated in\n  `engine/hardware.blood` for later ports.\n- Catalog probes the first 64 `.gguf` headers at startup; with huge\n  directories startup probing (header reads only) grows linearly.\n- File size stands in for weight memory (GGUF stores weights quantized in\n  place, so this is close, but page-cache/mmap effects are ignored).\n- Overhead is a flat assumption, not yet calibrated per backend.\n- Roadmap: v0.3 estimator hardening → v0.4 hardware profiling benchmarks →\n  v0.5 analytical tok/s prediction (`bandwidth / bytes-per-token`,\n  calibrated against measurements) → v0.6 `llama-bench` validation →\n  v1.0 polish.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

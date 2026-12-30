@@ -1,0 +1,134 @@
+{
+  "key": "ssraavi/ferrocrit/core",
+  "owner": "ssraavi",
+  "repo": "Ferrocrit",
+  "path": "core",
+  "repo_id": 1512792157,
+  "first_party": false,
+  "name": "ferro.core",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "ferro.openapi",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "ferro.orm",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "ferro.validation",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "ratelimit",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Web framework written in Blood: typed routes, validation, OpenAPI 3.1 and a Django-style ORM",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "blood-language",
+    "bloodlang",
+    "openapi",
+    "openapi3",
+    "orm",
+    "orm-framework",
+    "web-framework",
+    "web-frameworks"
+  ],
+  "default_branch": "main",
+  "latest_sha": "cf51624deb782a80df9792151263c4489e06c1c8",
+  "latest_commit": 1798363383,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "core/README.md",
+  "readme": "# ferro.core\n\nRoutes, typed extraction, RFC 7807 errors, middleware, live connections,\ndocumentation routes and a multi-core server.\n\n```blood\nlayer Todos: ferro.core.App needs { ferro.orm.Backend } {\n    fn info() -> ferro.openapi.Info {\n        ferro.openapi.Info { title: \"Todos\", version: \"1.0.0\" }\n    }\n\n    fn routes(mut api: ferro.core.Api) {\n        let one = api.route(.Get, \"/todos/{id}\", \"get_todo\")\n            .path<i64>(\"id\")\n            .returns_json<Todo>(200)\n            .fallible()\n        api.add(move one)\n    }\n\n    fn handle(mut req: http.Request, route: u32) -> http.Response\n        fails { ferro.core.ApiError } {\n        match route {\n            _ => get_todo(ferro.core.path<i64>(req, 0)?)?\n        }\n    }\n}\n```\n\n`handle` receives the position of the matched route: 0 for the first one that\n`routes` adds. Name the positions with constants, and keep both lists in step.\n\n## Extractors\n\n| Call | Reads | Failure |\n|---|---|---|\n| `json_body<T>(req)` | JSON body | 415, or 422 with every error |\n| `query<T>(req)` | Query string; repeated keys become a list | 422 |\n| `path<T>(req, index)` | Path parameter by position | 422 |\n| `form<T>(req)` | Fields of a URL-encoded or multipart form | 415 or 422 |\n| `read_form(req)` | Fields and uploaded files | 415 or 422 |\n| `bearer(req)`, `basic(req)` | `Authorization` header | 401 |\n| `api_key(req, header)` | A key in a header | 401 |\n| `cookie(req, name)` | A cookie | `.None` |\n\nThe credentials are only read. Check them yourself, and compare secrets with\n`same_secret`.\n\n`text(status, body)` and `json(status, value)` build responses.\n`reply(status, value)` does too, for models with `output` names and for dates,\nUUIDs, decimals and pages.\n\n## Pages\n\n```blood\nlet query = ferro.core.query<ferro.core.PageQuery>(req)?\nferro.core.reply(200, ferro.core.paginate(todos, query)?)\n```\n\n`PageQuery` reads `page` and `size`, and `paginate` also counts all rows.\n`CursorQuery` and `paginate_after` continue after a key instead, which stays\nfast in long lists. Document them with `returns_json<Page<Todo>>(200)`.\n\n## Sessions\n\n```blood\nlet session = ferro.core.load_session(req, config)?\nsession.set(\"user\", \"42\")\nferro.core.save_session(ferro.core.text(200, \"Hi\"), session, config)?\n```\n\nA session lives in a signed cookie. Clients can read it but not change it. An\nempty session deletes the cookie. `SessionConfig.secret` needs at least 32\nbytes; keep it out of the source code.\n\n**Logging out only deletes the browser's cookie.** The server keeps no list of\nsessions, so a stolen copy works until it expires, after 14 days by default. To\nend sessions at once, store a number with each user, put it in the session,\ncompare both on every request, and change the stored one at logout.\n\nCookies are `SameSite=Lax`, so other sites cannot send them with a `POST`.\nNever change data in a `GET` route.\n\n## Errors\n\nFail with `ApiError.not_found`, `bad_request`, `invalid`, `unprocessable`,\n`internal` or `new(status, detail)`. `ApiError.from_orm` maps a missing row to\n404 and a violated constraint to 409, and hides database messages.\n\n## Documentation\n\n`/openapi.json`, `/docs` (Swagger UI) and `/redoc` are always served.\n\n| Call | Documents |\n|---|---|\n| `body<T>()`, `form<T>()`, `query<T>()`, `path<T>(name)` | Input |\n| `returns_json<T>(status)`, `returns_text(status)` | The usual answer |\n| `responds(status, text)`, `responds_json<T>(status, text)` | Further answers |\n| `example_body(name, json)`, `example_response(name, json)` | Examples |\n| `secured(scheme)` after `api.security(scheme, ..)` | Credentials |\n\nThese calls only document. The handler does the reading and checking.\n\n## Middleware\n\nProvide layers after `Adapter`. The last one sees a request first.\n\n```blood\nprovide {\n    Todos,\n    ferro.core.Adapter,\n    ferro.core.Compress(ferro.core.CompressOptions {}),\n    ferro.core.SecureHeaders(ferro.core.SecurityPolicy {}),\n} { ferro.core.serve(config)? }\n```\n\n| Layer | Effect |\n|---|---|\n| `Cors(options)` | Answers preflight requests and adds CORS headers |\n| `SecureHeaders(policy)` | `nosniff`, frame, referrer, CSP and HSTS headers |\n| `Compress(options)` | zstd or gzip for text of 1 KiB and more |\n| `RateLimit(options)` | 429 with `Retry-After` |\n| `StaticFiles(options)` | Files of a folder, with `ETag` and ranges |\n| `HealthChecks` | `/health/live` and `/health/ready`; needs `Readiness` |\n| `RequestIds` | `X-Request-Id` on every response |\n| `AccessLog` | Reports each request to a `RequestLog`, such as `RequestLog.Stderr` |\n\nYour own middleware is a layer too:\n\n```blood\nlayer Stamp: http.App needs { http.App } {\n    fn handle(mut req: http.Request) -> http.Response {\n        http.App.handle(mut req).with_header(\"X-Stamp\", \"1\")\n    }\n    ..\n}\n```\n\n## Start, stop and jobs\n\n`App` has more functions that you may write: `on_start` runs before the server\nlistens and can stop it with an error, and `on_stop` runs at the end.\n\n`Jobs.enqueue(name, payload)` returns at once, and `on_job` does the work on\nanother thread. Provide `Jobs.Memory(capacity)` and use `serve_live`.\n\n## WebSockets and event streams\n\n```blood\nfn handle(mut req: http.Request, route: u32) -> http.Response\n    fails { ferro.core.ApiError } {\n    match route {\n        SOCKET => ferro.core.accept_socket(req, \"lobby\", [])?\n        _ => ferro.core.event_stream([\"lobby\"], [])\n    }\n}\n\nfn on_socket(mut socket: ferro.core.Socket, event: ferro.core.SocketEvent) {\n    match event {\n        .Opened => socket.subscribe(socket.state.clone())\n        .Text(text) => ferro.core.Topics.publish(\n            socket.state,\n            ferro.core.Event { data: text.clone() },\n        )\n        _ => {}\n    }\n}\n```\n\nProvide `Topics.Memory` and call `serve_live`. `Topics.publish` works from\nevery handler and reaches the clients of all workers. Routes that accept live\nconnections must not be `blocking()`.\n\n`accept_socket` refuses browser pages of other sites. List the ones you trust\nin its last argument.\n\n## Serving\n\n```blood\nprovide { std.sys.Host, std.tasks.PoolTasks, Todos, ferro.core.Adapter } {\n    ferro.core.serve(ferro.core.ServeConfig { port: 8000 })?\n}\n```\n\nThe server listens on `127.0.0.1` unless you set `addr: http.ANY_ADDR`. It\nstarts one worker per core unless you set `workers`. Bodies are limited to\n2 MiB.\n\nA handler runs on its worker's event loop, so a slow one delays the worker's\nother connections. Mark a route that waits for a disk or another service:\n\n```blood\nlet create = api.route(.Post, \"/todos\", \"create_todo\").blocking()\n```\n\nIts handler then runs on one of `blocking_threads` threads, 16 per worker by\ndefault. Writes that wait for each other this way share a commit. When 1,024\nrequests are waiting or running, further ones are answered with 503.\n\n| Function | Serves |\n|---|---|\n| `serve(config)` | HTTP/1.1 |\n| `serve_tls(config, certificate)` | HTTP/1.1 over TLS 1.3 |\n| `serve_live(config, extras)` | Either, with live connections and jobs |\n| `serve_http2(config, certificate)` | HTTP/2, with TLS or behind a proxy |\n\n`Certificate.load(chain, key)` reads PEM files. HTTP/2 uses one thread per\nconnection; see its [limits](../docs/STATUS.md#limits).\n\n## Testing\n\n`http.call` answers a request in memory, through the same routing and error\nhandling. See\n[`main_tests.blood`](../examples/hello_world/main_tests.blood).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "ssraavi/ferrocrit/cli",
+    "ssraavi/ferrocrit/config"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

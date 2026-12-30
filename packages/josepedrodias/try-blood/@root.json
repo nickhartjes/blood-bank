@@ -1,0 +1,62 @@
+{
+  "key": "josepedrodias/try-blood",
+  "owner": "JosePedroDias",
+  "repo": "try-blood",
+  "path": "",
+  "repo_id": 1512017350,
+  "first_party": false,
+  "name": "try-blood",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "tictactoe.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "ui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "test driving blood lang features",
+  "topics": [
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "04b9bf3c80661c2291cc89706e13802cd901bb6b",
+  "latest_commit": 1798251256,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Blood examples\n\n## `mini` — minimal Wasm generation and usage\n\nThe [`mini`](mini/README.md) project is a deliberately tiny example of generating a Blood Wasm module and calling it directly from a browser. It exports one function, `answer()`, which returns `42`, without the `build.sh`/`ui.web` pipeline and JavaScript wiring used by the browser game. See [`mini/README.md`](mini/README.md) for build and run instructions.\n\n## `bdu` — concurrent disk usage\n\n`bdu.blood` recursively scans directories level-by-level with `std.tasks.par_map` and `std.tasks.PoolTasks`. It sums apparent file sizes, includes empty folders, skips symbolic links rather than following them, and prints each folder's total including all descendants. Output is sorted by path as `bytes<TAB>path`.\n\n```sh\nblood run bdu.main -- /path/to/directory\n```\n\nOmit the path to scan the current directory:\n\n```sh\nblood run bdu.main\n```\n\n## Tic-tac-toe\n\nA two-player tic-tac-toe game written in Blood, available in native and browser/Wasm flavours.\n\n- `tictactoe.blood` — native window, image upload, and native entry point.\n- `tictactoe-web.blood` — shared game rules and tests, plus the self-contained `namespace preview` browser view.\n\n### Native flavour\n\nThe native app uses generated RGBA images for X and O.\n\n```sh\nblood test\nblood run\n```\n\nTo build and capture a headless PNG on macOS:\n\n```sh\nblood build -o /tmp/tictactoe\n/tmp/tictactoe --headless-render /tmp/tictactoe.png --frames 2\nopen /tmp/tictactoe.png\n```\n\n### Wasm/browser flavour\n\nThe browser view uses `v.canvas` for X and O because `ui.web.Surface` has no native `WindowHost` for the image uploads used by the desktop app. The game rules are shared with the native target through `preview.*`.\n\n#### Create the production HTML folder\n\nThe browser build uses Blood's `tools/ui-preview` pipeline. The script is `tools/ui-preview/build.sh` **inside a full Blood source checkout**; it is not included in this project directory.\n\nPrerequisites:\n\n- A Blood source checkout matching the installed compiler (`blood --version`; this project currently uses v0.0.23).\n- `rsync` and `wasm-ld`.\n- Node.js for the optional local server used below.\n\nSet `PROJECT` to this project's absolute path, set `BLOOD_SRC` to the full Blood source checkout, and choose the output HTML folder:\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nPROJECT=/Users/jdi14/Personal/hello\nBLOOD_SRC=/absolute/path/to/blood\ncd \"$BLOOD_SRC\"\nHTML=target/tictactoe-web\n\nPREVIEW_HEIGHT=420 tools/ui-preview/build.sh \\\n  \"$PROJECT/tictactoe-web.blood\" \\\n  \"$HTML\"\n```\n\nThis is a **production build**: the script invokes `blood build` without `--dev`, which selects Blood's optimized build mode. A custom build script can spell this out as `--release`.\n\nThe script stages the self-contained preview view with `ui.web` and builds `surface.wasm` as a `wasm32-unknown-unknown` cdylib. The resulting `$HTML` directory is a complete static website containing:\n\n- `index.html` — the page entry point.\n- `surface.wasm` — the production Wasm module.\n- `host.js`, `window.js`, `render.js`, `editor.js`, `abi.js`, and `trap.js` — the browser host and renderer.\n- `ui.wgsl` — the WebGPU shader.\n- `view.txt` — the Blood source shown by the page's source link.\n\n#### Run the HTML folder locally\n\n```sh\nnpx http-server \"$HTML\" -p 8000\n```\n\nThen open <http://localhost:8000>. Do not open `index.html` through `file://`; the browser needs to fetch the Wasm module and accompanying files over HTTP.\n\n#### Deploy the HTML folder\n\nUpload **all files inside `$HTML`** to a static web host, preserving their relative paths. No application server or post-upload build step is required. Do not upload only `index.html` and `surface.wasm`; the JavaScript modules, shader, and source file are also referenced by the page.\n\nServe `.wasm` as `application/wasm` and JavaScript as `text/javascript`. Use HTTPS in production; localhost is also treated as a secure context for development.\n\n### Formal verification\n\n`tictactoe-proofs_tests.blood` uses `pkg/verify` as a **test-only dependency** to verify the game rules; it is not included in the native or Wasm production builds.\n\n- The reachable-state proof returns **`Proof.Proved`** after checking **5,478 states and 16,167 edges**, with maximum depth **9**. Every real transition is compared with an independent reference implementation, and the model checks turn alternation, move counts, winner soundness and attribution, draw correctness, and termination.\n- The winner detector is compared with an independent oracle over all **19,683 raw board configurations**. Boards where both players have a line are explicitly exercised.\n- Invalid moves are checked for leaving the state unchanged across every raw board, turn, outcome, and action combination.\n- Mutation tests for a wrong winner, missing alternation, and moves after a win must produce counterexamples through `verify.breaks`.\n\nRun the proof suite with:\n\n```sh\nblood test tictactoe-proofs_tests.blood --show-output\n```\n\nThese proofs cover the game logic, not native rendering, browser JavaScript, or click routing; those still use the native/headless and Chromium smoke tests.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "key": "gakonst/dsengine-blood/disagg",
+  "owner": "gakonst",
+  "repo": "dsengine-blood",
+  "path": "disagg",
+  "repo_id": 1515756326,
+  "first_party": false,
+  "name": "dsdisagg",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Stdio"
+  ],
+  "entry": "dsdisagg.roofline_sim.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "abi",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "DeepSeek-V4.1-Flash-1214 inference engine in Bloodlang + SM100 CUDA kernels for NVIDIA B300",
+  "topics": [],
+  "default_branch": "master",
+  "latest_sha": "0149b77a4db2cbedc8ec75ef77bddf218982d83e",
+  "latest_commit": 1798560574,
+  "versions": [],
+  "license": null,
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "disagg/README.md",
+  "readme": "# disagg\n\nCompares ways to split DeepSeek-V4.1-Flash-1214 over one 8x B300 node, and moves\ndata between the parts over NVLink without host waits or allocations.\n\n| File | What it does |\n|---|---|\n| `topology.blood` | Roles, memory per GPU, handoff sizes, elastic prefill/decode split |\n| `roofline_sim.blood` | Throughput, TTFT and time per token of each split, from measured ceilings |\n| `afd_pipeline.blood` | Micro-batch schedule between attention and expert GPUs, and the actors that queue it |\n| `nvlink_ring.blood` | Lock-free rings with GPU fences, IPC descriptors, CUDA driver layer |\n\n```sh\nblood check && blood test\nblood run --release                  # comparison tables\nblood run dsdisagg.gen_header.main   # C header of the shared structs\n```\n\n## Reading the tables\n\nInputs are measured on the node: 6.574 TB/s HBM, 776.6 GB/s one-way NVLink within and\nacross NUMA nodes, 4,244 TFLOPS FP8, 4,055 MXFP8, 2,173 BF16. Everything else is\narithmetic on the model's shape. The results are upper bounds: they assume every\nkernel reaches its measured peak, experts are evenly loaded, and each transfer adds\n2 us of latency (assumed). Use them to rank splits, not as benchmarks.\n\n- **Experts are HBM-bound below about 10.5K rows per micro-batch.** Splitting a batch\n  into two reads the expert weights twice, so attention/expert overlap only pays off\n  above that.\n- **Colocated EP8 has the best throughput in every case tested.** Decode leaves\n  arithmetic idle while it streams expert weights, and prompt chunks can use it.\n- **Prefill/decode splits buy steady decoding.** Decode steps never carry prompt work.\n  The price is reading the same expert weights over fewer GPUs.\n- **The n-gram tables can live anywhere.** The whole node reads about 15 GB/s of them\n  at full load, and the rows are known as soon as the token ids are.\n\n## Ring protocol\n\n    producer stream: wait free >= t + 1 - slots, fill slot t, write ready = t + 1\n    consumer stream: wait ready >= t + 1, use slot t in place, write free = t + 1\n\nA stream only waits for work that is already queued, so a queue that fills up always\ndrains, even when one host thread drives all GPUs. Zero both fence words before the\nfirst send, and again with a new epoch when a peer restarts.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

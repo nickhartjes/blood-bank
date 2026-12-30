@@ -1,0 +1,121 @@
+{
+  "key": "ribelo/argos",
+  "owner": "ribelo",
+  "repo": "argos",
+  "path": "",
+  "repo_id": 1508876962,
+  "first_party": false,
+  "name": "argos",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "argos.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bwl",
+      "source": "git",
+      "url": "https://github.com/ribelo/bwl",
+      "tag": null,
+      "branch": "main",
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "jsonrpc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp.stdio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Headless, window-centric virtual Wayland WM & MCP server for AI agents, written in Blood on top of bwl",
+  "topics": [
+    "ai-agents",
+    "blood-lang",
+    "headless",
+    "linux",
+    "mcp",
+    "wayland"
+  ],
+  "default_branch": "main",
+  "latest_sha": "0cc6cd75d427b98fb318645b3df01ca7d1109d06",
+  "latest_commit": 1798414916,
+  "versions": [
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 6,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# argos\n\n[![CI](https://github.com/ribelo/argos/actions/workflows/ci.yml/badge.svg)](https://github.com/ribelo/argos/actions/workflows/ci.yml)\n[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)\n\nHeadless, window-centric virtual Wayland window manager for AI agents (\"tmux for Wayland desktops\"), written in [Blood](https://blood-lang.org/) on top of [`bwl`](https://github.com/ribelo/bwl).\n\nPart of the pure-Blood Wayland desktop stack: [**`bwl`**](https://github.com/ribelo/bwl) -> **`argos`** -> [**`skybleed`**](https://github.com/ribelo/skybleed) -> **`bleed`** (planned scrollable tiling Wayland compositor).\n\nStatus: **0.0.2 experimental**. Built and tested with Blood `0.0.23` on `x86_64` Linux (164 native tests: 139 unit + 25 live, all 164 passing under `BLOOD_RT_SCRUB=1` locally, 0 lint findings). Verified live against `foot`, `Alacritty`, `google-chrome-stable`, LibreOffice Calc, GTK4 (`gtk4-demo`), and Qt6 (`kcalc`), with live `attach` tested on `niri`.\n\n## Why\n\nRunning desktop browsers or GUI apps for AI agents on a shared X11/Wayland desktop creates focus races, occluded screenshots, clipboard collisions, and messy teardown. `argos` runs one lightweight (~3.1 MB release binary linking only `libc.so.6`, ~3.6 MB RSS, ~1 ms startup) headless Wayland compositor daemon per session:\n\n- **Native MCP server (`argos mcp`):** Built on Blood's official `pkg/mcp` + `pkg/mcp.stdio` over stdio. Supports both self-managed sessions (`session_start`/`session_stop` with stdin-lifeline teardown and zero orphan daemons) and strict `--session <name>` attach mode over `agent.sock`.\n- **Simultaneous spoofed focus:** Every mapped `xdg_toplevel` stays `ACTIVATED` with independent synthetic keyboard, pointer, and `zwp_text_input_v3` focus so multiple isolated Chrome/Electron/GTK/Qt/terminal windows accept concurrent input without fighting over focus. Negotiates `zxdg_decoration_manager_v1` (borderless SSD) and `wp_viewporter`.\n- **Atomic freshness & direct FIFO typing:** `input_batch` and `--expect-seq` reject stale inputs whenever a window commits new damage since `damage_seq`; `damage-rects` and masked `wait-idle --ignore-rect` let callers (such as `skybleed`) ignore blinking carets and animated chrome. `type` sends US-ASCII and BMP Unicode directly over `wl_keyboard` via `bwl`'s dynamic Unicode XKB keymaps (preserving FIFO order without touching the clipboard, with `zwp_text_input_v3` fallback).\n- **Unoccluded per-window capture & zero-copy frame transport:** `shot <win_id>` composites directly from each window's Wayland buffer tree (root + subsurfaces + popups) with no PipeWire or desktop portals, returning `damage_seq`, BLAKE3 `pixel_hash`, and stateless `if_changed_since_seq` / `if_changed_from_hash` short-circuits. `agent.sock` also serves `SCM_RIGHTS` sparse memfd frames for zero-temp-file consumers.\n- **Deterministic sync without sleeps:** Synchronize on `wait-window`, `wait-damage`, and `wait-idle` instead of arbitrary sleeps.\n- **Split agent / admin sockets & human takeover:** Agent automation connects to `agent.sock` (`0600`); human control (`attach`, `human_control`, `resume`, `stop`) is restricted to `admin.sock` (`-32006 Unauthorized` on `agent.sock`), and spawned apps receive a Wayland-only `XDG_RUNTIME_DIR` (`<session>/wayland`). Split `handoff_request` / `handoff_wait` / `handoff_cancel` keep locks safely held across MCP polling intervals while other windows keep running.\n- **Live 2D infinite tiled canvas (`attach` / `record-canvas`):** `attach` and `attach --all` open a pure-Blood Wayland window inside your host compositor (`niri`, `weston`, or another `argos`) showing one or many sessions tiled on a non-overlapping 2D infinite canvas with smooth logarithmic zoom/pan (`CameraAnimator`, `--follow-handoff`, `--camera-track`) and 1:1 interactive takeover. `record-canvas` renders the same multi-session canvas headlessly to H.264 MP4 via `ffmpeg` (30 fps default, up to 60 fps with `--fps 60`) with optional `--storyboard` keyframes.\n- **Isolated process spawning & session journal:** `spawn` isolates Chromium/Electron profiles (`--user-data-dir`, `--ozone-platform=wayland`, `--password-store=basic`, `--disable-gpu`), strips host desktop and IME variables, and reaps child process groups and profiles on exit. Actions and compositor events are written to `events.jsonl` for replay and script export (`export-script`).\n\n## MCP quickstart\n\nBuild `argos` (see [Install / Build](#install--build)), then wire `argos mcp` into any MCP-compatible agent (Claude Code, Codex, OpenCode, Cursor, etc.):\n\n```json\n{\n  \"mcpServers\": {\n    \"argos\": {\n      \"command\": \"/path/to/argos\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}\n```\n\nOr attach strictly to an already-running session (no `session_start`/`session_stop` tools exposed, `agent.sock` only):\n\n```sh\nargos start --session work &\n# MCP server command:\nargos mcp --session work\n```\n\nExposed MCP tools:\n- Session lifecycle (self-managed mode only): `session_start`, `session_stop`\n- Apps & windows: `spawn` (built-in safe profiles `chrome`, `chromium`, `foot`, `alacritty`; pass `--allow-raw-spawn` to also enable arbitrary `argv`), `windows`, `resize`, `close_window`\n- Vision & sync: `shot` (returns PNG/WebP image block + `damage_seq`/`pixel_hash`, or `changed: false` with no image when unchanged), `damage_rects`, `wait_window`, `wait_damage`, `wait_idle`\n- Input & clipboard: `click` (button, multi-click, modifiers), `move`, `drag`, `scroll`, `key` (chord syntax like `\"ctrl+shift+t\"`), `type` (optional `submit` and `redact`), `input_batch` (atomic multi-event batch with optional `expect_seq`), `clipboard_get`, `clipboard_set`\n- Human handoff: `handoff_request`, `handoff_wait`, `handoff_cancel`\n\n## Install / Build\n\n`argos` links only `libc.so.6` (zero `libwayland`, `wlroots`, `xkbcommon`, or GPU libraries).\n\n### Without Nix (any `x86_64` Linux with Blood `0.0.23` + `clang`)\n\n```sh\nblood pkg fetch\nblood build --opt 3 argos.main -o ./argos\n```\n\n### With Nix\n\n```sh\nnix develop --accept-flake-config -c blood pkg fetch\nnix develop --accept-flake-config -c blood build --opt 3 argos.main -o ./argos\n```\n\n## CLI quickstart\n\nStart a headless session, spawn an isolated app, inspect, and capture:\n\n```sh\n./argos start --session work &\n./argos spawn --session work -- google-chrome-stable https://example.com\n./argos wait-window --session work --timeout-ms 15000\n./argos windows --session work\n./argos shot --session work 1 --out shot.png\n./argos click --session work 1 320 240 --expect-seq 1   # pass damage_seq from shot\n./argos type --session work 1 \"hello world\"\n./argos wait-damage --session work 1 --since-seq 1\n./argos damage-rects --session work 1 --since-seq 1\n./argos resize --session work 1 1024 768\n./argos close --session work 1\n```\n\nAttach live from your host Wayland desktop, or record a 1080p60 canvas MP4 headlessly:\n\n```sh\n./argos attach --session work\n./argos attach --all --follow-handoff\n./argos record-canvas --out demo.mp4 --sessions work --fps 60 --width 1920 --height 1080\n```\n\nStop the session cleanly (reaps all spawned child process groups and removes sockets):\n\n```sh\n./argos stop --session work\n```\n\n## Known limitations\n\n- **Software `wl_shm` by default; opt-in linear `zwp_linux_dmabuf_v1`:** `spawn` passes `--disable-gpu` to Chromium/Electron by default. Pass `--dmabuf-node /dev/dri/renderD128` to `argos start` to advertise `zwp_linux_dmabuf_v1` v4 with `bwl.DmabufBackend.Linear` (tested on Mesa/AMD `renderD128` with zero extra shared libraries); tiled/NVIDIA modifiers require an external EGL/GLES backend + `wp_linux_drm_syncobj_v1`.\n- **Script export only in `argos`:** `export-script` emits TypeScript/PsychoScript automation scripts from `events.jsonl`. For in-process PsychoScript execution paired with visual grounding, see [`skybleed`](https://github.com/ribelo/skybleed).\n- **Linux `x86_64` only.**\n\n## Development & verification\n\n```sh\nnix develop --accept-flake-config -c blood check\nnix develop --accept-flake-config -c blood test\nnix develop --accept-flake-config -c blood lint\n```\n\nMemory-scrubbed native tests:\n\n```sh\nBLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1 nix develop --accept-flake-config -c blood test\n```\n\nSee [demo/README.md](demo/README.md) for the multi-session collaborative demo scripts (`run_demo.ts` and `record_in_niri.ts`).\n\n## Contributing\n\nPull requests are welcome — especially for GPU/dmabuf readback, broader platform and toolkit support (including X11/XWayland ergonomics, non-`x86_64` Linux, or cross-platform backends), and `bleed`-ready layout/compositing work. Run `blood check`, `blood test`, memory-scrubbed tests, and `blood lint` before opening a PR.\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "key": "distortriver/telegram-bot.blood",
+  "owner": "distortriver",
+  "repo": "telegram-bot.blood",
+  "path": "",
+  "repo_id": 1510455170,
+  "first_party": false,
+  "name": "telegram",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Telegram Bot API library for the Blood language: every method and type, long polling, webhooks, file uploads and offline tests",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "bot",
+    "bot-framework",
+    "chatbot",
+    "telegram",
+    "telegram-api",
+    "telegram-bot",
+    "telegram-bot-api",
+    "webhook"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e3c5f98c24bbe2b32f0fa02ab28f6d3fb251436b",
+  "latest_commit": 1798618899,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# telegram-bot.blood\n\n[![ci](https://github.com/distortriver/telegram-bot.blood/actions/workflows/ci.yml/badge.svg)](https://github.com/distortriver/telegram-bot.blood/actions/workflows/ci.yml)\n[![release](https://img.shields.io/github/v/tag/distortriver/telegram-bot.blood?label=release&color=dc1f3a)](https://github.com/distortriver/telegram-bot.blood/releases)\n[![Blood 0.0.27](https://img.shields.io/badge/Blood-0.0.27-dc1f3a)](https://blood-lang.org)\n[![Bot API 10.5](https://img.shields.io/badge/Bot%20API-10.5-26a5e4)](https://core.telegram.org/bots/api)\n[![license](https://img.shields.io/github/license/distortriver/telegram-bot.blood?color=dc1f3a)](LICENSE)\n\nWrite [Telegram](https://core.telegram.org/bots/api) bots in [Blood](https://blood-lang.org).\n\n- **The whole Bot API.** All 194 methods and 426 types of Bot API 10.5, typed and with Telegram's own documentation, generated from its description.\n- **Updates that don't get lost.** Long polling confirms an update only after you have handled it, and waits out network faults. Webhooks check the secret token for you.\n- **Files both ways.** Upload from memory, by URL or by `file_id`, also inside albums, and download.\n- **Tests without a token.** Every call goes through a service that Blood can replace with a stub.\n\n[Install](#install) · [First bot](#your-first-bot) · [Calling methods](#calling-methods) · [Updates](#receiving-updates) · [Errors](#errors) · [Testing](#testing-your-bot) · [Limits](#limits)\n\n> [!WARNING]\n> Not for production yet: Blood is pre-alpha, and its TLS and cryptography are unaudited.\n\n## Install\n\nYou need Blood 0.0.27. In a new project (`blood new mybot`), replace `package.blood` with this. It says where the library is and what it may use, such as the network:\n\n```blood\nPackage {\n    name: \"mybot\"\n    entry: \"mybot.main\"\n    deps: [\n        Dep {\n            name: \"telegram\"\n            source: .Git { url: \"https://github.com/distortriver/telegram-bot.blood\", tag: \"v0.1.0\" }\n            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]\n        }\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Dep { name: \"tls\", source: .Blood, caps: [.Fs] }\n    ]\n    grants: [\n        Grant { source: .Blood, via: [\"http\", \"schedule\"], caps: [.Clock] }\n        Grant { source: .Blood, via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nIn a project you already have, put the `http` and `tls` lines in the `deps` of your `package.blood`. Put those `grants` there too, or in `workspace.blood` if there is one, and run:\n\n```sh\nblood pkg add github:distortriver/telegram-bot.blood@v0.1.0 --name telegram --caps=.Clock,.Fs,.Net,.Process,.Random,.Scheduler\n```\n\n## Your first bot\n\nPut this in `main.blood`:\n\n```blood\nnamespace mybot\n\npub fn main() -> u8 {\n    provide { tls.Unaudited, http.Client.Host, std.Log.Null } {\n        let bot = telegram.Bot.new(std.sys.Env.var(\"TELEGRAM_BOT_TOKEN\") ?? \"\")\n        try {\n            let updates = bot.poller()\n            while true {\n                for update in updates.next()? {\n                    // Someone who blocked the bot must not stop it for the others.\n                    answer(bot, update) catch { e => std.sys.Stdio.eprintln(e.describe()) }\n                }\n            }\n            0\n        } catch {\n            e => {\n                std.sys.Stdio.eprintln(e.describe())\n                1\n            }\n        }\n    }\n}\n\nfn answer(bot: telegram.Bot, update: telegram.Update) needs { http.Client } fails { telegram.Error } {\n    if update.kind is .Message(m) && m.text is .Some(text) {\n        let _ = bot.reply(m, \"You said: $text\")?\n    }\n}\n```\n\nGet a token from [@BotFather](https://t.me/BotFather), then:\n\n```sh\nblood pkg lock\nTELEGRAM_BOT_TOKEN=123:abc blood run\n```\n\n[`example/main.blood`](example/main.blood) is a longer one, with a command, a button and files. In a clone of this repository, run it with `blood run echo_bot.main`.\n\n## Calling methods\n\n`sendMessage` is `bot.send_message`, and its parameters have the names Telegram gives them. Two fields differ: `type` is a keyword in Blood, so it's `kind`, and an optional parameter takes `.Some(..)`.\n\n```blood\nlet sent = bot.send_message(\n    chat_id: .Some(.Id(42)),            // or .Username(\"@channel\")\n    text: \"Pick <b>one</b>\",\n    parse_mode: .Some(\"HTML\"),\n    reply_markup: .Some(.InlineKeyboard(.{ inline_keyboard: [[.{ text: \"Yes\", callback_data: .Some(\"y\") }]] })),\n)?\n```\n\nPut text from users through `telegram.escape_html` when `parse_mode` is HTML.\n\nFiles go the same way everywhere, also inside an album:\n\n```blood\nbot.send_document(chat_id: .Some(.Id(42)), document: telegram.InputFile.upload(\"report.pdf\", move bytes))?\nbot.send_photo(chat_id: .Some(.Id(42)), photo: .FileId(photo.file_id.clone()))?   // already on Telegram\nbot.send_photo(chat_id: .Some(.Id(42)), photo: .Url(\"https://example.com/1.jpg\"))?\nlet bytes = bot.download(document.file_id)?\n```\n\nA few fields are `Boxed`, because a message can hold a message: read them with `.view()` and make them with `telegram.Boxed.new(..)`.\n\n## Receiving updates\n\n**Long polling.** `poller.next()` gives the next updates and confirms the ones before. If the program stops halfway, those updates come again, so none is lost. It waits out network faults and Telegram's own errors, and fails when waiting can't help, such as with a wrong token. Call `poller.confirm()` before you stop on purpose.\n\n**Webhook.** Give `set_webhook` a `secret_token`, and check it on every call:\n\n```blood\nlet update = telegram.Update.from_webhook(req.body_bytes(), req.header(\"X-Telegram-Bot-Api-Secret-Token\"), secret)?\n```\n\nA kind of update, button or member that is newer than this library arrives as `.Unknown` with its JSON. It never breaks the rest.\n\n## Errors\n\nEvery call fails with `telegram.Error`:\n\n- `.Api { code, description, retry_after, migrate_to_chat_id }`: Telegram said no.\n- `.Http { detail }`: no answer came. The call may still have reached Telegram.\n- `.Decode { detail }`: the answer made no sense.\n\n`e.is_temporary()` says whether to try again. The library repeats nothing but polling by itself, because a message could go out twice. The bot's token never appears in an error.\n\n## Testing your bot\n\nEvery call goes through `http.Client`, so its stub is all you need:\n\n```blood\ntest \"greets\" {\n    provide { http.Client.Stub(.empty()) } {\n        http.ClientStubCtrl.on_post(\"/bot1:a/sendMessage\", 200, r#\"{\"ok\":true,\"result\":{\"message_id\":1,\"date\":1,\"chat\":{\"id\":42,\"type\":\"private\"}}}\"#)\n        greet(telegram.Bot.new(\"1:a\"), 42)?\n        assert http.ClientStubCtrl.request_count() == 1\n    }\n}\n```\n\n## Your own Bot API server\n\n`telegram.Bot.new(token, \"http://localhost:8081\")`. `http.Client.Host` refuses plain HTTP and local addresses, so provide the client yourself:\n\n```blood\nprovide { tls.Unaudited, std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } { .. }\n```\n\n## Moving to a newer Bot API\n\n`types.blood` and `methods.blood` are generated. Set `SPEC_COMMIT` in [`tools/generate.py`](tools/generate.py) to a newer commit of [telegram-bot-api-spec](https://github.com/PaulSonOfLars/telegram-bot-api-spec), then:\n\n```sh\npython tools/generate.py\nblood check && blood test\n```\n\n## Limits\n\n- `blood test` checks the library offline, and it has been run against a local stand-in for the Bot API: polling, albums, uploads and downloads of several megabytes. With Telegram itself, only its refusal of a wrong token has been tried so far.\n- Only the Bot API. It doesn't speak MTProto, so it can't act as a user.\n- There is no router or dialogue state: you match on the update yourself.\n\nNot affiliated with Telegram.\n\nMore for Blood: [libphonenumber.blood](https://github.com/distortriver/libphonenumber.blood), phone numbers · [html-sanitizer.blood](https://github.com/distortriver/html-sanitizer.blood), cleaning untrusted HTML.\n\n## License\n\n[MIT](LICENSE). The API's names and documentation come from Telegram, by way of [telegram-bot-api-spec](https://github.com/PaulSonOfLars/telegram-bot-api-spec) (MIT).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "distortriver/telegram-bot.blood/example"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

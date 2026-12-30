@@ -1,0 +1,38 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/versioned-store-keys",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/versioned-store-keys",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_versioned_store_keys",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/versioned-store-keys/README.md",
+  "readme": "# Versioned database row-key policy in Blood\n\nThis cap-free module ports a previously missing generic store-key\nprimitive from the pinned Rusty Kaspa v2.3.0 reference, commit\n2607c4629fe3eddad4e957247c6955358fc96e04. It implements byte-key\nconstruction, bounded version-aware row-key selection and insert/delete\n**intent**, not a physical DB, value decoder, migration writer, cache,\nactual consensus UTXO diff, or state authority.\n\n## Exact key layout\n\nThe original database/src/key.rs::DbKey maintains a distinct prefix\nlength independent of the total byte string:\n\n| Constructor/method | Physical bytes | Prefix length |\n|---|---|---|\n| new(prefix, key) | prefix + key | prefix length |\n| prefix_only(prefix) | prefix | prefix length |\n| add_bucket(bucket) | append bucket | grows by bucket length |\n| add_key(key) | append key | grows by key length |\n| add_suffix(suffix) | append suffix | unchanged |\n| new_with_bucket(prefix,bucket,key) | prefix + bucket + key | **whole byte length** |\n| new_with_suffix(prefix,key,suffix) | prefix + key + suffix | prefix length |\n\nThe add_key/new_with_bucket prefix accounting is intentional parity with\nthe pinned source, even though the names might suggest a logical row key.\nNever derive prefix length from total physical-key length. Use the actual\nsupplied prefix and correct constructor for the intended store.\n\nBlood new_key, prefix_only, add_bucket, add_key, add_suffix,\nnew_with_bucket, new_with_suffix, bytes, prefix_len and row_bytes\npreserve those distinctions. The opaque DbKey cannot be forged with\nimpossible prefix length.\n\n## Version-aware access keys\n\nThe actual original database/src/access.rs::CachedDbAccess has a\npost-Toccata optional version suffix. For a fixed-width logical key:\n\n- write key = store prefix + logical key + current suffix (if configured);\n- version-aware has checks *any* prefix match, including unknown suffixes\n  and malformed longer rows, so an insert cannot shadow a legacy or\n  unknown row;\n- legacy row with no tail selects the old decoder and does not rewrite the\n  row after reading; exactly one current suffix byte selects the current\n  decoder; an unknown version or extra tail fails;\n- plain store uses exact point-get rather than interpreting extra tail\n  bytes as versions;\n- delete emits exactly current physical key first, then legacy key;\n  plain store emits one key. This does not wildcard-delete other versions.\n\nThe original consensus/src/model/stores/utxo_diffs.rs owning store\ncalls has before both ordinary and batch insert. Concrete\nutxo_diffs_layout() binds registry prefix 25, raw hash32 and current\nsuffix 1. Legacy physical key is exactly 33 bytes, post-Toccata versioned\nkey exactly 34 bytes. No value or covenant semantics are inferred.\n\nlayout(prefix,width,suffix) returns an opaque bounded layout:\nprefix 1–32 bytes, fixed logical width 1–64, total DbKey limit 256,\nat most 512 physical key claims per report. For a versioned store,\nscan_bounds returns the mathematical half-open byte-prefix range\n(seek lower prefix and shortest exclusive lexicographic successor).\nprefix_bounds derives that successor by incrementing the rightmost\nnon-FF byte and dropping its trailing suffix. Empty and all-FF prefixes\nhave no finite upper bound; never wrap. This is an independently verified\nmathematical helper, not an execution of the external RocksDB bounds\nimplementation. For non-versioned stores the range is descriptive only:\nhas/classify still use exact point-get semantics.\n\nhas, classify, write_key, insert_key and delete_keys operate on\nsupplied immutable public physical key claims. Classify returns\nLegacy or Current **key layout**, not a decoded value. Insert rejects any\nexisting logical row. All outputs are bytes or diagnostic results: no\nDB mutation, lock or concurrent insertion guard is issued.\n\nIntentional strict corruption boundary: original read_versioned pulls\nonly the first iterator element, relying on its documented invariant\nthat there is at most one physical row per logical key. Blood refuses\nmultiple matching versions as Ambiguous while has still returns true.\nDuplicate identical physical key claims cannot be a real RocksDB map\nand are refused as DuplicatePhysicalKey. Both prevent silent shadowing;\nthese are documented differences from original behavior when invariants\nare already broken.\n\n## Real original method differential\n\ngenerate.py pins five exact original source files, extracts DbKey\ndeclaration/constructor/methods/AsRef, registry numeric enum and UTXO\ndiff suffix, actual unchanged original CachedDbAccess::has, read,\nread_versioned, build_write_key, delete_both_layouts, and DbWriter\ntrait. It compiles these bodies in a Rust 1.85.1 executable using std-only\nadapters from reference.rs. Adapters implement ordered immutable\nBTreeMap prefix iteration, exact point lookup, always-miss cache,\nsynthetic decoder type tags and delete key recorder, not RocksDB, actual\nbincode, real DB access or cache concurrency. Stub decoding merely\nreveals which original decoder is chosen. Original physical-key\nconstruction and delete calls execute unchanged. Original display body\nis replaced by diagnostic hex formatting. No live database or real\ndeletion is attempted.\n\nThe separate deterministic Python byte oracle derives all 12 DbKey\nconstruction cases and 148 versioned/plain cases independently.\nOriginal compiled output matches that oracle byte-for-byte including\nwrite key, prefix length, has, decoder dispatch and exact ordered delete\nkeys. All 32 intentionally dual-row corruption cases document original\nfirst-only result and stricter Blood Ambiguous response. Blood VM and\nnative execute all 160 public byte cases and additional bounds/invalid\ncontrols. External compiler probes deny forging opaque key/layout and\nprivate helpers. Source-only fixture literals are synthetic public data,\nnot prior raw captures or private databases.\n\nThe next distinct persistent primitive is the versioned CachedDbItem\nsingleton live-first eager legacy migration policy, which differs from\nUTXO diff lazy read dispatch. Actual outer pre/post-Toccata UTXO diff\ncollection bincode and physical atomic migration/cache consistency\nremain separate tasks.\n\n## Reproduce\n\nUse verified Blood 0.0.22 with its compatible native toolchain and local\nRust compiler. Run BLOOD=/path/blood RUSTC=/path/rustc ./test.sh\nNEW_SCRATCH. Strict source pins, compiled original/Python expected byte\ncomparison, fixture regeneration, Blood check/lint and VM/native4 tests\neach, and four external privacy compiler denials. No external package\ndownloads or network access. See VERIFICATION.json.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/utxo-diff-versioned-batch"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "key": "brattonross/blood-apps/bbot",
+  "owner": "brattonross",
+  "repo": "blood-apps",
+  "path": "bbot",
+  "repo_id": 1515112847,
+  "first_party": false,
+  "name": "bbot",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": "bbot.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Personal Blood desktop apps",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "2b18d1a47495a50305f8b19a42cf9fe88763a673",
+  "latest_commit": 1798559595,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bbot/README.md",
+  "readme": "# bbot\n\nA small, fast Discord gateway bot written in [Blood](https://github.com/anomalyco/blood), built to be extended.\n\nIt speaks Discord Gateway v10 directly over a WebSocket: hello/identify/resume, heartbeats, sequence tracking, reconnect backoff, and graceful shutdown. Commands run on a worker pool and answer through Discord's REST API, so slow HTTP calls never stall heartbeats or event reads.\n\n## Quick start\n\nRequirements: Blood (tested with 0.0.24), Clang 16+, and a Discord bot token.\n\n1. Create an application and bot in the [Discord Developer Portal](https://discord.com/developers/applications), then copy the bot token.\n2. Invite it with the `bot` scope and permissions `68608` (View Channels, Send Messages, Read Message History):\n\n   ```text\n   https://discord.com/oauth2/authorize?client_id=YOUR_APP_ID&scope=bot&permissions=68608\n   ```\n\n3. Export the token and run:\n\n   ```sh\n   export DISCORD_TOKEN=\"your-bot-token\"\n   blood test\n   blood build --release -o bbot\n   ./bbot\n   ```\n\n4. Try `!help`, `!ping`, `!about`, or `!echo hello`.\n\n### Reading message content in servers\n\nThe default intents are `4609` (`GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES`). That is enough for direct messages, and it avoids privileged intents by default.\n\nPrefix commands in **server channels** need Discord's privileged **Message Content Intent**:\n\n1. In the Developer Portal, open your bot's settings and enable **Message Content Intent**.\n2. Start the bot with the extra bit set:\n\n   ```sh\n   # 4609 + 32768 (MESSAGE_CONTENT) = 37377\n   export DISCORD_INTENTS=37377\n   ```\n\nIf the intent is not enabled in the portal, Discord closes the connection with code `4014` and `bbot` exits with a clear error.\n\n## Commands\n\n| Command | What it does |\n| --- | --- |\n| `!ping` | Replies with how long the message waited in the worker queue. |\n| `!help` | Lists commands. |\n| `!echo <text>` | Repeats text, truncated to fit a Discord message. Mentions are disabled on all replies. |\n| `!about` | Shows bot information. |\n\nChange the prefix with `BBOT_PREFIX` (default `!`).\n\n## Configuration\n\nAll settings are read once at startup from the process environment.\n\n| Variable | Default | Meaning |\n| --- | --- | --- |\n| `DISCORD_TOKEN` | required | Bot token. Never printed or logged. |\n| `DISCORD_INTENTS` | `4609` | Gateway intents bitfield. |\n| `BBOT_PREFIX` | `!` | Text command prefix, 1-16 bytes. |\n| `BBOT_GATEWAY_URL` | `wss://gateway.discord.gg/?v=10&encoding=json` | Gateway endpoint. |\n| `BBOT_API_BASE` | `https://discord.com/api/v10` | REST API base URL. |\n| `BBOT_WORKERS` | `4` | Worker tasks that consume command jobs (1-64). |\n| `BBOT_QUEUE_CAPACITY` | `1024` | Bounded dispatch queue size (1-4096). |\n| `BBOT_POLL_MS` | `250` | Gateway read timeout slice and signal-check interval (25-5000). |\n| `BBOT_SHARD` | unset | Optional `ID/TOTAL`, for example `0/2`. |\n\nIntent bits used by the defaults:\n\n| Intent | Bit | Value |\n| --- | --- | --- |\n| `GUILDS` | `1 << 0` | `1` |\n| `GUILD_MESSAGES` | `1 << 9` | `512` |\n| `DIRECT_MESSAGES` | `1 << 12` | `4096` |\n| `MESSAGE_CONTENT` (privileged) | `1 << 15` | `32768` |\n\nExample: `/etc/bbot.env` for a systemd unit or container environment:\n\n```sh\nDISCORD_TOKEN=...\nDISCORD_INTENTS=37377\nBBOT_PREFIX=!\nBBOT_WORKERS=4\nBBOT_QUEUE_CAPACITY=1024\n```\n\n## Architecture\n\n```text\nDiscord Gateway (WSS)\n        |\n        v\ngateway_loop.blood     one reader: handshake, heartbeats, resume, reconnect, signals\n        |\n        | bounded MPMC channel, non-blocking try_send\n        v\nworker.blood           N workers: parse command -> call REST -> reply\n        |\n        v\nrest.blood             Discord REST over pkg/http's pooled, keep-alive client\n```\n\nWhy it is built this way:\n\n- **The gateway loop never blocks on REST.** It only reads frames, parses them, handles heartbeats, and tries to enqueue jobs. A slow response cannot cause a missed heartbeat.\n- **Bounded queue with load shedding.** When the queue is full, new message events are dropped and a throttled warning is logged instead of building unbounded latency. Capacity up to 4096 uses the channel's fast ring path.\n- **Pooled REST calls.** Workers share the `http.Client` connection pool from `http.Client.Host`; replies run concurrently across `BBOT_WORKERS` tasks.\n- **Small hot path.** Gateway payloads decode straight into typed values with `std.json.Cursor`, without building a generic JSON tree. Payloads encode from typed structs with `@derive(std.Json)`.\n- **Resumable sessions.** The loop retains `session_id`, the resume URL, sequence number, and last event. Transport drops and most close codes reconnect to the resume URL; fatal close codes exit instead of spinning.\n- **Heartbeat safety.** The first heartbeat uses jitter; a missed ACK before the next heartbeat triggers a resume instead of waiting forever.\n- **Graceful shutdown.** `SIGINT`/`SIGTERM` are checked on the gateway's poll slice. The bot sends WebSocket close `1000`, closes the job queue so workers drain and exit, then closes the signal watcher.\n- **Sharding hook.** `BBOT_SHARD=id/total` adds the shard field to Identify. For sharded deployments run one process per shard (`0/N`, `1/N`, ...); see the roadmap below for automatic shard management.\n\n### Files\n\n| File | Responsibility |\n| --- | --- |\n| `main.blood` | Startup, signal watcher, job channel, worker pool, shutdown, exit status. |\n| `gateway_loop.blood` | Live gateway connection: connect, heartbeat timer, dispatch, reconnect, resume. |\n| `gateway.blood` | Gateway constants, payload encode/decode, close-code policy, backoff, session state. |\n| `rest.blood` | `Api` and `send_message`, including mention suppression and error mapping. |\n| `worker.blood` | Worker loop and command execution. |\n| `commands.blood` | Command parsing, command table, help/about/echo rendering. |\n| `config.blood` | Environment parsing and validation. |\n| `*_tests.blood` | Unit tests for protocol, config, commands, REST, and worker behavior. |\n\n## Adding a command\n\nSay you want `!hello`:\n\n1. **Declare and parse it** in `commands.blood`:\n   - Add `Hello` to `pub enum Command`.\n   - Recognize `\"hello\"` in `parse_command`.\n   - Add a `CommandSpec` to `command_specs()` and bump the array length from `4` to `5`.\n2. **Handle it** in `worker.blood` inside `process_job`:\n   - For a fixed reply, call `reply(api, channel_id, \"Hello!\")`.\n   - For dynamic text, add a pure helper in `commands.blood` (like `help_text`) and test it.\n   - For a new Discord API call, add a function in `rest.blood` using `send_message` as the model.\n3. **Test it** in `commands_tests.blood` and `worker_tests.blood`, then run:\n\n   ```sh\n   blood test\n   blood check\n   blood lint\n   blood build --release -o bbot\n   ```\n\nCommand replies already set `allowed_mentions.parse = []`, so user-controlled text (such as `!echo`) cannot ping `@everyone`, roles, or users.\n\n## Extending further\n\n- **Slash commands:** parse `application.id` from READY, register commands with `PUT /applications/{id}/commands`, decode `INTERACTION_CREATE` as a new `Event` variant, enqueue an interaction job, and respond through the interaction callback endpoint. The worker/job split is already the right place for the HTTP work.\n- **More REST endpoints:** add typed request/response bodies and functions in `rest.blood`. Reuse `Api` so authorization and timeouts stay in one place.\n- **Per-route rate limiting:** Discord REST buckets are per route/major parameter. Add a small scheduler keyed by bucket in `rest.blood`; keep it off the gateway reader thread.\n- **Automatic sharding:** query `GET /gateway/bot` for `shards` and `session_start_limit`, then either run one process per shard under a supervisor or extend `main.blood` to launch several gateway loops, one per shard.\n- **Replay deduplication:** after a resume Discord can replay dispatches. Keep a bounded recent-message set before the worker queue if duplicate replies matter for your commands.\n- **Persistent session state:** store the session id, sequence, and resume URL if you want resumes to survive a process restart.\n- **Metrics and tracing:** count queue depth, dropped jobs, reconnect reasons, and REST latency around `Sink.try_send` and `send_message`.\n\n## Security and deployment notes\n\n- Never commit or log `DISCORD_TOKEN`. `Config.summary` and startup logs deliberately exclude it.\n- The gateway client is fail-closed: it requires `wss://` and rejects private addresses. Do not point `BBOT_GATEWAY_URL` at `ws://` or loopback for production.\n- Blood's TLS and cryptography packages are currently **pre-alpha and unaudited**. This bot uses them for `wss://` and HTTPS; review that risk before deploying to production.\n- In containers or under systemd, send `SIGTERM` and allow a short stop timeout (the bot tries to close the socket and drain workers cleanly). `BBOT_POLL_MS` bounds how quickly a signal is noticed while connected.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

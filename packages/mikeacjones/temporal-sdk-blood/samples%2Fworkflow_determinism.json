@@ -1,0 +1,56 @@
+{
+  "key": "mikeacjones/temporal-sdk-blood/samples/workflow_determinism",
+  "owner": "mikeacjones",
+  "repo": "temporal-sdk-blood",
+  "path": "samples/workflow_determinism",
+  "repo_id": 1517777846,
+  "first_party": false,
+  "name": "samples.workflow_determinism",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "temporal",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Temporal Blood SDK (unofficial)",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "durable-execution",
+    "microservices",
+    "open-source",
+    "orchestration",
+    "temporal-sdk"
+  ],
+  "default_branch": "main",
+  "latest_sha": "2421cb20dba64052e2bc11553c48a4a5fc2f9202",
+  "latest_commit": 1798621770,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "samples/workflow_determinism/README.md",
+  "readme": "# `samples.workflow_determinism` (Tier A — Hermetic)\n\nPure-Blood Tier A sample demonstrating Temporal's workflow determinism primitives executed through a deterministic virtual-time workflow harness with zero host capabilities, zero FFI, zero real sleeps, and zero external Temporal server dependencies.\n\n## Compile-Time Determinism (`caps: []`)\n\nIn `temporal-sdk-blood`, workflow determinism is enforced statically by Blood's capability and effect system:\n\n- `samples/workflow_determinism/package.blood` declares `caps: []` and depends only on `temporal` (no `Fs`, `Net`, `Clock`, `Random`, `Env`, `Process`, or `allow_ffi`).\n- Every workflow entry point (`run`, `run_order_workflow`, `run_deprecated_patch_workflow`) and workflow helper (`next_uuid4`) declares **only** `needs { temporal.workflow.Workflow }`.\n- Virtual time (`now`, `sleep`), run-seeded randomness (`random_u64`, `uuid4`), patching (`patched`, `deprecate_patch`), and contract-verified activity calls (`@derive(temporal.Activities)` `OrdersActivities` + `execute_activity`) flow strictly through `temporal.workflow.Workflow` and `DataConverter`.\n- Activity test doubles are swapped declaratively with Blood `provide` layers (`OrdersLive`, `AlternateProcessorActivities`, `FailingPaymentActivities`, `AlwaysFailActivities`) wired through derived `Orders.Dispatch`.\n\n## What It Demonstrates\n\n1. **Durable Timers & Virtual Clock (`workflow_determinism.blood`)**:\n   - `run_order_workflow` pauses on a configurable hold timer (`hold_delay_ms`) and a settlement timer (`SETTLEMENT_DELAY_MS = 250`).\n   - The deterministic harness records `WorkflowCommand.StartTimer` in `temporal.activation.ActivationLedger`, advances virtual time instantaneously, and fires each timer without wall-clock sleeps.\n2. **Typed Activities, Option Validation, & Structured Failures**:\n   - `@derive(temporal.Activities) pub service Orders` emits `OrdersActivities` (`charge_payment_v1`, `charge_payment_v2`, `dispatch_receipt`) and self-stacking `Orders.Dispatch`; `temporal.workflow.execute_activity` encodes `ChargeRequest` / `ReceiptRequest` and decodes `ChargeResponse` / `ReceiptResponse` (`@derive(temporal.Data)`) through `DataConverter`.\n   - Missing `start_to_close_timeout` and `schedule_to_close_timeout` fails deterministically with non-retryable `InvalidActivityOptions` **before** emitting any `ScheduleActivity` command.\n   - Simulated activity failures propagate typed `temporal.Failure` values with preserved `error_type` and multi-level cause chains (`Failure.chain_len()`, `Failure.root_cause()`).\n3. **Deterministic PRNG & RFC 9562 UUID v4**:\n   - `Workflow.random_u64()` and `next_uuid4()` are backed by `temporal.workflow.DeterministicRandom` (SplitMix64) seeded per activation.\n   - Verified draw-for-draw against `DeterministicRandom.next_u64()` / `next_uuid4()` and across arbitrary seeds via a `@tag(\"property\")` shrinking test.\n4. **Safe Workflow Evolution (`patched` & `deprecate_patch`)**:\n   - Backed by `temporal.workflow.PatchLedger` and `WorkflowCommand.SetPatchMarker`.\n   - On **v1 replay** (`is_replaying: true`, no patch marker), `Workflow.patched(\"payment-processor-v2\")` returns `false`, runs `charge_payment_v1`, and emits zero `SetPatchMarker` commands.\n   - On **v2 live** or **v2 replay** (with `NotifyHasPatch`), `Workflow.patched(\"payment-processor-v2\")` is evaluated before the first durable timer/activity command, returns `true`, runs `charge_payment_v2`, and emits exactly one `SetPatchMarker { deprecated: false }` even when queried repeatedly.\n   - On **v3 deprecation** (`run_deprecated_patch_workflow`), `temporal.workflow.deprecate_patch(\"payment-processor-v2\")` emits a single `SetPatchMarker { deprecated: true }` idempotently at the same command-log position so v2 histories replay cleanly under v3 without non-determinism.\n\n```mermaid\nflowchart TD\n    START[\"Workflow Activation (is_replaying, notified_patches)\"]\n    CHECK[\"Evaluate PatchLedger.patched(payment-processor-v2)\"]\n    V1[\"v1 Replay: is_replaying=true and not notified\"]\n    V2_LIVE[\"v2 Live or Notified v2 Replay\"]\n    LEGACY[\"Schedule charge_payment_v1 (no SetPatchMarker)\"]\n    PATCHED[\"Emit single SetPatchMarker(deprecated=false) and schedule charge_payment_v2\"]\n    V3[\"v3 Post-Drain Deployment (run_deprecated_patch_workflow)\"]\n    DEPRECATE[\"PatchLedger.deprecate_patch -> single SetPatchMarker(deprecated=true)\"]\n\n    START --> CHECK\n    CHECK -->|\"has_patch = false\"| V1 --> LEGACY\n    CHECK -->|\"has_patch = true\"| V2_LIVE --> PATCHED\n    PATCHED -.->|\"after v1 runs complete\"| V3 --> DEPRECATE\n\n    classDef replay fill:#1e1b4b,stroke:#818cf8,color:#f8fafc,stroke-width:2px\n    classDef live fill:#064e3b,stroke:#34d399,color:#ecfdf5,stroke-width:2px\n    classDef deprecate fill:#172554,stroke:#60a5fa,color:#f8fafc,stroke-width:1.5px\n\n    class V1,LEGACY replay\n    class V2_LIVE,PATCHED live\n    class V3,DEPRECATE deprecate\n```\n\n5. **Failure Routing Policy (`FailureRoutingPolicy`)**:\n   - `default_failure_routing_policy()` and `complete_with_failure_routing(...)` classify failures into:\n     - `FailWorkflow`: allowlisted business failures (`InvalidAmount`, `InsufficientFunds`, `InvalidActivityOptions`) emit `FailWorkflowExecution` and close the workflow (`WorkflowStatus.Failed`).\n     - `FailTask`: task overrides (`ProcessorInvariantViolation`, `SerializationBug`) or unlisted error types return `WorkflowActivationCompletion.Failed` so the workflow stays `Running` and the task retries.\n     - `CancelWorkflow`: cancellation after a workflow cancel signal emits `CancelWorkflowExecution` and closes the workflow (`WorkflowStatus.Canceled`).\n\n```mermaid\nflowchart TD\n    ERR[\"Workflow Failure + workflow_canceled flag\"]\n    CANCEL_Q[\"workflow_canceled and kind == Canceled?\"]\n    TASK_Q[\"error_type in task_failure_error_types?\"]\n    ALLOW_Q[\"allowlist empty or error_type in workflow_failure_error_types?\"]\n    CANCEL_OUT[\"CancelWorkflow -> CancelWorkflowExecution (Status: Canceled)\"]\n    TASK_OUT[\"FailTask -> ActivationCompletion.Failed (Status: Running)\"]\n    FAIL_OUT[\"FailWorkflow -> FailWorkflowExecution (Status: Failed)\"]\n\n    ERR --> CANCEL_Q\n    CANCEL_Q -->|\"yes\"| CANCEL_OUT\n    CANCEL_Q -->|\"no\"| TASK_Q\n    TASK_Q -->|\"yes\"| TASK_OUT\n    TASK_Q -->|\"no\"| ALLOW_Q\n    ALLOW_Q -->|\"yes\"| FAIL_OUT\n    ALLOW_Q -->|\"no\"| TASK_OUT\n\n    classDef cancel fill:#1e1b4b,stroke:#818cf8,color:#f8fafc,stroke-width:2px\n    classDef task fill:#7c2d12,stroke:#fb923c,color:#fff7ed,stroke-width:2px\n    classDef fail fill:#7f1d1d,stroke:#f87171,color:#fef2f2,stroke-width:2px\n\n    class CANCEL_OUT cancel\n    class TASK_OUT task\n    class FAIL_OUT fail\n```\n\n## Running This Sample\n\n```sh\n# Via the sample runner harness (manifest checks + lint + VM + release)\nbash scripts/run-samples.sh --hermetic --sample workflow_determinism\n\n# Direct Blood verification commands\nblood check --all-errors samples/workflow_determinism\nblood lint samples/workflow_determinism\nblood test samples/workflow_determinism --fail-fast\nblood test samples/workflow_determinism --tag property --fuzz 50\nblood test samples/workflow_determinism --release --skip-tag property\nblood test samples/workflow_determinism --release --guard --skip-tag property\n```\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

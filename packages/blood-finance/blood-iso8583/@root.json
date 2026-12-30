@@ -1,0 +1,45 @@
+{
+  "key": "blood-finance/blood-iso8583",
+  "owner": "blood-finance",
+  "repo": "blood-iso8583",
+  "path": "",
+  "repo_id": 1517088174,
+  "first_party": false,
+  "name": "blood_iso8583",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Zero-capability (caps: []), fuzz-hardened ISO 8583:1987 card-network 128-bit bitmap & ASCII/BCD codec in Blood with monotonic PCI-safe redaction by default.",
+  "topics": [
+    "blood-lang",
+    "cards",
+    "fintech",
+    "iso8583",
+    "payments",
+    "pci-dss",
+    "blood-so"
+  ],
+  "default_branch": "main",
+  "latest_sha": "5a36efac2aac2dddf6ce380d120836969dcbabdc",
+  "latest_commit": 1798611453,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n  <picture>\n    <source media=\"(prefers-color-scheme: dark)\" srcset=\"assets/banner-dark.svg\" />\n    <source media=\"(prefers-color-scheme: light)\" srcset=\"assets/banner-light.svg\" />\n    <img src=\"assets/banner-dark.svg\" alt=\"blood-iso8583 — ISO 8583:1987 128-bit bitmap ASCII/BCD card codec with default display masking\" width=\"100%\" />\n  </picture>\n</div>\n\n<p align=\"center\">\n  <strong>ISO 8583:1987 128-bit bitmap ASCII/BCD card codec with default display masking.</strong>\n</p>\n\n<p align=\"center\">\n  <a href=\"https://github.com/anomalyco/blood\"><img src=\"https://img.shields.io/badge/Blood-0.0.26-dc2626?style=flat-square\" alt=\"Blood 0.0.26\" /></a>\n  <img src=\"https://img.shields.io/badge/caps-none%20%5B%5D-dc2626?style=flat-square\" alt=\"caps: []\" />\n  <a href=\"https://github.com/jackrdye/blood-mutants\"><img src=\"https://img.shields.io/badge/mutants-91.25%25-238636?style=flat-square\" alt=\"Mutation kill rate 91.25%\" /></a>\n  <a href=\"LICENSE-MIT\"><img src=\"https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-1f6feb?style=flat-square\" alt=\"MIT OR Apache-2.0\" /></a>\n</p>\n\n<p align=\"center\">\n  <a href=\"#verification--performance-scorecard\">Scorecard</a> ·\n  <a href=\"#install\">Quickstart</a> ·\n  <a href=\"https://github.com/blood-finance\">Blood Finance Org</a>\n</p>\n\n> [!WARNING]\n> **Pre-alpha / unaudited.** Built on pre-alpha `anomalyco/blood` (`v0.0.26`). Not audited and not intended for production real-money funds — use synthetic data only.\n\n## Verification & Performance Scorecard\n\n| Axis | Verified Status (`Blood 0.0.28 #43475fb3` check/lint/test; fuzz/mutants/benches `0.0.26`, Apple M4 Max) |\n| :--- | :--- |\n| **Capability Isolation** | `caps: []` · zero production `needs {}` host services |\n| **Checks & Sanitizers** | `blood check --all-errors` · `0` lint · 8/8 VM & `-O3` · `--guard=underflow` · `--asan` *(note: `--ubsan` also passes, instruments C/ObjC only)* |\n| **Timed VM Fuzzing** | `blood test --fuzz 5s` — **0 failures** (1,142–1,143 edges observed across runs) |\n| **Mutation Testing** | [`blood-mutants`](https://github.com/jackrdye/blood-mutants) unfiltered: **91.25%** (240/263 killed, **0 unviable**, **100%** on `spec.blood`, **98.44%** on `redact.blood`) |\n| **Seeded Boundary Sweeps** | **50/50** native `-O3` prefix-truncation, trailing-byte, and random-byte sweeps (raw & framed) |\n| **Native `-O3` Speed** | `decode_0100_ascii`: **379.8 ns** (vs. Rust `-O3` 272.0 ns — **1.40x Rust**, Python 6,264 ns — **16.5x faster than Python**) — see [bench/compare](bench/compare/README.md) |\n\n## Features & Dialect Conventions (`v0.1.0`)\n\n- **Zero host capabilities (`caps: []`):** Pure wire codec declaring `caps: []` and zero production `needs { ... }` host services.\n- **Display redaction by default (`Spec.iso_1987_default()`):** `std.Show` (`\"$msg\"`), `Message.format_redacted()`, and `Message.format_redacted_with_spec(spec)` mask sensitive fields automatically under the default profile, and once a field's `Sensitivity` is recorded on a `Message`, subsequent `set_field` or `format_redacted_with_spec` calls preserve the strictest recorded sensitivity *(callers passing a custom `Spec.with_override(...)` control the initial sensitivity assigned to newly decoded/inserted fields)*:\n  - **DE2 (PAN):** First 6 + last 4 ONLY when digit-only length ≥ 16 (`411111******1111`); digit-only lengths `5..=15` expose last 4 only (`********2333`); lengths `<= 4` or non-digit inputs mask completely (`****` / `[REDACTED]`)\n  - **DE35 / DE45 (Track 1/2):** `[REDACTED_TRACK]`\n  - **DE52 (PIN Block):** `[REDACTED_PIN]`\n  - **DE48 (Private / CVV2), DE55 (EMV ICC TLV), DE102 (Account ID), and unlisted fields:** `[REDACTED]`\n  - Public fields escape `\\`, `]`, `=`, spaces, and control bytes in formatted output; `Alpha` wire fields enforce printable ASCII (`0x20..=0x7E`).\n  - Raw unmasked values require an explicit opt-in call (`Message.raw_field_unsafe(de)`).\n- **Primary + Secondary 128-bit bitmaps (`DE 2..64`, `66..128`):** Automatic bit-1 chaining for secondary fields (`DE70`, `DE90`, `DE102`, `DE128`); rejects bit-1 set with empty secondary bitmap and rejects tertiary bit 65.\n- **Default 29-field profile & dialect conventions:**\n  - Ships `Spec.iso_1987_default()` (29 common fields; DE14 expiry is `Public`; other fields can be added via fallible `Spec.with_override(...)`).\n  - Odd-length packed BCD numerics are left-padded with a leading `0` nibble; ASCII Binary length prefixes count decoded bytes; Track 2 (DE35) is ASCII `LLVAR`; 2-byte big-endian TCP framing (`encode_framed` / `decode_framed`) excludes the 2-byte length header.\n- **Atomic `encode_into` & seeded boundary fuzzing:** Verified across 50 deterministic seeds of valid-message prefix truncations, trailing-byte appends, and random byte streams (raw & framed, primary & secondary, LLLVAR & Binary) with zero traps.\n\n## Install\n\n```sh\nblood pkg add github:blood-finance/blood-iso8583@v0.1.0 --name blood_iso8583\n```\n\n> Star `blood-iso8583` to keep ASCII/BCD 128-bit bitmap codecs and default PAN/Track/PIN display masking handy.\n\n## Verification & Benchmarks\n\nVerified on Apple Silicon (`macos-arm64`, Blood `0.0.26` `#26b18274`; benchmark timings vary with CPU model and machine load):\n\n```sh\nblood check --all-errors\nblood lint\nblood test\nblood test --release --engine native\nblood test --seeds 0:50 --release --engine native\nblood test --release --guard=underflow\nblood test --release --asan\nblood test --fuzz 5s\nblood bench --samples 10 --min-ms 150\n```\n\n- **Sanitizers & Fuzzing:** Clean across 8 test blocks under `--guard=underflow`, `--asan`, 50/50 seeded native `-O3` truncation/random sweeps, and timed VM `--fuzz 5s` (0 failures).\n- **Mutation Testing:** Verified unfiltered with [`jackrdye/blood-mutants`](https://github.com/jackrdye/blood-mutants) (`blood-mutants --repo . --workers 8`) at **91.25% raw kill rate (240/263 viable mutants, 0 unviable, 0 timeouts)** — `spec.blood` **100%** (22/22), `redact.blood` **98.44%** (63/64), `types.blood` **89.47%** (51/57), `codec.blood` **86.67%** (104/120).\n\n| Benchmark | Sampled Median (`-O3`, quiet M-series) | Peak RSS | Notes |\n| :--- | ---: | ---: | :--- |\n| `blood_iso8583.bench_decode_0100_ascii` | **287.9 ns/iter** | 1.8 MiB | Full 10-field `0100` Auth Request ASCII decode (~3.47M msgs/sec) |\n| `blood_iso8583.bench_roundtrip_0100_bcd` | **551.8 ns/iter** | 1.8 MiB | Full `0100` packed BCD encode + decode roundtrip (~1.81M roundtrips/sec) |\n\n## Contributing & Security\n\nSee [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).\n\n## License\n\nDual-licensed under **`MIT OR Apache-2.0`** ([LICENSE-MIT](LICENSE-MIT) / [LICENSE-APACHE](LICENSE-APACHE)).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

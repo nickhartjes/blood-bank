@@ -1,0 +1,72 @@
+{
+  "key": "lassenordahl/blood-earcut",
+  "owner": "lassenordahl",
+  "repo": "blood-earcut",
+  "path": "",
+  "repo_id": 1508395157,
+  "first_party": false,
+  "name": "blood_earcut",
+  "version": "0.2.1",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Blood port of Mapbox's earcut: polygon triangulation with holes, plus 3D polygons and extrusion",
+  "topics": [
+    "3d",
+    "blood",
+    "blood-lang",
+    "ear-clipping",
+    "earcut",
+    "extrusion",
+    "geometry",
+    "geospatial",
+    "polygon",
+    "triangulation",
+    "blood-language",
+    "computational-geometry",
+    "geojson",
+    "graphics",
+    "mesh",
+    "mesh-generation",
+    "polygon-triangulation",
+    "tessellation",
+    "blood-library",
+    "mapbox-earcut"
+  ],
+  "default_branch": "main",
+  "latest_sha": "933e8da1235f0e67005e534105018e8f31dc42e7",
+  "latest_commit": 1798586865,
+  "versions": [
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-earcut\n\n[![The buildings of Lower Manhattan in red, seen from above and to the side.](site/preview/card.png)](https://lassenordahl.github.io/blood-earcut/)\n\nPolygon triangulation with holes for [Blood](https://blood-lang.org): turns GeoJSON and other map\npolygons, building footprints, floor plans and font outlines into triangles for rendering. A port of\n[Mapbox's earcut](https://github.com/mapbox/earcut), with 3D polygons and extrusion added.\n\nWithout `refine`, it returns the same triangles in the same order as earcut 3.3.0\n([comparison](#output-compared-with-earcut)). The port adds:\n\n- `triangulate_3d`: triangulates a planar polygon in 3D, such as a wall or a roof\n- `extrude`: turns a polygon into a closed solid mesh\n- `Options.conforming`: keeps collinear points, so adjacent polygons meet without T-junctions\n- `Cutter`: reuses its memory between calls\n\n[Demos](https://lassenordahl.github.io/blood-earcut/) · [API reference](https://lassenordahl.github.io/blood-earcut/docs/)\n\n## Install\n\n```sh\nblood pkg add github:lassenordahl/blood-earcut@v0.2.1 --name=blood_earcut\nblood pkg add math\n```\n\nThe package is named `blood_earcut` because Blood package names can't contain hyphens.\n\n## Use\n\n```blood\nnamespace room\n\npub fn main() needs { std.sys.Host } fails { std.sys.IoError, blood_earcut.Error } {\n    // A 6 by 4 floor with a rectangular hole for the stairs.\n    let outline: Vec<math.Vec2> = [\n        math.Vec2.new(0.0, 0.0), math.Vec2.new(6.0, 0.0)\n        math.Vec2.new(6.0, 4.0), math.Vec2.new(0.0, 4.0)\n    ]\n    let stairs: Vec<math.Vec2> = [\n        math.Vec2.new(4.0, 1.0), math.Vec2.new(5.0, 1.0)\n        math.Vec2.new(5.0, 3.0), math.Vec2.new(4.0, 3.0)\n    ]\n    let floor = blood_earcut.flatten([outline, stairs])\n\n    // Indices into `floor.points`, three per triangle.\n    let triangles = blood_earcut.triangulate(floor.points, floor.holes)?\n    std.sys.Stdio.write_out(\"${triangles.len() / 3} triangles\\n\")?\n\n    // The same floor, extruded to a thickness of 0.2.\n    let points = [math.Vec3.new(p.x, p.y, 0.0) for p in floor.points]\n    let slab = blood_earcut.extrude(points, floor.holes, math.Vec3.new(0.0, 0.0, 0.2))?\n    std.sys.Stdio.write_out(\"${slab.indices.len() / 3} triangles in the slab\\n\")?\n}\n```\n\n### Your own point type\n\n`triangulate_with` reads the points through a function, so they can be in any layout, and nothing has\nto be converted or copied first. Coordinates are `f64`. For a GeoJSON polygon in one flat list of\nlongitudes and latitudes:\n\n```blood\n// `coordinates` is a Vec<f64>, and `holes` has the index of each hole's first point.\nlet count = coordinates.len() / 2\nlet triangles = blood_earcut.triangulate_with(count, holes, blood_earcut.Options {}) { i =>\n    (coordinates[i * 2], coordinates[i * 2 + 1])\n}?\n```\n\n### All functions\n\n| Task | Call |\n|---|---|\n| Triangulate a 2D polygon | `triangulate(points, holes)?` |\n| Triangulate a planar polygon in 3D | `triangulate_3d(points, holes)?` |\n| Extrude a polygon into a solid | `extrude(points, holes, by)?` |\n| Triangulate points in another layout, or in `f64` | `triangulate_with(count, holes, options) { i => (x, y) }?` |\n| Convert a list of rings to points and hole indices | `flatten(rings)` |\n| Get the normal of an outline | `facing(outline)` |\n| Refine to a Delaunay triangulation | `triangulate(points, holes, Options { refine: true })?` |\n| Keep collinear points | `triangulate(points, holes, Options { conforming: true })?` |\n| Triangulate many polygons with the same memory | `Cutter.new()`, then `cutter.triangulate(points, holes)?` |\n| Get the area error of the last triangulation | `cutter.deviation()` |\n\n[`examples/print`](https://github.com/lassenordahl/blood-earcut/blob/main/examples/print/main.blood)\nextrudes a plate with screw holes and writes it as an STL file.\n\n## Notes\n\n- `points` contains the outline, followed by each hole. `holes` contains the index of each hole's\n  first point. `flatten` builds both from a list of rings.\n- The result is a list of indices into `points`, three per triangle.\n- Rings can have either winding order. 2D triangles are always counterclockwise with y up. 3D\n  triangles face the side from which the outline is counterclockwise.\n- Don't repeat the first point at the end of a ring. `triangulate` accepts it, but `extrude` keeps\n  both copies.\n- Each call takes one outline. Call it once per polygon for a multipolygon.\n- Self-intersecting polygons are triangulated on a best-effort basis, as in Mapbox's earcut, and\n  `extrude` can't return a closed mesh for them. `deviation` returns the relative area error. It is\n  below 0.000001 for a valid polygon, but some invalid polygons are also below that.\n- Collinear points may be left out of the triangles unless `conforming` is set. Adjacent polygons\n  need the same points along their shared edge to meet without cracks.\n- 3D points may be slightly off the plane. An outline with zero area returns no triangles.\n- The slice returned by a `Cutter` is valid until its next call. The functions without a `Cutter`\n  return a `Vec`.\n\n## Speed\n\nTimes in milliseconds; lower is better. Best of nine runs, single-threaded, on an Intel i9-11900K\nunder Linux.\n\n| Job | blood-earcut | [earcut](https://crates.io/crates/earcut) 0.4.12, Rust | [earcut](https://github.com/mapbox/earcut) 3.3.0, JS |\n|---|---:|---:|---:|\n| 119,680 map polygons | **191** | 230 | 510 |\n| The 89,187 of those with 12 points or fewer | 13 | **9** | 27 |\n| One polygon with 889 holes | **14** | 125 | 262 |\n| The map polygons, with Delaunay refinement | **293** | 341 | 659 |\n| The map polygons, as vertical polygons in 3D | **194** | 244 | 525 |\n\nThe map polygons are from [Mapbox's own benchmark](https://github.com/mapbox/earcut/tree/main/bench).\nAll three libraries return the same number of triangles. earcut in JS has no 3D function, so its last\nrow includes a projection to 2D. `bench/run.sh` runs the benchmark.\n\n### Output compared with earcut\n\n`bench/same.sh` compares every index with the output of earcut 3.3.0, without `refine`:\n\n| Polygons | Different |\n|---|---:|\n| 119,680 map polygons | 0 |\n| 244: earcut's own tests, each in four rotations | 0 |\n| 200,000 generated, with touching holes | 0 |\n| 200,000 generated, mostly self-intersecting | 36 |\n\nThe 36 differences come from ties that the two libraries break differently. With `refine`, the\nnumber of triangles is the same, but the triangles can differ.\n\n## Credits\n\n- [earcut](https://github.com/mapbox/earcut) by Mapbox ([ISC license](https://github.com/mapbox/earcut/blob/main/LICENSE)).\n  Hole joining, ear clipping, the handling of self-intersections, Delaunay refinement, `flatten` and\n  `deviation` are ported from it. For finding points inside an ear, this port uses a tree of bounding\n  boxes instead of earcut's z-order curve.\n- earcut is based on [FIST: Fast Industrial-Strength Triangulation of Polygons](https://www.cosy.sbg.ac.at/~held/projects/triang/triang.html)\n  by Martin Held and [Triangulation by Ear Clipping](https://www.geometrictools.com/Documentation/TriangulationByEarClipping.pdf)\n  by David Eberly.\n- Demo data: country borders from [Natural Earth](https://www.naturalearthdata.com), and building\n  footprints from [NYC Open Data](https://data.cityofnewyork.us/d/5zhs-2jue).\n\n## Related libraries\n\n- [bloodvh](https://lassenordahl.github.io/bloodvh/): raycasts, overlap tests and closest points on triangle meshes\n- [blood-meshoptimizer](https://lassenordahl.github.io/blood-meshoptimizer/): mesh simplification, levels of detail and vertex cache optimization\n- [geo](https://github.com/adonm/blood-geo): GeoJSON, WKT and WKB, polygon clipping and joining, map projections\n- [geoio](https://github.com/adonm/blood-geoio): Shapefile, FlatGeobuf, GeoPackage and other map files\n- [pmtiles](https://github.com/adonm/blood-pmtiles): PMTiles and MBTiles map tiles\n\n## Versions\n\nTested with Blood 0.0.19, 0.0.21, 0.0.22 and 0.0.26. 0.2.x releases have no breaking changes. See the\n[changelog](https://github.com/lassenordahl/blood-earcut/blob/main/CHANGELOG.md).\n\n## License\n\n[MIT](https://github.com/lassenordahl/blood-earcut/blob/main/LICENSE). The ISC license of\n[Mapbox's earcut](https://github.com/mapbox/earcut) is in\n[`NOTICE`](https://github.com/lassenordahl/blood-earcut/blob/main/NOTICE). This project is not\naffiliated with Mapbox.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

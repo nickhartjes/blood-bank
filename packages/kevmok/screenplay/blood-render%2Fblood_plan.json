@@ -1,0 +1,61 @@
+{
+  "key": "kevmok/screenplay/blood-render/blood_plan",
+  "owner": "kevmok",
+  "repo": "screenplay",
+  "path": "blood-render/blood_plan",
+  "repo_id": 1441921820,
+  "first_party": false,
+  "name": "blood_plan",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "timeline",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Scripted, agent-friendly screen recordings of web apps with smooth cursor, zoom and framing. Runs headless.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "6f9c7d4b2f8d40de38f7b0924d5ab283e3a9e1d7",
+  "latest_commit": 1798513737,
+  "versions": [
+    "v0.8.2",
+    "v0.8.1",
+    "v0.8.0",
+    "v0.7.0",
+    "v0.6.1",
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.0",
+    "v0.3.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-render/blood_plan/README.md",
+  "readme": "# blood_plan\n\nThe contract between screenplay and `screenplay-gpu`, its GPU renderer in Blood. screenplay plans every frame in TypeScript, writes the plan to one JSON file and runs `screenplay-gpu render <plan.json>`. This package reads that file, checks it, and formats what the renderer answers on stdout. It is pure Blood: no FFI, and `std.sys.Fs` only to load a plan.\n\nThe other side is [`src/compositor/blood-bridge.ts`](../../src/compositor/blood-bridge.ts), whose `RenderPlanV1` has every field.\n\n```blood\nlet plan = blood_plan.load(path)?            // fails { blood_plan.PlanError }, needs { std.sys.Fs }\nlet files = plan.source_files()              // each source frame once, in the order it is needed\nfor frame in plan.frames { .. }              // draw frame.instruction, show it frame.repeat times\nstd.sys.Stdio.write_out(blood_plan.format_progress(done, plan.total_frames()))?\nstd.sys.Stdio.write_out(blood_plan.format_done(stats))?\n```\n\n## The plan\n\n- **Unknown keys are refused**, at any depth, since leaving one out would draw a wrong picture. So a new key needs a change on both sides, and a change of meaning a new `version`. The version is read first: a plan of another one fails with `plan_version`, whatever else is in it.\n- **Paths are absolute**, but for each instruction's `file`, which is in `framesDir`. A take in chapters has files such as `chapters/01/frames/f000001.jpg`.\n- **Time.** Output frame `n` comes on at `floor(n * 1e9 / fps)` ns. `fps` counts as the exact fraction its decimal text names (23.976 is 23976/1000). A frame's `ptsNs` is that for the frames shown before it, and its `durationNs` runs to the next one's, so durations differ by 1 ns and add up exactly. `load` checks every one.\n- **Repeats.** Neighbouring frames that would come out the same are one entry with a `repeat`. The file still has every output frame, or one frame of that duration.\n- **`false` and `null`.** `setup.shadow` and `device.shadow` are a shadow or `false`. `cursor`, `hud`, `bar` and `maxBytes` are `null` for none. Optional keys (`url`, `redact`, `blur`, ...) are left out, or `null` for `device`, `spotlight`, `caption` and `card`.\n- **`background`** is `{\"css\"}` or `{\"image\", \"fit\"?}`. The CSS is a colour or layered `linear-gradient`s and `radial-gradient`s, as `src/compositor/background.ts` reads them. screenplay rasterises anything else to an image first.\n- **Colours** are CSS text as the look gives them. The defaults are hex and `rgba()`, but a theme, cursor or shadow can have any CSS colour.\n- **`blur`** counts only with 2 samples or more (`Instruction.is_blurred`). The frame is then their average, each drawn with its own cursor, and `cam` and `cursor` are not drawn.\n- **`fade.from`** is drawn whole, then this frame over it at `alpha`. It is never a crossfade itself.\n- **Encoders.** `mp4` takes `videotoolbox` or `x264`, and `gif` takes `blood_gif` or `gifski`. `yuv420p` and `rgba` are raw frames and ignore the encoder. `lossless` never comes with `videotoolbox` or a `maxBytes`.\n- **`maxBytes`** is for this file alone: room for the sound screenplay muxes in later is already taken off. The renderer keeps the plan's size and frame rate, and screenplay warns about a file that ends up over.\n\n## The answer\n\nOne JSON object a line on stdout, and nothing else there; logs go to stderr. Any number of `progress`, then one `done` or one `error`:\n\n```json\n{\"event\":\"progress\",\"frame\":120,\"total\":600}\n{\"event\":\"done\",\"frames\":600,\"drawn\":210,\"decoded\":84,\"wallMs\":412,\"decodeMs\":85,\"drawMs\":110,\"encodeMs\":217,\"bytes\":2451020}\n{\"event\":\"error\",\"code\":\"plan_version\",\"message\":\"...\"}\n```\n\n`format_progress`, `format_done` and `format_error` end their line with a newline. screenplay takes a render as done only when the exit status is 0, `frames` is the plan's total with repeats, and `bytes` is the size of the file at `outputPath`. A refused plan has the code `plan_unreadable`, `plan_malformed`, `plan_version`, `plan_invalid` or `plan_timing` (`PlanError.format_event`).\n\n## Try it from screenplay\n\n`SCREENPLAY_RENDERER=blood` renders with the binary `SCREENPLAY_GPU_BINARY` names, or the one in `@screenplay-video/native-darwin-arm64`, or a build at `blood-render/target/{release,debug}/screenplay-gpu` or `blood-render/target/screenplay-gpu`. Where it can't (a WebM or WebP, a GIF with `loop: false` or fewer colours, no binary) it says so and draws with Skia. `SCREENPLAY_RENDERER=blood-only` fails instead. A render that starts and then fails is an error either way.\n\n## Tests\n\n```sh\nblood test && blood check && blood lint src/\n```\n\n`src/exported_plans_tests.blood` is written by `test/blood-bridge.test.ts` from the real exporter, and that test fails when the two differ. After a change to the plan, run `bunx vitest run -u test/blood-bridge.test.ts`, then `blood test`.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "kevmok/screenplay/blood-render/screenplay_gpu"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

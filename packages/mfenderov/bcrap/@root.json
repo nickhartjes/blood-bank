@@ -1,0 +1,42 @@
+{
+  "key": "mfenderov/bcrap",
+  "owner": "mfenderov",
+  "repo": "bcrap",
+  "path": "",
+  "repo_id": 1515685999,
+  "first_party": false,
+  "name": "bcrap",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bcrap.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "CRAP scores for Blood functions: cyclomatic complexity and Blood test reachability.",
+  "topics": [
+    "blood",
+    "complexity",
+    "crap",
+    "static-analysis"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9d94e1e22f64b80c27e7a443d1bd3d3947c9af5e",
+  "latest_commit": 1798532934,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bcrap\n\nCRAP scores for [Blood](https://github.com/anomalyco/blood) functions, written in Blood.\n\n`bcrap` scans `.blood` source files, computes cyclomatic complexity per `fn`, and combines it\nwith test reachability to rank risky functions.\n\nThe CRAP score of a function is:\n\n```\ncomplexity² × (1 − coverage/100)³ + complexity\n```\n\nAt 100% coverage a function scores its complexity; an uncovered function of complexity 10\nscores 110.\n\n## Coverage\n\nBlood has no coverage-profile output (nothing like a line coverage file). `bcrap` uses Blood's\nown test reachability instead: for every function symbol it asks the Blood toolchain\n\n```sh\nblood test --list <symbol>\n```\n\nand treats the function as covered (`100.0%`) when at least one test reaches it, uncovered\n(`0.0%`) otherwise. This is binary reach coverage, not statement coverage — it answers \"does any\ntest reach this function?\", which is exactly the signal Blood itself uses to skip unaffected\ntests.\n\nBecause of that, `--reach` is required, and the command runs in the current directory: run\n`bcrap` from the Blood project root with `blood` on `PATH`.\n\n## Build\n\nRequires [Blood](https://github.com/anomalyco/blood) (tested with v0.0.26) and Clang 16+.\n\n```sh\nblood build bcrap.main -o bcrap\n```\n\nOr run from source:\n\n```sh\nblood run -- --reach .\n```\n\n## Usage\n\n```sh\nbcrap --reach ./...\nbcrap --reach -max 12 ./...\nbcrap --reach -max 12 -v ./...\nbcrap --reach -json ./...\nbcrap --reach -exclude '*_tests.blood' ./...\n```\n\nRunning it on itself (`bcrap --reach -exclude '*_tests.blood' -max 40 .`):\n\n```\n       CRAP     Complexity   Coverage   Function                                 Location\nFAIL   90.0     9            0.0%       main                                     main.blood:3\nFAIL   44.0     44           100.0%     scan_body                                scan/analyzer.blood:691\n\nAverage CRAP: 8.6 | Functions: 91 | Above 40: 2\n\nFAIL: 2 function(s) exceed max CRAP score 40\n```\n\n| Flag | Meaning |\n| --- | --- |\n| `--reach` | Cover functions by Blood test reachability (`blood test --list`). Required |\n| `-max N` | Max allowed CRAP score. Without it, the summary uses 30 as its threshold. With it, only violations print unless `-v` is set, and the exit code is 1 when any function exceeds it |\n| `-v` | Print every function, not just violations |\n| `-json` | Print the result as JSON |\n| `-exclude PATTERN` | Drop files matching the glob (repeatable; matched against both the path and the base name) |\n| `-version` | Print the version and exit |\n| `PATH...` | Directories or `.blood` files to scan; a trailing `/...` is stripped. Default `.` |\n\nExit codes: `0` success (also `-h` / `-help`), `1` threshold exceeded or analysis error, `2` flag error or missing `--reach`.\n\n## What counts\n\n**Functions.** Every `fn` with a body: free functions, `pub`/`priv`, `Type.method` companions,\nfunctions inside `impl` blocks, `layer` blocks, and trait defaults. Service declarations and\ntrait signatures have no body and produce nothing. `test \"...\"` blocks are not scored.\n\n**Complexity.** Base 1 for every function, plus one for each:\n\n- `if`, `for`, `while`, `loop`\n- `&&`, `||`, `??`\n- `=>` directly inside a `match` or `catch` arm block (one per arm; guards add their `if`;\n  closures, struct patterns and arrows in strings do not count)\n\nEverything inside the body counts, including nested closures. Signature tokens (`requires`,\n`needs`, `fails`, `ensures`) do not count.\n\n**Test reach.**\n\n- Free functions and methods: symbol `<namespace>.<name>`, e.g. `bcrap.crap_score` or\n  `demo.Line.total`.\n- Functions inside `impl Trait for Type`: symbol `<namespace>.<Trait>_for_<Type>`, e.g.\n  `bcrap.Show_for_CoverError`; all ops of the impl share it.\n- Functions inside `layer` blocks and trait defaults cannot be queried by symbol: they are\n  reported as unreached.\n- An unknown symbol (or a project Blood cannot load) counts as unreached.\n\n## How it works\n\nOne Blood package (`namespace bcrap`), grouped into plain subfolders. Under Blood's current\nfolder rule a plain subfolder keeps the package namespace, so every file still declares\n`namespace bcrap` and there are no dotted child namespaces.\n\n| File | Role |\n| --- | --- |\n| `package.blood` | Package manifest (`bcrap`, entry `bcrap.main`) |\n| `main.blood` | Entry point: argv, stdout/stderr, exit code |\n| `paths.blood` | Base names, glob matching, UTF-8 rune width |\n| `cli/args.blood` | Flag parser (`--reach`, `-max`, `-v`, `-json`, `-exclude`, `-version`, paths) |\n| `cli/run.blood` | Walk `.blood` files, analyze, query reach, join, report |\n| `scan/analyzer.blood` | Blood lexer + function/complexity scanner |\n| `reach/query.blood` | Runs `blood test --list` and parses the `listed=N` footer |\n| `score/crap.blood` | CRAP formula, reach join, filtering, sorting |\n| `report/format.blood` | Table/JSON formatting, summaries, float formatting |\n| `*_tests.blood` | Tests, one file beside each module |\n\n## Development\n\n```sh\nblood check\nblood test\n```\n\nCI runs `blood check`, `blood test`, and `blood build` on Linux x86-64. Pushing a `v*` tag\npublishes `bcrap-linux-x86_64` and `bcrap-macos-arm64` binaries.\n\n## Known limitations\n\n- Coverage is binary test reachability, not statement coverage. A function reached by one\n  test at the top scores the same as one executed in every branch.\n- `--reach` runs one `blood test --list` per unique function symbol and needs a loadable Blood\n  project in the current directory. Large repositories pay one CLI call per symbol.\n- Layer ops and trait defaults are reported unreached because Blood has no direct symbol\n  query for them.\n- `-max` accepts decimal floats only (no hex-float or underscore literals); overflow like\n  `1e309` is rejected.\n- The Blood scanner is lexer-based: syntactically invalid source is read leniently.\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

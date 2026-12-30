@@ -1,0 +1,77 @@
+{
+  "key": "ealdent/blood-eagle/pkg/channels/diagnostics",
+  "owner": "ealdent",
+  "repo": "blood-eagle",
+  "path": "pkg/channels/diagnostics",
+  "repo_id": 1516950477,
+  "first_party": false,
+  "name": "diagnostics",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "channels",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "socket",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A painless web framework written in Blood, inspired by Phoenix framework (Elixir).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b1dceeabc3a41dc80e14ba067ad9db44285a7d8",
+  "latest_commit": 1798564653,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/channels/diagnostics/README.md",
+  "readme": "# Socket diagnostics\n\nA socket owner can opt in to a read-only local inventory and a bounded stream of [channel events](../observations.blood). This package wraps a [socket attachment](../socket/attachment.blood). The hub and socket server have no dependency on the meter or its exporter. Applications that supply their own transport can [drain observations directly](../README.md#inventory-and-events).\n\nTo forward the same batches to a [socket logger](logger/), replace `diagnostics.Hooks.Silent` with the log policy and hook. Without a meter use `diagnostics.Events(batch_size)` as the outer attachment. It forwards events and drain progress without a sampling timer or inventory.\n\n## Wiring\n\nCreate one `Meter` per listener. A shareable HTTP handler can call `meter.snapshot()` from a worker. The owner records events after reads and before mailbox delivery. A graceful drain includes departures from the final sweep. Each call works on a detached snapshot, so rendering and network I/O never hold the meter lock.\n\n```blood\nlet meter = diagnostics.Meter.new(diagnostics.Config { sample_ms: 100 })?\ndefer meter.release()\nprovide { Dashboard(meter), Rooms, socket.Attachment.None,\n          diagnostics.Hooks.Silent, diagnostics.Observe(meter) } {\n    socket.serve_bounded_linked_on(listener, signals, options, workers)?\n}\n```\n\nSee the [inspector](../../../examples/inspector/) for a complete application. For a linked cluster, use `cluster.Attached(cluster)` in place of `socket.Attachment.None`. The observer delegates registration, poll turns, wake checks and cleanup to the inner attachment. For TLS add `secure.Encrypted(owner)` and choose `socket.serve_bounded_using_on`. Pick the guarded variant when using [revocable sessions](../socket/README.md#revocable-application-sessions).\n\nImplement a custom `diagnostics.Hooks` layer instead of `Hooks.Silent` to receive each nonempty batch. The callback is synchronous on the socket thread, outside the registry lock. Bound work and hand off blocking operations. A hook can replace the snapshot exporter with application-specific counters.\n\n```blood\npriv layer Count: diagnostics.Hooks {\n    let failures = std.sync.Atomic.new<u64>(0)\n    fn events(_at_ms: u64, batch: channels.Batch) {\n        failures.store(batch.counts.failures, .Relaxed)\n    }\n}\n```\n\n## Displaying the inventory\n\nUse the optional [socket dashboard](view/) to render the sampled\ninventory, recent event rows and queue depths in an existing application.\nIt takes a snapshot by reference. Keep authorization on the request side\nand take the snapshot on a worker after that check.\n\n## Inspect one socket\n\nSet `Config.peer_queries` to a positive capacity to accept requests\nfrom independent tasks. Obtain a numeric ID from a recent event or\nthe socket inventory. Call `meter.inspect_peer(id)` **after** checking\noperator access, including on retries. The meter never blocks waiting\nfor a socket event or copies the full inventory for this lookup.\n\n| Result | Meaning |\n| --- | --- |\n| `Disabled` | Individual requests are off. |\n| `Pending` | The owner will read this ID at an inventory sampling turn. Retry after the sample interval and bound the wait. |\n| `Busy` | Other requests or unclaimed answers occupy every slot. Back off. |\n| `Ready(sample)` | The caller took the detached answer. Check `sample.result.status`, `sample.result.truncated` and the owner's monotonic `sample.sampled_ms`. |\n\nA lookup reads the [selected peer](../#inspect-one-socket) even when\nthe inventory prefix omitted it. It copies at most 64 committed joins,\nfurther limited by `inventory.memberships`. Counts remain exact at sample\ntime. `Absent` means the peer was missing when sampled. It can disconnect\nbetween a `Connected` sample and the next read.\n\nTo look up the owner of a join, pass a number from `result.joins`\nto `meter.inspect_membership(number)`. Check operator access on this\nroute too. The sample includes the socket and only the selected join\nwhen `inventory.memberships` is positive. A peer can still be connected\nwhen a membership lookup returns `Absent`.\n\nPending and answered queries of both kinds share one capacity. A socket\nand a membership with the same numeric ID occupy distinct slots. Calls\nfor the same kind and ID share one request. Only one caller takes the\nanswer. A later caller may take an unclaimed sample. At each sampling\nturn the owner drops answers aged at least two sampling intervals or\n`answer_ms`, whichever is longer. The default is 1,000 ms. Set a value\nfrom 1 to 60,000 ms and allow for the browser's retry interval.\nA slow reader may need to request another sample. Use a separate meter\nper listener and expose lookups only to callers with the same access.\nNo samples advance after the owner stops.\n\nSee the [protected HTTP example](../../../examples/inspector/#inspect-one-socket)\nfor status codes and retry behavior.\n\n## Shutdown progress\n\nThe observer saves one [WebSocket drain report](../socket/#watching-a-drain).\nRead `meter.drain_progress()` while the owner shuts down or after the\nlistener returns and before releasing the meter. The result stays `None`\nif the owner never began draining a WebSocket. Each new report replaces\nthe last one without consuming a slot in the channel event history.\nThe HTTP listener stops accepting before the first report.\n\nA `diagnostics.Hooks` layer can also implement the optional\n`draining(status: socket.DrainProgress)` callback. The meter publishes the\nlatest value before invoking that callback outside its lock. A callback\nmay read the meter, but must not wait for more owner events. The\n[inspector example](../../../examples/inspector/#shutdown-report)\nwrites the final aggregate after the listener exits.\n\n## Cost and semantics\n\n| Configuration | Default | Accepted values |\n| --- | ---: | --- |\n| `batch` | 256 | 1 to 4,096 event records between owner turns |\n| `recent` | 64 | 0 to 1,024 recent events in delivery order |\n| `peer_queries` | 0 | 0 to 16 simultaneous individual lookups. A positive capacity enables the membership number index |\n| `sample_ms` | 250 | 1 to 60,000 milliseconds between inventory scans |\n| `inventory.sockets` | 256 | 0 to 4,096 rows |\n| `inventory.memberships` | 1,024 | 0 to 16,384 rows |\n\nA queue at capacity drops new records while retaining cumulative counts. `dropped` measures that loss. The recent history overwrites its oldest record on wrap. Set the history and both row limits to zero for totals alone.\n\nInventory counts include all local sockets, active local channels and their memberships, even when row limits truncate the result. `remote_nodes` counts attached peers. Queue sizes cover packets still owned by the hub. The event timestamp is the owner's monotonic millisecond reading at batch delivery. Counters can be newer than the rows. They reset after listener restart. The meter provides no persistent audit trail.\n\nThe [Prometheus exporter](prometheus.blood) emits seven fixed event labels and aggregate measurements. The snapshot also contains transport and reason enums and process-local numeric IDs. No topic name, request data, application event name, payload or credential enters a record. Restrict access because membership and activity can reveal usage patterns. The observer covers recognized socket requests and channel activity. Ordinary HTTP, TCP admission and TLS negotiations are outside the channel counters.\n\nRun `blood test pkg/channels/diagnostics` for sampling, ring wrap, callback and validation tests. The [live comparison](../../../tests/chat/inspection_bench.py) measures the same executable with and without observation.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "ealdent/blood-eagle/examples/inspector",
+    "ealdent/blood-eagle/pkg/channels/diagnostics/view",
+    "ealdent/blood-eagle/tools/gallery"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

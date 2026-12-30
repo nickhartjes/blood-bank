@@ -1,0 +1,37 @@
+{
+  "key": "vampirichq/vamp_filters",
+  "owner": "VampiricHQ",
+  "repo": "vamp_filters",
+  "path": "",
+  "repo_id": 1516937383,
+  "first_party": false,
+  "name": "vamp_filters",
+  "version": "0.0.1",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Allowlisted typed query filters for Vampiric and Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "e6408789e74205e2eef82fae00f1b6788fa0242d",
+  "latest_commit": 1798598802,
+  "versions": [
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# vamp_filters\n\nParse a small set of public search fields into typed Blood values. The package has no dependencies, runtime effects or SQL generator. It uses the field and predicate spelling from [Ransack simple mode](https://activerecord-hackery.github.io/ransack/getting-started/simple-mode/). A rule grants exactly one [predicate](https://activerecord-hackery.github.io/ransack/getting-started/using-predicates/). Unknown fields and operators fail the whole request.\n\n## Install\n\nRun in a generated Vampiric app with Blood 0.0.24 for the tagged release.\n\n```sh\nblood pkg add github:VampiricHQ/vamp_filters@v0.0.1\nvamp check\nvamp test\n```\n\nTo use a local checkout, copy `package.blood` and `filters.blood` into `vendor/vamp_filters/` in the app. Add `\"vendor/vamp_filters\"` to the app's `workspace.blood` members and `Dep { name: \"vamp_filters\", caps: [] }` to its `package.blood` dependencies. Run `blood pkg lock`, then check and test the app.\n\n## Choose a query contract\n\nPass the pairs from `http.parse_query_pairs` directly to `vamp_filters.parse`. A map would lose duplicate keys. Each filter accepts its flat name or the bracketed form, such as `q[title_cont]`. Submit one spelling per predicate.\n\n| Rule | Flat parameter | Getter | Result when present |\n| --- | --- | --- | --- |\n| `.Contains(\"title\")` | `title_cont` | `filters.contains(\"title\")` | `str` |\n| `.Equal(\"city\")` | `city_eq` | `filters.equal(\"city\")` | `str` |\n| `.Flag(\"online\")` | `online_eq` | `filters.flag(\"online\")` | `bool` from `true`, `false`, `1` or `0` |\n| `.AtLeast(\"seats\")` | `seats_gteq` | `filters.at_least(\"seats\")` | Inclusive `i64` lower bound |\n| `.AtMost(\"seats\")` | `seats_lteq` | `filters.at_most(\"seats\")` | Inclusive `i64` upper bound |\n\nEach getter returns an `Option`. The parser trims surrounding spaces and skips blank form values **after** checking the key and rejecting duplicates. Integers use canonical signed decimal notation. Inverted ranges fail in either order. `filters.pairs()` returns decoded bracketed keys and normalized values for links. Extra top-level controls such as `page` must be declared in `extras` and validated separately. They never appear in `filters.pairs()`.\n\n## Filter an event list\n\nThis SQLite example uses [vamp_pagination](https://github.com/VampiricHQ/vamp_pagination) for numbered pages. It assumes the viewer may read published events in one organization. Get `org` from an authorized session. In `app/models/event.blood`, bind all input as data. SQLite's `instr` treats percent and underscore literally. The count and page share the same scope, even when search is empty. The fixed ordering ends with a unique ID.\n\n```blood\n@derive(sql.Row)\npriv struct Event { id: i64, title: str }\n\npriv fn event_scope(org: str, filters: vamp_filters.Filters) -> sql.Query {\n    sql.where_all([\n        sql\"organization_id = $org AND published = 1\",\n        sql.opt(filters.contains(\"title\"), |v| sql\"instr(title, $v) > 0\"),\n        sql.opt(filters.equal(\"city\"), |v| sql\"city = $v\"),\n        sql.opt(filters.flag(\"online\"), |v| sql\"online = $v\"),\n        sql.opt(filters.at_least(\"seats\"), |v| sql\"seats >= $v\"),\n        sql.opt(filters.at_most(\"seats\"), |v| sql\"seats <= $v\"),\n    ])\n}\n\npriv fn event_count(scope: sql.Query) -> i64 needs { sql.Db } fails { sql.Error } {\n    sql\"SELECT COUNT(*) FROM events $scope\".scalar<i64>()?\n}\n\npriv fn event_page(scope: sql.Query, page: vamp_pagination.Offset) -> Vec<Event>\n    needs { sql.Db } fails { sql.Error } {\n    sql\"SELECT id, title FROM events $scope ORDER BY title, id\n        LIMIT ${page.limit} OFFSET ${page.offset}\".query_as<Event>()?\n}\n```\n\nPass `req.query()` to `events_index` in `app/controllers/events.blood`.\n\n```blood\npriv fn events_index(query: [u8], org: str) -> http.Response needs { sql.Db } {\n    if query.len() > 4096 { return http.Response.status(400) }\n    let raw = std.bytes.to_str(query) ?? return http.Response.status(400)\n    let pairs = http.parse_query_pairs(raw) ?? return http.Response.status(400)\n    let filters = vamp_filters.parse(pairs, [.Contains(\"title\"), .Equal(\"city\"),\n        .Flag(\"online\"), .AtLeast(\"seats\"), .AtMost(\"seats\")], extras: [\"page\"])\n        ?? return http.Response.status(400)\n    let scope = event_scope(org, filters)\n    let total = event_count(scope) ?? return http.Response.status(500)\n    let page = vamp_pagination.offset(pairs, total, limit: 20) ?? return http.Response.status(400)\n    let rows = event_page(scope, page) ?? return http.Response.status(500)\n    render_events(rows, page, filters)\n}\n```\n\nKeep the active search in page links in `app/views/events.blood`.\n\n```blood\npriv fn render_events(rows: [Event], page: vamp_pagination.Offset, filters: vamp_filters.Filters) -> http.Response {\n    let links = vamp_pagination.navigation(page.links, \"/events\", filters.pairs())\n        ?? return http.Response.status(500)\n    let items: Vec<html.Html> = []\n    for row in rows { items.push(html\"<li>${row.title}</li>\") }\n    http.Response.html(200, html\"<ul>${html.Html.concat(items)}</ul>$links\")\n}\n```\n\n## Limits and behavior\n\n* Rules and extras share a maximum of 32 names. Use 1–48 lowercase ASCII letters, digits and underscores, starting with a letter. Extra keys may not be `q` or collide with a predicate. A duplicate declaration or two types for the same `_eq` key yield `FilterError.Schema`.\n* The parser accepts up to 32 decoded pairs and 4,096 total key and value bytes. Limits are 64 bytes per key, 256 bytes per filter value and 1,024 bytes per extra value. Cap the raw query before decoding too.\n* Input failures use `FilterError.Limit`, `.Unknown`, `.Duplicate`, `.Value` or `.Range`. Filter values reject ASCII control bytes. No error includes a submitted value.\n* Association traversal, grouped OR expressions, sorting and pagination remain outside the parser. Adding a rule also requires a corresponding model predicate and tests for permitted and denied rows.\n\nRun `blood check && blood lint && blood test --engine native` in this package.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

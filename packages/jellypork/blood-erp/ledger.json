@@ -1,0 +1,67 @@
+{
+  "key": "jellypork/blood-erp/ledger",
+  "owner": "JellyPork",
+  "repo": "blood-erp",
+  "path": "ledger",
+  "repo_id": 1517273073,
+  "first_party": false,
+  "name": "ledger",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "decimal",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "The start of an open source ERP in the Blood programming language, on PostgreSQL. Experimental.",
+  "topics": [
+    "accounting",
+    "blood",
+    "blood-lang",
+    "erp",
+    "inventory",
+    "postgresql"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3c209976c364fbba88e84328ae2ce8d1875310c3",
+  "latest_commit": 1798582176,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "ledger/README.md",
+  "readme": "# ledger\n\nDouble-entry accounting to use inside a [Blood](https://github.com/anomalyco/blood) program. You give it\naccounts and entries. It refuses an entry that doesn't balance, and works out balances and reports.\n\nIt is experimental and Blood is pre-alpha, so don't keep a company's real books with it. No accountant\nhas reviewed it.\n\n```blood\nlet book = ledger.Book.new(\"MXN\")?\nbook.add_account(ledger.Account { code: \"101\", name: \"Cash\", kind: .Asset })?\nbook.add_account(ledger.Account { code: \"208\", name: \"VAT collected\", kind: .Liability })?\nbook.add_account(ledger.Account { code: \"401\", name: \"Sales\", kind: .Income })?\n\nbook.post(date, \"Invoice 1\", [\n    ledger.debit(\"101\", decimal.Decimal.parse(\"1160\")?),\n    ledger.credit(\"401\", decimal.Decimal.parse(\"1000\")?),\n    ledger.credit(\"208\", decimal.Decimal.parse(\"160\")?),\n], .Some(\"INV-1\"))?\n\nbook.balance(\"101\", date)?    // 1160.00\n```\n\n[`example/main.blood`](../example/main.blood) is a complete program. Run it with `blood run example.main`.\n\n## What it does\n\n| To | Use |\n|---|---|\n| Set up | `Book.new`, `add_currency`, `add_account`, `close_account`, `reopen_account` |\n| Record | `post`, `reverse`, `close` |\n| Protect a period that was already filed | `lock` |\n| Ask for a balance | `balance`, `foreign_balance` |\n| Report | `trial_balance`, `statement`, `income`, `balance_sheet` |\n| Read entries back | `entry`, `len`, `find` |\n\n- Debits are positive and credits negative in `balance`, `trial_balance` and `statement`. In `income` and\n  `balance_sheet`, an amount is positive on the side its account normally has.\n- Entries never change. `reverse` undoes one by adding its opposite, once per entry.\n- A reference, such as an invoice number, can be used once, so sending the same invoice twice is an error.\n- An error leaves the book as it was.\n- `close` moves the profit of a period to an equity account. `income` still reports the period afterwards.\n\n## Other currencies\n\nEvery line has an amount in the book's currency, and entries balance in that one. A line can also say how\nmuch it was in another currency:\n\n```blood\nbook.add_currency(\"USD\")?\nbook.add_account(ledger.Account { code: \"102\", name: \"Dollar account\", kind: .Asset, currency: .Some(\"USD\") })?\n\nlet dollars = ledger.Foreign { amount: decimal.Decimal.parse(\"1000\")?, currency: \"USD\" }\nbook.post(date, \"Buy dollars\", [\n    ledger.debit(\"102\", decimal.Decimal.parse(\"18000\")?, .Some(dollars)),\n    ledger.credit(\"101\", decimal.Decimal.parse(\"18000\")?),\n])?\n```\n\nYou choose the exchange rate, and you post the differences when it changes: a line with a foreign amount\nof 0 changes what the dollars are worth and not how many there are.\n\n## Save it in PostgreSQL\n\n`ledger.db` is a second package in this repository. A `Store` has the same functions as a `Book`, and\nsaves each change in one transaction:\n\n```blood\nlet config = sql.pg.PoolConfig.from_pg(pg.Config.from_url(\"postgres://user:password@localhost/shop\")?)\nprovide { sql.pg.Open(config) } {\n    ledger.db.migrate()?\n    let store = ledger.db.create(\"My shop\", \"MXN\")?    // later: ledger.db.open(\"My shop\")?\n    store.add_account(ledger.Account { code: \"101\", name: \"Cash\", kind: .Asset })?\n    // ...\n    store.post(date, \"Invoice 1\", lines, .Some(\"INV-1\"))?\n    store.book().trial_balance(from, to)\n}\n```\n\n- Several programs can use the same book. Their changes go one after another, and each one checks the\n  rules against everything saved so far. Call `refresh` before a report to include what others posted.\n- To save something else together with an entry, such as the invoice it comes from, start a transaction\n  with `sql.tx_write` and call the store inside `provide { sql.InTx(tx.id()) }`. Both are saved or neither.\n- One database can hold many books, for example one per company.\n- Triggers refuse to change or delete entries, and to add one that doesn't balance, even from other\n  programs. A database administrator can still get around them.\n- The tables are plain: `SELECT account, sum(amount) FROM ledger_lines WHERE book = 1 GROUP BY account`\n  gives the balances. Debits are positive and credits negative.\n- Every open `Store` keeps its whole book in memory, and loads all of it again when another program\n  changes an account, a currency or the lock date.\n- Blood's PostgreSQL client uses cryptography that nobody has audited yet.\n\n`live/run.sh` tests it against a server. I have only tried PostgreSQL 18.\n\n## Limits\n\n- A `Book` lives in memory. To save it somewhere other than PostgreSQL, store what `entry` gives and put\n  it back with `restore`.\n- Amounts are never rounded: one with more decimals than its currency is an error. Round first, and use\n  `Decimal.allocate` to split a total without losing a cent.\n- For each currency, all the amounts in a book can add up to 92,233,720,368,547,758.07 with two decimals.\n  Past that, `post` fails with `TooLarge`.\n- It has no taxes, invoices, budgets, exchange rates or groups of accounts.\n\n## Speed\n\n`bench/` posts 200,000 entries of two lines to 200 accounts. On my laptop that took about 70 ms, a trial\nbalance about 1 ms and a balance sheet about 10 ms, with Blood 0.0.26. Run it with\n`blood run --release bench.main`.\n\nWith PostgreSQL 18 on the same laptop, a post took about 2 ms, and opening a book of 100,000 entries\nabout 0.2 s. `live/run.sh` measures both.\n\nIf you want a program to keep your own accounts in a text file, look at\n[blood-money](https://github.com/kamn/blood-money).\n\nMIT, see [LICENSE](../LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "jellypork/blood-erp/accounting",
+    "jellypork/blood-erp/purchases",
+    "jellypork/blood-erp/sales",
+    "jellypork/blood-erp/stock",
+    "jellypork/blood-erp/web",
+    "jellypork/blood-erp/bench",
+    "jellypork/blood-erp/db",
+    "jellypork/blood-erp/example",
+    "jellypork/blood-erp/live",
+    "jellypork/blood-erp/trial"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

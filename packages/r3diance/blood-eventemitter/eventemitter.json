@@ -1,0 +1,67 @@
+{
+  "key": "r3diance/blood-eventemitter/eventemitter",
+  "owner": "R3DIANCE",
+  "repo": "blood-eventemitter",
+  "path": "eventemitter",
+  "repo_id": 1511881673,
+  "first_party": false,
+  "name": "eventemitter",
+  "version": "0.3.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Event emitter, typed event bus and publish/subscribe for Blood (observer pattern): topics, queues, derived state, and shared events for client and server",
+  "topics": [
+    "blood-lang",
+    "event-bus",
+    "event-driven",
+    "event-emitter",
+    "events",
+    "observer-pattern",
+    "publish-subscribe",
+    "pubsub",
+    "reactive",
+    "client-server",
+    "networking",
+    "tcp"
+  ],
+  "default_branch": "main",
+  "latest_sha": "cf1d766752cf083feff0cfe6c49ba8d1d9206026",
+  "latest_commit": 1798283063,
+  "versions": [
+    "v0.3.0",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "eventemitter/README.md",
+  "readme": "# eventemitter\n\nEvents for [Blood](https://blood-lang.org/): an event emitter, a typed event bus and\npublish/subscribe with wildcard topics, and the parts that go with them, such as queues, debounce\nand derived state. The design is the observer pattern: something happens, and everybody who\nsubscribed is called.\n\n```sh\nblood pkg add github:R3DIANCE/blood-eventemitter@v0.3.0 --path eventemitter --name eventemitter\n```\n\n```blood\nnamespace app\n\nstruct Login { name: str }\n\n/// Your state, with an emitter for each kind of event.\nstruct App {\n    on_login: eventemitter.Emitter<fn(mut App, Login) -> ()> = eventemitter.Emitter.new(),\n    visits: u64 = 0,\n    log: Vec<str> = [],\n}\n\n/// Emits a login: calls every listener, one after the other.\nfn App.login(mut app: App, event: Login) {\n    let walk = app.on_login.walk()\n    while app.on_login.next(mut walk) is .Some(call) { call(mut app, event) }\n}\n\nfn greet(mut app: App, event: Login) { app.log.push(\"Hello ${event.name}\") }\n\nfn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n    let app = App {}\n    let greeter = app.on_login.on(greet)\n    app.on_login.on { mut app, _ => app.visits += 1 }\n    app.on_login.once { mut app, event => app.log.push(\"${event.name} is the first\") }\n\n    app.login(Login { name: \"Ada\" })\n    app.on_login.off(greeter)\n    app.login(Login { name: \"Bob\" })\n\n    for line in app.log { std.sys.Stdio.write_out(\"$line\\n\")? }\n    std.sys.Stdio.write_out(\"${app.visits} visits\\n\")?\n}\n```\n\n```text\nHello Ada\nAda is the first\n2 visits\n```\n\nIt needs no permissions (`caps: []`), has no dependencies, never reads a clock and starts no\nthreads.\n\n## Why listeners get the state\n\nA function you store in Blood cannot capture variables. So a listener gets what it works on as its\nfirst parameter, and the event as its second: `fn(mut App, Login) -> ()`. That can be a function or\na closure that captures nothing.\n\nThere are two ways to emit:\n\n- **The emitter is part of the state**, as above. Write the loop once for each kind of event. The\n  walk borrows nothing, so listeners may do anything: subscribe, unsubscribe, emit.\n- **The state is separate.** `emitter.emit(mut state, event)` does the loop for you. The listeners\n  cannot reach the emitter then.\n\nA listener can also be a struct, to give a function data of its own, or an enum that you `match`\non, which is a little faster than a function:\n\n```blood\n@derive(Copy)\nstruct Near { room: u32, player: u32, hear: fn(mut World, u32, str) -> () }\n\nworld.chat.add(Near { room: 1, player: 7, hear: show_text })\nlet walk = world.chat.walk()\nwhile world.chat.next_where(mut walk, { l => l.room == room }) is .Some(l) {\n    let hear = l.hear\n    hear(mut world, l.player, text)\n}\n```\n\n## What is in it\n\nEvery part stands alone, and you pay only for those you use.\n\n| | |\n|---|---|\n| `Emitter<L>` | listeners with priorities, groups, `once`, `mute`, conditions; handles that go stale instead of reaching somebody else |\n| `Topics<L>` | listeners for `user.*.created` or `user.**`, found in a tree |\n| `Bus` | `@derive(eventemitter.Bus)` on a struct of emitters: `off_group`, `clear`, `compact`, `stats` for all of them |\n| `Queue<E>` | events for later, up to a limit; when full it refuses or drops the oldest |\n| `Latest<K, E>` | events for later, only the newest for each key |\n| `Frame<E>` | events that everybody can read for one frame, without listeners |\n| `Debounce<E>` `Throttle<E>` `Delay<E>` | events and time; you pass the time in |\n| `History<E>` | the last events, for those who come later (sticky events, replay) |\n| `Value<T>` `Graph<C>` | derived state that updates each thing once, also when it depends on two changed things |\n| `Depth` | a limit for events that cause events |\n\nBlood's `std` has channels and a slot map, but nothing that calls subscribers.\n\n## Subscribing\n\n```blood\nlet l = app.on_login.on(greet)\napp.on_login.once(greet)\napp.on_login.on_with(eventemitter.Options { priority: 10, group: 7 }, greet)\n\napp.on_login.off(l)                      // false if it was over already\napp.on_login.mute(l)                     // and unmute; it keeps its place\neventemitter.off_group(mut app, 7)       // in every emitter of a struct that derives Bus\neventemitter.stats(app)                  // listeners, the most in one emitter, bytes, lost events\n```\n\nGive each window, plugin or connection a group of its own, and one call ends all it subscribed to.\nBlood runs no code when a value goes away, so nothing can unsubscribe by itself. If `stats(app).most`\nonly ever grows, somebody forgets to.\n\n## Rules during an event\n\n- Listeners are called by priority, highest first, then in the order they subscribed.\n- Who subscribes during an event gets the next one, not this one.\n- Who is unsubscribed or muted during an event is not called any more, not even for this one.\n- A `once` listener is unsubscribed before it is called, so an event inside its call does not reach\n  it again.\n- An event inside an event runs to its end first. With `Depth` you set how far that may go. A\n  `Queue` avoids it: put events in, and emit them when the current one is done.\n- You may leave the loop at any time, for example to stop the event or because a listener failed.\n\nAll of this is tested against a simple model with random changes during events.\n\n## Listeners that can say no, or fail\n\nWhat a listener returns is up to you. With `eventemitter.Flow` it can stop the event, which makes a\n\"before\" event; what follows it is another emitter:\n\n```blood\nbefore_save: eventemitter.Emitter<fn(mut Draft, ()) -> eventemitter.Flow>,\nafter_save: eventemitter.Emitter<fn(mut App, Draft) -> ()>,\n\nif before_save.ask(mut draft, ()) is .Some(who) { return }   // `who` answered .Stop\n```\n\nHere the event itself is the state, so the listeners may also change it.\n\nA stored function cannot declare failures, but it can return them. Your loop decides whether to\nstop at the first error or to collect them:\n\n```blood\nlet walk = app.on_save.walk()\nwhile app.on_save.next(mut walk) is .Some(call) {\n    if call(mut app, event) is .Err(e) { errors.push(e.clone()) }\n}\n```\n\n## Topics\n\n```blood\ntopics: eventemitter.Topics<fn(mut App, str, Order) -> ()>,\n\napp.topics.on(\"order.*.paid\", ship)?\napp.topics.on(\"order.**\", audit)?\n\nlet hits = eventemitter.Hits.new()\napp.topics.publish(\"order.42.paid\", mut hits)\nwhile app.topics.next(mut hits) is .Some(call) { call(mut app, \"order.42.paid\", event) }\n```\n\n`*` stands for one part, `**` for any number of parts, also none. A pattern with an empty part, or\nwith a star beside other characters, is refused. Patterns share their beginnings, so the time\ndepends on the topic and what matches it, not on how many patterns there are.\n\n## Later\n\n```blood\nlet todo: eventemitter.Queue<Job> = eventemitter.Queue.new(1000, .Refuse)\ntodo.push(job)                               // false: full\nlet left = todo.len()\nwhile todo.pop_some(mut left) is .Some(job) { app.run(job) }   // what is added now waits\n\nlet search: eventemitter.Debounce<str> = eventemitter.Debounce.with_most(300, 2000)\nsearch.push(now, text)\nif search.poll(now) is .Some(text) { app.search(text) }\n\nlet delay: eventemitter.Delay<Job> = eventemitter.Delay.new()\nlet timer = delay.add(now + 5000, job)\ndelay.cancel(timer)\nwhile delay.due(now) is .Some(job) { app.run(job) }\n```\n\n`now` is a number that does not go back, in any unit. Each of them has `wake()`, which says when to\nlook again.\n\n## Derived state\n\n```blood\nlet price = app.graph.source()\nlet count = app.graph.source()\nlet sum = app.graph.derive([price, count], { mut c => c.set_sum(c.price * c.count) })\nlet tax = app.graph.derive([sum], { mut c => c.set_tax(c.sum / 10) })\napp.graph.derive([sum, tax], show_total)\n\napp.graph.touch(price)\napp.graph.touch(count)\napp.graph.run(mut cart)\n```\n\nA step returns whether its result changed. Touch as much as you like, then `run` once: each step\nruns at most once, after everything it depends on, and not at all if nothing it depends on really\nchanged.\n\n## Threads\n\nAn emitter belongs to one thread. To bring events from others, use a bounded\n`std.sync.Channel<E>`: they `send`, and the thread of the emitter takes them with `recv`,\n`recv_timeout` or `try_recv` and emits. `recv` is also how you wait for the next event. A test does\nthis with four threads. There is no wrapper for it here, because it would add nothing.\n\n## Memory\n\n| | bytes |\n|---|---|\n| listener that is a function | 24 (a function is 16 in Blood) |\n| listener of your own type `L` | `L` + 8 |\n| group | 4 for each listener of an emitter that uses groups |\n| handle | 8 |\n| empty emitter | 64, nothing on the heap |\n\nStorage grows by doubling and is used again. Emitting never allocates, and neither do subscribing\nand the other parts once they have reached their size. `eventemitter.compact` gives spare memory\nback.\n\n## Speed\n\nOn an i7-14700KF, for listeners that only add a number:\n\n| | this | by hand |\n|---|---|---|\n| emit to 1 listener | 2.4 ns | 1.2 ns |\n| emit to 10 | 17.5 ns | 11.4 ns |\n| emit to 1,000 | 1,523 ns | 1,142 ns |\n| replace one of 1,000 listeners | 25.4 ns | 1,277 ns |\n| find the listener among 10 patterns | 49.1 ns | 32.3 ns |\n| among 1,000 | 52.9 ns | 2,781 ns |\n\n\"By hand\" is a loop over a `Vec` of functions, or over all patterns. The rules above cost about half\na nanosecond for each listener. More numbers, and how they were measured, are in\n[BENCHMARKS.md](https://github.com/R3DIANCE/blood-eventemitter/blob/main/BENCHMARKS.md).\n\n## Limits\n\n- Unsubscribing looks a handle up by halving, so it takes longer the more listeners there are:\n  16.6 ns to replace one of 10, 87.4 ns to replace one of 100,000.\n- Subscribing with a priority moves the listeners after it.\n- An emitter gives out 2^52 handles in its life and traps after that.\n- `emit`, `ask` and `emit_when` need a state that owns its data and holds no functions. For a state\n  with an emitter in it, write the loop.\n- Handles belong to their emitter. Two emitters give out equal ones.\n\n## Licence\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "r3diance/blood-ecs"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

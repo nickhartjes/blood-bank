@@ -1,0 +1,86 @@
+{
+  "key": "brattonross/blood-apps/bamp",
+  "owner": "brattonross",
+  "repo": "blood-apps",
+  "path": "bamp",
+  "repo_id": 1515112847,
+  "first_party": false,
+  "name": "bamp",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bamp.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "terminal",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "tui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "ui.tokens",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "flac",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "flac",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Personal Blood desktop apps",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "2b18d1a47495a50305f8b19a42cf9fe88763a673",
+  "latest_commit": 1798559595,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bamp/README.md",
+  "readme": "# bamp\n\nA small, retro terminal music player for local files, written in Blood. It is\nmodelled on [cliamp](https://github.com/bjarneo/cliamp)'s player screen, without\nthe streaming services, radio or plugin machinery: point it at folders or\naudio files and plays them natively through ALSA, streaming FLAC frames from\ndisk with the bundled flac package.\n\n```sh\nblood build -o bamp\n./bamp \"/mnt/nvme/music/Jeremy Soule/Oblivion/\"\n./bamp --auto-play DreamPeace/\n./bamp                       # scans the current folder\n./bamp --list DreamPeace/    # print the scanned queue and exit\n```\n\n## Requirements\n\n- [Blood](https://github.com/anomalyco/blood) with Clang 16+ to build\n- `libasound` (ALSA) at build and run time; set `BAMP_ALSA_DEVICE` to pick a\n  non-default PCM device (for example `null` for a silent smoke test)\n\n## Options\n\n```\n-a, --auto-play      start playing as soon as bamp opens\n    --shuffle        start with shuffle on\n    --repeat MODE    repeat mode: off, all, one (default: off)\n    --volume N       starting volume, 0-100 (default: 80)\n    --list           print the scanned tracks and exit\n-h, --help           show help\n-v, --version        show the version\n```\n\n## Keys\n\n| Key | Action |\n| --- | --- |\n| `Space` | play / pause (starts the selected track when stopped) |\n| `Enter` | play the selected track |\n| `j` `k` / `Up` `Down` | move through the playlist |\n| `g` `G` / `Home` `End` / `PgUp` `PgDn` | first / last, one page |\n| `>` `.` / `<` `,` | next / previous track (previous restarts after 3 s) |\n| `Left` `Right` | seek -/+ 5 s (`Shift` for 30 s) |\n| `+` `-` | volume up / down by 5% |\n| `m` or `\\` | mute / unmute |\n| `s` | stop |\n| `z` | toggle shuffle |\n| `r` | cycle repeat: off → all → one |\n| `/` | filter the playlist (`Enter` applies, `Esc` clears) |\n| `?` | help overlay |\n| `q` or `Ctrl+C` | quit and stop playback |\n\n## What it does\n\n- Recursively scans the given folders (or files) for local audio: `.flac`,\n  `.mp3`, `.m4a`, `.m4b`, `.aac`, `.ogg`, `.opus`, `.wav`, `.wma`, `.ape`,\n  `.alac`. Hidden files and folders are skipped. Each folder's files are sorted\n  naturally and case-insensitively (`Track 2` before `Track 10`), and arguments\n  keep their order.\n- Reads tags directly from file headers while scanning: FLAC streaminfo and\n  Vorbis comments (title, artist, album, year, track number, duration, sample\n  rate), Vorbis comments in OGG/Opus, and ID3v2.3/v2.4 text frames in MP3.\n  Missing titles and track numbers fall back to the filename.\n- Shows a cliamp-style now-playing header with album/format/time, a live\n  spectrum bar visualizer driven by the playing audio, a progress bar, a\n  scrollable playlist with filter, and a sidebar with source, volume, shuffle,\n  repeat and the upcoming queue.\n- Streams FLAC frames from disk through an incremental decoder and feeds a\n  non-blocking ALSA PCM sink from the UI loop; only the current metadata, read\n  window and decoded frame stay in memory, not the whole file or PCM buffer.\n  Pause, seek (by rewinding and discarding until the target frame), stop and\n  volume are applied in-process without a subprocess or IPC socket.\n- When a track ends it advances according to shuffle and repeat. With repeat\n  off it stops after the last track.\n- Cleans terminal hazards out of tag text before drawing it.\n\n## Layout\n\n- `track.blood` — scanning, natural sort, FLAC/OGG/ID3 tag and duration parsing\n- `player.blood` — pure playback state machine (queue order, shuffle, repeat,\n  seek, volume, metadata updates) returning `Effect` values\n- `engine.blood` — whole-buffer FLAC helpers, gain and WAV utilities\n- `flac/` — bundled `pkg/flac` plus `filedecoder.blood` incremental streaming API\n- `alsa.blood` / `alsa_shim.c` — ALSA PCM output (16/24-bit, non-blocking)\n- `native.blood` — in-process player state, frame pump and event queue\n- `ui.blood` — key handling, palettes, and painting into a `terminal.Grid`\n- `main.blood` — CLI parsing, the `pkg/tui` + `terminal` event loop, wiring\n- `*_tests.blood` — headless tests for all of the above\n\n## Test\n\n```sh\nblood test\nblood check\nblood lint\n```\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

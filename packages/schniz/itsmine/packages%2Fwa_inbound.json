@@ -1,0 +1,120 @@
+{
+  "key": "schniz/itsmine/packages/wa_inbound",
+  "owner": "Schniz",
+  "repo": "itsmine",
+  "path": "packages/wa_inbound",
+  "repo_id": 1509247367,
+  "first_party": false,
+  "name": "wa_inbound",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "connector",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "wa_binary",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "wa_proto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "wa_signal",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "wa_events",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "wa_store",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "proto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Experimental: keep your own copy of your WhatsApp data in SQLite and query it over MCP. Written in Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "245f102d3c1ee3f6c865dd466fc1837193ed1598",
+  "latest_commit": 1798522980,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/wa_inbound/README.md",
+  "readme": "# wa_inbound\n\nTurns one inbound WhatsApp `<message>` stanza into events, store changes and reply nodes. It never writes to the store or sends a reply itself. The caller applies the outcome in order. It does not do socket I/O.\n\n## Where it fits\n\n`package.blood` declares dependencies on `connector`, `wa_binary`, `wa_proto`, `wa_signal`, `wa_events`, `wa_store`, and Blood `proto` (with `wa_store` capped to `.Clock`, `.Fs`, `.Stdio`). The source calls `connector`, `wa_binary`, `wa_signal`, `wa_events` and `wa_store`. The source does not call `wa_proto` or `proto` directly.\n\n- `whatsapp` calls `handle_message` through its `Inbound` service and applies the returned `Outcome` with `inbound_apply`.\n\n## Main API\n\n- `handle_message(node, me, fresh)` returns an `Outcome` or fails with `InboundError`.\n- `Outcome` holds `events`, `changes`, `replies`, `media` and `history`.\n- `Me` holds this device's `jid`, `lid` and encoded `account_identity`.\n- `Fresh` holds at least 512 random bytes from the caller.\n\nApply the outcome in this order: `connector.Sink.append(events)`, then `wa_store.Store.commit(changes)`, then send `replies`. If a commit or append fails, do not send replies.\n\n```blood\nlet out: Outcome = handle_message(node, me, fresh)?\nlet sent: Result<u64, connector.SinkError> = try connector.Sink.append(out.events.view_of())\n```\n\nThe call flow is from `packages/whatsapp/inbound.blood`.\n\n## Rules and limits\n\n- The caller supplies the store. `handle_message` reads the store only through `wa_store.Store.lookup` and `Store.credentials`. It returns the changes in `Outcome.changes`.\n- `fresh.random` must hold at least 512 bytes. Fewer fails `InboundError`. One 32-byte block is used per payload, plus one for a retry key.\n- A stanza with no `id` or `from`, or with an empty one, fails `InboundError` and is not acknowledged. Other bad stanzas receive an ack with a status code.\n- A stanza may carry at most 8 payloads. A retry count is clamped to 255. A retry count over 5 keeps the message as an `other` stub.\n- A JID attribute longer than 256 bytes gets a 500 ack. It is not sent to the store.\n- Pairwise payloads run before group payloads, so a sender-key distribution in the same stanza applies first. Repeated payloads are skipped as duplicates.\n- On a decrypt failure, the outcome carries a retry receipt. The second retry and later carry a fresh key bundle.\n- A changed identity key in a pre-key message is accepted and replaces the stored one. A new session consumes its one-time pre-key.\n- LID mappings proved by the stanza are always committed, even when decryption fails.\n- Group sender keys are stored only for group JIDs (`@g.us`).\n\n## Tests\n\nRun `blood test packages/wa_inbound`. The tests are offline and use `Store.Memory`.\n\n- `inbound_tests.blood` wraps fixture ciphertexts from `fixtures/signal/` in `<message>` stanzas. The hex constants are copied from `sessions.json`, `group.json` and `keys.json` by a generator outside the repository.\n- `reference_tests.blood` uses libsignal 7.0.1 and Baileys 7.3.0 reference stanzas pinned as hex.\n- `sender_tests.blood` builds senders with `wa_signal`.\n\nWhatsApp pairing and everything after it are not verified against a real account. See [SPEC.md](../../SPEC.md).\n\n## Origin\n\nThe stanza, ACK and retry rules follow Baileys (`decodeMessageNode`, `extractAddressingContext`, `buildAckStanza`, `sendReceiptInternal`, `sendRetryReceipt`). Signal behavior comes from `wa_signal`, which follows whatsapp-rust. Test vectors come from libsignal 7.0.1 and Baileys 7.3.0. All use the MIT licence. See [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "schniz/itsmine/packages/whatsapp"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

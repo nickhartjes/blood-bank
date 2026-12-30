@@ -1,0 +1,48 @@
+{
+  "key": "martoteko/samples/wmx3-c-api/bindings/blood",
+  "owner": "martoteko",
+  "repo": "samples",
+  "path": "wmx3-c-api/bindings/blood",
+  "repo_id": 1111647738,
+  "first_party": false,
+  "name": "wmx3c",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "wmx3c.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f42d4eb3cf627d738b2aaa639aaae00319d9204d",
+  "latest_commit": 1798561609,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "wmx3-c-api/bindings/blood/README.md",
+  "readme": "# WMX3 Blood バインディング\n\n[Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) の `extern service` から [C ABI v1](../../include/wmx3c.h) の全 29 関数を呼び出します。対象は Linux x86-64 です。構造体には `@repr(C)` を使い、不透明ハンドルはポインターと同じ幅の非公開の `u64` に保持します。\n\n## ビルドとテスト\n\nBlood、Clang と LLD（検証は 19）、GNU Make、binutils を用意し、[C ABI をビルド](../../README.md#ビルド)してからこのディレクトリで実行します。\n\n```sh\nexport WMX3_ROOT=/opt/wmx3\nexport WMX3C_LIB_DIR=\"$(cd ../../build && pwd)\"\nexport LD_LIBRARY_PATH=\"$WMX3C_LIB_DIR:$WMX3_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\nblood pkg fetch\nmake test\n```\n\n`make` はリンク用の共有ライブラリをパッケージ内の `lib/` にコピーし、両サンプルをビルドします。`make test` はさらにネイティブテストを実行し、C ヘッダーの関数一覧と `all_apis` の参照シンボルを照合します。エンジンは起動しません。\n\n## Simulation で実行\n\n```sh\n../../../wmx3-single-axis/run-unprivileged.sh ./bin/status \"$WMX3_ROOT\"\n```\n\n[status.blood](examples/status.blood) は軸 0 の指令位置と実位置を読み取ります。[all_apis.blood](examples/all_apis.blood) は軸 1 を動かし、出力バイト 0 を書き換え、ログチャンネル 0 を使用します。**通信停止中の専用 Simulation でのみ**実行してください。\n\n```sh\n../../../wmx3-single-axis/run-unprivileged.sh ./bin/all_apis \"$WMX3_ROOT\"\n```\n\n出力の復元、原点復帰、相対移動中のログの連続性、ジョグと停止、絶対移動の一時停止と再開、開始位置への復帰を行い、終了処理まで成功すると `PASS` を表示します。\n\n## Blood API への移行\n\nこの変更では Blood 側の呼び出し方が変わります。C ABI v1 はそのままです。\n\n| 以前 | 現在 |\n| --- | --- |\n| `Device.new()` のあとに `d.open(path)` | `let d = Device.open(path)?` |\n| `d.get_axis_status(0, mut s)` | `let s = d.axis_status(0)?` |\n| `d.set_servo(1, 1, 5000)` | `d.set_servo(1, true, 5000)?` |\n| `d.log_read(mut buf, mut count, mut overflow)` | `let batch = d.log_read(mut buf)?` |\n| `d.close()` | `close(move d)?` |\n\n[Device](device.blood) は `linear` 型です。成功時は終了の失敗も呼び出し元に伝え、読み取り失敗時は元のエラーを優先する例です。\n\n```blood\nfn position(path: std.ffi.CStr) -> f64 needs { Native } fails { WmxError } {\n    let d = Device.open(path)?\n    let state = {\n        errdefer close_quiet(move d)\n        d.axis_status(0)?\n    }\n    close(move d)?\n    state.actual_position\n}\n```\n\n- `Device.open` の既定は Simulation、接続待ちは 5000 ms です。実機への接続は `Device.open_with(path, Options { allow_hardware: true })?` と明示した場合だけ許可します。\n- 同じ OS スレッドで同期的に使い、別タスクに渡さないでください。`linear` が検査するのは所有権の消費です。スレッドの固定、モーション停止、サーボ OFF は保証しません。動作と通信は明示的に停止してください。\n- [エラー](error.blood) は `fails { WmxError }` で伝わります。`e.code()` で C の数値を取得できます。`WmxError.WaitTimeout` の後も動作は継続します。\n- ビット番号は 0～7、タイムアウトは 1～4294967294 ms です。外部からの入力には `Bit.check(n)`、`TimeoutMs.check(n)` を使い、`.None` を処理してください。\n- [Feedback](feedback.blood) は単発の状態取得専用です。利用側は `needs { Feedback }` だけを宣言します。起動時に `Feedback.Live`、テスト時に `FixedFeedback` を提供します。連続取得には開いたままのデバイスを使います。\n\n## テストの範囲\n\n`make test` は FFI をネイティブで、純粋な処理とモックを VM で検証します。テスト専用の公式パッケージ `verify` は [package.lock](package.lock) に固定しています。\n\n- [プロパティテスト](tests/contract.blood) は符号付きエラー番号の保持、タイムアウトとビット番号の範囲を検査します。\n- [モデル検査](tests/log_model.blood) はサンプルが実際に使う [LogPhase](log.blood) の遷移を有限状態で探索します。待機タイムアウトと移動完了、空読みとデータ取得を組み合わせ、移動完了前にログを停止しないこと、停止後に空読みするまで完了しないことを確認します。SDK の内部状態や実機の安全性は対象外です。\n- [コンパイル失敗テスト](tests/ownership.sh) は閉じ忘れ、二重終了、終了後の利用について期待した診断が出ることを確認します。\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "key": "ealdent/blood-eagle/pkg/work/durable/sql",
+  "owner": "ealdent",
+  "repo": "blood-eagle",
+  "path": "pkg/work/durable/sql",
+  "repo_id": 1516950477,
+  "first_party": false,
+  "name": "outbox",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "durable",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "A painless web framework written in Blood, inspired by Phoenix framework (Elixir).",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b1dceeabc3a41dc80e14ba067ad9db44285a7d8",
+  "latest_commit": 1798564653,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/work/durable/sql/README.md",
+  "readme": "# A transactional outbox for Blood SQL\n\nUse `outbox` when a database change and the work it schedules must survive\na restart together. The application supplies [Blood SQL](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/sql)\nand chooses SQLite or PostgreSQL. The queue depends on the shared\n[delivery policy](../) and SQL. It has no HTTP dependency and opens no\nconnections itself.\n\n**Delivery is at least once while retries remain.** A worker can disappear\nafter its effect commits and before it acknowledges the job. Use a stable\nbusiness key at the destination. A lease prevents a late acknowledgment\nfrom finishing a newer attempt. It cannot undo an effect.\n\n## Install and submit\n\n1. Add the three migrations from `outbox.migrations(sql.Db.dialect(), first)?`\n   to the application's migration sequence. Reserve three consecutive\n   positive versions starting at `first`. Apply the complete sequence\n   before receiving requests or starting workers.\n2. Open `outbox.Queue.open(\"orders\", 4096)?` under the application's\n   `sql.Db` provider. The first open establishes the capacity. Later opens\n   must agree. Names use 1 to 128 ASCII letters, digits, dots, dashes or\n   underscores. Each name has its own keys and capacity.\n3. Call `queue.submit(request)?` within the transaction that changes the\n   business record. Propagate a failure to roll back both changes.\n\n```blood\nsql.tx_write<u64>({ mut tx =>\n    provide { sql.InTx(tx.id()) } {\n        let _ = sql\"INSERT INTO orders(id, cents) VALUES($id, $cents)\".exec()?\n        queue.submit(durable.Request { key: \"order-$id\", payload })?\n    }\n})?\n```\n\nThe inner submit uses a savepoint. Its ID is provisional until the outer\ntransaction commits. Without the enclosing `sql.InTx`, submission commits\nindependently. The [orders example](../../../../examples/orders/ledger.blood)\nalso handles a repeated order number after the delivery record is gone.\n\nAn identical request under a retained key returns the same ID, even at\ncapacity. A different payload or schedule under that key returns\n`Conflict`. A new key at capacity returns `Full`. Requests have the\n[ordinary durable limits](../model.blood) plus SQL's signed 64-bit\ntimestamp range. Job keys cannot contain a null character.\n\n## Deliver and recover\n\nProvide `outbox.Consumer(queue)` for `durable.Consumer` and an\napplication `durable.Handler` to use `durable.run(stop, options)?`.\nGive each concurrent runner a database provider with access to a\nconnection. Call the runner outside a transaction so the lease commits\nbefore delivery. It holds no queue lock during the application callback.\nStorage failures reach the supervisor as `durable.Error.Storage`.\nRecheck the job if a connection failed during a commit.\n\nA custom worker can call `poll(now, duration)`, `extend(lease, now, duration)`\nand `finish(lease, outcome, now)` directly. Supply trusted Unix milliseconds\nand keep the clocks on all workers synchronized. The standard consumer\nreads the wall clock itself. Keep the replacement lease returned by\n`extend`. The previous lease can no longer acknowledge work. Cancellation\nalso invalidates an active lease. The worker must cooperate to stop its\nown side effects.\n\n- `Ready` carries one delivery. Every claim consumes one attempt.\n- `Continue` asks the worker to poll again after advancing 16 due jobs\n  without a delivery. A large expired backlog cannot keep a single\n  transaction open indefinitely.\n- `Idle` means no immediately claimable job was found. PostgreSQL skips\n  rows another worker has locked. A skipped row may become ready again.\n  SQLite permits a single writer and checks for due work before opening\n  a write transaction. `next_due()` is a scheduling hint.\n\nThe queue prefers the earliest due time, then the lowest ID. Completion\norder can differ across workers. A retry, deadline or lost lease follows\nthe [same transitions](../) as the local journal. Workers can call\n`lookup(key)` to inspect a job. `len()` includes terminal records.\n\n## Bound retention\n\nChoose a replay horizon and run `prune(before, limit)` periodically.\nSet a limit of 1 to 4096. Each call removes at most that many terminal records with a completion time\nstrictly earlier than `before`. Pending and leased records retain their\nslots. A pruned key can be reused. Generated IDs are never recycled by\npruning. Retain the destination's deduplication record for as long as the\nbusiness operation must stay unique.\n\nProducers and pruning serialize on one namespace counter on PostgreSQL.\nSQLite serializes writers for the database. Set application-specific\nconnection and lock timeouts. Use the public methods to change the queue\nso rows and capacity accounting remain consistent.\n\nRun `blood test pkg/work/durable/sql` for deterministic lease and transaction\nchecks. See [the two-database process tests](../../../../tests/work/outbox.py)\nfor crash recovery, concurrent submissions, stale completions and row\nlocking.\n\n## External handoffs\n\n[Review on loss](../README.md#when-a-destination-can-act-twice) also\nworks across independent SQL workers. Submit jobs inside the business\ntransaction. Run the consumer **after** that transaction commits.\n`poll`, `begin_effect` and `finish` must each commit independently.\nA savepoint inside a transaction that later rolls back cannot protect a\ndelivery. The [orders application](../../../../examples/orders/) demonstrates\nboth policies in separate queues.\n\nUpgrade workers before enabling the new states. The existing three\nmigrations suffice. A job in review is inactive and reserves the maximum\nsigned 64-bit due time. Even an older pruner's strict less-than cutoff\ncannot reach it. A tagged status stores the actual time for decoding\nthe job. The schedule index keeps each namespace's review references\ntogether, so `queue.reviews(after_id, limit)` can read them in ID order\nwithout fetching job inputs. `queue.resolve(item, decision, now)` locks\nthe matching job, checks the attempt and records one decision. Use Unix\nmilliseconds for `now`. Neither operation polls for expired leases.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "ealdent/blood-eagle/examples/orders"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

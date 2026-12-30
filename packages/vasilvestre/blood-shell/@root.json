@@ -1,0 +1,45 @@
+{
+  "key": "vasilvestre/blood-shell",
+  "owner": "vasilvestre",
+  "repo": "blood-shell",
+  "path": "",
+  "repo_id": 1517261540,
+  "first_party": false,
+  "name": "shell",
+  "version": "0.1.1",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Deterministic, non-executing shell command parser for Blood: ordered segments, operators and conservative effects for static trace analysis.",
+  "topics": [
+    "agent-traces",
+    "blood",
+    "blood-lang",
+    "parser",
+    "shell-parser",
+    "static-analysis"
+  ],
+  "default_branch": "main",
+  "latest_sha": "cf1c254cafb66ba7215d73b36a2f3ec38b3597cf",
+  "latest_commit": 1798586045,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-shell\n\nA small, deterministic, non-executing shell command parser for Blood.\nIt turns compound shell commands into ordered segments, operators and a\nconservative effect model for static trace analysis, discovery and recipe\ncompilation.\n\n## Status\n\nVersion 0.1.1. Package `shell`, Blood 0.0.25, no capabilities (`caps: []`).\nThe library never executes, evaluates or sources shell text.\n\n## Install\n\n```sh\nblood pkg add --name=shell github:vasilvestre/blood-shell@v0.1.1\n```\n\n## Quick API\n\n```blood\nlet action = parse_shell_action(\"cd repo && make test\")\nassert action.segments.len() == 2\nassert action.ops[1] == .And\nassert action.segments[0].cd_target == \"relative\"\nassert action.is_test\n\nlet shape = shell_action_shape(action)\nlet seg_shape = segment_shape(action.segments[0])\n\nlet profile = shell_profile(\"git push origin main\")\nassert profile.effect == .Remote\nassert profile.is_push\n\nlet names = verbs(\"git status && npm install\")\nassert first_verb(\"git push origin main\") == \"git push\"\nassert shell_effect(\"rm -rf build\") == .Destroy\n```\n\nPublic entry points: `parse_shell_action`, `shell_action_shape`,\n`segment_shape`, `shell_profile`, `shell_effect`, `ShellProfile`, `Effect`\nand `Effect.name`, `ShellOp.name`, `is_test_command`, `is_push_command`,\n`is_merge_command`, `is_pr_checks_command`, `verbs`, `first_verb`.\n\n## Supported shell subset\n\n- single and double quotes, backslash escapes, line continuations and comments\n- connectors and pipelines: `;`, newline, `&&`, `||`, `|`, `|&`, `&`\n- redirections and fd duplication: `>`, `>>`, `>|`, `2>&1`, `&>`, `<`, `<>`, `/dev/null`\n- heredocs `<<` and `<<-` with quoted delimiter detection, bodies skipped\n- here-strings `<<<`\n- prefix and standalone `env` assignments, `export` style env mutation counts\n- `cd` targets reduced to shapes such as `relative`, `absolute`, `parent`, `home`, `dash`, `dynamic`\n- generic wrapper prefixes such as `sudo`, `env`, `timeout`, `time`\n- subshells `(...)` modeled as isolated segments with their own state\n- bounded input, depth, segment, token and heredoc caps\n\nCommand substitution `$(...)`, arithmetic `$((...))`, backticks, process\nsubstitution and brace groups are recognized structurally but never guessed:\nthey are marked opaque and fail closed to the conservative `Destroy` effect.\n\n## Inline Python scripts\n\nQuoted heredoc bodies and literal `-c` arguments for `python` and `python3`\nbecome a value-free `ShellScript` fact on the segment. A lexical scan detects\nimports and calls without executing, importing or evaluating the source, and\nproduces `ScriptSignals` plus a conservative effect. Unquoted heredocs with\n`$` or backtick expansion, script file arguments, `-m`, unsupported flags,\nexternal stdin pipelines and incomplete bodies stay `Destroy`.\n\n`script_shape` formats a deterministic token such as `py:hd:q:sr`: language,\nform, quoting and fixed-order signal codes. It never contains source, SQL,\npaths, imports or identifiers.\n\n## Opaque fail-closed rule\n\nAmbiguous, malformed, unterminated or unsupported constructs set `opaque` on\nthe affected segment and `has_opaque` on the action. An opaque action has the\n`Destroy` effect. Unrecognized programs also classify as `Destroy`. Effects are\nnever silently dropped when a command is split into segments.\n\nThe structured shapes `shell_action_shape` and `segment_shape` are value-free:\nthey carry verbs, operators, counts and flags, but never raw arguments, paths,\nURLs, env values or heredoc bodies.\n\n## Non-execution guarantee\n\nThe parser only inspects bytes. It does not spawn a shell, run a process,\nsource a file, expand variables or touch the filesystem or network.\n\n## File layout\n\n- `types.blood`: `Effect`, `ShellOp`, `ShellSegment`, `ShellAction`, caps and scanner structs\n- `word.blood`: word-level parser helpers\n- `word_clean.blood`: quote scrubbing, splitting, heredoc stripping, verbs\n- `scan.blood`: quote and nesting scanners, redirection target classification\n- `redir.blood`: redirection, heredoc and fd duplication parsing\n- `step.blood`: one step per recognized shell character or token class\n- `driver.blood`: segment finishing, connector handling, parse driver\n- `classify.blood`: program effect classification tables and rules\n- `profile.blood`: `ShellProfile`, `shell_profile`, `shell_effect` and signals\n- `script.blood`: inline Python script detection and analyzer entry\n- `python_lex.blood`: bounded Python lexical tokenizer and argument readers\n- `python_state.blood`: Python import bindings, calls and lexical state\n- `python_rules.blood`: Python module effects and SQL keyword facts\n- `python_calls.blood`: Python call, open, sqlite and method classification\n- `action.blood`: conservative action builder and opaque fallbacks\n- `shape.blood`: value-free action, segment and script shapes\n- `*_tests.blood`: parser, clean-word, profile and script test suites\n\n## Corpus fixture\n\n`fixtures/full-corpus.txt` is the public regression corpus: 59,023 distinct\nanonymized real agent shell commands, one command per line, with `\\\\`, `\\n`,\n`\\r` and `\\t` escaped. It contains anonymized placeholder values only and no raw\nprivate content. The producer verified it against the anonymization denylist.\n\n`corpus_tests.blood` reads the fixture with the test-only `Fs` capability\n(`test_caps: [.Fs]` in `package.blood`) and checks every line:\n\n- parsing never fails, shapes are non-empty and single-line, and placeholder\n  literals never leak into action or segment shapes\n- segment effect ranks never exceed the action effect rank\n- opaque actions and opaque scripts classify as `Destroy`\n- non-opaque script effect ranks never exceed their segment effect rank\n- every tenth command is parsed twice for deterministic shape, segment and\n  operator lengths, and `shell_profile` agrees with the parsed action on\n  effect and check signals plus `verbs(cmd)`\n- the processed entry count equals 59,023\n- synthetic edge cases cover duplicate redirects, quoted and unquoted heredocs,\n  `<<-` tab stripping, `&>`, `stdbuf -oL`, the input cap and an empty command\n\nRun the corpus tests with `blood test`, or only the fixture and edge cases with\n`blood test corpus_tests.blood`.\n\n## License\n\nMIT. See `LICENSE`.",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

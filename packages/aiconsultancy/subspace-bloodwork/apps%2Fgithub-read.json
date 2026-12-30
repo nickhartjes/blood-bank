@@ -1,0 +1,120 @@
+{
+  "key": "aiconsultancy/subspace-bloodwork/apps/github-read",
+  "owner": "aiconsultancy",
+  "repo": "subspace-bloodwork",
+  "path": "apps/github-read",
+  "repo_id": 1511208858,
+  "first_party": false,
+  "name": "github-read",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": "github_read.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "client-github",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "product",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "log",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Experimental port of the Subspace Framework to Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f68f7becc5de5a9fd947a60af0863be32d1d0960",
+  "latest_commit": 1798227907,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "apps/github-read/README.md",
+  "readme": "# github-read\n\nReads a public repository from GitHub with the ported client, [`clients/github`](../../clients/github/README.md),\nand prints the answers as JSON. `scripts/live-github.py` runs it and compares each answer with `gh api`.\n\n**Run it by hand, never in CI.** It needs a signed-in `gh`, `git` and OpenSSL 3.4 or later. It only\nreads, and it stops if the repository is private.\n\n```sh\nblood build github_read.main -o target/github-read\n./scripts/live-github.py\n./target/github-read --help\n```\n\nThe command `read` takes the token as the app does: from `GH_TOKEN`, `GITHUB_TOKEN` or `gh`. The script\nremoves the two variables, so the token comes from `gh`. `read` has no option for another address.\n`probe` takes any address, and always sends a made-up token.\n\n## Result on 25 December 2026\n\nArch Linux x86_64, Blood 0.0.23, Git 2.56.0, against `aiconsultancy/subspace-bloodwork`. Four\nruns, and all 38 checks passed in the last one. The times are of the first three.\n\n| Read | Same as `gh api` | Time |\n| --- | --- | --- |\n| The repository, its default branch and the commit of that branch | yes | 1.5 to 1.7 s, 5 requests |\n| 60 pull requests from 3 pages, and that there are more | yes | 1.0 to 1.7 s, 3 requests |\n| One pull request with its 3 checks | yes | 0.5 s, 1 request |\n| One check run, with the 12 steps of its job | yes | 0.6 s, 2 requests |\n| `clients/github` at `ef239bf` through Git: 91 files, 441,857 bytes | yes, each blob SHA | 2.8 to 3.4 s, 7 requests and Git |\n\nGitHub needs most of the time: `curl` took 0.46 s for the repository, and the client 0.36 to 0.44 s.\nThe client keeps its connection open between requests.\n\n| Wrong input | Answer |\n| --- | --- |\n| A wrong token in `GH_TOKEN` | `GitHub rejected the token in GH_TOKEN.` after 2 requests, before any read |\n| The same, for each read alone | HTTP 401 each time |\n| A repository that does not exist | HTTP 404, or `Could not resolve to a Repository` from GraphQL |\n| A host name that does not exist | `GitHub could not be reached.` |\n| An address of this computer | refused before a connection, unless the program allows it |\n\nThe script also starts a TLS server on this computer. The client trusts only a test CA for that one\nrequest. It accepts the right certificate, which shows that the refusals below have the right cause:\n\n| Certificate | Refused because |\n| --- | --- |\n| From an issuer that this computer does not trust | unknown issuer |\n| Signed by itself | unknown issuer |\n| For another name, or with the name only in its subject | name mismatch |\n| Expired, or not valid yet | outside its dates |\n| From an issuer that is not a CA | issuer is not a CA |\n| With one changed bit in the signature | bad signature |\n| The right one, from a server with only TLS 1.2 | no common version |\n\nIn each refused case the server got no request, so no token.\n\nThe token was in no output, no file of the checkout or its `.git`, and no command line. The script\nreads the command line of every process while Git runs.\n\n`./scripts/live-github.py --only-tls` runs these cases without `gh` and without a token. They also pass on\nmacOS 15 and 26: see [docs/macos.md](../../docs/macos.md).\n\n## What the in-memory tests did not show\n\n- GitHub's link to the next page is `/repositories/ID/pulls`, not `/repos/OWNER/NAME/pulls`. The client\n  follows it, because it checks only the origin and the path of the API. A test now covers this form.\n- GitHub gives a commit that is not the newest one of a branch, without its history and without the\n  files outside the folder: all 508 were absent. Before, this had run only against a repository on the\n  same disk.\n\n## Limits\n\n- Nothing checks if a certificate was revoked: Blood does not do that.\n- TLS was tried with P-256 keys on this computer, and with what api.github.com sends.\n- No write, no private repository, no rate limit, no proxy and no server error were tried.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

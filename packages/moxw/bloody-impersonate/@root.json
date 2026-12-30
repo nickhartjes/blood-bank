@@ -1,0 +1,88 @@
+{
+  "key": "moxw/bloody-impersonate",
+  "owner": "moxw",
+  "repo": "bloody-impersonate",
+  "path": "",
+  "repo_id": 1513237471,
+  "first_party": false,
+  "name": "bloody_impersonate",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "brotli",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Browser-impersonating TLS + HTTP/2 client in pure Blood, zero C",
+  "topics": [
+    "blood",
+    "curl-impersonate",
+    "http-client",
+    "http2",
+    "ja4",
+    "tls"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e71e11d2284aade9916b29100934fac421852953",
+  "latest_commit": 1798363772,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bloody-impersonate\n\nA **zero-C, pure-Blood** browser-impersonating TLS + HTTP/2 client library, inspired by [curl-impersonate](https://github.com/lexiforest/curl-impersonate), [curl_cffi](https://github.com/lexiforest/curl_cffi), and Go's [utls](https://github.com/refraction-networking/utls) + [fhttp](https://github.com/bogdanfinn/fhttp). The Blood package is `bloody_impersonate`.\n\n> [!WARNING]\n> Blood's `std.crypto` and `pkg/tls` are pre-alpha and unaudited, and so is the cryptography here (ML-KEM-768 included). Don't trust this library with anything secret.\n\n## Try it\n\n[Install Blood](https://github.com/anomalyco/blood#get-started) v0.0.25, then:\n\n```sh\ngit clone https://github.com/moxw/bloody-impersonate\ncd bloody-impersonate\nblood run bloody_impersonate.examples.fetch.main\n```\n\n## Fetch a page as Chrome\n\n```blood\nlet s = bloody_impersonate.Session.new(bloody_impersonate.SessionOptions { profile: .Chrome154 })?\ndefer { s.close() }\nlet r = s.get(\"https://tls.peet.ws/api/all\")?\nr.status             // 200\nr.header(\"server\")   // .Some(\"...\")\nr.body               // decoded: gzip, deflate, br or zstd\nr.text()?            // the same, as a string\n```\n\nBlood has no imports, so names from this package take the `bloody_impersonate.` prefix. A `Session` keeps cookies and connections, follows redirects, and speaks HTTP/2 or HTTP/1.1, whichever the server picks. It sends each header its browser sends, in the browser's order, and carries one request at a time, so concurrent tasks each need their own. For more than `get` and `post`:\n\n```blood\ns.request(bloody_impersonate.Request {\n    url: \"https://example.com/api/cart\"\n    method: \"POST\"\n    headers: [\n        bloody_impersonate.Header { name: \"Content-Type\", value: \"application/json\" }\n        bloody_impersonate.Header { name: \"Referer\", value: \"https://example.com/shop\" }   // Origin and Sec-Fetch-Site follow from it\n        bloody_impersonate.Header { name: \"Accept-Language\", value: \"de-DE,de;q=0.9\" }     // replaces the browser's own, in place\n    ]\n    body: std.bytes.of_str(\"{}\")\n    mode: .Fetch   // a script's fetch; the default is .Navigate, a page load\n})?\n```\n\nA long body can be read as it arrives. The checker makes sure you close it:\n\n```blood\nlet page = s.open(bloody_impersonate.Request { url: \"https://example.com/big.json\" })?\ndefer { page.close(mut s) }\nlet part = std.bytes.Bytes.new()\nwhile page.read(mut part)? {\n    use_it(part)\n    part.clear()\n}\n```\n\n`bloody_impersonate.SessionOptions { proxy: .Some(bloody_impersonate.Proxy.parse(\"http://user:pass@host:8080\")?) }` goes through a proxy: `http://` (CONNECT), `socks5://`, or `socks5h://`, which leaves name lookups to the proxy.\n\nA failed request says why: `RequestError` has `is_timeout`, `is_dns`, `is_cert` and `is_proxy`. `is_proxy` means the proxy answered but opened no tunnel; one that can't be reached is a plain connection error. `SessionOptions.timeout_ms` (30 seconds by default) doesn't cover looking up a host's name. Four small programs are in `examples/`.\n\nFrom a shell: `blood run bloody_impersonate.get.main -- https://example.com firefox160`, with a proxy as a third argument.\n\n## Status\n\nEarly. Checked live on 2026-12-26: `tls.peet.ws` reports the JA4 below and the expected HTTP/2 fingerprint for all 28 profiles. Five large sites answered 403 to Blood's own HTTP client and 200 to this one. No client gets past every check: sites also score your IP address, and some ask for JavaScript.\n\nSee [DESIGN.md](DESIGN.md) for how it works and what is missing.\n\n## Speed\n\nNext to libcurl-impersonate 2.5.0, per request. Lower is better:\n\n| Request | CPU: curl-impersonate | CPU: this library | Time: curl-impersonate | Time: this library |\n|---|---|---|---|---|\n| 1 KB on an open connection | 64 µs | **28 µs** | 118 µs | **79 µs** |\n| 1 KB on a new connection | 766 µs | **417 µs** | 1,110 µs | **790 µs** |\n| 100 KB on an open connection | 175 µs | **119 µs** | 263 µs | **221 µs** |\n| 100 MB download | 84 ms | **77 ms** | **107 ms** | 126 ms |\n\nBoth sent the same Chrome 154 request over HTTP/2 and TLS 1.3 (AES-128-GCM, X25519MLKEM768) to nginx on the same machine, a Ryzen 7 5800X, and both checked the certificate. These are medians of 24 to 36 runs taken in turn on 2026-12-27, with a release build from Blood v0.0.24 and other work running on the machine. Over a real network, waiting on the server hides most of this.\n\n## Profiles\n\n| Profile | JA4 |\n|---|---|\n| `chrome100`, `chrome110`, `edge101` | `t13d1516h2_8daaf6152771_e5627efa2ab1` |\n| `chrome123`, `chrome124`, `chrome131`, `chrome131_android` | `t13d1516h2_8daaf6152771_02713d6af862` |\n| `chrome133a`, `chrome136`, `chrome142` | `t13d1516h2_8daaf6152771_d8a2da3f94cd` |\n| `chrome150` | `t13d1516h2_8daaf6152771_806a8c22fdea` |\n| `chrome154` | `t13d1517h2_8daaf6152771_cb7bf5808d99` |\n| `firefox133` | `t13d1716h2_5b57614c22b0_eeeea6562960` |\n| `firefox135`, `firefox144` | `t13d1717h2_5b57614c22b0_3cbfd9057e0d` |\n| `firefox160` | `t13d1517h2_8daaf6152771_3cbfd9057e0d` |\n| `tor145` | `t13d1513h2_8daaf6152771_748f4c70de1c` |\n| `safari170`, `safari172_ios` | `t13d2014h2_a09f3c656075_14788d8d241b` |\n| `safari180`, `safari184`, and each with `_ios` | `t13d2014h2_a09f3c656075_e42f34c56612` |\n| `safari260` | `t13d2014h2_a09f3c656075_d0a99439f9b1` |\n| `safari260_ios` | `t13d2015h2_a09f3c656075_c258b721e490` |\n| `safari2601`, `safari270`, `safari270_ios` | `t13d2013h2_a09f3c656075_7f0f34a4126d` |\n\n`chrome`, `edge`, `firefox`, `safari` and `tor` name the newest of each. Profiles that share a JA4 differ elsewhere: key shares, HTTP/2 settings or headers.\n\nTo see what any client sends, run `blood run bloody_impersonate.capture.main -- 8443` and open `https://localhost:8443/`. The server signs its own certificate, so the browser will warn you first; continue past the warning. It answers with JA3, JA4, the HTTP/2 fingerprint and the headers in order, like `tls.peet.ws`, but on your machine.\n\n## Use it from your package\n\nAdd this to your `package.blood`, with the full 40-character hash of the commit you want in place of `<commit>`, then run `blood pkg lock`:\n\n```blood\ndeps: [\n    Dep {\n        name: \"bloody_impersonate\"\n        source: .Git { url: \"https://github.com/moxw/bloody-impersonate\", rev: \"<commit>\" }\n        caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]\n    }\n]\ngrants: [\n    Grant { via: [\"bloody_impersonate\", \"tls\"], caps: [.Fs] }\n    Grant { via: [\"bloody_impersonate\", \"http\"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n    Grant { via: [\"bloody_impersonate\", \"http\", \"schedule\"], caps: [.Clock] }\n    Grant { via: [\"bloody_impersonate\", \"http\", \"tls.io\"], caps: [.Fs, .Net] }\n]\n```\n\nMost of these are what `pkg/http` asks for as a whole. This library uses its cookie jar, URL reader and HTTP/1.1 parser, not its process or scheduler code.\n\n## Write a browser's ClientHello\n\n```blood\nlet hello = std.bytes.Bytes.new()\nbloody_impersonate.Profile.Chrome136.hello().write_into(\"example.com\", seed, mut hello)?\n```\n\n`seed` is 32 fresh random bytes; GREASE, extension order and keys all come from it.\n\n## Fingerprint one\n\n```blood\nlet hello = bloody_impersonate.ClientHello.parse(bytes)?\nhello.ja3()?   // MD5, in the order sent\nhello.ja3n()?  // MD5, extensions sorted\nhello.ja4()?   // t13d1516h2_...\n```\n\n## Develop\n\nNeeds Blood v0.0.25.\n\n```sh\nblood test\nblood check && blood lint\n```\n\n## Credits\n\n- **[curl-impersonate](https://github.com/lexiforest/curl-impersonate)**, started by [lwthiker](https://github.com/lwthiker/curl-impersonate) and continued by lexiforest. Most browser profiles here follow its published browser signatures, and the tests check against them.\n- **[uTLS](https://github.com/refraction-networking/utls)** was the second source for the TLS details.\n- **[curl_cffi](https://github.com/lexiforest/curl_cffi)** set the profile names, such as `chrome131_android`.\n\nThe facts about each browser come from these projects and from our own captures. The code is written from scratch in Blood.\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "moxw/bloody-impersonate/examples",
+    "moxw/bloody-impersonate/tools"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

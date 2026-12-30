@@ -1,0 +1,88 @@
+{
+  "key": "darthbenro008/moskito/packages/moskito",
+  "owner": "DarthBenro008",
+  "repo": "moskito",
+  "path": "packages/moskito",
+  "repo_id": 1514836449,
+  "first_party": false,
+  "name": "moskito",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "blazing fast backend framework: written in blood, designed for agents",
+  "topics": [
+    "backend",
+    "backend-engineering",
+    "blood",
+    "blood-lang",
+    "http-server",
+    "webframework",
+    "ai-agents",
+    "backend-framework",
+    "cloudflare-workers",
+    "coding-agents",
+    "high-performance",
+    "llms-txt",
+    "migrations",
+    "openapi",
+    "postgresql",
+    "sqlite",
+    "web-framework"
+  ],
+  "default_branch": "main",
+  "latest_sha": "55184d6868abb9d5b84cb88be604f6b360d6b753",
+  "latest_commit": 1798561923,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 13,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/moskito/README.md",
+  "readme": "# moskito\n\nTyped apps on a small and fast HTTP/1.1 server for Blood 0.0.25. Add\n`Dep { name: \"moskito\", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }`.\n\n```blood\nprovide { std.sys.Host, std.tasks.PoolTasks, Hello.Live, Hello.Http.App } {\n    moskito.serve(8080, .{})?\n}\n```\n\n`moskito.serve` listens on 127.0.0.1. Use `.{ addr: .V4(std.sys.Ipv4Addr.UNSPECIFIED) }` to accept\nconnections from other machines. All settings are in [ServeOptions](serve.blood). `workers` is how many\nrequests run at the same time (16). With `workers: 0` handlers run on the I/O threads, which costs\nmuch less if none of them ever waits.\n\nA route's `max_body` replaces the general limit, also upwards, and a larger body gets 413 before it is\nread. Replies follow the rules of Blood's own server, and a handler may also send `Connection: close`.\nTyped routes cannot stream. To add streams, write a `moskito.net.Handler` whose `handle` calls\n`moskito.handle` with the router from `http.compile_app`, as the [live example](../../examples/live/main.blood) does.\n\n## The engine alone\n\n`moskito.net` is the engine without routes. Run the [example](../../examples/engine/main.blood) with\n`blood run engine.main` and request `http://127.0.0.1:9204/`.\n\n```blood\nlayer Hello: moskito.net.Handler {\n    fn handle(_method: [u8], target: [u8], _head: [u8], _body: [u8]) -> moskito.net.Response {\n        if std.bytes.eq(target, \"/\") { moskito.net.Response { body: .Text(\"Hello, World!\") } }\n        else { moskito.net.Response { status: 404 } }\n    }\n}\n\npub fn main() fails { std.sys.IoError } {\n    provide { std.sys.Host, std.tasks.PoolTasks, Hello } {\n        moskito.net.serve(std.sys.SocketAddr.localhost(9204), moskito.net.Options { threads: 2 })?\n    }\n}\n```\n\nThe handler borrows the method, request target including query, complete original head,\nand decoded body until it returns. Responses own their text or byte vector. Set\n`content_type` and `headers` (a vector of `moskito.net.Header { name, value }`).\nThe writer controls Date, Connection, Content-Length and framing. Invalid fields\ncause a closing 500. Headers that are already text go in `lines`, where bad lines are left out instead.\n\n## Threads, workers and limits\n\nBy default the handler runs on the I/O thread that read the request. This is the fastest way, but\na handler that waits also stalls **every other connection of that thread**. If handlers wait for a\ndatabase, a file or another service, set `workers`:\n\n```blood\nmoskito.net.Options { threads: 2, workers: 32, queue: 1024 }\n```\n\nThen handlers run on 32 worker threads and may block. Pipelined replies keep their order, because\na connection has at most one request on a worker. When `queue` requests are waiting, further ones\nget 503 with `Retry-After: 1`. With `workers: 0` this costs almost nothing. A request that a client has\ngiven up on still takes its turn. For work that should continue after the reply use\n[moskito.work](../work/README.md).\n\n`threads` is the number of I/O threads. Each has its own connections. On Linux each also has its own\nlistener, and the kernel spreads new connections over them (SO_REUSEPORT). Elsewhere the first thread\naccepts connections and deals them out. All of them share the limit of `connections` (16384). Clients\nbeyond it get 503. When 64 of those are still being told so, further ones are closed at once.\n\nA connection may be idle for 30 seconds. A request head must arrive within 10 seconds. A body may\ntake longer if it never pauses for 10 seconds, and a response if the client never stops reading\nfor 60 seconds. Timers are checked about every 50 ms. All of this is in [Options](server.blood).\nCheck `ulimit -n`: out of descriptors, the server waits until some are free.\n\nAt SIGINT or SIGTERM the server refuses new clients and closes idle connections. Requests that have begun\nget five seconds to finish. After that their connections are closed, but `serve` still waits for running\nhandlers.\n\n[Limits](request.blood) defaults to 16 KiB for the head, 8 KiB for the target\nand 1 MiB for the decoded body. Chunk metadata has a separate head-sized budget.\nThe parser accepts paths, whole URLs and OPTIONS *, HTTP/1.0 and HTTP/1.1. It discards\nvalidated trailers and supports only chunked transfer coding. One empty line before a\nrequest is ignored. Bodies and responses of `handle` must fit in memory; stream larger ones.\nReplies are batched up to 64 KiB, then dispatch pauses, and so does reading while more than\n64 KiB of further input wait.\n\n## Streaming\n\nFor large uploads, large downloads and server-sent events, answer `true` from `streams`. A worker\nthen runs `stream` as soon as the head has arrived, so this needs `workers`. The body is not\nlimited by `Limits.body`, and neither side is ever held in memory as a whole.\n\n```blood\nlayer App: moskito.net.Handler {\n    fn handle(_method: [u8], _target: [u8], _head: [u8], _body: [u8]) -> moskito.net.Response {\n        moskito.net.Response { status: 404 }\n    }\n    fn streams(_method: [u8], target: [u8], _head: [u8]) -> bool { std.bytes.eq(target, \"/echo\") }\n    fn stream(_method: [u8], _target: [u8], _head: [u8], move io: moskito.net.Exchange) {\n        let piece = std.bytes.Bytes.new()\n        while (try io.read(mut piece)) is .Ok(true) {\n            if (try io.write(piece.view_of())) is .Err(_) { break }\n            piece.clear()\n        }\n        io.finish()\n    }\n}\n```\n\n`streams` runs on the I/O thread, so it must not wait. So does `plan`, which can also set the body limit of one request. An `Exchange` has these operations:\n\n- `read(mut into)` appends the next piece of the body. It returns false after the last one.\n- `start(response, length)` sends the head, with `response.body` as the first piece. Without a\n  length the reply is chunked. This call is optional.\n- `write(data)` waits while the client is slower than the handler. `try_write(data)` returns false\n  instead. At most four pieces wait in each direction, so choose their size.\n- `finish()` ends the reply. `reply(response)` sends a whole one. `cancel()` closes the connection,\n  so that the client can tell that the reply is not complete.\n\nThey fail with `Gone` when the client has left or the server is stopping. A silent client that has\nleft is noticed by the next write, so send something now and then to an event stream.\n\nA stream uses its worker until `stream` returns. To serve many event streams from one thread, send\nthe `Exchange` there through a channel, return, and use `try_write`. Start such a thread while SIGINT\nand SIGTERM are blocked, as [moskito.work](../work/work.blood) does. `http.sse_event` writes the\ntext of an event into a `Bytes`.\n\n## Backends and tests\n\nLinux uses `std.sys.Uring` (`io_uring`) exclusively with 64 outstanding accepts, multishot receive,\nthe 128 receive buffers of Blood's ring, and batched sends. When all buffers are in use, connections\nwait in line for one. An idle connection holds no buffer. A send buffer belongs to the ring until\nits completion. Closing slots wait for their last completions before reuse. Containers running under\nrestricted seccomp profiles must allow `io_uring_setup` (Linux 5.15+). macOS uses `kqueue` and\nWindows uses `WSAPoll` via `std.sys.Poll`. Linux and macOS have been run, Windows only compiled.\n\nRun `blood test --skip-tag postgres`, `blood test --fuzz 500 -k \"random header\"`\nand `python3 packages/moskito/live.py`. The live suite builds temporary fixtures on loopback\nports 9221 to 9226. Add `--asan` to it with a matching Clang sanitizer runtime.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "darthbenro008/moskito/bench",
+    "darthbenro008/moskito/examples/cloudflare/app",
+    "darthbenro008/moskito/examples/cloudflare/native",
+    "darthbenro008/moskito/examples/engine",
+    "darthbenro008/moskito/examples/hello",
+    "darthbenro008/moskito/examples/parallel"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

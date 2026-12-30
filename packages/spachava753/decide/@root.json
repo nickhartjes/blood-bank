@@ -1,0 +1,85 @@
+{
+  "key": "spachava753/decide",
+  "owner": "spachava753",
+  "repo": "decide",
+  "path": "",
+  "repo_id": 1480023882,
+  "first_party": false,
+  "name": "decide",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "decide.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "classifier",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Command-line tool for decision models: typed questions about an input, answered with calibrated probabilities, scores, and extractions instead of generated text.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f291f014f2556c059bf95cca631cdac8872ec6bb",
+  "latest_commit": 1798358685,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# decide\n\nAsk typed questions about text, JSON, or images from a shell. Use a local Blood Classifier or a hosted provider. Get a label, probability, score, or structured result.\n\n## Install\n\n`decide` is written in [Blood](https://github.com/anomalyco/blood). Building it needs the Blood 0.0.24 compiler and Clang 16 or later:\n\n```sh\ngit clone https://github.com/spachava753/decide && cd decide\nmake install                 # builds and copies decide to ~/.local/bin\nmake install PREFIX=/usr/local\n```\n\n> **Pre-alpha TLS.** Blood's TLS and cryptography are unaudited, and Blood itself says they are not for production. `decide` sends your API keys through them.\n\nIt speaks TLS 1.3 over IPv4 and does not read `HTTP_PROXY` or `HTTPS_PROXY`.\n\n## Local Blood Classifier\n\nPoint `decide` at the server root or its `/v1` prefix. Loopback and Tailscale hosts (`*.ts.net` and `100.64.0.0/10`) use the server's `default` model without an API key. The default operation is `POST /v1/systemone`. With a local URL, `-p parallel` or `-p perplexity` selects `POST /v1/decisions`. Other provider settings are rejected for these local URLs to avoid sending hosted credentials.\n\n```sh\nexport DECIDE_BASE_URL=http://127.0.0.1:8450\ndecide yes \"Is this a greeting?\" -i \"Hello there!\"\ndecide choose \"Status?\" --options healthy,outage --media alert.png -j\ndecide score \"Urgency?\" --levels low,medium,high -i \"Server down\"\ndecide ask --json-input -i '{\"status\":\"critical\",\"message\":\"Server down\"}' \\\n  --choose \"team:billing,ops:Who owns this?\" --yes \"down:Is there an outage?\" \\\n  --score \"impact:low,medium,high:Severity?\" -j\ndecide choose \"Status?\" --options healthy,outage --ndjson -c 2 -j -f events.jsonl\n```\n\nUse `--media` once per local PNG, JPEG, or WebP file. The CLI sends inline data URIs alongside the original state. A batch reuses the same attachments for each record. Local requests accept `--temperature` (positive number) and `--include-logits -j`. The `raw_logits` arrays follow the CLI choice or level order, and false then true for predicates.\n\nTo save a default without exporting a variable, put just the local URL on one line in `~/.config/decide/base-url` (or `$XDG_CONFIG_HOME/decide/base-url`). The file applies to `yes`, `choose`, `score`, and standard `ask` questions. Explicit provider or base URL settings bypass it. Flags override their corresponding environment variables. Use `-p typesafe` or `-p parallel` without a base URL to reach the hosted API, unsetting `DECIDE_BASE_URL` first if exported.\n\n## Hosted quick start\n\nExport an API key (for example `OPENAI_API_KEY`, or `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN`) and pipe input into `decide`:\n\n```sh\n# 1. Gate a shell branch with yes/no exit codes (0 = yes, 1 = no)\nif cat email.txt | decide yes -q \"Is this a newsletter?\"; then\n  mv email.txt newsletters/\nfi\n\n# 2. Route an item into categories\nteam=$(cat ticket.txt | decide choose \"Which team owns this?\" \\\n  -o \"billing=Invoices and refunds\" \\\n  -o \"technical=Bugs and outages\" \\\n  -o \"sales=Pricing and demos\")\n\n# 3. Answer multiple questions in a single request and read with jq\ncat ticket.txt | decide ask \\\n  --yes \"refund:Does the customer request a refund?\" \\\n  --choose \"team:billing,technical,sales:Owning team?\" \\\n  --score \"urgency:low,medium,high:Urgency?\" \\\n  --json | jq '{refund: .answers.refund.probability, team: .answers.team.answer, urgency: .answers.urgency.score}'\n\n# 4. Filter an NDJSON stream by a nested field (like grep for semantics)\ncat tickets.ndjson \\\n  | decide yes --ndjson --field body --filter -c 4 \"Requests a refund?\" \\\n  | jq -r '.id'\n\n# 5. Extract structured values or grid estimates (Cloudflare Clairic)\necho \"Invoice issued Oct 20, 2026, net 30.\" \\\n  | decide extract --type date \"Invoice due date\"\n```\n\n## Commands at a glance\n\n| Command | Question type | Default stdout |\n| --- | --- | --- |\n| `decide yes <question>` | Yes/no predicate | `yes` / `no` (or `--prob`); exits `0` / `1` at `--threshold` |\n| `decide choose [question]` | Multi-class choice (`-o` / `--options`) | Selected option |\n| `decide score [question]` | Ordered scale (`-l` / `--levels`, `0..N-1`) | Weighted numeric score |\n| `decide extract [instructions]` | Typed extraction (`--type text\\|number\\|date\\|...`) | Extracted value |\n| `decide estimate [instructions]` | Bounded numeric/date grid (`--min`, `--max`) | Estimated value |\n| `decide forecast [instructions]` | Multi-step grid forecast (`--horizon`, `--interval`) | One step value per line |\n| `decide box --media <img> <instructions>` | Image bounding box | `top bottom left right` |\n| `decide ask` | Multiple questions in one call (`-Q`, `--yes`, `--choose`, `--score`) | `name<TAB>value` per line |\n| `decide skills` | Embedded agent skill docs (`list`, `get core`) | Markdown guide |\n\nAdd `-j`/`--json` for full probabilities, confidence, model, and usage (NDJSON in `--lines`/`--ndjson` stream mode). Run `decide --help` or `decide <command> --help` for all flags.\n\n## Providers and environment variables\n\nWithout a local default, when `-p`/`--provider` and `DECIDE_PROVIDER` are omitted, `decide` auto-detects from configured environment variables (`cloudflare` for `extract`/`estimate`/`forecast`, `typesafe` for `box`, otherwise first configured in table order, excluding Parallel):\n\n| Provider | Environment variables | Default model |\n| --- | --- | --- |\n| `openai` | `OPENAI_API_KEY` | `gpt-6-luna` |\n| `cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | `@cf/cloudflare/clef` (`@cf/cloudflare/clairic` for Clairic commands) |\n| `typesafe` | `TYPESAFE_API_KEY` | `jev-1.13.0` (`jev-1.14.0` for `box`) |\n| `perplexity` | `PERPLEXITY_API_KEY` | `pplx-decider-v1.1-27b` |\n| `openrouter` | `OPENROUTER_API_KEY` | `typesafe/jev-1.13` (`perplexity/*` uses Perplexity route) |\n| `parallel` (explicit only) | `PARALLEL_API_KEY` | `fast` mode |\n\n[Parallel Decisions](https://docs.parallel.ai/api-reference/decisions/decisions) uses web evidence. Provide instructions for each question. JSON output includes returned citations.\n\nOptional defaults: `DECIDE_PROVIDER`, `DECIDE_MODEL`, `DECIDE_BASE_URL`, `DECIDE_TIMEOUT` (default `30s`), `DECIDE_SAFETY_ID`.\n\n## Exit codes\n\n| Code | Meaning |\n| --- | --- |\n| `0` | Success (`yes`: probability >= threshold) |\n| `1` | `yes`: probability < threshold |\n| `2` | Usage, flag, configuration, or validation error |\n| `3` | Provider API, network, timeout, or response decode error |\n| `4` | Model refused to answer |\n\n## Agent skill\n\n`decide` ships a discovery skill stub at [skills/decide/SKILL.md](skills/decide/SKILL.md) and serves the full version-matched guide from the binary:\n\n```sh\nnpx skills add spachava753/decide   # or a local checkout path\ndecide skills get core              # full guide; add --ref commands|providers|pipelines or --full\n```\n\nFor architecture and contributor details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

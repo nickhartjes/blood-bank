@@ -1,0 +1,57 @@
+{
+  "key": "sepinz/blood-adblock",
+  "owner": "Sepinz",
+  "repo": "blood-adblock",
+  "path": "",
+  "repo_id": 1512250434,
+  "first_party": false,
+  "name": "adblock",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Block ads and trackers from any Blood program, using the filter lists ad blockers share",
+  "topics": [
+    "adblock",
+    "blood",
+    "privacy",
+    "tracker-blocking"
+  ],
+  "default_branch": "main",
+  "latest_sha": "79d15f2cb7fe9b6a13fc5f9c6742c76f08d97556",
+  "latest_commit": 1798372573,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<h1>\n  <picture>\n    <source media=\"(max-width: 600px) and (prefers-color-scheme: dark)\" srcset=\"assets/banner-dark-small.svg\">\n    <source media=\"(max-width: 600px)\" srcset=\"assets/banner-light-small.svg\">\n    <source media=\"(prefers-color-scheme: dark)\" srcset=\"assets/banner-dark.svg\">\n    <img alt=\"blood-adblock: trackers stop at a gate with the rule that blocks them, and the rest gets through\" src=\"assets/banner-light.svg\" width=\"800\">\n  </picture>\n</h1>\n\n**An ad and tracker blocker for programs that load web pages**, written in [Blood](https://github.com/anomalyco/blood).\nGive it a web address, and it tells you whether to block it and which rule says so. Give it a page, and it tells you what to hide.\n\n[![Tests](https://github.com/Sepinz/blood-adblock/actions/workflows/tests.yml/badge.svg)](https://github.com/Sepinz/blood-adblock/actions/workflows/tests.yml)\n[![MIT license](https://img.shields.io/badge/license-MIT-59636e)](LICENSE)\n[![Blood 0.0.25](https://img.shields.io/badge/Blood-0.0.25-b3122a)](https://github.com/anomalyco/blood)\n\n- **Uses the lists you know.** It reads [EasyList and EasyPrivacy](https://easylist.to), other lists in the same format, and hosts files.\n- **Fast.** It loads 142,000 rules and answers 20,000 requests in under half a second.\n- **Private.** It never goes online and never opens your files. Your program hands it text, and it answers.\n- **Explains itself.** Every answer names the rule behind it, and it tells you which rules it can't use and why.\n\n## Quick start\n\nAdd it to your project:\n\n```sh\nblood pkg add github:Sepinz/blood-adblock@v0.2.0 --name adblock\n```\n\nLoad a list, then ask about each request:\n\n```rust\nlet engine = adblock.Engine.new()\nlet report = engine.add(\"||ads.example^\\n@@||ads.example/player.js\")\n\nmatch engine.check(\"https://ads.example/banner.js\", \"https://news.example/\", .Script) {\n    .Allowed => {}                // no rule is about it\n    .Blocked { rule } => {}       // \"||ads.example^\" blocks it\n    .Excepted { rule, by } => {}  // `rule` would block it, but `by` makes an exception\n}\n```\n\n`check` takes the address, the page that asks for it and what kind of thing it is.\n\n## Hide what's left\n\nBlocking an ad can leave an empty box behind. For each page, get the CSS that hides it:\n\n```rust\nlet page = \"https://news.example/story\"\nlet rules = engine.page_rules(page)\n// Put `rules.css` in the page before it's drawn.\n\nif rules.general {\n    // Lists also hide thousands of common names, so ask only about those the page has.\n    let more = engine.css_for(page, [\"story\", \"ad-banner\"], [\"top-ad\"])\n}\n```\n\n## Try it without writing code\n\n`blockcheck` answers from the command line. Clone this repository, download the lists, and ask:\n\n```sh\nblood pkg fetch\nblood build blockcheck.main -o blockcheck\n./blockcheck --list easylist.txt --list easyprivacy.txt --page https://news.example \\\n  https://static.criteo.net/js/ld/ld.js https://news.example/photo.jpg\n```\n\n```\nBLOCKED  https://static.criteo.net/js/ld/ld.js\n         by ||criteo.net^$third-party\nallowed  https://news.example/photo.jpg\n```\n\nRun `./blockcheck --help` for the rest.\n\n## What your program has to do\n\nThe blocker only gives answers. Your program acts on them, and some need more than CSS:\n\n| Ask | What you get | What's left to do |\n| --- | --- | --- |\n| `page_rules(…).css` | CSS for the page | Add it to the page |\n| `page_rules(…).procedural` | Selectors that CSS doesn't know, such as `.box:has-text(Sponsored)` | Find and hide them with a script |\n| `page_rules(…).scripts` | Names of scripts to run in the page, such as `set` | Supply the scripts and run them |\n| `clean(…)` | The address without parameters that follow people, such as `utm_source` | Load that one instead |\n| `stand_in(…)` | The name of a harmless file for a blocked request, such as `noopjs` | Supply the file and serve it |\n| `policies(…)` | Extra `Content-Security-Policy` headers | Add them to the answer |\n\nAds that a site serves itself, such as those on YouTube, can only be stopped by such scripts. Lists name them, but this\nproject doesn't include any, so on its own it doesn't stop YouTube's ads.\n\nRules with `header`, `replace`, `permissions` or `method`, and those that change a page before it's read, are left out.\n`Engine.add` tells you which.\n\n> [!NOTE]\n> This project is new, and Blood is pre-alpha: a new compiler version can break it.\n\n## Good to know\n\n<details>\n<summary><b>Which rules it understands</b></summary>\n\n| Part | Examples |\n| --- | --- |\n| Addresses | `\\|\\|ads.example^` `/banner/*/ad.` `\\|https://ads.` `ad.js\\|` `/ad[0-9]+/` |\n| Exceptions | `@@\\|\\|ads.example/player.js`, or `@@\\|\\|news.example^$document` for a whole page |\n| Kinds | `script` `image` `stylesheet` `font` `media` `object` `xmlhttprequest` `subdocument` `ping` `websocket` `webrtc` `popup` `document` `other` `all`, and `~` for all but one |\n| Who asks | `third-party` `~third-party` `domain=news.example\\|~sport.news.example` `domain=news.*` |\n| Which site | `to=` `denyallow=` |\n| Priority | `important` `badfilter` `match-case` |\n| Hiding | `news.example##.ad` `##.ad` `news.example#@#.ad` `#?#` `:style(…)` `:remove()`, and `$elemhide` `$generichide` `$specifichide` in exceptions |\n| Scripts | `news.example##+js(set, ads, false)` |\n| Changes | `removeparam=` `redirect=` `redirect-rule=` `csp=` |\n| Conditions | `!#if` `!#else` `!#endif`, with what you pass to `Engine.set_flags` |\n| Hosts files | `0.0.0.0 ads.example` |\n\nAs in Adblock Plus, a rule only covers opening a page or a popup if it says so. A name by itself, such as `ads.example`,\nmatches anywhere in an address, so write `||ads.example^` for a site.\n\n</details>\n\n<details>\n<summary><b>Telling sites apart exactly</b></summary>\n\nSome rules only apply when one site loads something from another. `Engine.new()` knows the most common shared endings,\nsuch as `.co.uk`. For all of them, pass in the [Public Suffix List](https://publicsuffix.org/list/):\n\n```rust\nlet engine = adblock.Engine.with_suffixes(adblock.Suffixes.parse(text))\n```\n\n</details>\n\n<details>\n<summary><b>How it's tested</b></summary>\n\nIt was compared with [Ghostery's blocker](https://github.com/ghostery/adblocker) on 100,000 made-up requests, using\nEasyList and EasyPrivacy from 26 December 2026. The answers differed for\n29 of them, because Ghostery's blocker skips some rules or reads them differently. Another 669 were about opening a page,\nwhich it also blocks when the rule doesn't name pages.\n\nHiding was compared on 18,000 pages, without the selectors that need a script. For 17,936 of them the answers were the\nsame. On most of the others, EasyList makes an exception that Ghostery's blocker misses. A Chromium browser accepted all\n23,996 CSS rules made from the two lists.\n\nThe tests also build random rules and addresses, and check that the fast lookup finds what trying every rule finds.\nOthers try to slow it down or dodge it, with addresses up to 200,000 characters long.\n\n```sh\nblood test\n```\n\n</details>\n\n<details>\n<summary><b>Where to get lists</b></summary>\n\nNo lists are included. Get EasyList and EasyPrivacy from [easylist.to](https://easylist.to), and check their licences\nbefore you ship them with your program.\n\n</details>\n\n## Contributing\n\nFound an address that gets the wrong answer? [Open an issue](https://github.com/Sepinz/blood-adblock/issues) with the\naddress, the page and the list. Code is welcome too: add a test that fails without your change.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "sepinz/blood-adblock/cli"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "key": "dimasterzt/blood-launcher",
+  "owner": "DimasterZT",
+  "repo": "Blood-Launcher",
+  "path": "",
+  "repo_id": 1513859014,
+  "first_party": false,
+  "name": "launcher",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "launcher.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Spotlight-style app launcher for Windows written in the Blood programming language: Win+E, fuzzy search, wrong-layout and transliteration matching, smooth layered-window animations",
+  "topics": [
+    "blood-lang",
+    "launcher",
+    "spotlight",
+    "win32",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d78656182f4eb154b39a6424fd9da838173c29f8",
+  "latest_commit": 1798381939,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "﻿# Blood Launcher\n\nA Spotlight-style program launcher for Windows, written in [Blood](https://github.com/anomalyco/blood), an early pre-alpha systems language that compiles to native code.\n\nPress **Win+E** and a search window opens in the middle of the screen. Type a few letters, pick a result with the arrow keys and press Enter. The search understands typos, abbreviations, a wrong keyboard layout and transliteration, so `сркщьу`, `хром` and `chrome` all find Google Chrome.\n\n![Search typed in the wrong keyboard layout: \"зкщьзе\" finds the Prompt_Lab project, its start script and Command Prompt](docs/search-wrong-layout.png)\n\n![The /setting screen: theme, accent and canvas colours, background picture, rounded corners, always on top](docs/settings.png)\n\n*The screenshots are rendered off-screen with made-up demo data (`--snapshot`).*\n\n## Features\n\n- **Win+E hotkey.** A low-level keyboard hook catches Win+E only while the launcher runs. When the launcher is closed, Win+E opens File Explorer as usual. The launcher changes nothing in the registry, autostart or system settings.\n- **Fuzzy search.** Prefix, word-start and substring matches, acronyms (`vsc` finds Visual Studio Code) and typos (`telgram` finds Telegram).\n- **Wrong keyboard layout.** Text typed in the Ukrainian ЙЦУКЕН layout instead of QWERTY works, and so does the reverse: `еудупкфь` finds Telegram and `afqkb` means «файли».\n- **Transliteration.** A phonetic key matches Cyrillic and Latin spellings: `телеграм`, `хром`, `ворд` and `фотошоп` find Telegram, Chrome, Word and Photoshop.\n- **Aliases.** `браузер` finds Chrome and Edge, `калькулятор` finds Calculator, `тг` finds Telegram, and so on.\n- **Usage ranking.** Programs you start more often rise in the list. An empty query shows the most used ones.\n- **Several kinds of results**, each labelled in the list:\n  - programs from the Start menu (`.lnk`), Microsoft Store apps (`Get-StartApps`) and Desktop shortcuts;\n  - Orca (multi-agent IDE) projects from `orca repo list`, cached locally; Enter opens the project folder;\n  - launch scripts (`.bat`, `.cmd`, `.ps1`) at each project root and on the Desktop; they run in their own folder, and `.ps1` files run through `powershell -NoProfile -ExecutionPolicy Bypass -File`. Indexing only lists files and never runs them.\n- **Customisation (`/setting`).** Type `/setting`, `/settings` or `/налаштування` to open settings in the same window:\n  - light or dark theme;\n  - accent and canvas colours, from presets or the system colour dialog;\n  - a PNG or JPEG background picture with blur from 0 to 100;\n  - rounded corners, always on top, and reset to defaults.\n\n  Changes apply at once and are saved to `appearance.json` next to the executable.\n- **Smooth layered window.** Every frame is drawn off-screen and handed to `UpdateLayeredWindow`, which changes size, content and opacity in one step, so resizing never flickers. Animations are paced to vsync with `DwmFlush`: fade and slide on show, fade on hide, a gliding selection highlight and eased height changes. The window has a glass frame with an accent gradient border, a soft glow and anti-aliased rounded corners.\n- **Pure Blood over Win32.** No C files: the window, GDI drawing, the keyboard hook, shell icons, common dialogs and GDI+ are called directly through Blood's `extern service` FFI. Icons load on a background thread.\n\n## Performance\n\nMeasured on Windows 11 with 260 to 294 indexed entries at 125% scaling (`blood-launcher.exe --bench`):\n\n| What | Time |\n|---|---|\n| Search per keystroke | ~0.3 ms (was 2.1 ms before aliases were precomputed) |\n| Full frame (8 rows, glass frame, blurred background) | ~2.4 ms, which fits a 144 Hz frame |\n| Opacity-only animation frame | ~4–10 µs |\n| Window visible after the show command | ~12 ms |\n| Hide (fade-out finished) | ~100 ms |\n| Scaling, blurring and tinting the background picture (only when it changes) | ~26 ms |\n| Shell icon | 13–26 ms each, on a background thread, most used first |\n| Indexing at startup (Start menu, Store apps, Desktop, Orca projects) | ~1.1–1.7 s, before the first show |\n\n## Build and run\n\nYou need:\n\n- Windows 10 or 11 on x86-64;\n- [Blood 0.0.25](https://github.com/anomalyco/blood/releases): install it with `install.ps1` as described in Blood's [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md);\n- LLVM with Clang 16+ and `lld-link` (`winget install LLVM.LLVM`);\n- MSVC Build Tools with the C++ workload and a Windows 10/11 SDK.\n\n```powershell\nblood test                                      # all tests\nblood build launcher.main -o blood-launcher.exe\n.\\start.cmd                                     # builds on first run, then starts the launcher\n```\n\nTo stop the launcher, type `exit` (or `вийти`) and press Enter, or run `stop.cmd`.\n\n| Option | What it does |\n|---|---|\n| `--hidden` | Start without showing the window; it waits for Win+E. |\n| `--query TEXT` | Open with the text already typed. |\n| `--dump QUERY...` | Print search results for real installed programs, with no window. |\n| `--bench [PICTURE]` | Time search, icons, frames and the background picture. |\n| `--snapshot OUT.bmp QUERY [DPI]` | Render the window with demo data off-screen (for screenshots). |\n\nData files:\n\n- `appearance.json` and `backgrounds\\` next to the executable;\n- usage statistics and the Orca project cache in `%LOCALAPPDATA%\\BloodLauncher\\`.\n\nNeither is tracked by git.\n\n## Code\n\n| File | What it does |\n|---|---|\n| `search.blood` | Search: layout swap, transliteration, phonetic key, fuzzy and typo matching, aliases, ranking |\n| `apps.blood` | Start menu shortcuts, Store apps, Desktop items, Orca projects and their scripts |\n| `settings.blood` | Settings model, `appearance.json`, palette, presets, settings screen actions |\n| `look.blood` | Glass frame composition, background blur and tint, colour and file dialogs |\n| `ui.blood` | Window state, tweens and animation, drawing, keyboard and mouse, the icon thread |\n| `hook.blood` | Keyboard hook (Win+E) and window procedure, as C-callable Blood functions |\n| `win.blood` | Win32, GDI, DWM, shell32, comdlg32 and GDI+ bindings |\n| `main.blood` | Startup, event loop, `--dump`, `--bench` |\n| `demo.blood` | Demo data and image output for `--snapshot` |\n| `*_tests.blood` | Tests (`blood test`) |\n\nChecks: `blood test`, `blood check` and `blood lint`.\n\n## Limitations\n\n- Windows only, x86-64.\n- Blood is pre-alpha and its Windows support is experimental, so the code may need changes for future Blood versions.\n- The program list is read at startup. Programs installed later appear after a restart.\n- Win+E can only be caught while the launcher runs. This is deliberate, so that the launcher never needs registry changes.\n\n## Українською\n\nЛаунчер програм для Windows у стилі Spotlight, написаний мовою Blood. Win+E відкриває пошук. Він розуміє неправильну розкладку (ЙЦУКЕН↔QWERTY), транслітерацію, опечатки та синоніми і показує програми, проєкти Orca та скрипти. `/setting` відкриває налаштування оформлення: тема, кольори, фон із розмиттям, кути.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

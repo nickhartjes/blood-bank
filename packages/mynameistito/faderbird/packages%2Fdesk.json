@@ -1,0 +1,86 @@
+{
+  "key": "mynameistito/faderbird/packages/desk",
+  "owner": "mynameistito",
+  "repo": "faderbird",
+  "path": "packages/desk",
+  "repo_id": 1494018677,
+  "first_party": false,
+  "name": "desk",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "desk.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "mixmodel",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../mixmodel",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "library",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../library",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Native desktop audio mixer with per-source processing, monitoring, and local automation",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1ac6d74b0de8f4fca31eb00aa9f1c1207fef19a8",
+  "latest_commit": 1798358058,
+  "versions": [
+    "v0.10.0",
+    "v0.9.2",
+    "v0.9.1",
+    "v0.9.0",
+    "v0.8.0",
+    "v0.7.1",
+    "v0.7.0",
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/desk/README.md",
+  "readme": "# Faderbird desktop\n\nThe desk package renders the native Blood desktop. It borrows a mixer snapshot and returns tool requests for the application to dispatch. The test harness uses synthetic device names and meter values and applies session edits in memory.\n\n## Window integration\n\nAdd `desk` and `mixmodel` to the same Blood workspace. The application entry point provides `ui.WindowHost` and, if it uses the Windows HWND, `desk.WindowsHandle`. Set `allow_ffi: true` on the application's dependency on `desk`. Declare `ffi: Ffi {}` in the application's manifest if it does not already declare other FFI symbols. The desk manifest declares access to the native UI and its resize callback.\n\n- `desk.View.open(software_rendering: bool = false) -> Option<desk.View>` opens the window on the calling thread. Pass true when launching with WARP to skip idle software redraws.\n- `view.tick(state, repaint, wait_ms) -> desk.Frame` waits up to `wait_ms` for native events, presents changed frames and drains `actions` in event order. Pass `repaint: true` when the snapshot changes. The defaults request a redraw with no wait. Dispatch each `Action { name, args }` through the application. `args` always contains a JSON object. Feed updated mixer state and errors back through the next snapshot.\n- `view.desktop_request(state, request)` resolves a local CLI selector against the current window. A request may list controls, move focus, scroll, press or change a value. Dispatch returned actions through the same checks as keyboard and pointer input.\n- `Frame.open` reports whether the native shell exists. `Frame.close_requested` is a close-window event. Call `view.hide()` to keep the window and mix alive in the tray, or `view.close()` to release it. Call `view.show()` from the same thread to restore the window.\n- `view.native_handle() -> u64` returns the Windows HWND while open. On other targets and after close it returns zero.\n- `view.start_setup()` opens First call at the microphone step for setup launches.\n- `view.copy_text(text: str) -> bool` writes to the native clipboard. Resolve the URL or key in the application when dispatching `ui_mcp_copy` and pass the resolved text directly to this method.\n- `desk.State` defaults every field. Supply the current `session` and `devices` first, then populate diagnostic projections such as `input_meters` and `output_meters` as those become available. These projections use exact IDs. `InputMeter.backup_review` takes the same `mixmodel.CaptureReview` the action dispatcher validates.\n\n## Application-only actions\n\nThe other action names and argument shapes follow the mixer MCP tools. The desktop emits the following additional requests for features owned by the application.\n\n| Action | JSON fields |\n| --- | --- |\n| `ui_install_microphone`, `ui_repair_microphone` | None |\n| `ui_set_desktop` | One of `login`, `minimized`, `close_to_tray`, `software_rendering` as a boolean |\n| `ui_quit` | None |\n| `ui_mcp_configure` | `running` as a boolean, optional integer `port` and boolean `replace_key` |\n| `ui_mcp_copy` | `item` is `url` or `key` |\n| `ui_mcp_open_cli`, `ui_mcp_install_cli` | None |\n| `ui_self_test` | None |\n| `ui_compare_record` | `input` and nullable `effect` |\n| `ui_compare_render` | `input` and nullable `effect` for the current take |\n| `ui_compare_play` | `input`, `output`, nullable `effect` and boolean `after` |\n| `ui_compare_stop` | None. Stop the active recording or playback. |\n| `ui_compare_discard` | None. Clear the current take, including when the user leaves comparison. |\n| `ui_retry_session_load`, `ui_retry_session_save`, `ui_recover_session` | None |\n| `ui_check_updates`, `ui_cancel_update`, `ui_open_release`, `ui_open_licenses` | None |\n| `ui_download_update` | `version` of the currently offered release |\n| `ui_install_update` | `version` of the verified release and `confirm: true` |\n| `ui_copy_install_command` | None. Copy the available command through `view.copy_text`. |\n\nThe application validates devices, live state, and reviewed routes when it dispatches actions. Comparison playback uses a currently connected, eligible headphone output.\n\nProject the update worker into `State.updater`. Set `phase: .Verified` only after verification succeeds. The install confirmation applies to that release version. Project comparison worker activity into `State.comparison` with the source ID, state flags, and before/after envelope data.\n\n## Native fixture\n\nFrom the repository root with Blood 0.0.22 and its native compiler toolchain, run `blood run desk.main`. The desktop fixture exercises window lifecycle, editing, routing, and layout without opening audio devices. To capture a fixture, build `desk.main` and run the resulting binary with `--snap target/tune.png tune --1x`. Add `--minimum` for the smallest supported client area.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "mynameistito/faderbird/packages/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

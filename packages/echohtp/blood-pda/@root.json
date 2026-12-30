@@ -1,0 +1,43 @@
+{
+  "key": "echohtp/blood-pda",
+  "owner": "echohtp",
+  "repo": "blood-pda",
+  "path": "",
+  "repo_id": 1510522690,
+  "first_party": false,
+  "name": "blood-pda",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": "pda.root",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "One import makes Solana PDAs and token addresses in @solana/web3.js many times faster. Written in Blood, runs as WebAssembly.",
+  "topics": [
+    "blood",
+    "ed25519",
+    "pda",
+    "solana",
+    "web3js",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4c285d7197446b2498a9cbc03b18396fecc1b011",
+  "latest_commit": 1798139157,
+  "versions": [],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <a href=\"https://echohtp.github.io/blood-pda/\"><img src=\"docs/img/banner.svg\" alt=\"blood-pda: faster Solana token addresses with one import\" width=\"100%\"></a>\n</p>\n\n<p align=\"center\">\n  <a href=\"https://echohtp.github.io/blood-pda/\"><b>Run it in your browser</b></a>\n</p>\n\n**blood-pda** makes program-derived addresses (PDAs) and token addresses in [`@solana/web3.js`](https://github.com/solana-foundation/solana-web3.js) faster: <!--node-->26× on Node 24, <!--chrome-->6× in Chrome. You add one import and change no calls. The core is written in [Blood](https://blood-lang.org) and ships as 15 KB of WebAssembly inside the package.\n\n```sh\nnpm i blood-pda\n```\n\nPut this on the first line of the file where your app starts:\n\n```js\nimport 'blood-pda'\n```\n\n`require('blood-pda')` works too. Your code, `@solana/spl-token` and Anchor all speed up, because they all call the same functions on `PublicKey`.\n\n## Numbers\n\n<img src=\"docs/img/numbers.svg\" alt=\"Bar chart of the time to compute one token address in five JavaScript engines, with and without blood-pda. The table below has the numbers.\" width=\"100%\">\n\nMicroseconds per call, web3.js as it comes / with blood-pda. Lower is better.\n\n<!-- numbers -->\n\n|  | `getAssociatedTokenAddressSync` | `findProgramAddressSync` | `isOnCurve` |\n| --- | --: | --: | --: |\n| Node 25 | 270.7 / 9.8, **27.7×** | 199.2 / 7.5, **26.6×** | 85.4 / 2.6, **33.1×** |\n| Node 24 | 232.5 / 8.9, **26.2×** | 159.4 / 6.7, **23.7×** | 74.4 / 2.4, **31.4×** |\n| Node 22 | 232.2 / 8.5, **27.2×** | 160.6 / 6.3, **25.4×** | 73.7 / 2.2, **33.3×** |\n| Chrome 159 | 58.8 / 9.1, **6.5×** | 43.9 / 6.6, **6.7×** | 14.6 / 2.4, **6.1×** |\n| Bun 1.3 | 150.8 / 8.8, **17.2×** | 119.8 / 7.1, **16.9×** | 43.5 / 2.1, **20.6×** |\n\nApple M2 Max, web3.js 1.99.0, 2026-12-24.\n\n<!-- /numbers -->\n\nEach figure is the median of nine rounds of 1,000 calls. Both sides get the same random keys in turn, and every result is compared. `findProgramAddressSync` is measured with the three seeds of a token address.\n\nThe gain in Chrome is smaller because its newer engine runs web3.js's own math much faster. Later Node versions will probably show the same.\n\nRun it on your machine with `npm run bench`, or `npm run bench -- --chrome` for Chrome.\n\n## What it changes\n\nImporting the package replaces three functions on the `PublicKey` class of web3.js:\n\n- `findProgramAddressSync`\n- `createProgramAddressSync`\n- `isOnCurve`\n\nThe async versions call these, so they speed up too. Results and error messages are the same. Anything unusual, such as a seed that is too long or a subclass of `PublicKey`, goes to the function web3.js came with.\n\n```js\nimport { active, patch, unpatch } from 'blood-pda'\n\nactive()            // true when the fast version is in use\nunpatch()           // puts web3.js's own functions back\npatch()             // and in again\npatch(PublicKey)    // for a second copy of web3.js in the same app\n```\n\n## Before you use it\n\n- **It changes web3.js while your app runs.** That is how your calls can stay as they are. If your team does not allow that, this is not for you.\n- **web3.js 1.x only.** `@solana/kit` works differently and is not touched.\n- **React Native sees no change.** Its engine has no WebAssembly, so web3.js keeps its own functions. The same goes for pages whose content policy does not allow `wasm-unsafe-eval`.\n- **It is not constant-time.** It only handles public data: addresses and seeds. No private key passes through it.\n- **It is new.** Version 0.1, tested side by side with web3.js, not yet proven in production. Blood calls itself early pre-alpha.\n\n## How it works\n\nA PDA is a SHA-256 hash that must not be a point on the Ed25519 curve. About half of all hashes are, so finding one takes two tries on average, and each try needs a curve check. That check is where nearly all the time goes.\n\nweb3.js checks by working out the point, which takes a 252-bit power in BigInt math. blood-pda only asks whether a number is a square. A Jacobi symbol answers that with a few hundred small steps on ordinary integers. The method is the one [libsecp256k1](https://github.com/bitcoin-core/secp256k1) uses, adapted to the Ed25519 field.\n\nIt also hashes the part of the seeds that never changes only once, when that fills a whole block.\n\nThe code is in [`src/pda.blood`](src/pda.blood).\n\n## How it is checked\n\n`npm test` compares blood-pda with a second, untouched copy of web3.js:\n\n- random addresses and seeds of every length, with the same bump\n- curve checks on random values and on the edge cases: numbers at and above the field prime, x = 0, the sign bit\n- odd and bad input, with the same result or the same error\n- the async versions, and calls through spl-token and Anchor\n\nChecked with web3.js 1.70, 1.95, 1.98 and 1.99, on Node 20.20, 22.23, 24.13 and 25.9, Bun 1.3 and Chrome 159. Builds from Vite, webpack and esbuild ran in Chrome.\n\n## Building\n\n`npm run build` puts `dist/` together from `js/`. The WebAssembly file is in the repo, so you only need the Blood compiler to change the core:\n\n```sh\nnode scripts/build.mjs --blood    # needs blood, and clang and wasm-ld with wasm32 support\nnpm test\n```\n\n`BLOOD_CC` and `BLOOD_WASM_LD` point Blood at a specific clang and wasm-ld.\n\n## License\n\n[MIT](LICENSE). Notices for the parts written by others are in [THIRD_PARTY.md](THIRD_PARTY.md). blood-pda is an independent project, not affiliated with Solana, Blood or their makers. See also [blood58](https://github.com/echohtp/blood58), the same idea for bs58.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

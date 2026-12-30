@@ -1,0 +1,46 @@
+{
+  "key": "fires0ldier/lostlingo",
+  "owner": "FireS0ldier",
+  "repo": "lostlingo",
+  "path": "",
+  "repo_id": 1517353171,
+  "first_party": false,
+  "name": "lostlingo",
+  "version": "0.2.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": "lostlingo.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Finds missing and broken translations in Xcode String Catalogs (.xcstrings)",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "github-action",
+    "i18n",
+    "ios",
+    "linter",
+    "localization",
+    "xcstrings"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1413f317eb3f25f4c4e9c6b6d2eaef1308cf591a",
+  "latest_commit": 1798590264,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# LostLingo\n\n[![CI](https://github.com/FireS0ldier/lostlingo/actions/workflows/ci.yml/badge.svg)](https://github.com/FireS0ldier/lostlingo/actions/workflows/ci.yml)\n\nA linter for Xcode String Catalogs (`.xcstrings`). It finds translations that are missing, empty or broken before your users do.\n\n```text\n$ lostlingo example\nexample/Broken.xcstrings:4: error: \"%lld days left\" [de]: the plural has no \"other\" form (plural-other)\nexample/Broken.xcstrings:15: error: \"%@ sent %lld photos\" [de]: argument 1 is %@ in the source, but a whole number such as %lld here (placeholder)\nexample/Broken.xcstrings:15: error: \"%@ sent %lld photos\" [de]: argument 2 is a whole number such as %lld in the source, but %@ here (placeholder)\nexample/Broken.xcstrings:20: warning: \"Cancel\" [de]: marked for review (needs-review)\nexample/Broken.xcstrings:25: error: \"Delete account\" [de]: no translation (missing)\n1 file, 4 errors, 1 warning\n```\n\nThe second message is the kind that matters most: Swift would read a number as an object there, and the app can crash, but only in German.\n\nLostLingo is one small program without dependencies. It needs no Xcode, so it also runs on Linux.\n\n## Install\n\nOn a Mac with Apple silicon:\n\n```sh\ncurl -fsSL https://github.com/FireS0ldier/lostlingo/releases/download/v0.2.0/lostlingo-0.2.0-macos-arm64.tar.gz | tar -xz\nsudo mv lostlingo-0.2.0-macos-arm64/lostlingo /usr/local/bin/\n```\n\nFor Linux, take `linux-x86_64` or `linux-arm64` instead of `macos-arm64`. All files and their checksums are on the [releases page](https://github.com/FireS0ldier/lostlingo/releases). There is no download for Macs with an Intel chip; [build it from source](#development) there.\n\n## Use\n\n```sh\nlostlingo                        # every catalog below the current folder\nlostlingo MyApp/Localizable.xcstrings\nlostlingo --languages de,fr      # each key must have German and French\nlostlingo --ignore stale         # skip a rule\nlostlingo --exclude Tests        # skip a folder\nlostlingo --strict               # warnings fail too\nlostlingo --format json          # or sarif, or github\n```\n\nWithout `--languages`, each key needs every language that appears in its file. Keys marked \"Don't translate\" are skipped. So are `Pods`, `Carthage`, `DerivedData`, `build`, `node_modules` and hidden folders.\n\nThe exit code is 0 without errors, 1 with errors, and 2 if a file couldn't be read or an option was wrong.\n\n### Start with an old project\n\nIf there are many problems already, write them down once and commit the file. From then on only new ones are reported.\n\n```sh\nlostlingo --baseline lostlingo-baseline.json --write-baseline\nlostlingo --baseline lostlingo-baseline.json\n```\n\nA problem counts as known by its file, rule, language and key, so it doesn't matter if lines move. Run it from the same folder each time, because the file paths are part of it.\n\n### Settings file\n\n`.lostlingo.json` in the current folder saves you the options. Every setting is optional, and options on the command line win.\n\n```json\n{\n  \"paths\": [\"MyApp\"],\n  \"languages\": [\"de\", \"fr\"],\n  \"ignore\": [\"stale\"],\n  \"ignoreKeys\": [\"debug.*\"],\n  \"exclude\": [\"Tests\", \"Demo/*.xcstrings\"],\n  \"strict\": false,\n  \"baseline\": \"lostlingo-baseline.json\"\n}\n```\n\n## GitHub Actions\n\nProblems show up as annotations on the pull request. GitHub displays at most ten errors and ten warnings per step; the log has all of them.\n\n```yaml\njobs:\n  strings:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@v4\n      - uses: FireS0ldier/lostlingo@v0.2.0\n        with:\n          args: --languages de,fr MyApp\n```\n\nTo see the findings under Security → Code scanning, add `sarif-file: lostlingo.sarif` and upload that file with `github/codeql-action/upload-sarif`.\n\n## pre-commit\n\nWith [pre-commit](https://pre-commit.com), changed catalogs are checked before each commit:\n\n```yaml\nrepos:\n  - repo: https://github.com/FireS0ldier/lostlingo\n    rev: v0.2.0\n    hooks:\n      - id: lostlingo\n```\n\n## Rules\n\n| Rule | Level | Finds |\n|---|---|---|\n| `missing` | error | a language without a translation, or one still marked as new |\n| `empty` | error | an empty translation |\n| `placeholder` | error | placeholders that are missing, added, or of another kind or name than in the source |\n| `percent` | error | a bare `%` in a text with placeholders, as in \"%lld, 100% sicher\", which can crash; it must be `%%` |\n| `substitution` | error | `%#@name@` without a substitution of that name |\n| `plural-other` | error | a plural without the `other` form |\n| `app-name` | error | a Siri phrase without `${applicationName}` |\n| `token` | error | an App Intents token such as `${target}` that is missing or unknown |\n| `duplicate-key` | error | a key that occurs twice, often after a merge |\n| `plural-form` | warning | a missing plural form the language uses, such as `few` in Polish |\n| `plural-number` | warning | a form that hides its number although it covers several, such as Russian `one` for 1, 21 and 31 |\n| `needs-review` | warning | a translation marked for review |\n| `stale` | warning | a key Xcode no longer finds in the code |\n| `whitespace` | warning | a space or line break at the start or end that differs from the source |\n\nWhat is left alone on purpose:\n\n- Plural forms for a single number may leave it out, as in \"1 day\". French `one` also covers 0, but that isn't reported.\n- Keys without words, such as `%@`, need no translation. Neither do variants of the source language, such as British English, if the key itself is the text.\n- A `%` in a text without placeholders is a percent sign.\n\nThe plural forms come from [Unicode CLDR](https://cldr.unicode.org) 49. The rules were tried on 105 catalogs from 32 open-source projects, and findings that turned out to be wrong led to fixes.\n\n## Limits\n\n- It reads String Catalogs only. It doesn't look at your Swift code or at old `.strings` files.\n- Two placeholders of the same kind in swapped order can't be told apart unless they are numbered, as in `%1$@`, or named, as in `%(name)@`.\n- It doesn't judge whether a translation is any good.\n- It never changes your files.\n\n## Other tools\n\nLostLingo isn't the only one, and another tool may suit you better. As of December 2026:\n\n- [xcstrings-lint](https://github.com/thatswiftguy/xcstrings-lint) is a GitHub Action. It also reads `.strings` and `.stringsdict`, compares a pull request with its base branch without a baseline file, comments on the pull request, and can require a percentage per language. LostLingo has none of that. LostLingo also runs on your Mac and before each commit, and writes JSON and SARIF.\n- [polygo](https://github.com/Na5co/polygo) does much more. It handles many formats besides String Catalogs, has more checks, repairs some mistakes and can translate. It has a baseline, SARIF and pre-commit too. LostLingo is the smaller choice if you only want to check String Catalogs.\n- [xcstringslint](https://github.com/nicorichard/xcstringslint) lets you require languages and states for each key. It doesn't compare placeholders.\n\n## Development\n\nLostLingo is written in [Blood](https://github.com/anomalyco/blood), a young language that still changes, so the version is pinned to 0.0.26. With that version installed:\n\n```sh\ngit clone https://github.com/FireS0ldier/lostlingo && cd lostlingo\nblood check && blood lint && blood test\nmkdir -p dist && blood build lostlingo.main --release -o dist/lostlingo && tools/e2e.sh dist/lostlingo\n```\n\n- `tools/mutate.py dist/lostlingo YOUR.xcstrings` plants mistakes in copies of a real catalog and checks that each one is found.\n- `tools/plurals.py` writes `plural.blood` from the Unicode data.\n- A tag such as `v0.2.0` builds and publishes a release.\n\nFound a false alarm? Please [open an issue](https://github.com/FireS0ldier/lostlingo/issues) with the entry from your catalog.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

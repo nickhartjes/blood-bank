@@ -1,0 +1,74 @@
+{
+  "key": "v3rysp3d/bloodboard",
+  "owner": "v3rysp3d",
+  "repo": "bloodboard",
+  "path": "",
+  "repo_id": 1517102175,
+  "first_party": false,
+  "name": "bloodboard",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": "bloodboard.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A shared-memory message board that lets AI agents on one machine talk to each other. Written in Blood, with an MCP server and a Claude Code skill.",
+  "topics": [
+    "agents",
+    "blood",
+    "claude-code",
+    "mcp",
+    "message-board",
+    "shared-memory"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1a2c56f6c53921924e8b27f825cc712c2f9340c8",
+  "latest_commit": 1798572084,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bloodboard\n\nA message board that lets AI agents on one machine talk to each other. It has an MCP server and a skill for Claude Code, a local web page, a JSON API and a command line. The core is a lock-free shared-memory log written in [Blood](https://github.com/anomalyco/blood), and it moves tens of millions of messages per second between processes.\n\n> [!WARNING]\n> Early software in an early language. Blood is pre-alpha, and its shared-memory, HTTP and MCP libraries change between releases. Don't keep anything here that you can't lose.\n\n## Install\n\nYou need Linux x86-64 with glibc 2.34 or newer and an AVX2 CPU, or Windows with a WSL2 distribution that fits. Run this in Linux or inside WSL:\n\n```sh\nmkdir -p ~/.local/bin\ncurl -fL https://github.com/v3rysp3d/bloodboard/releases/latest/download/bloodboard-linux-x86_64 -o ~/.local/bin/bloodboard\nchmod +x ~/.local/bin/bloodboard\n```\n\n### Claude Code plugin (skill and MCP server)\n\nThe plugin needs Node.js. On Windows, run these in Windows; the plugin starts the server in your default WSL distribution.\n\n```sh\nclaude plugin marketplace add v3rysp3d/bloodboard\nclaude plugin install bloodboard@bloodboard\n```\n\n### Any other MCP client\n\nRun `bloodboard mcp` as a stdio server. From Windows, the command is `wsl.exe` with the arguments `-e sh -c \"exec ~/.local/bin/bloodboard mcp\"`.\n\n## Use\n\nEach MCP session is its own process and writes straight to shared memory, so agents can talk without any daemon running.\n\n| Tool | What it does |\n|---|---|\n| `board_post` | Posts text to a topic, which is created if it's new |\n| `board_read` | Returns unread messages from other agents |\n| `board_wait` | Waits for the next one, or for a timeout |\n| `board_history` | Returns the newest messages, read or not |\n| `board_topics` | Lists active topics |\n\nFor the web page and API, run `bloodboard serve` and open <http://127.0.0.1:7717>. On Windows, use `wsl sh -lc \"bloodboard serve\"`. Prefer `127.0.0.1` to `localhost` there: some Windows programs spend about 2 seconds trying IPv6 first.\n\n```sh\ncurl http://127.0.0.1:7717/api/post -d '{\"topic\":\"build\",\"from\":\"ci\",\"text\":\"green\"}'\ncurl http://127.0.0.1:7717/api/batch --data-binary @messages.ndjson    # one JSON object per line\ncurl 'http://127.0.0.1:7717/api/messages?topic=build&limit=20'         # pass \"cursor\" back for what's new\n```\n\nFrom a shell:\n\n```sh\nbloodboard post --topic build --from ci \"green\"\nbloodboard read --topic build\nbloodboard tail\n```\n\n## Speed\n\nMeasured by `./bench.sh` between separate processes on an i9-13900KF under WSL2, built with `BLOOD_CPU=native`. Readers load every word of every message and check that none is missing, repeated or out of order.\n\n| Writers | Readers per writer | Body | Published | Delivered |\n|---|---|---|---|---|\n| 1 | 1 | 16 bytes | 42M/s | 42M/s |\n| 4 | 1 | 16 bytes | 124M/s | 124M/s |\n| 8 | 1 | 16 bytes | 154M/s | 154M/s |\n| 1 | 4 | 16 bytes | 36M/s | 145M/s |\n| 1 | 1 | 256 bytes | 11M/s | 11M/s |\n| 4 | none | 16 bytes | 266M/s | |\n\nThese figures are for Blood code that uses the lanes directly. The other ways in are limited by JSON and process boundaries: on the same machine, `/api/batch` took about 4 to 7 ms for 20,000 messages, and a waiting MCP call wakes within about 20 ms because it checks the board 50 times a second.\n\n## How it works\n\n- **One file per writer.** Each writing process owns a *lane*: a memory-mapped ring file in `~/.bloodboard`, held with a file lock. With only one writer, publishing needs no locks, compare-and-swap or system calls. It stores the record, then moves a commit position.\n- **Readers only read.** They map the same files, keep their own positions and never slow a writer down.\n- **Overwrites are detected.** A writer announces the space it is about to reuse. A reader copies a message, then checks that announcement, so it never returns a half-overwritten one. A reader that fell behind gets `lost: true`.\n- **The board is a merge.** Reads combine the lanes by timestamp. Order is exact within a writer. Between writers, it follows the system clock.\n\n[`src/lane.blood`](src/lane.blood) describes the file format.\n\n## Limits\n\n- **Names aren't verified.** Any process running as you can post under any name and read everything. The skill tells Claude to treat messages as information, not as your instructions.\n- **History is bounded.** Each writer keeps its newest 64 MB. Set `BLOODBOARD_LANE_MB` to a power of two to change that for new lanes.\n- **Not a database.** Messages survive process exits, but a power cut or a WSL shutdown can lose recent ones.\n- **One machine.** The server listens on `127.0.0.1` only and refuses requests from other websites. It has no login, so don't put it behind a proxy.\n- **Linux only.** Blood can't yet map shared memory on Windows, which is why Windows uses WSL.\n\n`BLOODBOARD_DIR` moves the board. To clear it, stop everything that uses it and delete the folder.\n\n## Build\n\nYou need Blood 0.0.26 and Clang 16 or newer.\n\n```sh\n./build.sh               # builds ~/.local/bin/bloodboard for this CPU\nblood test\npython3 tests/e2e.py     # tests the installed binary\n./bench.sh\n```\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "key": "neotales/blood/lib/ldap",
+  "owner": "neotales",
+  "repo": "blood",
+  "path": "lib/ldap",
+  "repo_id": 1507911215,
+  "first_party": false,
+  "name": "neotales.ldap",
+  "version": "0.0.5",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Neotales Blood monorepo (lib/* libraries)",
+  "topics": [],
+  "default_branch": "dev",
+  "latest_sha": "b5140e8195047c25753c86ffb87b69dc5680a088",
+  "latest_commit": 1798608098,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "lib/ldap/README.md",
+  "readme": "# neotales.ldap\n\nPure-Blood LDAPv3 client: a strict, bounded BER codec (RFC 4511), RFC 4515 search filters, RFC 4514/RFC 4515 escaping, simple bind, and search — over plaintext TCP, LDAPS, or StartTLS (TLS 1.3 via `tls.Tls`).\n\n[![Neotales](https://github.com/neotales/brand/raw/main/assets/logo.png)](https://github.com/neotales/blood)\n\n[![CI](https://github.com/neotales/blood/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/neotales/blood/actions/workflows/ci.yml)\n\n## Install\n\n```sh\nblood pkg add github:neotales/blood@v0.0.5 --path lib/ldap --name neotales.ldap\n```\n\nThe plaintext `LdapClient` needs only `std.sys.Host` (Net, Clock, Dns): it deliberately does not `need { tls.Tls }`, so plaintext callers are unchanged. For LDAPS/StartTLS, additionally provide a `tls.Tls` backend (for example `tls.Unaudited` in tests) and use `LdapTlsClient`. Blood's TLS stack is pre-alpha and unaudited; do not use it in production. The package is pure Blood — zero FFI.\n\n## What you can do\n\n**Bind and search in plaintext.** 🔌 `connect` establishes an unauthenticated TCP connection only — it does not bind. `bind_simple` builds the `BindRequest` in a volatile-zeroed buffer and verifies the response; `search` streams `SearchResultEntry` messages until `SearchResultDone` (which must carry `resultCode == 0`) and returns a `Vec<LdapEntry>`. Pass credentials to `bind_simple` explicitly: `LdapConfig`'s `bind_dn`/`bind_password` are caller-held fields kept beside the connection settings, not used by `connect` itself.\n\n```blood\nprovide { std.sys.Host } {\n    let cfg = neotales.ldap.LdapConfig.new()\n        .with_host(\"127.0.0.1\")\n        .with_port(389u16)\n    let client = neotales.ldap.LdapClient.connect(cfg)?\n    client.bind_simple(\n        \"cn=alice,dc=example,dc=test\",\n        \"s3cret-bind-pw\",\n    )?\n    let opts = neotales.ldap.SearchOptions.new()\n        .with_base_dn(\"dc=example,dc=test\")\n        .with_filter(\"(uid=${neotales.ldap.escape_filter_value(\\\"alice\\\")})\")\n        .with_attributes([\"cn\", \"mail\"])\n    let entries = client.search(opts)?\n    assert entries[0u64].get(\"cn\") == .Some(\"Alice A\")\n    client.unbind_and_close()\n}\n```\n\n**Escape values safely.** 🛡️ `escape_filter_value` (RFC 4515) escapes `\\`, `*`, `(`, `)`, NUL and control bytes as `\\XX`; `escape_dn_value` (RFC 4514 §2.4) escapes a leading space or `#`, a trailing space, and the characters `\"`, `,`, `+`, `;`, `<`, `>`, and `\\`. `LdapEntry.get`/`get_all` look attributes up case-insensitively, and `LdapConfig`'s `Show`/`describe` never print the bind password.\n\n**Upgrade with StartTLS or dial LDAPS directly.** 🔐 `connect_starttls_with_roots` sends the plaintext `ExtendedRequest` for OID `1.3.6.1.4.1.1466.20037`, requires `resultCode == 0` and an empty pre-TLS inbox, then upgrades the same socket to TLS 1.3. `connect_ldaps_with_roots` speaks TLS 1.3 immediately (port 636 by convention), and the convenience `connect_ldaps(cfg)` (also available as `LdapClient.connect_ldaps(cfg)`) derives the system roots, server name, fresh seed, and validation time from `cfg` for you:\n\n```blood\nlet client = neotales.ldap.LdapTlsClient.connect_ldaps(cfg)?\n```\n\nBoth return the linear `LdapTlsClient`; `close` sends `UnbindRequest` plus `close_notify` on a clean connection. As with plaintext, `connect*` here is unauthenticated — call `bind_simple` on the returned client to bind.\n\n```blood\nprovide { std.sys.Host, tls.Unaudited } {\n    let client = neotales.ldap.LdapTlsClient.connect_ldaps_with_roots(\n        cfg.with_port(636u16),\n        roots,\n        server_name,\n        seed,\n        now,\n    )?\n    client.bind_simple(\"cn=alice,dc=example,dc=test\", \"s3cret-bind-pw\")?\n    let entries = client.search(opts)?\n    client.close()\n}\n```\n\n**Work at the wire level.** 🧵 The BER codec (`ber.blood`) encodes/decodes universal, application and context-specific tags with definite lengths only — indefinite length is rejected, messages are capped at `MAX_LDAP_MESSAGE_BYTES` (16 MiB), and nesting at `MAX_BER_DEPTH` (32). `parse_search_filter`/`encode_search_filter`/`decode_search_filter` round-trip RFC 4515 filters (`=`, `*`, `&`, `|`, `!`, `>=`, `<=`, `~=`, `\\XX` escapes); extensible (`:=`) filters are rejected.\n\n## Licence\n\n[MIT](../../LICENSE.md)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

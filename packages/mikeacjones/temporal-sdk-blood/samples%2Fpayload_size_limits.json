@@ -1,0 +1,56 @@
+{
+  "key": "mikeacjones/temporal-sdk-blood/samples/payload_size_limits",
+  "owner": "mikeacjones",
+  "repo": "temporal-sdk-blood",
+  "path": "samples/payload_size_limits",
+  "repo_id": 1517777846,
+  "first_party": false,
+  "name": "samples.payload_size_limits",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "temporal",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Temporal Blood SDK (unofficial)",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "durable-execution",
+    "microservices",
+    "open-source",
+    "orchestration",
+    "temporal-sdk"
+  ],
+  "default_branch": "main",
+  "latest_sha": "2421cb20dba64052e2bc11553c48a4a5fc2f9202",
+  "latest_commit": 1798621770,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "samples/payload_size_limits/README.md",
+  "readme": "# `samples.payload_size_limits` (Tier A — Hermetic)\n\nPure-Blood (`caps: []`, zero FFI) sample demonstrating Temporal post-codec Protobuf3 wire-size limits (`temporal.PayloadSizeLimits`) enforced through `temporal.DataConverter`, deterministic warning capture via a `std.Log` effect layer (`WarningObserver`), and `temporal.PayloadCodec.Zlib` compression rescue vs. incompressible rejection.\n\n## Post-Codec Enforcement Pipeline\n\nTemporal enforces payload size limits on the **post-codec** Protobuf3 wire representation (`temporal.api.common.v1.Payload` for single payloads and `temporal.api.common.v1.Payloads` for multi-payload batches). By default, `temporal.PayloadSizeLimits.default()` matches Temporal's standard limits (`512 KiB` soft warning, `2 MiB` hard error); this sample uses tighter thresholds (`256 B` warning, `1,024 B` error) so tests exercise every band rapidly and deterministically.\n\n```mermaid\nflowchart LR\n    VAL[\"Domain Value (AuditDocument / PayloadValue)\"]\n    CONV[\"PayloadConverter.Default (json/plain, binary/plain, ...)\"]\n    CODEC[\"PayloadCodec Layer (Identity or PayloadCodec.Zlib)\"]\n    LIMITS[\"PayloadSizeLimits (post-codec Protobuf3 wire bytes)\"]\n    OK[\"Clean Return (actual <= warn_bytes, 0 warnings)\"]\n    WARN[\"std.Log.warn -> WarningObserver (warn_bytes < actual <= error_bytes)\"]\n    ERR[\"PayloadError.SizeLimitExceeded (actual > error_bytes, 0 warnings)\"]\n\n    VAL --> CONV --> CODEC --> LIMITS\n    LIMITS -->|\"actual <= warn_bytes\"| OK\n    LIMITS -->|\"warn_bytes < actual <= error_bytes\"| WARN\n    LIMITS -->|\"actual > error_bytes\"| ERR\n```\n\n### Exact Threshold Semantics\n\n`temporal.PayloadSizeLimits` treats exact boundary values (`actual == warn_bytes` and `actual == error_bytes`) as permitted:\n\n| Post-codec wire size (`actual`) | Behavior | Emitted warnings |\n|---|---|---|\n| `actual <= warn_bytes` (or `warn_bytes == 0`) | Succeeds cleanly | `0` |\n| `warn_bytes < actual <= error_bytes` | Succeeds and calls `std.Log.warn` with structured size and `SerializationContext` fields | `1` (`WarningEvent`) |\n| `actual > error_bytes` (when `error_bytes > 0`) | Fails with `temporal.PayloadError.SizeLimitExceeded { actual, limit }` | `0` |\n\n## What It Demonstrates\n\n- **Deterministic warning observation (`WarningObserver`)**: Implements `std.Log` as a Blood `layer` backed by a scoped `Shared<Mutex<Vec<WarningEvent>>>` (no stdout scraping, no global mutable state), parsing `actual_bytes`, `warn_bytes`, `error_bytes`, `payload_count`, and the exact `temporal.SerializationContext` (`.Unspecified`, `.Workflow`, `.Activity`).\n- **Three clear threshold bands (`small_document`, `medium_document`, `oversized_repetitive_document`)**:\n  1. Below `warn_bytes` -> converts cleanly with 0 warnings.\n  2. Above `warn_bytes` and within `error_bytes` -> succeeds while recording an exact `WarningEvent`.\n  3. Above `error_bytes` -> fails with `PayloadError.SizeLimitExceeded { actual, limit }` uncompressed, and succeeds cleanly with 0 warnings when `PayloadCodec.Zlib` compresses the repetitive payload below the wire limit.\n- **Multi-payload batch limits (`encode_batch_observed`)**: Uses `DataConverter.to_payloads` (`temporal.Arguments`) to enforce `PayloadSizeLimits` over the combined `temporal.api.common.v1.Payloads` wire size, including `payload_count` reporting and `Zlib` batch rescue.\n- **Incompressible oversized payloads (`oversized_incompressible_value`)**: Generates deterministic high-entropy bytes (pure SplitMix64) that resist deflate/zlib compression, proving `DataConverter` still rejects them with `PayloadError.SizeLimitExceeded` carrying the exact post-codec wire size.\n- **Boundary & property tests (`payload_size_limits_tests.blood`)**:\n  - Covers `warn - 1`, `warn`, `warn + 1`, `limit`, and `limit + 1`, plus disabled thresholds (`warn_bytes = 0`, `error_bytes = 0`, `PayloadSizeLimits.unlimited()`).\n  - Includes a taped `@tag(\"property\")` test verifying the three-band partition across arbitrary thresholds and `SerializationContext` variants.\n\n## Running This Sample\n\n```sh\n# Via the sample runner harness (manifest checks + lint + VM + release)\nbash scripts/run-samples.sh --hermetic --sample payload_size_limits\n\n# Or directly with Blood\nblood check --all-errors samples/payload_size_limits\nblood lint samples/payload_size_limits\nblood test samples/payload_size_limits --fail-fast\nblood test samples/payload_size_limits --tag property --fuzz 50\nblood test samples/payload_size_limits --release --skip-tag property\nblood test samples/payload_size_limits --release --guard --skip-tag property\n```\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

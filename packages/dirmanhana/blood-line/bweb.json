@@ -1,0 +1,55 @@
+{
+  "key": "dirmanhana/blood-line/bweb",
+  "owner": "dirmanhana",
+  "repo": "blood-line",
+  "path": "bweb",
+  "repo_id": 1516101930,
+  "first_party": false,
+  "name": "bweb",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bweb.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1dbdfa0219b2a19e11dfee4f5b7171156d37a71a",
+  "latest_commit": 1798521767,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bweb/README.md",
+  "readme": "# bweb — web server ringan dalam Blood\n\nServer web minimalis berbahasa Blood: satu proses, satu biner, konfigurasi\nsatu file JSON. Fidelity-nya disengaja sempit di v1 — static file server +\nreverse proxy — dan bertumbuh per modul tanpa mengubah kontrak intinya.\n\n> Status: **eksperimen / pembelajaran**. Blood masih pre-alpha; TLS dan\n> crypto-nya unaudited. Untuk publik, terminasi TLS tetap di nginx/Cloudflare\n> dan `bweb` melayani aplikasi di belakangnya (pola yang sama seperti\n> aplikasi lain di balik nginx).\n\n## Menjalankan\n\n```sh\nblood test     # 10 test: unit murni + loopback (MemFs + Client Stub, tanpa socket)\nblood check    # typecheck + ownership\nblood lint     # harus 0 finding\nblood build -o bweb-bin\n./bweb-bin     # membaca ./bweb.json, default: static ./public + proxy /api/ → :3005\n```\n\n## Arsitektur\n\n```\n                 ┌──────────────────────────────────────────────┐\n  request ─────▶ │ layer App.Main : http.App                    │\n                 │  routes()  : catch-all /*rest per method     │\n                 │  handle()  : path → Config.match_route()     │\n                 └───────┬──────────────────┬───────────────────┘\n                         │ kind = static    │ kind = proxy\n                         ▼                  ▼\n                 serve_static()        forward()\n                 Fs.read + mime_of     http.Client.execute\n                         │                  │\n                      MemFs (test)    Client.Stub (test)\n                      std.sys.Fs      http.Client (prod)\n```\n\nInti desainnya adalah idiom Blood: fungsi menyebut servis yang mereka pakai\nlewat `needs { ... }`, entry point me-*provide* layer-nya, dan test mengganti\nlayer tanpa menyentuh socket sama sekali.\n\n### Peta file (satu tanggung jawab per file)\n\n| File | Isi | Bergantung pada |\n|---|---|---|\n| `main.blood` | `layer App.Main` (routes + dispatch) dan `main` (wiring + serve_on_signals) | Fs, http.Client |\n| `config.blood` | `Config`, `RouteCfg`, `load()` (bweb.json → fallback standard), `match_route()` longest-prefix | Fs (load) |\n| `paths.blood` | `join_under()` (guard traversal), `proxy_url()`, trim slash | — (murni) |\n| `mime.blood` | `mime_of()` — satu tabel content-type | — (murni) |\n| `serve_static.blood` | Baca file dari root → `Response.bytes`, 400/404 | Fs |\n| `proxy.blood` | Bangun `ClientRequest`, execute, teruskan status + content-type + body; gagal → 502 | http.Client |\n\n### Aturan clean code yang diterapkan\n\n- **`pub`/`priv` eksplisit** — tidak ada definisi baru yang bare.\n- **`needs`/`fails` terlihat di signature** — tidak ada I/O tersembunyi.\n- **Fungsi murni dipisah dari I/O** — `paths`/`mime`/`match_route` bisa\n  ditest tanpa Fs/network; hanya `serve_static` (Fs) dan `forward` (Client)\n  yang effectful.\n- **Error gagal-eksplisit, bukan trap** — path ditolak → 400, file hilang →\n  404, backend mati → 502, config rusak → fallback standard. Catch menamai\n  tipe error-nya (0 lint finding; `silent_catch` dilarang).\n- **Satu kebenaran per konsep** — content-type hanya di `mime_of`, join URL\n  hanya di `proxy_url`, matching hanya di `match_route`.\n- **Idiom Blood** — tidak ada `let mut`; `.len()`; closure `{ x => ... }`;\n  `match`/`is` guards; test menempel di file yang diuji.\n\n## Konfigurasi (`bweb.json`)\n\n```json\n{\n  \"port\": 8080,\n  \"routes\": [\n    { \"prefix\": \"/api/\", \"kind\": \"proxy\", \"base\": \"http://127.0.0.1:3005\" },\n    { \"prefix\": \"/\", \"kind\": \"static\", \"root\": \"public\" }\n  ]\n}\n```\n\nRoute dicocokkan **longest-prefix** (seperti nginx `location`), urutan\ndeklarasi tidak berpengaruh.\n\n## Perilaku v1 (dan batasannya, disengaja)\n\n- **Static**: GET/HEAD, `index.html` untuk direktori, content-type dari\n  suffix. **Path traversal ditolak berlapis**: router menolak segmen\n  `.`/`..` dan encoding `%2e/%2f/%5c`, lalu `join_under` menolak `..` lagi.\n  POST ke static → 405.\n- **Proxy**: method, path sisa, query, dan body diteruskan; status,\n  content-type, dan body diteruskan balik. Body *buffered* (ada batas\n  `max_response_bytes` di client) — streaming menyusul.\n- **Shutdown anggun**: `serve_on_signals` dengan SIGINT/SIGTERM.\n- **Belum**: conditional GET/ETag/range, cache, kompresi, forwarding header\n  generik (selain content-type), WebSocket upgrade proxy, terminasi TLS\n  sendiri, dan cek *symlink escape* (canonical-path check) — semuanya\n  tercantum sebagai roadmap, bukan dihilangkan diam-diam.\n\n## Roadmap\n\n1. Streaming proxy (`Client.open`) + forwarding header allowlist.\n2. ETag/conditional GET + `pkg/cache` untuk static populer.\n3. `pkg/log` access log + `pkg/ratelimit` per route.\n4. Config TOML via `pkg/config` menggantikan JSON.\n5. Canonical-path (symlink) guard di `join_under`.\n\n## Angka\n\n370 baris Blood (di luar dependensi `http`/`tls` yang sudah jadi) ·\nbiner ±2,0 MB · 10/10 test · 0 lint finding.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

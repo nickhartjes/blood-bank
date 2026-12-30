@@ -1,0 +1,45 @@
+{
+  "key": "mrdulasolutions/bloodlink-sdk",
+  "owner": "mrdulasolutions",
+  "repo": "bloodlink-sdk",
+  "path": "",
+  "repo_id": 1515690356,
+  "first_party": false,
+  "name": "bloodlink_sdk",
+  "version": "0.5.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bloodlink.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native Blood SDK for device adapters. Scaffold, test and review capabilities with portable fixtures and an agent skill.",
+  "topics": [
+    "adapter-sdk",
+    "blood",
+    "hardware",
+    "ai-agents",
+    "device-drivers"
+  ],
+  "default_branch": "main",
+  "latest_sha": "90c00580b13645704b879cf9eb7ca087ff4d2c49",
+  "latest_commit": 1798507788,
+  "versions": [
+    "v0.4.0-preview.1",
+    "v0.3.0-preview.1"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# BloodLink SDK\n\n[![Language Blood](https://img.shields.io/badge/language-Blood-b4233b)](https://github.com/anomalyco/blood)\n[![Checks](https://github.com/mrdulasolutions/bloodlink-sdk/actions/workflows/checks.yml/badge.svg)](https://github.com/mrdulasolutions/bloodlink-sdk/actions/workflows/checks.yml)\n\n**Describe your hardware's capabilities and test what goes over the wire.** The SDK uses Blood to validate manifests, preview outbound bytes, decode synthetic replies and track evidence for review. It runs offline without opening a device. The [BloodLink runtime](https://github.com/mrdulasolutions/bloodlink) handles live connections and access grants.\n\n[Quickstart](#quickstart) · [Manifest contract](REGISTRY.md) · [Agent workflow](WORKFLOW.md) · [Adapter skill](skills/bloodlink-adapter/SKILL.md) · [Registry](https://github.com/mrdulasolutions/bloodlink-registry) · [Releases](https://github.com/mrdulasolutions/bloodlink-sdk/releases)\n\n## Quickstart\n\nRun `./bloodlink-sdk research \"Acme Meter 42\"` to prepare searches for a public product name. The SDK stays offline. Your agent uses its web tools to read vendor documentation, GitHub projects and PDF manuals. Check firmware, host compatibility, framing, units and side effects before writing fixtures. Record a source and finding for each operation with `record`.\n\nAlready have BloodLink? Run `./bloodlink sdk` in the runtime directory in place of `./bloodlink-sdk`. Keep each draft in one workspace.\n\nFor a standalone build use macOS or Linux, Git, Clang 16+ and [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26).\n\n```sh\ngit clone https://github.com/mrdulasolutions/bloodlink-sdk.git\ncd bloodlink-sdk\nblood check\nblood test\nblood build --opt 1 -o bloodlink-sdk\n./bloodlink-sdk test-file examples/protocol/manifest.json examples/protocol/fixtures.json\n```\n\nThe synthetic probe has four actions and four fixtures. It tests a fixed binary request, a three-line stream, a two-byte counter and a final line command. A passing fixture tells you that the decoder returned the expected value for the supplied bytes.\n\n## Build a draft for your device\n\nChoose an unused ID. Start with a passive serial or TCP reader, then edit `.local/sdk/my-device/manifest.json` and `fixtures.json` to match your documented protocol.\n\n```sh\n./bloodlink-sdk scaffold my-device --transport serial\n./bloodlink-sdk check .local/sdk/my-device/manifest.json\n./bloodlink-sdk test my-device\n./bloodlink-sdk encode my-device sample.read\n./bloodlink-sdk plan my-device\n```\n\nThe initial reader sends zero bytes. To review an example of a fixed command, copy the synthetic probe into a second draft in a fresh workspace.\n\n```sh\n./bloodlink-sdk scaffold framed-probe --transport network &&\n  cp examples/protocol/manifest.json examples/protocol/fixtures.json .local/sdk/framed-probe/\n./bloodlink-sdk test framed-probe\n./bloodlink-sdk encode framed-probe probe.start\n./bloodlink-sdk run framed-probe probe.start FF000A80\n```\n\nThe encoder returns `\"request_hex\":\"a500ff\"` and `\"bytes\":3`. The decoder normalizes the four-byte response to `\"ff000a80\"`. Only use commands that the device owner has reviewed against the actual protocol.\n\n| Example | Operation | What the fixture supplies |\n|---|---|---|\n| [Serial reader](examples/serial) | `line.read` | A complete text line |\n| [Instrument](examples/instrument) | `line.request` | A reply to a fixed text command |\n| [Framed probe](examples/protocol) | `binary.request`, `binary.read`, `line.stream` | Hexadecimal bytes or multiple terminated lines |\n| [Bridge](examples/bridge) | `bridge.call` | A JSON response from a custom driver |\n| [USB inventory](examples/usb) | `usb.field` | Synthetic kernel descriptor JSON |\n| [Temperature](examples/temperature) and [label](examples/labels) | `number.scale`, `literal`, `text.prefix` | Offline values for pure transformations |\n\nSerial and TCP adapters can combine multiple declared actions in one [bounded runtime session](https://github.com/mrdulasolutions/bloodlink/blob/main/docs/protocols.md). A user-supplied bridge can handle additional protocols and maintain device state between calls.\n\n## Hand off to the owner\n\nRun the following in a built [runtime](https://github.com/mrdulasolutions/bloodlink) checkout after reviewing your draft. Adjust the paths if the checkouts live elsewhere.\n\n```sh\n./bloodlink registry inspect ../bloodlink-sdk/.local/sdk/my-device/manifest.json\n./bloodlink install ../bloodlink-sdk/.local/sdk/my-device/manifest.json\n./bloodlink capabilities my-device\n```\n\nThe owner chooses an [endpoint, allowed capabilities and agent scope](https://github.com/mrdulasolutions/bloodlink/blob/main/docs/connections.md). Keep addresses, secrets, local grants and raw readings out of the public manifest. For distribution and version upgrades, see the [registry review process](https://github.com/mrdulasolutions/bloodlink-registry#review-an-upgrade).\n\n## Command reference\n\n| After `./bloodlink-sdk` | Purpose |\n|---|---|\n| `scaffold ID [--transport TYPE]` | Create a new private draft. Serial and network drafts begin with one passive reader |\n| `check FILE` | Validate a schema 2 manifest |\n| `test ID` | Check at least one passing fixture per declared action |\n| `test-file MANIFEST FIXTURES` | Check a portable pair without creating a workspace |\n| `encode ID ACTION [INPUT]` | Preview the exact outbound stream bytes in hex |\n| `run ID ACTION INPUT` | Evaluate a transformation or decode a synthetic response |\n| `record ID ACTION HTTPS_URL FINDING` | Keep a source note locally |\n| `attest ID ACTION SUMMARY` | Rerun fixtures and save an offline review statement |\n| `plan ID` | Identify the next development task |\n\nCommands produce JSON on success. Help is plain text. Rejections return a nonzero exit code and a diagnostic on stderr.\n\nThe [evaluator](sdk.blood), [validator](registry.blood) and [tests](sdk_tests.blood) are shared with the runtime. See [editor schemas](schemas), [contribution guide](CONTRIBUTING.md), [security notes](SECURITY.md) and [changelog](CHANGELOG.md).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

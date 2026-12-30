@@ -1,0 +1,72 @@
+{
+  "key": "wannabespace/marrowkit/probe",
+  "owner": "wannabespace",
+  "repo": "marrowkit",
+  "path": "probe",
+  "repo_id": 1513579716,
+  "first_party": false,
+  "name": "probe",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "prim",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "edit",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Native desktop apps in Blood: a component kit you copy and own, the behaviour under it, and the builder.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "85951403ad4b0ff04d854a2e7b5689046c1173ff",
+  "latest_commit": 1798588661,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "probe/README.md",
+  "readme": "# probe\n\nTests for Blood `ui` views, written the way a person uses them: draw a view with no window,\nfind a control by its role and name, click, type, press Tab, let time pass, and hold the whole\nview to one interaction model, that of a browser's controls, with one line.\n\n## A test\n\n```blood\nnamespace myapp\n\n@derive(Eq, Show) pub enum Msg { Add, Name { text: str } }\n@derive(Eq) pub struct Counter { n: u64 = 0, name: str = \"\" }\n\nfn named(move text: str) -> Msg { Msg.Name { text } }\n\nfn draw(s: Counter, mut v: ui.View<Msg>) {\n    v.col(\"root\", ui.Box { gap: 8.0 }) { mut v =>\n        v.text(\"count\", \"Count ${s.n}\", ui.StyleId.none())\n        v.button(\"add\", \"Add\", Msg.Add)\n        v.field(\"name\", \"Name\", s.name, ui.FieldSpec {}, named)\n    }\n}\n\nfn on(mut s: Counter, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {\n    match move msg {\n        Msg.Add => s.n += 1\n        Msg.Name { text } => s.name = text\n    }\n}\n\n// The two functions the app gives `ui.app.run`, as the trait `probe` takes them.\nimpl ui.App<Msg> for Counter {\n    fn draw(s: Counter, mut v: ui.View<Msg>) { draw(s, mut v) }\n    fn on(mut s: Counter, msg: Msg, mut cmds: ui.Cmds<Msg>) { on(mut s, msg.clone(), mut cmds) }\n}\n\ntest \"Add counts, and the field takes what is typed\" {\n    let p = probe.open(Counter {}, 320.0, 200.0)\n    p.click_on(.Button, \"Add\")\n    assert probe.shows(p.scene, \"Count 1\")\n    assert p.app.sent == [Msg.Add]\n    p.fill(\"Name\", \"Ada\")\n    assert p.app.state.name == \"Ada\"\n}\n\ntest \"the view answers the keyboard and the pointer as people expect\" {\n    let p = probe.open(Counter {}, 320.0, 200.0)\n    p.assert_model(probe.Model {})\n}\n```\n\n`probe.open` takes any `ui.App`. If your app hands `ui.app.run` two functions, the four-line\n`impl` above is all a test needs.\n\n## What a page does\n\n| Do | With |\n| --- | --- |\n| click, by name (fails when no press reaches it) or id or point | `p.click_on(.Button, \"Save\")`, `p.click(id)`, `p.click_at(x, y)` |\n| press and let go elsewhere | `p.drag(x, y, to_x, to_y)` |\n| type | `p.fill(\"Name\", \"Ada\")`, `p.write(\"text\")`, `p.key(.Enter)`, `p.chord(.Char { ch: 's' }, ui.Mods { cmd: true })` |\n| move the keyboard | `p.tab()`, `p.back_tab()`, `p.focus(id)` |\n| scroll, resize | `p.wheel(x, y, dy)`, `p.resize(w, h)` |\n| let time pass, with no sleeping | `p.advance(500)`, `p.settle(2000)` |\n| change state by hand | `p.app.state.n = 3; p.redraw()`, `p.send(msg)` |\n\n| Read | With |\n| --- | --- |\n| the state, and every message sent | `p.app.state`, `p.app.sent` |\n| a control | `p.get(.Button, \"Save\")` (fails saying which names there are), `probe.find(p.scene, …)` |\n| words | `probe.shows(p.scene, \"Saved\")`, `probe.texts(p.scene)` |\n| what a press would reach | `probe.hit(p.scene, x, y)`, `probe.reach(p.scene, id)` (a point where a press reaches it) |\n| the Tab stops | `probe.stops(p.scene)` |\n| ink | `probe.alpha(p.scene, id)`, `probe.contrast(0x000000, 0xffffff)`, `probe.frame(p.scene)` for runs and quads |\n\nEverything else is `p.scene`, a plain `ui.Scene`.\n\nA page runs your `draw` and `on`, not your window loop: a `prim.Root` in your state is not given its\nframes, so its toasts do not time out, nor do its tooltips open or its ring move, as `p.advance` goes\non.\n\nNames match exactly, and of two controls with one name the first drawn is found\n(`probe.all(p.scene, .Button)` has both). Words are what is in view with any ink; a word something\nopaque is painted over is still told.\n\n## The interaction model\n\n`p.assert_model(probe.Model {})` walks the view as a person with a keyboard and a pointer and\nfails with a line for each thing that breaks the model:\n\n    press-ring: button \"Alpha\" at 0,74 51x24: expected no ring after a press on it; got the ring on button \"Beta\" at 0,106 44x24\n\nThe rules: a control is one Tab stop (no two stops share a box); Tab reaches each once, in order; what Tab reaches is\nringed, except text; a press rings nothing, nor a key after it; a press on a control gives the\nkeyboard back to where typing was, unless it puts it in other text or in what it just opened; a\npress let go away sends nothing, but what hovering alone sends; focus that leaves the\nwindow is told as a blur; nothing disabled is a stop or takes a press.\n\nTell it what the frame cannot: `home` (where typing lives; else the first field), `drags`\n(surfaces a drag belongs to), `quiet` (stops never ringed that the view does not mark\nwith `prim.no_ring`; an editor marked with `prim.editor_mark` is known too), `within` (an open layer's panel, held\nby what is drawn in it),\n`only` (some rules, for a test a rule), `part` and `parts` (a share of the stops, for the slow rules\nof a large page). `p.walk(m)` returns the faults and how much was walked.\nThe walk needs your state to be `Eq`: it puts the state back after a control that acts.\n\n`Walked.unreached` lists what neither Tab nor a press could reach: open the page tall enough to lay everything out and assert that it is\nempty. Give the walk a page of its own: it puts back your state and messages, not the keyboard nor a timer. A test stops at 30\nseconds; over a large view use `only` and a test a rule.\n\nWhich rules a view can break: one-stop, tab-order, press-ring, gives-back and let-go-away.\nTab-ring, blur and disabled are what `prim` and `ui` do for every view; they are held so that a\nchange below is caught.\n\n## The table of behaviours\n\nWhat a component does by hand and by keyboard is written once, as data (`scenarios.blood`): \"a menu opened by\nEnter has its first item lit and the keyboard\", \"an arrow in a radio group picks, and Tab leaves it whole\".\n`probe.assert_parity(patterns, specimens, bench)` runs every scenario of a pattern on every component of it:\n\n- a **specimen** is a component told by its words: `Specimen { name: \"select\", of: [.Select], trigger: \"Action\", items: […], panel }`;\n- a **bench** is an app of yours that draws the one asked for between a \"Before\" and an \"After\" button, and gives\n  `prim.Root` its frames as your window's loop does (the trait `Bench`);\n- a scenario that does not hold yet says so in `todo`, and fails the test once it does, so the word is taken out.\n\n`probe.run` does the same for a table of your own. The kit's bench is\n[examples/tasks/specimens_tests.blood](../examples/tasks/specimens_tests.blood).\n\n## Tests that keep their own scene\n\n`probe.drawn(state, w, h, probe.WARM, |s, mut v| draw(s, mut v))` returns a scene;\n`probe.given(mut scene, mut shell, mut state, ev, draw, on)` gives it one input (`on` a named\nfunction). The readers above take that scene too.\n\n## Limits\n\n`read.blood`, and no other file here, reads what `ui` does not promise: the frame it declared and\nlaid out (`Scene.slab`: ids, boxes, alphas, nesting, the marks of disabled nodes), its accessibility\ntree (`Scene.a11y`) and the buffers it makes for the GPU (`ui.engine.encode_gpu`, which `frame` and\n`texts` read). Beyond that it walks as `prim` says a page behaves, so it shares `prim`'s limits. It\nopens no window: how a view looks, and what AppKit does with a key before `ui` has it, are not tested.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "wannabespace/marrowkit/all"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

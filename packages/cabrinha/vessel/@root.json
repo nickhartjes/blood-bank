@@ -1,0 +1,87 @@
+{
+  "key": "cabrinha/vessel",
+  "owner": "cabrinha",
+  "repo": "vessel",
+  "path": "",
+  "repo_id": 1509271067,
+  "first_party": false,
+  "name": "vessel",
+  "version": "0.2.3",
+  "toolchain": "0.0.23",
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "yaml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A native Kubernetes client for Blood.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cloud-native",
+    "k8s",
+    "kubernetes",
+    "operators"
+  ],
+  "default_branch": "main",
+  "latest_sha": "cff3556db48447f398eed6937b22ee717fe0cfff",
+  "latest_commit": 1798297386,
+  "versions": [
+    "v0.2.3",
+    "v0.2.2",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"assets/logo.png\" width=\"160\" alt=\"vessel logo\">\n</p>\n\n<h1 align=\"center\">vessel</h1>\n\n<p align=\"center\">\n  <a href=\"https://github.com/cabrinha/vessel/actions/workflows/ci.yml\"><img src=\"https://github.com/cabrinha/vessel/actions/workflows/ci.yml/badge.svg\" alt=\"CI\"></a>\n  <img src=\"https://img.shields.io/badge/blood-0.0.23-crimson\" alt=\"Blood 0.0.23\">\n  <img src=\"https://img.shields.io/badge/license-MIT-blue\" alt=\"License: MIT\">\n</p>\n\n**A native Kubernetes client for [Blood](https://blood-lang.org).**\n\n*Blood flows through vessels, and vessels carry containers.*\n\n`vessel` is a lean, zero-cluster-testable Kubernetes API client built on Blood's first-party `http` and `yaml` packages, designed to pair naturally with [`vitals`](https://github.com/cabrinha/vitals) (OpenTelemetry).\n\n## Install\n\nNo `--name` flag needed — `vessel` is a valid Blood package identifier:\n\n```sh\nblood pkg add github:cabrinha/vessel@v0.2.3\n```\n\n## Quick start\n\n```blood\nlet cfg: vessel.KubeConfig = vessel.KubeConfig.from_env()?\nlet client: vessel.KubeClient = vessel.KubeClient.new(move cfg)\n\nlet pods: vessel.ResourceList<vessel.Pod> = client.pods(\"default\").list()?\n```\n\n### Local dev (`kubectl proxy`)\n\nBlood's default `http.Client.Live` refuses cleartext `http://` and private/loopback IPs. When talking to `kubectl proxy --port=8001`, provide `http.ClientFetch` explicitly:\n\n```blood\nlet fetch_cfg = http.ClientFetchConfig {\n    allow_http: true,\n    allow_private_ips: true,\n}\nprovide {\n    http.DnsLookup,\n    http.ClientFetch(fetch_cfg),\n} {\n    let client = vessel.KubeClient.new(vessel.KubeConfig.new(\"http://127.0.0.1:8001\"))\n    let pods = client.pods(\"default\").list()?\n}\n```\n\n## What's included\n\n- **Core Kubernetes types** ([`src/types.blood`](src/types.blood)): `KubeError` (`Config`, `Http`, `ApiStatus`, `Json`, `Io`, `Gone`), `TypeMeta`, `ObjectMeta` (`r#namespace`), `OwnerReference`, `ListMeta`, `Status`, `ListOptions`, `PatchType` (`StrategicMerge`, `Merge`, `JsonPatch`, `ServerSideApply`), `ApiResource` (core `/api/v1`, grouped `/apis/<g>/<v>`, and `ApiResource.crd`), `WatchEventKind`, and `WatchEvent` (`.decode_object<T>()`).\n- **Config loading** ([`src/config.blood`](src/config.blood)): `KubeConfig.in_cluster()` (reads `KUBERNETES_SERVICE_HOST`/`PORT` and ServiceAccount files via `std.sys.Env` + `std.sys.Fs`), `KubeConfig.from_yaml()` (via `pkg/yaml` + base64 CA decode), and `KubeConfig.from_env()`.\n- **REST client & watch decoder** ([`src/client.blood`](src/client.blood)): `KubeClient` (`get_raw`, `list_raw`, `create_raw`, `replace_raw`, `patch_raw`, `delete_raw`, `get_status_raw`, `patch_status_raw`), `410` → `KubeError.Gone`, JSON `Status` error decoding, and `parse_watch_events(ndjson)`.\n- **Typed resource clients** ([`src/resources.blood`](src/resources.blood)): `KubeObject`, `ResourceList<T>`, `ResourceClient<T>`, and built-in models for `Namespace`, `ConfigMap`, `Secret`, `Pod`, `Deployment`, `Lease`, and `Event` (`client.pods(\"default\").list()?`, etc.).\n- **Watch loop helper** ([`src/watch.blood`](src/watch.blood)): `WatchState`, `WatchStepOutcome`, `apply_watch_events`, and `list_watch_step` with bookmark tracking and automatic `410 Gone` relist recovery.\n- **Leader election** ([`src/lease.blood`](src/lease.blood)): `LeaseConfig`, `LeaseOutcome`, and `try_acquire_or_renew_at` over `coordination.k8s.io/v1` `Lease` objects.\n- **Controller primitives** ([`src/controller.blood`](src/controller.blood)): `WorkKey`, `ReconcileResult`, `ControllerConfig`, `backoff_delay_ms`, and deduplicating FIFO `WorkQueue` with retry tracking.\n- **Zero-cluster tests** ([`src/vessel_tests.blood`](src/vessel_tests.blood)): runs entirely over `http.Client.Stub`, `std.sys.MemFs`, and fake `std.sys.Env`.\n\n## Known Blood `0.0.23` limitation\n\n`http.Client.Live` / `ClientFetchConfig` does not yet support per-client custom CA bundles or client-certificate mTLS (tracked in [anomalyco/blood#2936](https://github.com/anomalyco/blood/issues/2936)). In-cluster bearer-token auth works via a custom `std.sys.TlsRoots` layer returning `ca.crt`, and local dev works via `kubectl proxy` or a token-based kubeconfig context.\n\n## Development\n\n```sh\nblood pkg fetch\nblood check --all-errors\nblood lint\nblood test\nblood test --release\n```\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "key": "vitalizecare/blood-clusters",
+  "owner": "vitalizecare",
+  "repo": "blood-clusters",
+  "path": "",
+  "repo_id": 1514511807,
+  "first_party": false,
+  "name": "blood_cluster",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "pg",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "otel",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Drop-in native Blood runtime for Effect Cluster 4.2.1 — same SchemaBinary TCP wire protocol and PostgreSQL tables, zero TS changes.",
+  "topics": [
+    "blood",
+    "distributed-systems",
+    "effect",
+    "effect-ts",
+    "opentelemetry",
+    "postgresql"
+  ],
+  "default_branch": "main",
+  "latest_sha": "bbf6fdff56e1b8b654eabd03305312caef7259ba",
+  "latest_commit": 1798424854,
+  "versions": [],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-clusters\n\n[![CI (Linux)](https://github.com/vitalizecare/blood-clusters/actions/workflows/ci.yml/badge.svg)](https://github.com/vitalizecare/blood-clusters/actions/workflows/ci.yml)\n\nhttps://github.com/user-attachments/assets/1d1ab4d9-20b8-458f-873d-c8d556ffb5a2\n\n\n> [!CAUTION]\n> **Not ready for production use.**\n> [Blood](https://github.com/anomalyco/blood) (`0.0.24`) is early pre-alpha and its cryptography and TLS stack (`std.crypto`, `pkg/tls`) are **unaudited and uncertified**. Do not deploy `blood-clusters` in production until Blood's cryptography is formally audited/certified (or terminate all external TLS outside Blood in a vetted proxy/sidecar).\n\nNative [Blood](https://github.com/anomalyco/blood) runtime for [Effect Cluster](https://effect.website) (`4.2.1`).\n\nA `blood-clusters` runner joins an existing TypeScript Effect Cluster over the exact same PostgreSQL tables (`cluster_runners`, `cluster_locks`, `cluster_messages`, `cluster_replies`) and raw TCP `SchemaBinary` wire protocol — **zero TypeScript config changes** required. An unmodified `BunClusterSocket` or `NodeClusterSocket` TypeScript client discovers Blood runners from Postgres, hashes entity IDs onto the same consistent ring, and routes volatile RPCs, `@ClusterSchema.Persisted` durable RPCs, typed errors, pull streams, non-blocking pub/sub projection streams, and OpenTelemetry traces straight to native Blood code.\n\n```text\n  Unmodified TS Effect 4.2.1 Client / Runners (BunClusterSocket)\n      │                                           │\n      │  TCP SchemaBinary (0x21 fingerprinted)    │  PostgreSQL (shared DDL)\n      │  Unary · Streams · Ack · Interrupt · OTel │  cluster_runners · cluster_locks\n      ▼                                           │  cluster_messages · cluster_replies\n┌─────────────────────────────────────────────┐   │\n│  blood-clusters (3 MB native bin, ~7 MB)    │◄──┘\n│  ├─ server.blood    kqueue/epoll TCP reactor│\n│  ├─ pubsub.blood    0-thread conflating hub │──► OTel Collector (:4318 OTLP HTTP)\n│  ├─ sharding.blood  1-RTT shard leases      │──► /api/admin/{healthz,readyz,metrics}\n│  └─ message_storage 1-RTT CTE PG pool       │\n└─────────────────────────────────────────────┘\n```\n\n## Live Polyglot Benchmark (TS Effect 4.2.1 vs Blood 0.0.24)\n\nMeasured over **3 alternating rounds** against an ephemeral local PostgreSQL instance (`interop/run-bench.ts`), driven by unmodified TypeScript Effect 4.2.1 `BunClusterSocket` clients over localhost TCP (`SchemaBinary`, **300 shards** — Effect Cluster's default, `refreshAssignmentsInterval: 150 ms`):\n\n| Metric | TS `BunClusterSocket` (Effect 4.2.1) | Native `blood-clusters` (Blood 0.0.24) | Delta |\n| --- | ---: | ---: | ---: |\n| Cold start to `READY` (PG + 300 shards) | 242 ms | **55 ms** | **4.4× faster** |\n| Idle runner RSS (300 shards) | 91.5 MB | **7.3 MB** | **12.6× smaller** |\n| Peak runner RSS (burst + 2,000 live streams) | 366.2 MB | **28.7 MB** | **12.8× smaller** |\n| Unary `Echo` (1 TS client, c=32) | 22,221 req/s | **30,586 req/s** | **1.38×** |\n| `ComputeHash` 500-row JSON (1 TS client, c=32) | 12,672 req/s | **18,720 req/s** | **1.48×** |\n| `ComputeHash` 2,000-row JSON (**4 TS callers → 1 runner**) | 7,939 req/s (p99 13.25 ms) | **25,689 req/s (p99 5.81 ms)** | **3.24× req/s · 2.28× p99** |\n| Reactor Pub/Sub **2,000 live streams** (4 × 500 + 10 deltas) | 585 ms fan-out · 366.2 MB RSS | **305 ms fan-out · 28.7 MB RSS** | **1.92× faster · 12.8× less RAM** |\n| Reactor Pub/Sub **5,000 live streams** (5 × 1,000 + 5 deltas) | 829 ms fan-out · 664.8 MB RSS | **342 ms fan-out · 64.9 MB RSS** | **2.42× faster · 10.2× less RAM** |\n| `@ClusterSchema.Persisted` durable RPCs (c=16, Postgres) | 468 req/s (p50 7.90 ms) | **993 req/s (p50 1.33 ms)** | **2.12× req/s · 5.94× p50** |\n| Pull `CountStream` (8 concurrent streams × 100 `Ack` chunks) | 12,595 ch/s | **15,036 ch/s** | **1.19×** |\n| `SIGTERM` **300-shard** rolling handoff | 997 ms | **141 ms** | **7.08× faster** |\n| Live async OTel OTLP HTTP export (2,036 spans) | — | **4.0% delta** | 22,791 vs 23,746 req/s |\n\n## Upstreamed Back to Effect\n\nBuilding this port surfaced several shard-rotation and Postgres round-trip bottlenecks that also apply directly to TypeScript Effect Cluster. We opened upstream PRs on `Effect-TS/effect` to bring those improvements back:\n\n- [Effect-TS/effect#12488](https://github.com/Effect-TS/effect/pull/12488) — Keep cluster shard shutdown independent of unrelated resident entities\n- [Effect-TS/effect#12489](https://github.com/Effect-TS/effect/pull/12489) — Speed up cluster shard handoff on rotation and lock waits\n- [Effect-TS/effect#12490](https://github.com/Effect-TS/effect/pull/12490) — Batch PostgreSQL table-lease shard acquire and release in `SqlRunnerStorage`\n- [Effect-TS/effect#12497](https://github.com/Effect-TS/effect/pull/12497) — Collapse PostgreSQL `SqlMessageStorage.saveReply` into a single prepared CTE\n\n## Highlights\n\n- **100% Effect 4.2.1 `SchemaBinary` wire compatibility** (`schema_binary.blood`, `protocol.blood`):\n  - Fingerprinted outer `RpcMessage.EncodedSchema` (`0x21 a71fbf488612ff6b`, all 9 positional variants: `Ack`, `Exit`, `Defect`, `Ping`, `Eof`, `Chunk`, `Pong`, `Request`, `Interrupt`).\n  - Default-mode (`0x20`) FNV-1a-sorted inner payloads, `Runners.Rpcs` (`Ping`, `Effect`, `Stream`, `Notify`, `Envelope`), `Reply.WithExit`, `Reply.Chunk`, and `ClusterError`.\n  - Verified byte-for-byte against recorded Effect 4.1.2 / 4.2.1 golden frames and live `BunClusterSocket` clients & runners.\n- **Zero-thread Reactor Pub/Sub Hub** (`pubsub.blood`):\n  - `EntityDispatch.open_stream` returns `StreamMode.Subscribe { topic, initial_elements, inline_elements, latest_only }` to attach streaming viewers directly to the single `kqueue`/`epoll` reactor — **0 worker threads held per open viewer**.\n  - Ref-counted shared payload buffers with optional `latest_only` conflation, per-subscriber `RpcMessage.Ack` backpressure, instant cleanup on `Interrupt`/disconnect, and automatic shard-handoff teardown.\n- **PostgreSQL `SqlMessageStorage` Durability** (`message_storage.blood`):\n  - Exact Effect 4.2.1 `cluster_messages` + `cluster_replies` schema & indexes (migrations `0001`–`0006`).\n  - Supports `@ClusterSchema.Persisted` RPCs: `PrimaryKey` deduplication (`message_id`, plaintext `<= 255` bytes else SHA-256 hex), live TCP fast-path + 1-RTT CTE JSON `WithExit` reply persistence over a connection pool, crash-recovery polling (`FOR UPDATE SKIP LOCKED`), and `reset_shards` on graceful shutdown.\n- **Non-blocking OpenTelemetry OTLP Tracing** (`tracing.blood`):\n  - Bridges incoming Effect Cluster `traceId` / `spanId` / `sampled` wire fields into `pkg/otel` `Server` child spans (`rpc.system = \"effect-cluster\"`, `rpc.service`, `rpc.method`, `effect.entity_id`, `effect.shard_id`).\n  - Dedicated background `otel_tracer_run_exporter` task over `otel.SharedBatchProcessor` so RPC workers and shard-lease maintenance never block on OTLP HTTP I/O, with periodic + `SIGTERM` drain.\n  - Full standard OTel env-var support (`otel_config_from_env`): `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (auto-normalized to `/v1/traces`), `OTEL_EXPORTER_OTLP_PROTOCOL` (`http/protobuf` or `http/json`), `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, `POD_NAME` (`k8s.pod.name`), `OTEL_TRACES_SAMPLER`, and `OTEL_TRACES_EXPORTER=none`; defaults to zero-cost `ClusterTracer.Null` when disabled.\n- **PostgreSQL `RunnerStorage` & Fast Rolling Deploys** (`runner_storage.blood`, `sharding.blood`, `hash_ring.blood`, `snowflake.blood`):\n  - 1-RTT batched `INSERT ... ORDER BY shard_id COLLATE \"C\" ... RETURNING shard_id` lease acquisition & ordered `FOR UPDATE` release.\n  - Shard-indexed entity shutdown, per-shard lock waiters, rate-limited early assignment refresh, and demand-driven pickup.\n- **Linux (`epoll`) + Kubernetes Probes & Packaging** (`admin.blood`, `server.blood`, `Dockerfile`):\n  - Single-`Poll` `kqueue`/`epoll` TCP reactor with split unary/control and pull-stream worker pools.\n  - Lightweight HTTP/1.1 admin server on `CLUSTER_ADMIN_PORT` serving `/api/admin/healthz`, `/api/admin/readyz` (`503` → `200` once shards are acquired), and `/api/admin/metrics` (Prometheus exposition for sharding + OTel export counters).\n  - Supports `POD_IP`, `CLUSTER_RUNNER_HOST`, `CLUSTER_BIND_HOST`, `CLUSTER_RUNNER_PORT`, `CLUSTER_SLOT` / `CLUSTER_TABLE_PREFIX`, and `CLUSTER_DATABASE_DIRECT_URL` / `CLUSTER_DATABASE_URL`.\n  - Multi-arch (`linux/arm64` + `linux/amd64`) `Dockerfile` + GitHub Actions Linux CI. Compiles to a **~3 MB** native binary.\n\n## Status & Caveats\n\n- **Experimental**: Blood (`0.0.24`) is pre-alpha with no backward-compatibility guarantees before 1.0.\n- **TLS / Cryptography**: Blood's pure-Blood `std.crypto` and `pkg/tls` are unaudited (per Blood's own release notes). Cluster pod-to-pod RPC (`BunClusterSocket`) and node-local OTel (`http://<node>:4318`) run plaintext inside the private cluster network; for TLS-verified connections to managed PostgreSQL (`sslmode=verify-full`), terminate TLS in a localhost PgBouncer or Envoy sidecar (BoringSSL/OpenSSL) and have the Blood container connect over `127.0.0.1` loopback.\n- **Protocol target**: Tested against Effect Cluster `4.2.1` (and `4.1.2` recorded frames).\n\n## Module Layout\n\n| File | Responsibility |\n| --- | --- |\n| `hash_ring.blood` | Consistent hash ring & entity-to-shard mapping matching Effect 4.2.1 |\n| `snowflake.blood` | 64-bit Snowflake generator (2025-01-01 epoch, 10-bit machine ID, 12-bit sequence) |\n| `schema_binary.blood` | `BinaryWriter`, `BinaryReader`, streaming `FrameParser`, fingerprinted `RpcMessage` codec |\n| `protocol.blood` | `ShardId`, `Runner`, `EntityAddress`, `Envelope`, `Reply`, `ClusterError`, `Runners.Rpcs` |\n| `runner_storage.blood` | `RunnerStorage` service + `MemoryRunnerStorage` + PostgreSQL `PgRunnerStorage` (`pkg/pg`) |\n| `message_storage.blood` | `MessageStorage` service + `MemoryMessageStorage` + PostgreSQL `PgMessageStorage` (`cluster_messages` / `cluster_replies`) |\n| `pubsub.blood` | Zero-thread reactor `PubSubHub` + `PubSub` service for non-blocking projection streaming |\n| `tracing.blood` | `ClusterTracer` service + non-blocking `OtelClusterTracer` (`SharedBatchProcessor` + background OTLP exporter) + `MemoryClusterTracer` |\n| `admin.blood` | Lightweight HTTP/1.1 K8s probe & Prometheus metrics server (`/api/admin/healthz`, `/api/admin/readyz`, `/api/admin/metrics`) |\n| `sharding.blood` | `Sharding` runtime, `EntityDispatch`, `StreamReplySink`, persisted polling, shard-indexed shutdown & handoff |\n| `server.blood` | Single-`Poll` TCP `RunnerServer`, split worker pools, and outbound `RunnerClient` (with traced RPC helpers) |\n| `probe_runner.blood` | Executable polyglot `BloodProbe` runner (`blood_cluster.probe.main`) with K8s env & probe wiring |\n| `Dockerfile` | Multi-arch (`linux/arm64` + `linux/amd64`) production container image |\n| `interop/` | Live TypeScript Effect 4.2.1 ↔ Blood Postgres interop suite & head-to-head benchmark harness |\n\n## Quickstart\n\n### Prerequisites\n\n- [Blood](https://github.com/anomalyco/blood) `0.0.24+` (`blood --version`) + Clang 16+ / LLD on Linux\n- Bun `1.2+` and PostgreSQL (`initdb`, `pg_ctl`, `createdb`) for the live TS interop & benchmark suite\n- Docker (optional) for full Linux container verification\n\n### Check, test, and build the native runner\n\n```bash\nblood pkg fetch\nblood check --all-errors\nblood test\nmkdir -p target\nblood build blood_cluster.probe.main --release --opt 3 --lto thin -o target/blood-probe-runner\n```\n\n### Run the 6-part live TS Effect 4.2.1 ↔ Blood interop suite\n\nSpins up an ephemeral local PostgreSQL instance + local HTTP OTLP collector and verifies:\n1. K8s admin probes (`/api/admin/healthz`, `/api/admin/readyz`, `/api/admin/metrics`) and unmodified TS `BunClusterSocket` client → Blood runner (`Echo`, typed `ProbeError`, `VoidOp`, `CountStream` + `Ack`, mid-stream `Stream.take(3)` `Interrupt`, `ComputeHash`).\n2. Live async OpenTelemetry OTLP trace propagation (`TS traceId` → Blood child span → OTLP HTTP collector, JSON & Protobuf, with standard `OTEL_*` env-var normalization).\n3. Non-blocking reactor Pub/Sub (`100` concurrent live TS streaming viewers, 0 threads held, snapshot + 5 live deltas + clean teardown).\n4. `@ClusterSchema.Persisted` durable RPCs (`cluster_messages` + `cluster_replies`), `PrimaryKey` deduplication, and typed persisted errors.\n5. Crash recovery: persisted RPC enqueued with 0 Blood runners online → fresh Blood runner boots, claims row from Postgres, and resolves waiting TS caller.\n6. Polyglot coexistence (`\"default\"` TS + `\"blood\"` Blood) & bidirectional TS ↔ Blood shared-group shard handoff.\n\n```bash\ncd interop\nbun install\nbun run interop\n```\n\n### Run the full Linux verification & build the production Docker image\n\n```bash\n./scripts/test-linux.sh\n```\n\n### Run the full head-to-head TS vs Blood benchmark\n\n```bash\ncd interop\nbun run bench\n```\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

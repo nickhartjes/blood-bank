@@ -1,0 +1,48 @@
+{
+  "key": "blockgameentity/bloody/blood/fork/apps/bsed",
+  "owner": "blockgameentity",
+  "repo": "Bloody",
+  "path": "blood/fork/apps/bsed",
+  "repo_id": 1475520924,
+  "first_party": false,
+  "name": "bsed",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "bsed.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "An experimental compatibility layer for running Xbox Series X|S games as native x86-64 code across platforms.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "4a9266e6a9dd7262004d4dc169b7a7aeb16e3e68",
+  "latest_commit": 1798618041,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 9,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/fork/apps/bsed/README.md",
+  "readme": "# bsed\n\nA POSIX and GNU `sed` in pure Blood: one program joined from every `-e`/`-f` source, line\naddresses and ranges, the hold space, branches and labels, and in-place editing through a temporary\ntarget that is committed only on success. Ten whole-buffer fast plans run ahead of the\ninstruction VM (`0` `unsafe`, no C files).\n\n`bsed` targets GNU `sed 4.9` output for the options, commands and addresses listed below, in the\nC locale: regexes match bytes with ASCII classes and ASCII case folding, as `LC_ALL=C sed` does.\nOther GNU options, including `--debug`, `--follow-symlinks`, `--sandbox` and `-b`/`--binary`,\nare rejected as unrecognized.\n\n## Install\n\n`bsed` has no release archives yet. Build it from a checkout of this repository:\n\n```sh\nblood build bsed.main -o bsed\n./bsed --version\n```\n\n## Run\n\n```sh\nbsed 's/foo/bar/' file.txt\nbsed -n '/ERROR/,$p' app.log\nbsed -e 's/a/b/' -e 's/c/d/' file.txt\nbsed -i.bak -E 's/([a-z]+)@/\\1 at /g' notes.txt\nprintf 'a\\nb\\n' | bsed -n '2p'\n```\n\nWith no `-e` or `-f`, the first operand is the script. With no `FILE`, or when `FILE` is `-`,\nstandard input is read.\n\n## Options\n\n| Flag | Description |\n|---|---|\n| `-n`, `--quiet`, `--silent` | Suppress automatic printing of the pattern space |\n| `-e SCRIPT`, `--expression=SCRIPT` | Add `SCRIPT` to the program (repeatable) |\n| `-f FILE`, `--file=FILE` | Add the script read from `FILE` (repeatable) |\n| `-E`, `-r`, `--regexp-extended` | Use extended regular expressions |\n| `-i[SUFFIX]`, `--in-place[=SUFFIX]` | Edit files in place, backing up with `SUFFIX` |\n| `-s`, `--separate` | Treat each `FILE` as a separate stream |\n| `-z`, `--null-data` | Separate lines with NUL bytes |\n| `-u`, `--unbuffered` | Flush output after every line |\n| `-l N`, `--line-length=N` | Wrap the `l` command at `N` characters (default 70) |\n| `--posix` | Disable GNU extensions (including `0,/RE/` addresses and `l <width>` arguments) |\n| `--help` / `--version` | Help and version |\n\n`POSIXLY_CORRECT` in the environment turns on `--posix` behaviour (alongside an explicit `--posix`)\nand also stops option scanning after the first operand (including `\"\"` and `-`; explicit `--posix`\nalone does not).\n\n## Commands\n\n`s`, `y`, `a`, `i`, `c`, `r`, `R`, `w`, `W`, `b`, `t`, `T`, `:`, `l`, `q`, `Q`, `d`, `D`,\n`p`, `P`, `n`, `N`, `h`, `H`, `g`, `G`, `x`, `=`, `F`, `z`, `{` … `}`, `#`, and `!` negation.\n\nAddresses: `N`, `$`, `/RE/`, `\\cREc`, `FIRST~STEP`, `ADDR1,ADDR2`, `ADDR,+N`, `ADDR,~N` and\n`0,/RE/`; the GNU forms `FIRST~STEP`, `ADDR,+N`, `ADDR,~N`, and `0,/RE/` are rejected under\n`--posix` / `POSIXLY_CORRECT`. Outside POSIX mode, address regexes also take GNU's capital `I`\n(case fold) and `M` (multiline) flags (not parsed as regex flags under `--posix` / `POSIXLY_CORRECT`).\n\n## How it runs\n\n- **One program, every source.** `-e` expressions and `-f` files are joined in command-line order,\n  each expression ending on its own line, so a `#n` on line 2 stays on line 2.\n- **Fast plans first.** The parsed program is matched against ten whole-buffer shapes: chained\n  global literal substitutions, one `y` transliteration, `/re/d` and `-n /re/p` line filters,\n  line-number slices, one unaddressed global `s///g` (or one of three non-global plain-literal\n  replacement shapes: non-empty `lit` in `s/lit/repl/` where `repl` may be empty, a bare\n  non-multiline `^`/`$` anchor, or an anchored bracket-class trim deletion with an empty\n  replacement), one regex-addressed\n  `/re/s/.../` or `/re/!s/.../` substitution, a linear pipeline of two to sixteen single-line\n  commands (unnegated `s///`, `y///`, or `/re/d` when not running under `-n`), `N;s/\\n/repl/` pair\n  joins, identity passthrough or duplication (`''`, `-n p`, `p`), and literal `/START/,/END/`\n  line-range filters (non-empty, separator-free literal endpoints). Programs that do not match a\n  fast plan run the instruction VM, so a fast plan is an optimisation and never a second behaviour.\n- **In-place edits never truncate early.** Each file is written to a temporary target beside the\n  input, synced to storage and closed, and renamed over the original only after the run succeeds,\n  followed by syncing the parent directory; a failure before rename aborts the temporary and leaves\n  the original untouched.\n\nExit status: `0` success (or an explicit `q N` / `Q N` status); `2` invalid command-line usage,\ninvalid script or regex, or an unreadable input file; `4` fatal I/O failure (`-f` script read,\nmid-stream input read, output/`w` write or close, `-i` temp/sync/rename) or an undefined branch\nlabel.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

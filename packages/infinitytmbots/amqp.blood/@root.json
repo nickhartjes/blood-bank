@@ -1,0 +1,83 @@
+{
+  "key": "infinitytmbots/amqp.blood",
+  "owner": "infinitytmbots",
+  "repo": "amqp.blood",
+  "path": "",
+  "repo_id": 1509797163,
+  "first_party": false,
+  "name": "amqp",
+  "version": "0.1.2",
+  "toolchain": "0.0.25",
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A RabbitMQ client for Blood",
+  "topics": [
+    "amqp",
+    "amqp-client",
+    "blood",
+    "blood-lang",
+    "message",
+    "message-broker",
+    "rabbitmq",
+    "rabbitmq-client"
+  ],
+  "default_branch": "main",
+  "latest_sha": "845927660f3aa0b30523109b2fbe43cdae88f38e",
+  "latest_commit": 1798398104,
+  "versions": [
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n# amqp\n\n**A RabbitMQ client for Blood.**\n\n[Documentation](https://amqp.bloodpkgs.org/) · [Get started](#get-started) · [Examples](#examples) · [Reference](#reference) · [Security](#security) · [Limits](#limits) · [Changelog](CHANGELOG.md)\n\n</div>\n\n> [!WARNING]\n> **Not for production yet.** Blood is early pre-alpha, and its cryptography and TLS, which `amqps://` relies on, are unaudited.\n> This version is built and tested with Blood 0.0.25 and RabbitMQ 4.4.2 and 3.13.7.\n\namqp is a library for the [Blood](https://github.com/anomalyco/blood) programming language. It speaks AMQP 0-9-1 with RabbitMQ's extensions: it declares queues and exchanges, publishes and consumes.\n\n- **Publisher confirms.** `unconfirmed()` lists unanswered publishes. Refused and unanswered messages may have reached a queue. Deduplicate retries and check mandatory returns for unroutable messages.\n- **Recovers.** [`with_recovery`](#carry-on-after-a-failure) connects again and sets everything up again.\n- **Clear errors.** A mistake closes its channel, a failure the connection, and the error tells which.\n- **Easy to test.** [`amqp.Fake`](#test-without-a-server) is a small broker in memory, so your app's tests need no RabbitMQ.\n- **Shares well.** Many tasks can use one connection, and even one channel. No background task is needed.\n- **Hard to leak.** Forgetting to close a connection or channel is a compile error.\n\n## Get started\n\nYou need a RabbitMQ server. This starts one for trying things out:\n\n```sh\ndocker run --rm -p 127.0.0.1:5672:5672 rabbitmq:4\n```\n\nA client needs the network, so Blood asks you to allow that. Put this in your `package.blood`, then run `blood pkg lock`:\n\n```rust\nPackage {\n    name: \"app\"\n    entry: \"app.main\"\n    deps: [\n        Dep {\n            name: \"amqp\"\n            source: .Git { url: \"https://github.com/infinitytmbots/amqp.blood\", tag: \"v0.1.2\" }\n            caps: [.Clock, .Fs, .Net, .Random]\n        }\n    ]\n    grants: [\n        Grant { via: [\"amqp\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"amqp\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\n```rust\nnamespace app\n\npub fn main() fails { std.sys.IoError, amqp.Error } {\n    provide { std.sys.Host } {\n        let connection = amqp.Connection.connect(\"amqp://localhost\")?\n        defer connection.close()\n        let channel = connection.create_channel()?\n        defer channel.close()\n\n        channel.queue_declare(\"hello\")?\n        channel.publish(\"\", \"hello\", \"Hello, Blood!\")?\n\n        let consumer = channel.consume(\"hello\")?\n        if consumer.next()? is .Some(message) {\n            std.sys.Stdio.write_out(\"${std.text.from_utf8_lossy(message.body)}\\n\")?\n            channel.ack(message)?\n        }\n    }\n}\n```\n\nThis prints `Hello, Blood!`.\n\n`blood pkg add github:infinitytmbots/amqp.blood@v0.1.2 --name amqp` prints the same lines to approve.\n\n## Examples\n\nFunctions that use the client declare `needs { amqp.Io }`.\n\n### Work through a queue\n\n```rust\nfn resize_images(channel: amqp.Channel) needs { amqp.Io } fails { amqp.Error } {\n    channel.queue_declare(\"images\")?\n    // At most ten images at a time wait here.\n    channel.qos(10)?\n    let consumer = channel.consume(\"images\")?\n    while consumer.next()? is .Some(message) {\n        if resize(message.body) { channel.ack(message)? } else { channel.reject(message, false)? }\n    }\n}\n```\n\nMessages without an answer are delivered again when the channel closes. If the server cancels the consumer, `next` fails, so your app can't stop working without a word. `channel.next_event` serves all consumers of a channel from one task.\n\n### Know that a message arrived\n\n```rust\nfn place_order(channel: amqp.Channel, order: str) needs { amqp.Io } fails { amqp.Error } {\n    channel.confirm_select()?\n    channel.publish(\"shop\", \"order.placed\", order, amqp.Properties { delivery_mode: .Some(.Persistent) })?\n    channel.wait_for_confirms()?\n}\n```\n\nFor speed, publish many messages before you wait.\n\n### Set up queues and exchanges\n\n```rust\nfn set_up(channel: amqp.Channel) needs { amqp.Io } fails { amqp.Error } {\n    channel.exchange_declare(\"shop\", \"topic\")?\n    channel.exchange_declare(\"shop.failed\", \"fanout\")?\n    let arguments = amqp.Table.new().with(\"x-queue-type\", \"quorum\").with(\"x-dead-letter-exchange\", \"shop.failed\")\n    channel.queue_declare(\"orders\", amqp.QueueDeclareOptions { arguments })?\n    channel.queue_bind(\"orders\", \"shop\", \"order.*\")?\n}\n```\n\n### Ask and answer\n\n```rust\nfn ask(channel: amqp.Channel, question: str) -> str needs { amqp.Io } fails { amqp.Error } {\n    let inbox = channel.queue_declare(\"\", amqp.QueueDeclareOptions { exclusive: true, durable: false })?.name\n    let replies = channel.consume(inbox, amqp.ConsumeOptions { no_ack: true })?\n    channel.publish(\"\", \"questions\", question, amqp.Properties { reply_to: .Some(inbox), correlation_id: .Some(\"1\") })?\n    while replies.next()? is .Some(reply) {\n        if reply.properties.correlation_id == .Some(\"1\") { return std.text.from_utf8_lossy(reply.body) }\n    }\n    \"\"\n}\n```\n\n### Carry on after a failure\n\n```rust\nfn work(connection: amqp.Connection) needs { amqp.Io } fails { amqp.Error } {\n    let channel = connection.create_channel()?\n    defer channel.close()\n    set_up(channel)?\n    resize_images(channel)?\n}\n\nfn work_for_ever(config: amqp.Config) needs { amqp.Io, std.sys.Stdio } fails { amqp.Error } {\n    amqp.with_recovery(config, amqp.Recovery {}, { why, delay_ms =>\n        std.sys.Stdio.eprintln(\"$why. Trying again in $delay_ms ms.\")\n    }) { connection => try work(connection) }?\n}\n```\n\n`work` runs again from the start with each new connection. Messages that weren't acknowledged come again, so handling one twice must do no harm.\n\n### Take your time\n\nThe connection stays alive while some task waits in a call to it. If your code can be busy for longer than the heartbeat, a minute by default, let another task run the connection:\n\n```rust\nfn work_slowly(connection: amqp.Connection) needs { amqp.Io, std.tasks.Tasks } fails { amqp.Error } {\n    race {\n        connection.run()?,\n        work(connection)?,\n    }\n}\n```\n\n### Tell errors apart\n\n```rust\nfn has_queue(connection: amqp.Connection, name: str) -> bool needs { amqp.Io } fails { amqp.Error } {\n    let channel = connection.create_channel()?\n    defer channel.close()\n    match (try channel.queue_declare_passive(name)) {\n        .Ok(_) => true,\n        .Err(.ChannelClosed(why)) if why.code == 404 => false,\n        .Err(e) => fail e.clone(),\n    }\n}\n```\n\nAfter `Error.ChannelClosed`, open a new channel. `e.is_connection_lost()` tells when the whole connection is gone.\n\n### Test without a server\n\n```rust\ntest \"an order reaches its queue\" {\n    provide { std.sys.Host } {\n        let fake = amqp.Fake.new()\n        defer fake.close()\n        let connection = fake.connect()?\n        defer connection.close()\n        let channel = connection.create_channel()?\n        defer channel.close()\n        set_up(channel)?\n        place_order(channel, \"three apples\")?\n        assert fake.ready(\"orders\") == .Some(1)\n        // Anything can go wrong on a real network.\n        fake.disconnect()\n        assert (try place_order(channel, \"a pear\")) is .Err(e) && e.is_connection_lost()\n    }\n}\n```\n\nThe fake routes, redelivers and dead-letters like RabbitMQ: this package runs the same tests on both. [Testing](https://amqp.bloodpkgs.org/testing.html) lists what it leaves out.\n\n## Reference\n\n| `Connection` | |\n|---|---|\n| `connect`, `connect_with`, `close` | |\n| `create_channel`, `create_confirm_channel` | open a channel with optional publisher confirms |\n| `run` | keep it alive while other tasks are busy |\n| `is_open`, `blocked`, `next_event` | is it usable, and does the server take messages |\n\n| `Channel` | |\n|---|---|\n| `queue_declare`, `queue_declare_passive`, `queue_bind`, `queue_unbind`, `queue_purge`, `queue_delete` | |\n| `exchange_declare`, `exchange_declare_passive`, `exchange_bind`, `exchange_unbind`, `exchange_delete` | |\n| `publish`, `take_returns` | send, and get back what no queue wanted |\n| `confirm_select`, `wait_for_confirms`, `wait_for_confirm`, `unconfirmed` | track broker replies to publishes |\n| `qos`, `consume`, `cancel`, `next_event`, `get` | receive |\n| `ack`, `nack`, `reject` | answer |\n| `tx_select`, `tx_commit`, `tx_rollback` | transactions |\n| `is_open`, `close` | |\n\n`Consumer` has `next`, `next_timeout`, `tag` and `is_cancelled`. The [reference](https://amqp.bloodpkgs.org/reference/) has every type and field.\n\n### Connection settings\n\n| Option in the address | Default | |\n|---|---|---|\n| `heartbeat` | 60 | seconds, 0 turns it off |\n| `connection_timeout` | 30,000 | milliseconds, with TLS and login |\n| `channel_max`, `frame_max` | 2047, 131,072 | channels at once, and bytes in a frame |\n| `cacertfile` | the system's | PEM file with the authorities to trust, for `amqps://` |\n\nTo set more in code, such as `timeout_ms` or `connection_name`, change the fields of `amqp.Config.from_url(url)?` and pass it to `amqp.Connection.connect_with`.\n\n## Security\n\n- `amqp://` is **plain text**. The login sends the password itself, so anybody on the way can read it, and all messages. Use `amqps://` for everything but your own machine or a private network.\n- With TLS, the server's certificate and host name are always checked. There is no option to skip that, and no fallback to plain text.\n- Printing a `Config` hides the password. Printing a `Delivery` or `Return` omits the body and headers. Other errors carry the server's text, with names of queues and exchanges.\n- Everything from the server is checked and limited: frames, message sizes, and the nesting of headers. The decoder is fuzzed.\n- Set a prefetch limit with `qos`. Without one, the server sends the whole queue.\n\nPlease report vulnerabilities [privately](https://github.com/infinitytmbots/amqp.blood/security/advisories/new).\n\n## Limits\n\nBecause Blood doesn't have what they need yet:\n\n- **TLS 1.2.** Blood's TLS speaks 1.3 only.\n- **Client certificates**, and with them the login mechanism `EXTERNAL`.\n\nNot built so far:\n\n- Renewing OAuth 2 tokens on an open connection, several server addresses, proxies, `basic.recover`, and AMQP 1.0.\n- Remembering what was declared before a connection broke. Your function sets it up again.\n\nGood to know:\n\n- RabbitMQ 4.3 and later treat `qos(count, true)`, the limit for a whole channel, as one for each consumer, and don't report it. `deprecated_features.permit.global_qos = true` in the server's configuration brings it back, but not for quorum queues. [More changes in RabbitMQ 4](https://amqp.bloodpkgs.org/queues-and-exchanges.html#what-rabbitmq-4-changed).\n- Tested on one server. Clusters, Windows and other AMQP 0-9-1 servers are unverified.\n- Looking up a host name can't be interrupted by a time limit.\n\n## Speed\n\nProcessor time that each client needs for a message of 200 bytes, in microseconds. Lower is better.\n\n| | amqp.blood | amqplib 2.4.4 | amqp091-go 1.17.0 | lapin 4.13.0 |\n|---|---|---|---|---|\n| Publish | 3.0 | 4.0 | 8.7 | 45.6 |\n| Publish, wait for confirms every 1000 messages | 5.7 | 5.1 | 19.7 | 49.0 |\n| Publish, wait for each confirm | 26.6 | 88.5 | 53.6 | 47.5 |\n| Publish with confirms, then consume and acknowledge | 11.5 | 16.1 | 47.5 | 158.3 |\n\nIn messages per second, the server was the limit. This library was about level with `amqplib` and `amqp091-go`, except that `amqplib` was faster at publishing without confirms: 111,000 against 75,000. It collects small messages, while this library sends each one at once.\n\nMedians of five rounds with default settings, on an Apple M4 Pro with Blood 0.0.20, Node 24.22, Go 1.26, Rust 1.97 and RabbitMQ 4.4.2 in Docker. The computer was busy with other work, so messages per second varied a lot. The processor time was similar in two runs. `bash bench/run.sh amqp://127.0.0.1:5672` repeats it.\n\n## Testing\n\nRun `blood pkg lock` once, then `blood check`, `blood lint *.blood internal/*.blood` and `blood test`. Most tests run on the fake. With Docker and OpenSSL, these run them on a real server, on 127.0.0.1:35691:\n\n```sh\nbash .github/scripts/integration.sh plain\nbash .github/scripts/integration.sh alarm\nbash .github/scripts/integration.sh tls\nbash .github/scripts/integration.sh restart\n```\n\nThey cut connections with messages unacknowledged and unconfirmed, let the server go silent, raise a memory alarm, check certificates, and kill the server in the middle of work.\n\n## Coming from amqplib\n\n| [`amqplib`](https://amqp-node.github.io/amqplib/) | This library |\n|---|---|\n| `connect(url)` | `amqp.Connection.connect(url)?` |\n| `connection.createChannel()` | `connection.create_channel()?` |\n| `createConfirmChannel()` | `connection.create_confirm_channel()?` |\n| `assertQueue(q, { arguments })`, `checkQueue(q)` | `queue_declare(q, amqp.QueueDeclareOptions { arguments })?`, `queue_declare_passive(q)?` |\n| `assertExchange(e, \"topic\")`, `bindQueue(q, e, key)` | `exchange_declare(e, \"topic\")?`, `queue_bind(q, e, key)?` |\n| `sendToQueue(q, body)` | `publish(\"\", q, body)?` |\n| `prefetch(10)` | `qos(10)?` |\n| `consume(q, (message) => ..)` | `let consumer = channel.consume(q)?`, then `consumer.next()?` |\n| `ack(message)`, `nack(message, false, false)` | `ack(message)?`, `reject(message, false)?` |\n| the `recovery` option with `setup` | `amqp.with_recovery` |\n\nIn `lapin` and `pika`, most names are the same with `basic_` in front of `publish`, `consume`, `ack` and the like.\n\n## Issues and license\n\nBug reports and ideas are welcome in [issues](https://github.com/infinitytmbots/amqp.blood/issues). This is an independent project, not made by the Blood team or RabbitMQ.\n\namqp is [MIT licensed](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "infinitytmbots/amqp.blood/bench"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

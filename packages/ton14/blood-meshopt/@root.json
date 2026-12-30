@@ -1,0 +1,58 @@
+{
+  "key": "ton14/blood-meshopt",
+  "owner": "TON14",
+  "repo": "blood-meshopt",
+  "path": "",
+  "repo_id": 1514323611,
+  "first_party": false,
+  "name": "meshopt",
+  "version": "0.1.0",
+  "toolchain": "0.0.25",
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood meshoptimizer bitstream decoder and filters (KHR/EXT_meshopt_compression v0/v1, caps: [], zero FFI)",
+  "topics": [
+    "3d",
+    "blood",
+    "blood-lang",
+    "gamedev",
+    "gltf",
+    "meshopt"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c645f4a04afe6e5f3a085aee6ff3df94ad0f8543",
+  "latest_commit": 1798472828,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# meshopt\n\n[![CI](https://github.com/TON14/blood-meshopt/actions/workflows/ci.yml/badge.svg)](https://github.com/TON14/blood-meshopt/actions/workflows/ci.yml)\n[![Conformance](https://github.com/TON14/blood-meshopt/actions/workflows/conformance.yml/badge.svg)](https://github.com/TON14/blood-meshopt/actions/workflows/conformance.yml)\n[![Benchmarks](https://github.com/TON14/blood-meshopt/actions/workflows/benchmarks.yml/badge.svg)](https://github.com/TON14/blood-meshopt/actions/workflows/benchmarks.yml)\n\nPure-Blood, zero-FFI, zero-`unsafe` **meshoptimizer** bitstream decoder and post-decompression filters (`namespace meshopt`, `caps: []`, `0` WASM imports), covering `KHR_meshopt_compression` and `EXT_meshopt_compression` (versions `0` and `1`).\n\n## Blood Language Features Demonstrated\n\n- **Portable SIMD (`std.simd.u8x16` / `f32x4`)** — [`vertex_simd.blood`](vertex_simd.blood) and [`filter_simd.blood`](filter_simd.blood) compile identically to native `x86-64` and `wasm32-unknown-unknown` with **0 imports** (no inline assembly, no FFI intrinsics).\n- **Zero-allocation hot paths (`@budget`)** — [`meshopt_tests.blood`](meshopt_tests.blood) enforces zero heap allocations and zero buffer copies on decode/filter kernels via `@budget(max_heap_allocs: 0, max_buffer_copies: 0)`.\n- **Property-based testing (`pkg/verify`)** — [`meshopt_tests.blood`](meshopt_tests.blood) exercises SIMD ↔ scalar equivalence and mutation/crash-freedom with `test_deps: [Dep { name: \"verify\", source: .Blood }]` while the library stays zero-dependency (`caps: []`).\n- **Built-in benchmarking (`blood bench`)** — [`meshopt_bench.blood`](meshopt_bench.blood) defines deterministic `std.perf.Bencher` microbenchmarks with last-iteration checksums.\n- **Strict static discipline** — [`blood-lint.json`](blood-lint.json) (`{\"lexicon\": true}`) passes with `0` findings and `0` library dead definitions (`blood lint --dead`).\n\n## Features\n\n- **Vertex buffer codec (`ATTRIBUTES`, v0 `0xa0` & v1 `0xa1`)** ([`vertex.blood`](vertex.blood), [`vertex_simd.blood`](vertex_simd.blood)): control modes `0..3`, LSB-first 1-bit and MSB-first 2/4-bit sentinel packing, channel modes `0` (byte deltas), `1` (16-bit LE deltas), and `2` (32-bit LE XOR with rotation).\n- **Triangle index codec (`TRIANGLES`, v0 `0xe0` & v1 `0xe1`)** ([`index.blood`](index.blood)): 16-entry edge/vertex FIFOs, `codeaux` table validation, `last±1` (v1), `0xfe`/`0xff` reset/explicit encoding, 16-bit & 32-bit outputs; strictly rejects unwritten FIFO entries.\n- **Index sequence codec (`INDICES`, v0 `0xd0` & v1 `0xd1`)** ([`index.blood`](index.blood)): dual-baseline zigzag LEB128 decoder (1–5 byte strict varint bounds).\n- **Post-decompression filters** ([`filter.blood`](filter.blood), [`filter_simd.blood`](filter_simd.blood)): `OCTAHEDRAL` (stride `4`/`8`), `QUATERNION` (stride `8`), `EXPONENTIAL` (stride `4*k`), `COLOR` YCoCg (stride `4`/`8`).\n- **Safety & capabilities**: `caps: []`, zero `unsafe`, zero FFI, overflow-checked length math (`DEFAULT_MAX_OUTPUT_BYTES = 512 MiB`, customizable `*_with_limit` entry points).\n\n## Usage\n\n```blood\nlet decoded = meshopt.decode_buffer(\n    compressed_bytes,\n    count,\n    byte_stride,\n    meshopt.parse_mode(\"ATTRIBUTES\")?,\n    meshopt.parse_filter(\"OCTAHEDRAL\")?,\n)?\n```\n\nZero-allocation caller-owned buffer variant:\n\n```blood\nmeshopt.decode_buffer_into(src, count, stride, .Triangles, .None, mut dst)?\n```\n\n## Verified Correctness\n\nDifferentially verified byte-for-byte against compiled C++ `zeux/meshoptimizer` `v1.3` (`-DMESHOPTIMIZER_NO_SIMD -O2`):\n\n| Suite | Result |\n|---|---|\n| `KhronosGroup/glTF-Sample-Assets` (`BrainStem`, `DragonAttenuation`, `MeshoptCubeTest` — all `glTF-Meshopt*` variants) | **86 / 86 exact** |\n| Synthetic `ATTRIBUTES` (`v0` & `v1`, levels `0/2/3`, strides `4..256`, counts `0..257`) | **468 / 468 exact** |\n| Synthetic `TRIANGLES` (`v0` & `v1`, strides `2/4`, strips, soup, resets, high indices) | **32 / 32 exact** |\n| Synthetic `INDICES` (`v0` & `v1`, strides `2/4`, bimodal, 5-byte varints) | **24 / 24 exact** |\n| Post-decompression filters (`OCTAHEDRAL`, `QUATERNION`, `EXPONENTIAL`, `COLOR`) | **61 / 61 exact** |\n| Mutation/random fuzzing & overflow bombs | **5,000 / 5,000, 0 crashes, 0 both-OK diffs, 0 false accepts** *(4 invalid mutated `TRIANGLES` rejected by strict unwritten-FIFO check)* |\n| **Total differential suite** | **5,671 / 5,671 exact** |\n| `blood check`, `blood lint`, `blood lint --dead`, `blood test` & `--release` | **0 errors, 0 findings, 0 lib dead defs, 11 / 11 PASS** |\n| WASM smoke `cdylib` (`wasm32-unknown-unknown --release --opt z`) | **0 imports, 28,129 B raw / 11,980 B gzip (`-9`)** |\n\n## Verified Performance\n\nWarm in-process comparison (`bench/run.py`, schema `blood-bench-v1`, `warmup=10`, `iters=40`, exact SHA-256 parity across all 4 targets) on 16-core Linux `x86_64` (`AMD Ryzen 7 8840HS`, Blood `0.0.25`):\n\n| Case | C++ SIMD (`-O3`) | C++ scalar (`-O2`) | **Blood `--release`** | **Blood WASM (V8)** | SHA-256 |\n|---|---:|---:|---:|---:|---|\n| `vertex_200k_v1` (4.00 MB) | 8552.2 MB/s (0.446 ms) | 2004.5 MB/s (1.903 ms) | **2140.5 MB/s (1.782 ms, 1.07× `cpp_scalar`)** | 1095.4 MB/s (3.482 ms) | exact |\n| `vertex_200k_v0` (4.00 MB) | 5058.8 MB/s (0.754 ms) | 1189.7 MB/s (3.207 ms) | **2121.5 MB/s (1.798 ms, 1.78× `cpp_scalar`)** | **1297.1 MB/s (2.941 ms, 1.09× `cpp_scalar`)** | exact |\n| `tris_600k` (2.38 MB) | 5680.1 MB/s (0.400 ms) | 5657.9 MB/s (0.401 ms) | 1362.1 MB/s (1.667 ms) | 923.1 MB/s (2.460 ms) | exact |\n| `seq_200k` (0.80 MB) | 3937.7 MB/s (0.194 ms) | 4009.8 MB/s (0.190 ms) | 965.8 MB/s (0.790 ms) | 636.6 MB/s (1.198 ms) | exact |\n\n`blood bench --samples 15` (portable `std.simd` BEFORE → AFTER on the same machine):\n\n| Benchmark | BEFORE (scalar) | AFTER (`std.simd`) | Speedup | Instructions |\n|---|---:|---:|---:|---:|\n| `bench_vertex_ch0_4bit_200k` | 3.87 ms | **1.52 ms** | **2.55×** | 104.2M → 43.1M |\n| `bench_vertex_ch0_mixed_200k` | 3.65 ms | **1.70 ms** | **2.14×** | 95.0M → 46.6M |\n| `bench_vertex_ch1_mixed_200k` | 3.16 ms | **1.81 ms** | **1.75×** | 81.9M → 50.4M |\n| `bench_filter_oct8_200k` | 1.41 ms | **1.27 ms** | **1.12×** | 26.3M → 13.8M |\n| `bench_filter_oct16_200k` | 1.64 ms | **1.53 ms** | **1.07×** | 32.9M → 17.4M |\n| `bench_filter_exp_200k` | 0.83 ms | 0.87 ms | scalar | 18.2M → 18.2M |\n\n## Reproduce Locally\n\n```sh\nblood check && blood lint && blood test && blood test --release\nblood bench --samples 15\npython3 conformance/run.py --fetch\npython3 bench/run.py --fetch\n```\n\nWorkflows: [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/workflows/conformance.yml`](.github/workflows/conformance.yml), [`.github/workflows/benchmarks.yml`](.github/workflows/benchmarks.yml).\n\n## Scope & Limitations\n\n- Decoders and filters only (no encoders, meshlet codec, or vertex-cache optimizers).\n- Does not depend on `blood-gltf`; callers pass raw compressed `bufferView` slices and metadata directly.\n- Safety guards reject zero/negative divisors, `COLOR` `K < 2`, and `EXP` `e < -126`; out-of-range YCoCg RGB values clamp to `[0, max]`.\n- `decode_buffer_into` mutates `dst` in place without extra allocation; if a post-decompression filter fails, `dst` may hold unfiltered decoded bytes.\n- C++ SIMD (`zeux/meshoptimizer` AVX2/SSE4.1 hand-tuned kernels) remains faster on vertex/triangle decoding; Blood's pure safe `std.simd.u8x16` beats scalar C++ on both vertex v0 and v1.\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "ton14/blood-gltf"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

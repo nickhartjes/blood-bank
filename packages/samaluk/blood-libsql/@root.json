@@ -1,0 +1,66 @@
+{
+  "key": "samaluk/blood-libsql",
+  "owner": "samaluk",
+  "repo": "blood-libsql",
+  "path": "",
+  "repo_id": 1517377286,
+  "first_party": false,
+  "name": "libsql",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure Blood client for Turso and libSQL (Hrana v2 HTTP)",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "afa0396d297fa56ddb2a06600cdea997fef95779",
+  "latest_commit": 1798593886,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-libsql\n\nA pure Blood 0.0.26 client for Turso and self-hosted libSQL over the [Hrana v2 HTTP pipeline](https://github.com/tursodatabase/libsql/blob/main/docs/HTTP_V2_SPEC.md). The library uses Blood’s HTTP client, JSON codec and base64 encoder. It has no FFI, subprocesses or JavaScript dependencies.\n\n| When you need to… | Use | HTTP requests |\n| --- | --- | --- |\n| Bind parameters and read a result | `db.execute` | One |\n| Commit an ordered set of statements together | `db.batch` | One, including transaction control |\n| Run a trusted SQL script | `db.sequence` | One |\n| Compute the next write from a query result | `db.begin` | One to begin, one per statement, one to finish |\n\nBlood 0.0.26 marks its [TLS implementation](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/http) as early pre-alpha and unaudited. Follow upstream guidance and avoid production use.\n\n## Try it locally\n\nFrom this checkout on x86-64 Linux with [mise](https://mise.jdx.dev/), run the following commands. The loopback runner also uses `curl`, `tar`, `xz`, `sha256sum` and `ss`.\n\n```sh\nmise trust\nmise install\nmise run check\nmise run loopback\n```\n\nThe first task fetches locked packages, then checks, lints and runs offline tests with an in-memory HTTP provider. The second verifies the SHA-256 of the pinned `sqld` 0.24.32 archive and runs the [example app](loopback/main.blood) against a fresh database on a random loopback port. It checks value round trips, optimistic writes, rollback and isolation between connections. It stops the server and removes its data on exit. No database credentials are needed.\n\n## Add the client to an app\n\nFor a standalone app, put this in `package.blood` and replace `REV` with a reviewed full Git commit SHA. In a workspace, put the grants in `workspace.blood`. The upstream `http` package requires the process capability.\n\n```blood\nPackage {\n    name: \"app\"\n    entry: \"app.main\"\n    deps: [\n        Dep { name: \"libsql\", source: .Git { url: \"https://github.com/samaluk/blood-libsql.git\", rev: \"REV\" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n    ]\n    grants: [\n        Grant { via: [\"http\", \"schedule\"], caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nPut the next three Blood blocks together in `main.blood`. The entry point below only connects to the disposable local server.\n\n### Save a versioned snapshot\n\nWhen the expected version is known, one atomic batch is enough. The function returns `false` if the row is missing or another writer has changed its version. A SQL error skips subsequent statements and rolls back the batch. A failed commit also triggers rollback.\n\n```blood\nnamespace app\n\npub fn save(db: libsql.Client, id: str, expected: i64, snapshot: str) -> bool\n    needs { http.Client } fails { libsql.Error } {\n    let results = db.batch([.{\n        sql: \"UPDATE rooms SET snapshot=?, version=version+1 WHERE id=? AND version=?\",\n        args: .Positional([.Text(snapshot.clone()), .Text(id.clone()), .Integer(expected)]),\n    }])?\n    results[0].affected_row_count == 1\n}\n```\n\n### Read, compute and write in a transaction\n\nUse a transaction when application code has to see a result before choosing the next statement. Blood requires you to close each linear transaction handle. Register `defer tx.close()?` immediately so an early return or local error rolls back unfinished work. After `commit` or `rollback`, closing releases the handle locally.\n\n```blood\npub fn advance(db: libsql.Client, id: str, limit: i64) -> bool\n    needs { http.Client } fails { libsql.Error } {\n    let tx = db.begin()?\n    defer tx.close()?\n    let current = tx.execute(\n        sql: \"SELECT version FROM rooms WHERE id=:id\",\n        args: .Named([(\"id\", .Text(id.clone()))]),\n    )?\n    if current.rows.is_empty() { return false }\n    let version = current.rows[0].int(current.column_index(\"version\")?)?\n    if version >= limit { return false }\n    let saved = tx.execute(\n        sql: \"UPDATE rooms SET version=? WHERE id=?\",\n        args: .Positional([.Integer(version + 1), .Text(id.clone())]),\n    )?\n    if saved.affected_row_count != 1 { return false }\n    tx.commit()?\n    true\n}\n```\n\n### Provide HTTP at the entry point\n\n```blood\npub fn main() fails { libsql.Error, std.Malformed, std.Overflow } {\n    provide {\n        std.sys.Host, http.DnsLookup,\n        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),\n    } {\n        let port = std.num.parse_u16(std.sys.Env.var(\"BLOOD_LIBSQL_PORT\") ?? \"\")?\n        let db = libsql.Client.new(url: \"http://127.0.0.1:$port\")?\n        db.sequence(r#\"\n            CREATE TABLE rooms (id TEXT PRIMARY KEY, version INTEGER, snapshot TEXT);\n            INSERT INTO rooms VALUES ('room', 0, '');\n        \"#)?\n        assert save(db, \"room\", 0, \"first\")?\n        assert !save(db, \"room\", 0, \"stale\")?\n        assert advance(db, \"room\", 2)?\n        assert !advance(db, \"room\", 2)?\n        let result = db.execute(sql: \"SELECT snapshot FROM rooms\")?\n        std.sys.Stdio.eprintln(result.rows[0].text(0)?)\n    }\n}\n```\n\nRun these commands from the app directory with Blood 0.0.26 on your path. Substitute the path to your checkout. The example prints `first`. Commit `package.lock` with your app.\n\n```sh\nblood pkg lock\nblood pkg fetch\n/path/to/blood-libsql/tools/with-sqld blood --frozen run app.main\n```\n\n## Using the API\n\n- **Connections** — `libsql://` selects HTTPS. Use `libsql.Client.new(url: url, auth_token: .Some(token), timeout: .{ total_ms: 5000 })?` for bearer authentication and a per-request timeout. Omit either option to use the default. Use `http.ClientFetch(http.ClientFetchConfig.default())` for HTTPS. Cleartext HTTP is restricted to loopback.\n- **Values** — Bind `.Null`, `.Integer(i64)`, `.Float(f64)`, `.Text(str)` or `.Blob(Vec<u8>)`. Integers travel as signed decimal strings and blobs as base64. A statement takes positional arguments or named pairs. Bind data separately from SQL.\n- **Results** — `ResultSet` exposes `columns`, `rows`, `affected_row_count`, `last_insert_rowid` and `replication_index`. A batch returns one result per input in order. `column_index(name)` matches names exactly and rejects missing or ambiguous names. Resolve it once before iterating over rows.\n- **Rows** — `row.int(i)`, `row.float(i)`, `row.text(i)` and `row.blob(i)` check zero-based indices and types. Text and blob views borrow from the row. Use `.to_owned()` or `.to_vec()` to keep them longer. `opt_int`, `opt_float`, `opt_text` and `opt_blob` return `.None` only for SQL NULL. Missing columns and mismatched types still fail.\n- **Boundaries** — `batch` and `Transaction` manage their own transaction commands. Keep those commands out of individual statements. `sequence` stops on the first error. Include explicit transaction commands in a script if its changes must commit together.\n\n### Stream routing and failures\n\nEach transaction keeps its current baton and the last `base_url` returned by the server. The client’s original endpoint stays unchanged. A route may change paths within the original origin. For cross-origin routing, list the exact HTTPS origins you trust to receive the token and baton in `trusted_origins`, for example `[\"https://worker.example\"]`.\n\nA failed statement ends the transaction. If the server supplies a usable baton, the client attempts rollback and close while preserving the original error. Each baton is consumed before sending the request. A timeout can leave the outcome of a commit unknown. Check durable state before retrying a write.\n\n`libsql.Error` distinguishes transport, HTTP, authentication, malformed protocol and Hrana errors. `.Sql` keeps the optional server code and message. `.BatonExpired`, `.InvalidBaton`, `.UntrustedOrigin` and `.TransactionClosed` identify stream failures. Start a new transaction after checking the failure.\n\n## Loopback benchmark\n\nThis run used a shared Intel Core i7-8700K host with Debian 13 x86-64, Blood 0.0.26 (`--release`, generic CPU), Node 24.24.0 and `@libsql/client/http` 0.18.0 in bigint mode. Both clients spoke Hrana v2 over HTTP to the same local `sqld` 0.24.32. The results exclude TLS and network latency to a remote database. Timings vary with host load.\n\n| Metric | Blood | @libsql/client |\n| --- | ---: | ---: |\n| Cold start to first row | 2.469 ms | 97.742 ms |\n| Single query | 0.563 ms | 1.746 ms |\n| 100-row atomic batch | 2.400 ms | 3.952 ms |\n| Interactive transaction | 1.450 ms | 3.440 ms |\n| Peak RSS | 3.46 MiB | 102.86 MiB |\n| Executable | 1.89 MiB | 121.07 MiB |\n\nThe [harness](bench/measure.mjs) alternates client order and runs one operation at a time. All latencies are medians.\n\n- **Cold start** runs 12 fresh processes per client, timed from launch until the parent receives confirmation of the first decoded row. The server is already running.\n- **Warm operations** use six fresh processes per client. Each discards 20 queries, five batches and five transactions as warmup. The table pools 600 parameterized primary-key reads, 120 atomic batches of 100 upserts and 120 deferred read-increment-write transactions per client. The harness verifies all 101 counters after every run.\n- **Peak RSS** is the largest Linux `VmHWM` across each client’s six warm processes. It excludes the server and benchmark coordinator.\n- **Executable size** compares the compiled Blood driver containing the client with the Node runtime. JavaScript files, installed packages and shared libraries are excluded. An app that already ships Node can reuse its runtime.\n\n### Reproduce\n\nAfter installing the root toolchain, run these commands from the checkout. Only the [comparison harness](bench/) needs Node.\n\n```sh\ncd bench\nmise trust\nmise install\nmise exec -- npm ci --omit=optional --ignore-scripts --no-audit --no-fund\nmise exec -- npm run bench\n```\n\nUse `mise exec -- npm test` for the cross-check alone. Both commands build the Blood driver and start a disposable loopback server. Before timing, each client reads the other’s committed values, including both signed 64-bit limits, NULL, floats, Unicode, empty blobs and binary data. Both must handle stale versions, roll back a duplicate-key batch, discard an interactive write and commit a read-compute-write transaction.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "samaluk/flip-x/blood/server",
+    "samaluk/chronotunes/blood/server",
+    "samaluk/blood-libsql/bench/native",
+    "samaluk/blood-libsql/loopback"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

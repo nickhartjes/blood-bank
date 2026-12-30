@@ -1,0 +1,132 @@
+{
+  "key": "davidecarvalho/artery/packages/artery-mysql",
+  "owner": "DavideCarvalho",
+  "repo": "artery",
+  "path": "packages/artery-mysql",
+  "repo_id": 1508022401,
+  "first_party": false,
+  "name": "artery.mysql",
+  "version": "0.28.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Artery: a batteries-included framework for the Blood programming language.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "durable-workflows",
+    "event-bus",
+    "framework",
+    "web-framework"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f53deecd683a3f7723eb0c5134a4299909ec4a90",
+  "latest_commit": 1798463580,
+  "versions": [
+    "v0.28.1",
+    "v0.28.0",
+    "v0.27.0",
+    "v0.26.0",
+    "v0.25.0",
+    "v0.24.0",
+    "v0.23.0",
+    "v0.22.0",
+    "v0.21.1",
+    "v0.21.0",
+    "v0.20.1",
+    "v0.20.0",
+    "v0.19.0",
+    "v0.18.0",
+    "v0.17.0",
+    "v0.16.0",
+    "v0.15.0",
+    "v0.14.1",
+    "v0.14.0",
+    "v0.13.0",
+    "v0.12.0",
+    "v0.11.0",
+    "v0.10.0",
+    "v0.9.0",
+    "v0.8.0",
+    "v0.7.0",
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 6,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/artery-mysql/README.md",
+  "readme": "# artery.mysql\n\nA MySQL and MariaDB driver written in Blood: `sql.Db` over TCP or TLS, with a pool.\n\nTested against **MySQL 8.4.10** and **MariaDB 11.4.14**. Nothing else was tried. Blood's TLS\nis early and unaudited (its own words).\n\n## Install\n\nIt is not part of the `artery.all` bundle. The `package.blood` of the program below:\n\n```blood\nPackage {\n    name: \"app\"\n    entry: \"app.main\"\n    deps: [\n        Dep { name: \"artery.mysql\", source: .Git { url: \"https://github.com/DavideCarvalho/artery.git\", tag: \"v0.28.1\", path: \"packages/artery-mysql\" }, caps: [.Clock, .Fs, .Net, .Random] }\n        Dep { name: \"artery.orm\", source: .Git { url: \"https://github.com/DavideCarvalho/artery.git\", tag: \"v0.28.1\", path: \"packages/artery-orm\" }, caps: [.Clock] }\n        Dep { name: \"artery.diagnostics\", source: .Git { url: \"https://github.com/DavideCarvalho/artery.git\", tag: \"v0.28.1\", path: \"packages/artery-diagnostics\" } }\n        Dep { name: \"sql\", source: .Blood, caps: [.Clock] }\n    ]\n    grants: [\n        Grant { via: [\"artery.mysql\", \"tls\"], caps: [.Fs] }\n        Grant { via: [\"artery.mysql\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nIt uses `std.sys.Net`, `Dns`, `Poll`, `Clock`, `Random` and `TlsRoots` (which needs `.Fs`).\n\n## A whole program\n\n```blood\nnamespace app\n\n@derive(sql.Table, sql.Params, artery.orm.Model)\n@sql.Table(name: \"posts\")\nstruct Post {\n    id: i64 = 0\n    title: str\n}\n\nfn schema() -> Vec<artery.orm.Migration> {\n    [artery.orm.new_table(1, \"posts\") { mut t =>\n        t.id()\n        t.text(\"title\")\n    }]\n}\n\nfn write_and_read() needs { sql.Db, std.sys.Clock, std.sys.Stdio, artery.diagnostics.Events }\n    fails { sql.Error, artery.orm.MigrationRefused, artery.orm.Rejected } {\n    let _ = artery.orm.migrate(schema())?\n    let post = artery.orm.create(Post { title: \"hello\" })?\n    let all = artery.orm.query<Post>().count()?\n    std.sys.Stdio.eprintln(\"post ${post.id} written, $all in all\")\n}\n\nfn run(url: str)\n    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, artery.diagnostics.Events }\n    fails { sql.Error, artery.mysql.Error, artery.orm.MigrationRefused, artery.orm.Rejected } {\n    provide { artery.mysql.Open(artery.mysql.Config.from_url(url)?) } { write_and_read()? }\n}\n\npub fn main() -> u8 {\n    provide { std.sys.Host, artery.diagnostics.Events.Silent } {\n        let url = std.sys.Env.var(\"DATABASE_URL\") ?? \"\"\n        let ran: Option<()> = try run(url)\n        if ran.is_some() { 0 } else { 1 }\n    }\n}\n```\n\n`DATABASE_URL=mysql://app:secret@127.0.0.1:3306/blog?ssl-mode=disabled` (or `mariadb://`).\n\nAn app made by `artery new <name> --mysql` has all of this written.\n\nIn tests, `artery.mysql.Scratch(config)` in place of `Open` gives an empty database of its\nown, dropped when the block ends. The account needs\n``GRANT ALL ON `artery\\_scratch\\_%`.*``. A test that is killed leaves its database, and a run\nan hour later drops it.\n\n`Open` gives the program one pool, closed when the block ends. For threads that share a pool,\n`artery.mysql.Pool.open(config)` and `artery.mysql.Pooled(pool)`.\n\n## TLS and passwords\n\n| `ssl-mode` | |\n| --- | --- |\n| `preferred` (default) | TLS when the server offers it, and then the certificate must be good |\n| `required`, `verify_identity` | TLS or nothing; the certificate must be good |\n| `disabled` | no TLS |\n\nThere is no mode that encrypts without checking. **A server with the certificate it made for\nitself is refused by the default**: give `Config.ssl_ca_pem` the authority's PEM text, or say\n`ssl-mode=disabled` on a network you trust.\n\n- `mysql_native_password` and `caching_sha2_password`. No other plugin, and never a password\n  in the clear.\n- `caching_sha2_password` without TLS needs the server's RSA key the first time: set\n  `server_public_key`, or `allow-public-key-retrieval=true`. The second takes the key from\n  whoever answers, so somebody in between can read the password.\n- MariaDB 11.4 has no `caching_sha2_password`: that plugin was tested on MySQL only.\n\n## What the session is set to\n\n`utf8mb4` with `utf8mb4_0900_bin`, time zone `+00:00`, `READ COMMITTED`, strict mode, and\n`ANSI_QUOTES,PIPES_AS_CONCAT`: `\"name\"` is a name and `a || b` joins text, as in PostgreSQL\nand SQLite. **Strings take single quotes.** The collation is recent in MariaDB: an older one than tested may not have it.\n\n## Values\n\n| MySQL | `sql.Val` |\n| --- | --- |\n| integers, `BOOLEAN`, `YEAR` | `Int`. An unsigned `BIGINT` above `i64`'s largest is `Error.Decode` |\n| `FLOAT`, `DOUBLE` | `Real` |\n| `DECIMAL` (also `SUM` and `AVG` of integers) | `Text`: cast to `SIGNED` or `DOUBLE` to read a number |\n| `DATE`, `DATETIME`, `TIMESTAMP`, `TIME`, `JSON` | `Text` |\n| text | `Text` |\n| `BINARY`, `BLOB`, `BIT` | `Bytes` |\n\nValues travel apart from the SQL, in the binary protocol of prepared statements.\n\n## When things fail\n\n`sql.Error`: `UniqueViolation`, `ForeignKeyViolation`, `Constraint`, `Busy` (deadlock, or a\nrow lock not given in `lock_timeout_ms`), `Timeout`, `Connection`, `Syntax`, `Usage`,\n`Decode`. The server's number and words are in `Mysql.last_server_error()`; they may quote\na value, so think before you log them.\n\n- **Nothing that may have happened is sent twice.** A `Connection` or `Timeout` on a write or a\n  commit means it may or may not have happened.\n- InnoDB deadlocks even single statements. One outside a transaction that loses was rolled\n  back whole, and the driver sends it again, up to five times in all (never a `CALL`). Inside\n  a transaction you get `Busy`: run the transaction again.\n- A connection the server closed while idle is replaced without an error. After a restart of\n  the server the pool makes new ones.\n- After `query_timeout_ms` (30 s) the connection is closed. The server may still finish the\n  statement: MariaDB is told the same limit; MySQL applies it to `SELECT` only.\n- **A deadlock ends your transaction.** The next statement and the commit fail `Transaction`;\n  nothing runs outside it by accident.\n- **DDL commits.** `CREATE TABLE` inside a transaction commits what came before it; the\n  statement fails `Transaction` to say so, though it ran.\n\n## What runs on it\n\n`artery.orm` and every module that keeps data in SQL: `login.sql`, `queue.sql`, `state`,\n`media.sql`, `notify.sql`, `chat.sql`, `teams.sql`, `durable.sql`, `config.sql`, `flags.sql`,\n`authz.sql` and `payments.sql`.\n\n## How fast\n\nMicroseconds for each call, one thread, release build, everything on one Linux machine over\nTCP without TLS: the median of three runs of 1000 calls. The machine was busy, so read the\ndifferences roughly. Every server waited for the disk on each commit; MySQL's and MariaDB's\nbinary log was off, and MySQL has it on by default, which slows writes.\n\n| call | PostgreSQL 16 | MySQL 8.4 | MariaDB 11.4 |\n| --- | ---: | ---: | ---: |\n| create a row with the ORM | 980 | 1695 | 1603 |\n| read one by key | 56 | 60 | 58 |\n| read 20 rows | 40 | 33 | 34 |\n| `queue.sql.push` | 1003 | 1344 | 1242 |\n| take and finish a job | 2149 | 3295 | 2815 |\n| `Cache.write` | 1267 | 1492 | 1216 |\n| `Cache.read` | 24 | 26 | 47 |\n| `Limit.allow` | 1067 | 1366 | 1228 |\n| lock, then release | 2306 | 2867 | 3275 |\n\nReads are alike. Writes are up to about 1.7 times as slow: MySQL has no `RETURNING`, so a row\nwritten is read back with a second statement in a transaction.\n\n## Limits\n\n- `max_packet` (64 MB) bounds one message either way, and the server's `max_allowed_packet`\n  applies too. Messages over 16 MB are split and put together.\n- `max_result` (256 MB) bounds one result. Results are read whole: there is no cursor.\n- IPv4 only. No Unix socket, compression, `LOAD DATA LOCAL` (never), or `CALL` result sets\n  beyond the last.\n- `sql.migrate` refuses MySQL: use `artery.orm.migrate`.\n\n## Tests\n\n```sh\nblood test packages/artery-mysql          # no server: protocol, a lying server, fuzzing\nARTERY_MYSQL_URL=mysql://... ARTERY_MARIADB_URL=mariadb://... blood test packages/artery-mysql\n```\n\nThe server tests create and drop tables named `live_*`. Also read by them:\n`ARTERY_MYSQL_CA` (path of the authority's PEM; a certificate of another authority is\nexpected beside it as `<path>.other`), `ARTERY_MYSQL_NATIVE` (password of an account\n`artery_native` using `mysql_native_password`), and an account `artery_open` with no password\nmust exist. The test of full `caching_sha2_password` needs `RELOAD`, to make the server\nforget passwords.\n\nThe protocol was written from the MySQL and MariaDB documentation. Checked against both\nservers: the handshake, `mysql_native_password`, TLS 1.3, prepared statements and the binary\nrows, the types above, packets past 16 MB, errors, transactions, savepoints and a deadlock.\nAgainst MySQL only: `caching_sha2_password`, short and full, with RSA and with TLS, and the\nswitch between plugins.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "davidecarvalho/artery/examples/config-server",
+    "davidecarvalho/artery/examples/orders"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

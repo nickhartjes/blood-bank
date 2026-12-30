@@ -1,0 +1,73 @@
+{
+  "key": "n4ze3m/tiny-voca/blood",
+  "owner": "n4ze3m",
+  "repo": "tiny-voca",
+  "path": "blood",
+  "repo_id": 1457919852,
+  "first_party": false,
+  "name": "voca",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "voca.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "gguf",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "audio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A 4.5M-parameter two-voice English text-to-speech model, trained from scratch",
+  "topics": [
+    "onnx",
+    "text-to-speech",
+    "tts"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e9965de36e9e869b2b25746736dfbfbc4cf47a79",
+  "latest_commit": 1798572346,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 1084,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/README.md",
+  "readme": "# Tiny Voca in Blood\n\nA single native executable reads English text and writes a mono 24 kHz WAV.\nIt uses the same [8 MB GGUF](https://huggingface.co/n4ze3m/tiny-voca/resolve/main/gguf/tiny-voca-js.gguf)\nas the JavaScript demo. The model, dictionary and pronunciation tables all\ncome from that file. Synthesis runs on one CPU thread. No Node, Python or\nexternal phonemizer is needed.\n\n## Build and run\n\nRun these commands in `blood/`. Tested on Linux x86-64 with Blood 0.0.26\nand Clang 18. The lockfile pins three pure Blood packages, `gguf`, `regex`\nand `audio`. The first build needs access to the packages.\n\n```sh\nblood build -o tiny-voca\ncurl -fL https://huggingface.co/n4ze3m/tiny-voca/resolve/main/gguf/tiny-voca-js.gguf -o tiny-voca.gguf\n./tiny-voca --voice F2 \"Hello! This is tiny voca.\" --output hello.wav\n./tiny-voca --voice M2 'Dr. Smith paid $3.25 for two pens.' --output price.wav\n```\n\nBy default the executable looks for `tiny-voca.gguf` in the working directory,\nuses M2 and writes `tiny-voca.wav`. Pass `--model PATH` to use a different\nlocation. Use the trusted v1 JS file. The loader supports its float32 and\nQ8_0 tensors and assumes the v1 layouts and symbol order. It does not\nvalidate every tensor shape or embedded table.\n\n## What runs\n\n- `gguf.blood` reads the tensor directory and embedded files. The model\n  weights are unpacked once per process.\n- `normalize.blood`, `numbers.blood`, `groups.blood` and `rewrite.blood`\n  expand written forms and split long text into utterances.\n- `engine.blood` resolves phrases, exceptions, function words and dictionary\n  entries. `dictionary.blood` expands the two prefix-compressed streams.\n  `homographs.blood` uses grammar rules and the trained context scores.\n- `morphology.blood` handles regular endings and compounds. For an unknown\n  spelling, `g2p.blood` runs the two bidirectional GRU layers and greedy CTC\n  decoding. `convert.blood` aligns ARPABET symbols to letters and converts\n  them to the model inventory. `sentence.blood` assigns stress and links words.\n- `main.blood`, `layers.blood`, `transformer.blood` and `source.blood` run\n  duration prediction, pitch, acoustic layers, seeded noise, pulses and\n  FFT filtering. The matrix multiply processes eight frames together with\n  two four-lane SIMD vectors. `cli.blood` limits the peak and writes PCM16.\n\n## Check pronunciation\n\n```sh\nblood check\nblood lint\nblood test\n./tiny-voca --tokens \"I read the book. I will read it again.\"\n./tiny-voca --vectors path/to/vectors/*.tsv\n```\n\n`--tokens` prints the raw phonemizer output for one input, before the CLI\nadds final punctuation or splits sentences. The first column gives two hex\ndigits per ID. The second gives one stress digit per ID. The vector runner\nreads Python Dizione v4 TSV files, prints up to five mismatches per file and\nexits with status 1 if any case differs.\n\nResults against the Python vectors from Dizione revision `e0f3306`, using\nGGUF SHA-256 `8436ad1c9b57c3533c925588a1b3563f906079a89c081ac0bec9f31ad6e28653`.\nA match requires every ID and stress digit in a text to agree.\n\n| Input set | Exact matches | Differences | Match rate |\n| --- | ---: | ---: | ---: |\n| Dataset | 8,663 / 8,737 | 74 | 99.15% |\n| Tricky sentences | 220 / 236 | 16 | 93.22% |\n| Generated | 2,560 / 5,000 | 2,440 | 51.20% |\n\nThis is an experimental port. The generated set includes fragments, mixed\nscripts, punctuation and unusual number combinations. The Blood rules cover\nless of that input than the Python reference. Differences also remain in\nstretched spellings, file names, alphanumeric identifiers and some unknown\nwords. Use the Python reference when exact pronunciation matters.\n\n## End-to-end comparison\n\n```sh\ntaskset -c 0 node compare.mjs tiny-voca.gguf\n```\n\nThis optional test uses Node to launch both CLIs on the same logical CPU.\nEach invocation starts a new process, loads the file, phonemizes one text,\nsynthesizes it and writes a WAV. The driver alternates execution order and\nsums the median of three runs per text and voice. It compares the last pair\nof files for each case. A length mismatch or a sample difference above one\nPCM16 step fails the check. Only equal-length pairs count toward timings.\n\nOn a Boat small Linux x86-64 sandbox with an AMD EPYC CPU, Blood 0.0.26,\nClang 18.1.3 and Node 24.22.1, the ten JS test texts in both voices\nproduced 79.755 seconds of audio.\n\n| CLI | Total time | Times real time |\n| --- | ---: | ---: |\n| Blood | 4.910 s | 16.25 |\n| Node | 27.475 s | 2.90 |\n\nBlood was 5.60 times faster in this run. All 20 lengths matched. Eighteen\nWAVs were byte-identical. In the other two, the largest difference was\none PCM16 step. These texts cover a small subset of English. See the\nlarger phonemizer comparison above.\n\nThe CLI splits the first text into two sentences. The synthesis-only\ncomparison below uses its original single token sequence, so total audio\nduration differs.\n\n## Synthesis-only comparison\n\nThe original JS driver remains available for isolating model speed. It\nreads the GGUF in Node, uses fixed token sequences and passes a private\npacked batch to the Blood binary. Its timer excludes startup, model loading,\nphonemization, file transfer and WAV encoding.\n\n```sh\nblood build -o synth\ntaskset -c 0 node run.mjs tiny-voca.gguf\n```\n\nAn earlier run on a Boat small Linux x86-64 sandbox used an AMD EPYC CPU,\nBlood 0.0.26, Clang 18.1.3 and Node 24.22.1. Both runtimes used the same\nGGUF and the 10 JS test sentences in both voices with seed zero.\n\n| Runtime | Time for 79.2 seconds of audio | Times real time |\n| --- | ---: | ---: |\n| Blood | 4.102 s | 19.31 |\n| Node | 16.590 s | 4.77 |\n\nBlood was 4.04 times faster in this run. All 20 lengths matched. Across\n1,900,800 samples, peak absolute difference was 3.58e-7 and RMS difference\nwas 7.65e-9. Timings on a shared VM can vary.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

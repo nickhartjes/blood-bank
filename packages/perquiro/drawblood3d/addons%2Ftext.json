@@ -1,0 +1,58 @@
+{
+  "key": "perquiro/drawblood3d/addons/text",
+  "owner": "Perquiro",
+  "repo": "drawblood3d",
+  "path": "addons/text",
+  "repo_id": 1515816851,
+  "first_party": false,
+  "name": "b3d_text",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "b3d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Real-time 3D graphics in Blood for the web and desktop, with an in-browser benchmark against stock and instanced Three.js.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f69c5477db0cfe4fc41566e6a0a4784915742dbd",
+  "latest_commit": 1798528099,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "addons/text/README.md",
+  "readme": "# b3d_text\n\nBuild one indexed `b3d.Geometry` from a short label. Supply UTF-8 bytes from a Three.js-style `.typeface.json` file. The add-on runs entirely in Blood 0.0.25 with `b3d`, official `math` and no host capabilities. It bundles no fonts and executes no JavaScript.\n\nAdd `Dep { name: \"b3d_text\" }` and `Dep { name: \"b3d\" }` to a workspace member. Decode once and reuse the font. This example takes `data: [u8]` from the caller and propagates `b3d_text.Error`.\n\n```blood\nlet font = b3d_text.Font.decode(data)?\nlet style = b3d_text.Style { size: 2.0, letter_spacing: 0.06, line_height: 2.5 }\nlet label = \"Blood\\n3D\"\nlet metrics = font.measure(label, style)?\nlet sign = font.extrude(label, 0.2, style)?\nlet id = scene.add_geometry(move sign)\n```\n\nFor a flat label with default settings use `font.fill(\"Hello\")?`. Both builders return ordinary triangles with normals, tangents and UVs. The first baseline starts at the origin. Text advances along +X, Y points up and each new line moves down. Flat faces sit at Z = 0 facing +Z. Extrusion places the caps at ±depth/2 with hard corners and inward-facing hole walls. Each connected shape has its own cap UV bounds and wall seams.\n\n## Layout\n\n- `Style.size` defaults to 1 scene unit per em. Multiply glyph coordinates and advances by `size / resolution`. A font's visible height may differ from its em size.\n- `letter_spacing` adds nonnegative scene units between adjacent characters, including spaces, with no trailing adjustment. Its default is zero.\n- `line_height` sets baseline distance in scene units. Zero selects the scaled font value `boundingBox.yMax - boundingBox.yMin + underlineThickness`. Missing thickness contributes zero. Without a bounding box the default is 1.2 em.\n- `measure` returns the widest line advance as `width`, the line count as `lines` and that count times the baseline distance as `height`. LF, CR and CRLF each start a new line. Empty input counts as one line. Spaces and empty lines count even if no triangles result. For actual ink bounds use `geometry.bounds()`.\n- Each Unicode scalar selects one glyph, falling back to `?`. Supply a space glyph for spaces. There is no shaping, kerning, bidirectional reordering, tab expansion or automatic wrapping. Different glyphs are appended independently and may overlap.\n\n## Typeface data\n\nThe document needs a numeric `resolution` of at least 1 and a nonempty `glyphs` object keyed by unique single Unicode scalars. Each glyph requires a nonnegative horizontal advance `ha`. A missing or blank outline `o` produces only an advance. For example, this original two-glyph font can draw `\"V V\"`.\n\n```json\n{\"resolution\":10,\"glyphs\":{\"V\":{\"ha\":9,\"o\":\"m 0 8 l 2 8 l 4 3 l 6 8 l 8 8 l 4 0\"},\" \":{\"ha\":4}}}\n```\n\nUse absolute, whitespace-separated commands. Both Béziers give the **endpoint first**.\n\n| Command | Meaning |\n| --- | --- |\n| `m x y` | Start a contour |\n| `l x y` | Straight line |\n| `q x y cx cy` | Quadratic with one control |\n| `b x y c1x c1y c2x c2y` | Cubic with two controls in traversal order |\n| `z` | Optional close |\n\nA new move or the end of the string closes the previous contour. A repeated endpoint is accepted. Contours may arrive in any order and winding. Even-odd containment identifies holes, islands and separated parts such as dots. Each filled component goes through `Geometry.shape` or `Geometry.extrude_shape`. Validation uses the final sampled f32 positions. Increase `steps` for smoother curves or decrease it for complex glyphs. The default is 5 equal parameter intervals per curve.\n\n## Errors and bounds\n\n| Error | Cause |\n| --- | --- |\n| `InvalidJson` | Malformed UTF-8 or JSON, unpaired surrogate, or JSON nesting beyond 32 levels |\n| `InvalidFont` | Invalid schema or metrics, including invalid glyph keys, nonpositive bounding box height or negative thickness |\n| `InvalidOutline(code)` | Malformed command or coordinate at decode, or a degenerate, self-intersecting, touching, crossing or untriangulable contour at mesh creation |\n| `MissingGlyph(code)` | Neither the scalar nor the fallback is present |\n| `InvalidStyle` | Nonpositive size, negative spacing or line height, steps outside 2–32, nonfinite settings, or unusable scale or layout arithmetic |\n| `InvalidDepth` | Nonfinite depth or nonpositive half-depth |\n| `Empty` | A mesh was requested for text with no visible glyphs |\n| `LimitExceeded` | An input, command, sampling or output count exceeds the budgets below |\n\nError codes on glyph failures are Unicode scalar values. Measurement skips sampling and triangulation. Mesh failures return no partial draw.\n\n- Up to 2 MiB of JSON and 4,096 glyphs. Each metric and outline coordinate has absolute value at most 1,000,000. Coordinate tokens allow 64 bytes.\n- Up to 512 move, line or curve commands per glyph and 100,000 per font. Up to 4,096 UTF-8 bytes of text per call.\n- Up to 32 contours and 512 sampled points per glyph, 16 holes per component and 16,384 sampled points across the mesh. Moves, lines and explicit returns to the start count once each. Each curve costs `steps` points.\n- Core triangulation and geometry limits also apply. Very small details can collapse at large offsets. Split long labels or reduce the sampling count if needed.\n\n## Verify from the workspace root\n\n```sh\nblood --frozen check\nblood --frozen test addons/text\nblood --frozen test addons/text --guard\nblood --frozen test addons/text --release\nblood --frozen test addons/text --asan\nblood --frozen lint addons/text\n```\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

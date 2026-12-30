@@ -1,0 +1,81 @@
+{
+  "key": "roho7/img-tool",
+  "owner": "Roho7",
+  "repo": "img-tool",
+  "path": "",
+  "repo_id": 1516334627,
+  "first_party": false,
+  "name": "img",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Stdio",
+    "Env",
+    "Clock",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": "img.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Fast image CLI for agents: background removal, format conversion, resize and crop. Written in Blood, macOS.",
+  "topics": [
+    "ai-agents",
+    "background-removal",
+    "blood-lang",
+    "cli",
+    "image-processing"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f17af405ab3bbb672ba21d65ea0ac2990f021f45",
+  "latest_commit": 1798554854,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# img\n\n`img` crops an image, cuts out its subject, resizes it and converts its format, in one call that prints one JSON object. It also renders an HTML ad to an image (`img render`) and serves a layer editor for it (`img edit`). It is written in [Blood](https://github.com/anomalyco/blood) and runs on macOS 15+ (arm64) only, because background removal and HEIC/AVIF use Apple Vision and ImageIO.\n\n## Install\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"   # Blood 0.0.26\nmake install                            # builds build/img and copies it to ~/.local/bin/img\n```\n\n`make install` also copies `editor/`, when the repo has one, to `~/.local/share/img/editor`, where `img edit` looks for it. `img render` and `img edit` need Google Chrome.\n\nPut `~/.local/bin` on your `PATH`, or call `~/.local/bin/img` directly.\n\n## Commands\n\n```sh\nimg info <input>\nimg <input> -o <output> [flags]\nimg render <doc> -o <output> [--scale N]\nimg edit <doc> [--port N] [--no-open]\n```\n\nEach prints exactly one JSON object and a newline on stdout. Nothing else is printed, except by `--help`. To read a file literally named `info`, `render` or `edit`, write `img ./info -o out.png`.\n\n### `img info <input>`\n\n```json\n{\"ok\":true,\"path\":\"photo.png\",\"format\":\"png\",\"width\":4896,\"height\":3672,\"has_alpha\":false,\"bytes\":17790358}\n```\n\n`width` and `height` are what the pipeline will see, so they are swapped for a photo whose EXIF orientation turns it sideways.\n\n### `img <input> -o <output> [flags]`\n\n```json\n{\"ok\":true,\"input\":\"photo.png\",\"output\":\"out/cut.webp\",\"format\":\"webp\",\"width\":600,\"height\":600,\"ops\":[\"crop\",\"remove_bg\",\"resize\"],\"ms\":249}\n```\n\n`width` and `height` are the written image's size. `ops` lists the requested operations in the order they ran. `ms` is the time inside the process. Missing directories in the output path are created.\n\n| Flag | Value | Effect |\n|---|---|---|\n| `-o`, `--output` | path | Required. The extension picks the format unless `--format` is given. |\n| `--crop-top`, `--crop-bottom`, `--crop-left`, `--crop-right` | `120` or `10%` | Remove that many pixels from that edge. A percent is of that edge's own dimension (height for top and bottom, width for left and right), up to `100%`, with at most two decimals. The crop must leave at least 1 px in each dimension. |\n| `--remove-bg` | none | Keep the foreground subject and make everything else transparent. Soft edge pixels take the subject's color, so no halo of the old background shows. |\n| `--width`, `--height` | `1` to `65535` | Output size in pixels. With only one, the other follows the aspect ratio. |\n| `--fit` | `stretch`, `contain`, `cover` | Only with both `--width` and `--height`. `contain` (default) fits inside the box with the aspect ratio kept, so one side can come out smaller than asked. `cover` fills the box exactly and crops the overflow evenly from both sides. `stretch` gives exactly the box and distorts. All three can upscale. |\n| `--format` | a name or extension from the table below | Output format, overriding the `-o` extension. |\n| `--quality` | `1` to `100` | For `jpeg`, `heic` and `avif`. Default `90`. Other formats are lossless and ignore it. |\n| `--background` | `RRGGBB` | Color put behind transparent pixels when the output format has no alpha (`jpeg`, `ppm`). Default `ffffff`. |\n| `--timings` | none | Adds `\"timings\":{\"read\":..,\"decode\":..,\"crop\":..,\"remove_bg\":..,\"resize\":..,\"encode\":..,\"write\":..}` in milliseconds. |\n\n### The order is fixed\n\nFlag order does not matter. Every run does these steps in this order, skipping the ones not asked for:\n\n1. Decode the input.\n2. Crop.\n3. Remove the background.\n4. Resize.\n5. Flatten onto `--background`, only when the output format has no alpha.\n6. Encode and write.\n\nSo crop amounts are measured on the input, the subject is found in the cropped image, and `--width`/`--height` are the final size.\n\n## Docs\n\nA doc is a directory that holds `index.html` and the assets it references by relative path. `img render` and `img edit` take the directory or the path of its `index.html`.\n\n- `<body>` holds exactly one `<main id=\"canvas\">`. `#canvas` has a pixel `width` and `height`, a background, `position:relative` and `overflow:hidden`. That size is the image size at scale 1.\n- Every element child of `#canvas` is a layer, and the doc's CSS sets `#canvas>*{position:absolute}`. A layer is placed by a class in `<style>` or by inline style, and inline style wins.\n- `img` is an image layer, `svg` is vector art, and any other element is text. `data-name=\"Headline\"` labels a layer and `data-locked` stops selection.\n- The editor only writes inside `<main id=\"canvas\">`. The head, `<style>` and scripts stay byte for byte.\n\nThe canvas size is the `width` and `height` in `px` of the `#canvas{...}` rules, a later rule winning over an earlier one, then of the inline style of `<main id=\"canvas\">`, which wins over both. Each side is read on its own.\n\n### `img render <doc> -o <output> [--scale N]`\n\n```json\n{\"ok\":true,\"input\":\"/ads/prompter.ad/index.html\",\"output\":\"out/prompter.png\",\"format\":\"png\",\"width\":2160,\"height\":2700,\"ops\":[\"render\"],\"ms\":1261}\n```\n\nHeadless Chrome draws `index.html` in a window the size of `#canvas` and screenshots it. `--scale` is the device pixels per CSS pixel, `1` to `8`, default `2`, so a 1080x1350 canvas gives 2160x2700. The `-o` extension picks the format from the table below. `png` is Chrome's own file. Other formats go through the same encoder as the rest of `img`, at quality 90 on a white background.\n\nChrome is `$IMG_CHROME`, or `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`. Each run uses a throwaway profile, so runs do not disturb each other or your browser. Chrome takes about 1 s, and sometimes 3 to 7 s on a busy machine.\n\n### `img edit <doc> [--port N] [--no-open]`\n\n```json\n{\"ok\":true,\"url\":\"http://127.0.0.1:55100/\",\"doc\":\"/ads/prompter.ad\"}\n```\n\nStarts a server on `127.0.0.1`, prints that line and keeps running. `--port 0`, the default, picks a free port. Unless `--no-open` is given, it opens the URL as a Google Chrome app window with the profile `~/.cache/img/chrome-edit`. The editor files come from `$IMG_EDITOR_DIR`, or from `../share/img/editor` beside the `img` binary.\n\nThe server stops on Ctrl-C, or 15 s after the last `GET /api/version` once one has arrived. The editor polls that route, so closing its window ends the process. It prints nothing on exit and exits `0`.\n\n| Method and path | Answer |\n|---|---|\n| `GET /` | The editor shell, `index.html` in the editor directory. |\n| `GET /editor/<path>` | A file in the editor directory. |\n| `GET /doc/<path>` | A file in the doc directory. `/doc/index.html` is the document. |\n| `GET /api/doc` | `index.html` as `text/html; charset=utf-8`, with the header `X-Doc-Version: <v>`. |\n| `PUT /api/doc` | The body becomes the new `index.html`, written to a temp file and renamed. Answers `{\"ok\":true,\"version\":\"<v>\"}`. An empty body is refused. Bodies up to 256 MiB are accepted. |\n| `GET /api/version` | `{\"version\":\"<v>\"}`. This is also the heartbeat. |\n| `POST /api/export` | Body `{\"scale\":2,\"format\":\"png\"}`, both optional. Renders like `img render` to `<doc>/export/<docname>.<format>` and answers with that run's JSON. `<docname>` is the directory name without its extension. |\n\n`<v>` is the file's modification time in nanoseconds and its size, as `<mtime>-<size>`. Treat it as opaque. It changes when anyone writes the file. Every answer carries `Cache-Control: no-store`. A path with `..`, an empty segment or a backslash is refused. A failure answers the JSON shape below with status `400` for `usage`, `404` for `read_failed` or an unknown path, `405` for a wrong method, and `500` otherwise.\n\n## Failures\n\nA failure prints this shape and exits non-zero. Exit `2` is a bad command line (`usage`). Exit `1` is everything else. The message names the bad value and what to do about it.\n\n```json\n{\"ok\":false,\"error\":{\"code\":\"crop_out_of_bounds\",\"message\":\"--crop-left (2938 px) plus --crop-right (2938 px) leaves nothing of the 4896 px width. Crop less than 4896 px in total across the two.\"}}\n```\n\n| Code | Meaning |\n|---|---|\n| `usage` | Unknown flag, missing `-o`, a value that does not parse, an output format that cannot be told, or a doc whose `#canvas` has no pixel width and height. |\n| `read_failed` | The input path or doc is missing or unreadable, or `img edit` cannot find its editor files. |\n| `unsupported_format` | The input is not an image `img` can read. |\n| `decode_failed` | The input is damaged, cut short, or over 67,108,864 pixels. |\n| `crop_out_of_bounds` | The crop leaves less than 1 px. |\n| `no_subject` | `--remove-bg` found no foreground subject. |\n| `remove_bg_failed` | Apple Vision returned an error. |\n| `resize_failed` | The requested size is over 67,108,864 pixels. |\n| `encode_failed` | The format cannot hold the image, for example `gif` with more than 256 colors or partial transparency. |\n| `write_failed` | The output path cannot be written. |\n| `render_failed` | Chrome is missing, exited with an error, or drew a different size than the canvas. |\n| `serve_failed` | `img edit` cannot listen on the port. |\n\n## Formats\n\n| Name | Extensions | Read | Write | Alpha | Notes |\n|---|---|---|---|---|---|\n| `png` | `.png` | yes | yes | yes | |\n| `jpeg` | `.jpg` `.jpeg` `.jpe` | yes | yes | no | Written as baseline 4:4:4. |\n| `webp` | `.webp` | yes | yes | yes | Written lossless, at most 16384 px per side. |\n| `gif` | `.gif` | yes | yes | yes | Reads the first frame. Writing refuses more than 256 colors or partial transparency. There is no quantizer, so photos must go to `png` or `webp`. |\n| `bmp` | `.bmp` | yes | yes | yes | |\n| `tiff` | `.tif` `.tiff` | yes | yes | yes | Written 8-bit with Deflate. |\n| `tga` | `.tga` | yes | yes | yes | |\n| `qoi` | `.qoi` | yes | yes | yes | |\n| `ppm` | `.ppm` | yes | yes | no | Written as binary P6. |\n| `heic` | `.heic` `.heif` | yes | yes | yes | Through ImageIO. |\n| `avif` | `.avif` | yes | yes | yes | Through ImageIO. |\n| `jp2`, `psd`, `icns`, `jxl` | | yes | no | | Through ImageIO. |\n\nBlood's own decoders read the first nine formats. Anything they report as unsupported goes to macOS ImageIO, which may open more types than the four listed (camera raw, OpenEXR and others). Only the ones in this table were round-tripped. A photo with an EXIF orientation other than upright is also decoded by ImageIO, which applies the rotation. Color profiles are not converted by the Blood decoders.\n\n## Examples\n\n```sh\n# Cut the subject out of a photo and keep the transparency.\nimg photo.jpg -o cut.png --remove-bg\n\n# A 512x512 thumbnail that fills the square, as a JPEG at quality 80.\nimg photo.png -o thumb.jpg --width 512 --height 512 --fit cover --quality 80\n\n# Trim 100 px off the top and 10% off the bottom, cut out the subject, then shrink to 600 px wide.\nimg photo.heic -o out/hero.webp --crop-top 100 --crop-bottom 10% --remove-bg --width 600\n```\n\n```sh\n# Render an ad at 2x, then as a JPEG at 1x.\nimg render ads/prompter.ad -o out/prompter.png\nimg render ads/prompter.ad -o out/prompter.jpg --scale 1\n\n# Open the layer editor on it.\nimg edit ads/prompter.ad\n```\n\n## Speed\n\nBest of three on an M5 Mac with a 4896x3672 PNG photo, in-process milliseconds from `scripts/bench.sh`:\n\n| Run | Total | Where it goes |\n|---|---|---|\n| `--width 800` to PNG | 109 | decode 50, resize 40 |\n| `--remove-bg` to WebP | 347 | decode 50, mask 158, encode 121 |\n| `--remove-bg` to PNG | 584 | decode 50, mask 160, encode 356 |\n| to JPEG | 115 | decode 49, encode 54 |\n| crop, `--remove-bg`, cover 600x600 to WebP | 249 | decode 51, mask 155, resize 29 |\n\nFull-size PNG encoding is the slowest step. Blood 0.0.26's `image.png_encode` has no compression setting, so write `webp` when a full-size lossless file is needed fast.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

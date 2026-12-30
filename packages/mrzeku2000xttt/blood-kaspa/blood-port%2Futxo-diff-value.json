@@ -1,0 +1,50 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/utxo-diff-value",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/utxo-diff-value",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_utxo_diff_value",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_utxo_value_codec",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/utxo-diff-value/README.md",
+  "readme": "# Outer UTXO diff bincode value framing\n\nBounded Blood implementation of the pinned Rusty Kaspa v2.3.0\nUTXO diff outer map framing (commit 2607c4629fe3eddad4e957247c6955358fc96e04).\nThis is the value beneath the versioned UTXO-diff row key, not that key,\na physical DB, a wallet, UTXO validity or diff algebra. It reuses the\n**unchanged** already verified storage-value package's standalone\nkaspa.utxovalue.Entry codec for every embedded entry.\n\n## Exact representation derived from pinned source and captured fixtures\n\n- UtxoDiff serializes its add map, then its remove map, each as\n  little-endian u64 count followed by exactly that many key/value pairs.\n- TransactionOutpoint key is 32 raw transaction ID bytes and exactly four\n  LE u32 index bytes (the full 36 bytes). This is NOT the compact\n  variable-width key for the standalone UTXO-set database.\n- Legacy PreToccataUtxoDiff has exactly the original four-field nested\n  PreToccataUtxoEntry: LE u64 amount, LE u16 script version, LE u64 script\n  length, raw script bytes, LE u64 DAA score, one boolean byte.\n- Current nested UtxoEntry adds exactly a one-byte Option tag (0 None,\n  1 Some followed by the raw 32-byte covenant ID hash).\n  No separate length or record wrapper is inserted.\n\nBefore decoding each embedded entry, compute its exact slice length\nfrom its bounded script length and **explicit** row version. Call the\nexisting standalone decode_entry on that slice only. Legacy entry\ncontains no tail; current entry must contain the Option byte and all\nSome hash bytes. This prevents the original standalone EOF-tolerant\nreader trick from accidentally consuming the next map entry/count as\na covenant tag. Do not auto-detect the mode from value bytes; use the\nrow-key version policy. Empty add/remove maps are identical in both\nformats.\n\n## Ordering, bounds, API\n\nRust's original UtxoCollection is a HashMap and therefore map\nserialization does not prescribe a single row iteration order.\ndecode_diff accepts arbitrary row order preserving its exact order and\nreports whether already canonical. encode_ordered reproduces a supplied\nordered sequence; encode_diff deliberately sorts each side\nlexicographically by **raw serialized 36-byte outpoint key**, including\nthe four little-endian index bytes, as a stable local representation.\nThis is a local deterministic byte convention, not a claim that original\narbitrary HashMap output is byte-identical on all runs. Both forms are\nstructurally valid map framing. migrate_to_current decodes explicit\nlegacy and emits canonical current bytes with covenant=None.\n\nThe public Diff/Record inputs store typed records and use explicit\nLegacy or Current layout. The encoder preflights aggregate exact size\nbefore allocating embedded payloads; decoder checks before each slice.\nBounds are 256 records per map, 65,536 script bytes per record (from\nthe existing Entry codec), and 4 MiB total serialized diff bytes.\nThese are resource policies of this bounded lab module, not Kaspa\nconsensus limits. Duplicate logical keys within either individual map\nare rejected, including on decoding. Distinct add/remove maps may\ncontain the same outpoint (e.g., score change). This codec does not\ncheck whether an operation is permitted by consensus algebra.\nTruncated map count/outpoint/entry/script/option, invalid bool/tag,\ninvalid covenant width, oversized count/length/aggregate and trailing\nbytes all fail closed. The strict malformed-data policy is intentionally\nmore conservative than permissive upstream UtxoEntry standalone\ndeserialization and HashMap overwrite-on-duplicate behavior.\n\n## Evidence and independent comparator, exact limits\n\nThe pinned consensus/core/src/utxo/utxo_diff.rs and\nconsensus/src/model/stores/utxo_diffs.rs contain the **same actual\noriginal bincode hex fixture** from the original pre-Toccata Rust\nworktree: two adds and two removes in a noncanonical map order. The\nindependent Python serializer, independent std-only Rust serializer,\nand Blood ordered encoder reproduce those exact original bytes and\ndecoded typed records. The original UtxoEntry pre, post-None and\npost-Some frozen bytes also match exactly and are used in fixture cases.\n\nActual local bincode 1.3.3 / serde crates were not available; no crates\nwere downloaded and no full Cargo build was attempted. The Rust\nreference compiler instead extracts the pinned original\nTransactionOutpoint, UtxoEntry/UtxoDiff and shadow declarations\n(serde/borsh/wasm attributes omitted) and **unchanged original**\nFrom<PreToccataUtxoEntry> for UtxoEntry and From<PreToccataUtxoDiff>\nfor UtxoDiff conversion bodies. A standard-library independent\nfixed-width serializer and HashMap conversion wrapper produce exact\nordered/canonical/migrated bytes, compared against independent Python\nand original captured literals. This is not execution of the real\nbincode crate, real DB library, or full Rust consensus. The original\ncaptured fixture is exact byte evidence; synthetic cases extend testing\nof declared grammar but are not fresh original bincode serializations.\n\nThe suite uses 29 typed public fixtures, including zero rows,\nlegacy/current, both Option states, mixed entries, same txid with\ndifferent LE index order and same outpoint on both sides. Rust/Python\nordered/canonical/migrated byte outputs match every case. Blood VM and\nnative reproduce them, test every truncation of fixed representative\nlegacy/current and Some cases plus the original legacy fixture, malformed\nbool/tag/count/script, same-side duplicate and cross-side behavior,\n256 maximal rows, 257 rejected and aggregate overbound encode/decode.\nPrior standalone entry-codec tests rerun unchanged in both engines.\nNo raw captured network data, actual chain state, funds, private keys,\nphysical DB or current admission is involved.\n\n## Reproduce\n\nUse verified Blood 0.0.22, supported native compiler, local Rust\ncompiler. Run BLOOD=/path/blood RUSTC=/path/rustc ./test.sh NEW_SCRATCH.\nThe script checks all original and previous Entry source pins,\nrecompiles extracted conversion bodies and independent Rust serializer,\ncompares Python fixtures and exact frozen bytes, checks staged sources\nand runs Blood check/lint, 7 VM/native tests and 9 prior entry VM/native\ntests each, plus three compiler privacy denials. No dependency download.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/utxo-diff-versioned-batch"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

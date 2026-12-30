@@ -1,0 +1,82 @@
+{
+  "key": "qianorbit/pulse",
+  "owner": "qianorbit",
+  "repo": "pulse",
+  "path": "",
+  "repo_id": 1510850128,
+  "first_party": false,
+  "name": "pulse",
+  "version": "0.0.1",
+  "toolchain": "0.0.25",
+  "caps": null,
+  "entry": "pulse.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "time",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "abi",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native event-time infrastructure for market data, observability and time-series pipelines. Exact nanoseconds, packed columns, strict DST policies and lossless UTC JSONL. One Blood engine for Blood, Python and C.",
+  "topics": [
+    "blood-lang",
+    "datetime",
+    "developer-tools",
+    "iana",
+    "nanoseconds",
+    "python",
+    "temporal",
+    "timezone",
+    "data-engineering",
+    "ffi",
+    "logs",
+    "market-data",
+    "observability",
+    "quant",
+    "time-series",
+    "timestamp",
+    "data-pipelines",
+    "event-time",
+    "jsonl",
+    "log-ingestion"
+  ],
+  "default_branch": "main",
+  "latest_sha": "ab8ab4d0eedb613cf761d015b9d118e3f3d2c9f9",
+  "latest_commit": 1798376517,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n# Pulse\n\n### The native event-time layer for data-intensive systems.\n\n**Exact timestamps in. Auditable events out.**\n\nNanosecond precision · Packed event columns · Explicit timezone policies · Lossless wire records\n\n**Pulse 0.0.1** · **Blood 0.0.25** · Development preview\n\n[Quickstart](#quickstart) · [Performance](#performance) · [API guide](docs/guide.md) · [Evaluate Pulse](docs/adoption.md) · [Examples](docs/event-pipelines.md)\n\n</div>\n\nEvents arrive with incompatible clocks. Exchanges publish milliseconds or microseconds. Logs carry offsets, missing readings, and malformed fields. Databases store integers. JavaScript may round a 19-digit timestamp before it ever reaches the database.\n\n**Pulse makes time an explicit data contract.** One native engine normalizes, validates, buckets, enriches, and serializes event timestamps for quantitative market data, observability, time-series ingestion, and cross-language services.\n\n| **176.2×** | **5.96×** | **149.4×** |\n| :--: | :--: | :--: |\n| Faster UTC JSONL than archived Pulse scalar encoding | Faster UTC JSONL than specialized Python string encoding | Faster batched timezone lookup than current Pulse scalar lookup |\n\nDistinct workloads, matched outputs, locally measured. These are **not** universal speedups against competing libraries. [Full measurements and reproduction](docs/performance.md).\n\n## From wire data to a trustworthy event clock\n\n```text\n Exchange ticks         Log timestamps          Native event records\n      │                        │                         │\n      └────────────────────────┴─────────────────────────┘\n                               │\n                   PULSE · NATIVE BLOOD ENGINE\n             normalize → validate → bucket → enrich\n                               │\n                Exact int64 nanoseconds + status\n                               │\n                  Packed columns · JSON Lines\n                               │\n        Backtesting / analytics / storage / other services\n```\n\n| If you are building… | Pulse gives you… |\n| --- | --- |\n| **Quant and market data** | Explicit epoch units, integer time alignment, and fixed-width bar keys, without inferring precision from the length of a number. |\n| **Logs and observability** | Batch RFC 3339 parsing and per-row status, so one malformed timestamp does not discard a batch of valid events. |\n| **Time-series ingestion** | Exact signed integer nanoseconds and reproducible elapsed-time boundaries; an ingestion primitive for a storage engine, not another database. |\n| **Cross-language data services** | A consistent Blood engine through Python and a C ABI, plus versioned JSON records that retain integers beyond JavaScript's safe number range. |\n\n## Quickstart\n\n### Build from source\n\nPulse is a development project. It has **not** been released on PyPI or as a GitHub release. Install the [Blood 0.0.25 compiler](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16+ for native builds. Python 3.10 or newer is required for the binding. Supported build targets are Linux x86-64, Linux ARM64 and Windows x64; macOS is not supported.\n\n```sh\ngit clone https://github.com/qianorbit/pulse.git\ncd pulse\npython -m venv .venv\n# Activate the virtual environment for your shell, then:\npython -m pip install ./python\n```\n\nPreviously validated Blood 0.0.24 wheel artifacts, when retained, can also be downloaded from the [GitHub Actions run](https://github.com/qianorbit/pulse/actions/runs/52071515444) and installed locally with `python -m pip install /path/to/pulse_blood-0.0.1-...whl`. Use the wheel matching your platform and interpreter. An Actions artifact is not a package publication.\n\nThe package name is `pulse-blood`; the Python import is `pulse`. The build installs the native library alongside the binding. The `tzdata` dependency supplies IANA TZif files to Blood, not a second datetime engine. Pin the dataset when your deployments must reproduce the same civil times.\n\n### Normalize events and create time buckets\n\n```python\nfrom pulse import normalize_epoch, bucket_ns, parse_rfc3339_batch\n\nticks = normalize_epoch([1710054000001, 1710054000002], \"ms\")\nassert ticks == [1710054000001000000, 1710054000002000000]\nassert bucket_ns(ticks, 60_000_000_000) == [1710054000000000000] * 2\n\nlogs = parse_rfc3339_batch([\"2024-07-15T10:00:00.000000001Z\", \"invalid\"])\nassert logs[0].timestamp_ns == 1721037600000000001\nassert logs[0].status == 0\nassert logs[1].timestamp_ns is None\nassert logs[1].status != 0\n```\n\nA bucket is elapsed time anchored at a specified origin, not a calendar-day or trading-session definition.\n\n### Move to packed columns when throughput matters\n\n```python\nfrom array import array\nfrom pulse import normalize_epoch_packed, bucket_ns_packed, encode_utc_jsonl_packed\n\nsource = array(\"q\", [1710054000001, 1710054000002])\nticks = normalize_epoch_packed(source, \"ms\")\nbars = bucket_ns_packed(ticks, 60_000_000_000)\nwire = encode_utc_jsonl_packed(ticks)\n\nassert bars.tolist() == [1710054000000000000] * 2\nassert wire == (\n    b'{\"version\":1,\"instant_ns\":\"1710054000001000000\",\"context\":\"utc\"}\\n'\n    b'{\"version\":1,\"instant_ns\":\"1710054000002000000\",\"context\":\"utc\"}\\n'\n)\n```\n\nThe packed path uses typed, contiguous columns and returns newly owned arrays or bytes. It snapshots input, rather than claiming a zero-copy hand-off. The UTC JSONL encoder writes a specific v1 timestamp schema; it is not a generic JSON serializer. IANA/fixed/local metadata uses the ordinary record API. See [packed interfaces and wire contracts](docs/guide.md#packed-event-columns-and-utc-json-lines).\n\n### Do not guess at a local clock\n\nParis had two 02:30 readings on October 27, 2024. An ingestion service must distinguish them:\n\n```python\nfrom pulse import FoldPolicy, GapPolicy, Pulse\n\ndef paris_reading(fold):\n    return Pulse.zone_with_policy(\n        \"Europe/Paris\", fold, GapPolicy.REJECT,\n        2024, 10, 27, 2, 30, 0, nano=123456789,\n    )\n\nfirst = paris_reading(FoldPolicy.EARLIER)\nsecond = paris_reading(FoldPolicy.LATER)\n\nassert first.to_utc_string() == \"2024-10-27T00:30:00.123456789Z\"\nassert second.to_utc_string() == \"2024-10-27T01:30:00.123456789Z\"\nassert second.timestamp_ns - first.timestamp_ns == 3_600_000_000_000\n```\n\nWithout an explicit policy, ambiguous and missing civil readings raise different exceptions. Converting an established instant to another zone does **not** change the instant. This is a data-integrity decision, not merely a formatting preference.\n\n### Enrich event columns with named-zone offsets\n\n```python\nfrom pulse import Offset, offsets_at_ns\n\nboundary = 1_710_054_000_000_000_000\noffsets = offsets_at_ns(\"America/New_York\", [boundary - 1, boundary])\nassert offsets == [Offset(-18_000, False), Offset(-14_400, True)]\n```\n\nThese events are one nanosecond apart, on opposite sides of a daylight-saving transition. A batch reads one named-zone rule set instead of doing that independently for each event. Correctness remains tied to the chosen timezone dataset.\n\n### Preserve event identity across languages\n\n```python\nimport json\nfrom pulse import Pulse\n\nevent = Pulse.parse_rfc3339(\"2024-07-15T10:00:00.000000001Z\").in_zone(\"Europe/Paris\")\nrecord = json.loads(json.dumps(event.to_record()))\n\nassert record == {\n    \"version\": 1,\n    \"instant_ns\": \"1721037600000000001\",\n    \"context\": \"iana\",\n    \"zone_name\": \"Europe/Paris\",\n}\nassert Pulse.from_record(record).timestamp_ns == event.timestamp_ns\n```\n\nThe decimal-string instant is intentional: a typical JavaScript `Number` cannot represent every signed int64 timestamp. For an audit trail, retain the source reading, timezone dataset and applied fold/gap policy separately.\n\n## Performance\n\nPulse uses native Blood kernels, bounded data contracts, and optimized compilation. It removes unnecessary per-event allocations where the caller can work with packed data. It does not trade away arithmetic or memory safety for throughput.\n\n### Matched UTC JSONL, 100,000 records\n\n| Implementation | Median elapsed time | Relative to Pulse packed |\n| --- | ---: | ---: |\n| **Pulse packed UTC writer** | **4.792 ms** | **1×** |\n| Pulse list-input UTC writer | 14.427 ms | 3.01× |\n| Schema-specific Python strings → UTF-8 | 28.576 ms | 5.96× |\n| Python compact JSON from integer records | 253.518 ms | 52.9× |\n| Archived per-event Pulse + compact JSON | 844.445 ms | 176.2× |\n\nThe timed outputs are byte-identical; input columns/lists were already prepared. The result applies to the specific UTC v1 JSON Lines schema, not arbitrary JSON documents.\n\n### Matched timezone-offset enrichment, 4,096 events\n\n| Implementation | Median elapsed time |\n| --- | ---: |\n| **Current Pulse batch** | **1.349 ms** |\n| Current Pulse scalar calls | 201.541 ms |\n| Cached Python ZoneInfo loop | 4.448 ms |\n| pandas conversion + equivalent Python records | 18.343 ms |\n\nOne named New York timezone, 4,096 unsorted integer nanoseconds, nine rounds, identical ordered offset/DST outputs using the same TZif file. Batch versus the **same current Pulse scalar API** is 149.4×; versus the cached standard-library path, about 3.30×. This is separate from the 100,000-row UTC serialization workload above.\n\n### Where the speedup comes from\n\n- The packed writer produces complete byte output without constructing one timestamp object and making separate native calls per event.\n- Batched timezone lookup amortizes rule loading and native boundary crossings.\n- Existing list-to-list operations improved **1.37–1.85×** against the prior installed wheel in the independent benchmark. The list and packed representations are intentionally different.\n- Some equivalent NumPy, Polars and Whenever workloads remain faster than Pulse's list APIs. Adopt the operation that fits your actual representation and benchmark the complete application.\n\nHistorical measurement on one pinned Linux x86-64 Xeon Platinum 8573C CPU with Blood 0.0.24 (O3 + Full LTO, generic CPU, PGO off), Python 3.12.16. See the [measurement contract, raw-method reproduction, competing implementations and correctness qualification](docs/performance.md). No exchange, collector, or database throughput is implied.\n\n## Build and validate the native engine\n\nFor Blood or C development, Python is unnecessary:\n\n```sh\nblood pkg fetch\nblood --frozen test --release\nblood build --release --opt 3 --lto full --emit cdylib --emit-header pulse.h\n```\n\nStart with the [generated C ABI header](pulse.h) and [native example](examples/native_event_pipeline.c). Python developers can select an existing trusted local library using `PULSE_LIBRARY` instead of the default packaged binary.\n\nThe previous optimized Blood 0.0.24 wheel passed **31 native and 77 Python tests**. The [recorded GitHub Actions run](https://github.com/qianorbit/pulse/actions/runs/52071515444) passed all six jobs: Linux x86-64, Linux ARM64 and Windows x64, each with Python 3.10 and 3.12. The wheels were also independently evaluated against the measured Linux release artifact. Independent qualification also sampled all 598 names and aliases in the tested IANA dataset, exercised malformed text and signed integer boundaries, and verified the C/JavaScript/Python record interchange. These are sampled test results, not exhaustive certification. Blood 0.0.25 is pinned for current builds; the prior matrix does not certify the new compiler. The verified matrix is not a guarantee for every OS, architecture or interpreter; see [current evidence and evaluation boundaries](docs/adoption.md).\n\n## Why we built Pulse\n\nRobust scalar datetime libraries already exist. Fast DataFrame engines already exist. We built Pulse around a different boundary: the point where a stream of heterogeneous timestamp representations becomes a validated event-time column.\n\nWe started with a single instant and explicit civil-time context. That made it possible to test daylight-saving folds, nonexistent readings, signed nanosecond arithmetic, and portable wire records independently. Then we extended the same rule engine to event columns and removed unnecessary per-row work at the native boundary.\n\nThe result is a focused, testable foundation: exact nanosecond values, explicit error decisions, a compact wire contract and native batch paths. Those capabilities exist individually elsewhere; Pulse brings them together in a Blood-native package for Python and C consumers. Related Blood projects already exist, including [iso8601-blood](https://github.com/Angroys/iso8601-blood/tree/c8e7a83bf478163f2344cddebbf832022bdc6846) for date-time parsing and [blood-cron](https://github.com/MRX-72/blood-cron/tree/252047c75bf323575fff0a8a2abfdeaa7d7fa26b) for scheduling. We claim a distinct event-pipeline focus, not priority over every time library.\n\nThis is not a replacement for every datetime, database or analytics library. It is not an exchange connector, collector, calendar, scheduler, DataFrame engine, or database driver. If your data already lives in a mature columnar engine, use that engine. If your pipeline crosses multiple runtimes and needs a compact shared native timestamp contract, evaluate Pulse at the boundary.\n\n## Documentation\n\n| Resource | Start here |\n| --- | --- |\n| [API and precision guide](docs/guide.md) | Constructors, batch and packed functions, C ABI, errors, datetime interop |\n| [Runnable event-pipeline examples](docs/event-pipelines.md) | Market data, log ingestion, time-series records and cross-language wire format |\n| [Performance and validation](docs/performance.md) | Reproducible measured benchmarks and correctness gates |\n| [Performance engineering](docs/performance-engineering.md) | Competitor research, design trade-offs, and falsifiable throughput targets |\n| [Alternatives](docs/alternatives.md) | When to choose standard datetime, Whenever, Polars, pandas or another toolkit |\n| [Adoption guide](docs/adoption.md) | Deployment requirements, readiness, limitations and evaluation plan |\n\nReport a reproducible issue with source revision, platform, toolchain, and a minimized input in [GitHub Issues](https://github.com/qianorbit/pulse/issues). Please remove customer data, credentials and private market-feed records before sharing a reproduction.\n\n## License\n\nPulse is source-available, not open source. The [proprietary license](LICENSE) reserves all rights to qianorbit; use beyond public inspection requires prior express written permission. Third-party components retain their own license terms, including the [Blood dependency notices](python/LICENSES/blood-0.0.25/).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

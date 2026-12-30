@@ -1,0 +1,48 @@
+{
+  "key": "uhudsavasindankacanokcu2/tiler",
+  "owner": "Uhudsavasindankacanokcu2",
+  "repo": "tiler",
+  "path": "",
+  "repo_id": 1515815148,
+  "first_party": false,
+  "name": "tiler",
+  "version": "1.0.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "tiler.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Zero-dependency Flash-style online loop tiler, operator fusion engine, and exact L1/L2/DRAM cache + Roofline simulator written 100% in Anomaly Blood",
+  "topics": [
+    "anomaly-blood",
+    "blood-lang",
+    "cache-simulator",
+    "compiler",
+    "flash-attention",
+    "hpc",
+    "loop-tiling",
+    "operator-fusion",
+    "performance",
+    "roofline"
+  ],
+  "default_branch": "main",
+  "latest_sha": "2367130e11b9a9ea780b7587a17f3a00c8639ccd",
+  "latest_commit": 1798499610,
+  "versions": [
+    "v1.0.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <picture>\n    <source media=\"(prefers-color-scheme: dark)\" srcset=\"assets/logo-dark.svg\" />\n    <source media=\"(prefers-color-scheme: light)\" srcset=\"assets/logo-light.svg\" />\n    <img alt=\"tiler\" src=\"assets/logo.svg\" width=\"520\" />\n  </picture>\n</p>\n\n<p align=\"center\">\n  <strong>Zero-dependency Flash-style online loop tiler, operator fusion engine, and exact set-associative L1/L2/DRAM cache + Roofline simulator written 100% in <a href=\"https://github.com/anomalyco/blood\">Blood</a>.</strong>\n</p>\n\n<p align=\"center\">\n  <a href=\"https://github.com/Uhudsavasindankacanokcu2/tiler/actions/workflows/ci.yml\"><img src=\"https://github.com/Uhudsavasindankacanokcu2/tiler/actions/workflows/ci.yml/badge.svg\" alt=\"CI\" /></a>\n  <a href=\"LICENSE\"><img src=\"https://img.shields.io/badge/license-MIT-blue.svg\" alt=\"MIT License\" /></a>\n  <img src=\"https://img.shields.io/badge/language-Blood%20v0.0.26-e11d48.svg\" alt=\"Blood v0.0.26\" />\n  <img src=\"https://img.shields.io/badge/binary-360%20KB-10b981.svg\" alt=\"360 KB native binary\" />\n</p>\n\n---\n\nNaive compute loops spend 90% of their time stalled on DRAM and L1/L2 cache misses rather than executing FLOPs. `tiler` simulates an exact set-associative LRU cache hierarchy (L1d + L2 + 64B cache lines + DRAM traffic) in pure Blood, sweeps tile sizes (`8`, `16`, `32`) across 6 memory-bound ML/HPC/PDE kernels (including online tiled **FlashAttention**, cache-blocked **GEMM**, register-fused **MLP**, blocked **Transpose**, Welford single-pass **LayerNorm**, and 2D **Jacobi Stencil**), verifies exact numerical equivalence (`max_rel_err < 1e-6`), benchmarks live CPU execution with `std.perf.now_ns()`, and emits **Blood**, **Rust**, **C99**, **WGSL**, **JSON**, or **SVG** Roofline scorecards.\n\n<p align=\"center\">\n  <img src=\"assets/roofline-scorecard.svg\" alt=\"tiler roofline and DRAM traffic scorecard\" width=\"760\" />\n</p>\n\n## Why Blood\n\n- **Pure simulation and kernel core (`needs {}`)**: `cache.blood`, `kernels.blood`, `autotune.blood`, and `emit.blood` declare zero side effects. Only `main.blood` provides `std.sys.Host`.\n- **Zero-allocation cache probe**: `tiler_tests.blood` enforces `@budget(max_heap_allocs: 0)` on the set-associative LRU lookup loop (`3.65 ns/iter` in `-O3` benchmarks).\n- **Seeded property testing and virtual FS**: `blood test --seeds 16` verifies numerical equivalence across randomized seeds via `(seed: u64, mut t: std.Tape)`, and SVG export is tested offline under `provide { std.sys.MemFs }`.\n- **360 KB standalone native binary**: Zero external dependencies and ~1.9 MiB peak RSS.\n\n## Live Demo Output\n\nMeasured on Apple Silicon (`blood build tiler.main -o tiler && ./tiler demo`):\n\n```text\ntiler v1.0.0 | Flash Tiling, Operator Fusion & L1/L2/DRAM Cache Engine (pure Blood)\n================================================================================\n[flash-attn] (ml, N=64, tile=16) FlashAttention Online Tiled Softmax + MatMul\n  DRAM   : 127 KiB -> 32 KiB (4.00x reduction) | L1 hit: 95.47% -> 99.55%\n  roof   : AI 2.00 -> 8.00 FLOP/B | live CPU=0.63x | verify=PASS (err=1.1102230246251565e-16)\n\n[tiled-gemm] (hpc, N=64, tile=32) Cache-Blocked Tiled Dense GEMM\n  DRAM   : 2848 KiB -> 187 KiB (15.18x reduction) | L1 hit: 48.69% -> 93.46%\n  roof   : AI 0.18 -> 2.73 FLOP/B | live CPU=2.30x | verify=PASS (err=0.0)\n\n[fused-mlp] (ml, N=96, tile=8) Single-Pass Register-Fused MatVec + Bias + ReLU\n  DRAM   : 76 KiB -> 74 KiB (1.03x reduction) | L1 hit: 93.57% -> 93.62%\n  roof   : AI 0.24 -> 0.24 FLOP/B | live CPU=0.78x | verify=PASS (err=1.0783000931505156e-15)\n\n[tiled-transpose] (memory, N=96, tile=8) Cache-Blocked Matrix Transpose\n  DRAM   : 144 KiB -> 144 KiB (1.00x reduction) | L1 hit: 43.75% -> 87.50%\n  roof   : AI 0.06 -> 0.06 FLOP/B | live CPU=0.65x | verify=PASS (err=0.0)\n\n[fused-layernorm] (ml, N=256, tile=8) Welford Online Single-Pass Fused LayerNorm\n  DRAM   : 6 KiB -> 4 KiB (1.50x reduction) | L1 hit: 92.50% -> 91.67%\n  roof   : AI 0.25 -> 0.38 FLOP/B | live CPU=0.66x | verify=PASS (err=3.13553713935226e-16)\n\n[stencil-2d] (pde, N=64, tile=16) Cache-Blocked 5-Point 2D Jacobi Stencil\n  DRAM   : 538 KiB -> 63 KiB (8.54x reduction) | L1 hit: 54.84% -> 92.70%\n  roof   : AI 0.03 -> 0.30 FLOP/B | live CPU=1.01x | verify=PASS (err=0.0)\n\n================================================================================\nTotal DRAM traffic: 3740 KiB -> 504 KiB (7.41x) | All 6 verified: true\n```\n\n## Benchmarks (`blood bench`)\n\n```text\nname                          median ns/iter  p95 ns/iter  peak RSS\n-------------------------------------------------------------------\ntiler.bench_cache_sim_lookup            3.65         6.15   1.8 MiB\ntiler.bench_flash_attn_tiled           15948        16029   1.8 MiB\ntiler.bench_tiled_gemm                 12013        12479   1.9 MiB\nbench: 3 benchmarks (-O3)\n```\n\n## Quickstart\n\n```sh\ngit clone https://github.com/Uhudsavasindankacanokcu2/tiler.git\ncd tiler\nblood check\nblood lint\nblood test\nblood test --seeds 16\nblood build tiler.main -o tiler\n./tiler demo\n./tiler tune tiled-gemm --n 64 --emit wgsl\n./tiler tune flash-attn --n 64 --svg roofline.svg\n```\n\n## Architecture\n\n| File | Role | Effects |\n|---|---|---|\n| `cache.blood` | Exact set-associative LRU L1d + L2 + DRAM traffic simulator | Pure (`needs {}`) |\n| `kernels.blood` | Naive vs tiled/fused implementations of 6 ML/HPC/PDE kernels with memory tracing | Pure (`needs {}`) |\n| `autotune.blood` | Tile sweep (`8`, `16`, `32`), Roofline AI analysis, numerical verifier, live `std.perf.now_ns()` bench | Pure (`needs {}`) |\n| `emit.blood` | Codegen for Blood, Rust, C99, WGSL, JSON, and dark-theme SVG Roofline scorecards | Pure (`needs {}`) |\n| `main.blood` | CLI (`demo`, `tune`, `kernels`, `version`) | `provide { std.sys.Host }` |\n| `tiler_tests.blood` | 7 unit/property/`@budget`/`MemFs` tests + 3 `std.perf.Bencher` benchmarks | Test / Bench |\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

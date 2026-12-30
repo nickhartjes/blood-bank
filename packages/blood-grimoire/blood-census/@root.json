@@ -1,0 +1,56 @@
+{
+  "key": "blood-grimoire/blood-census",
+  "owner": "blood-grimoire",
+  "repo": "blood-census",
+  "path": "",
+  "repo_id": 1511635338,
+  "first_party": false,
+  "name": "blood-census",
+  "version": "0.1.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_census.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Read account information and return it in a normalized shape with provenance.",
+  "topics": [
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "6ce9436b3c30eebac65683da2f41478923d1b72b",
+  "latest_commit": 1798430057,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\"assets/logo.png\" alt=\"Blood Census\" width=\"280\"></p>\n\n# Blood Census\n\n**Status:** ✅ CAST — built and verified 2026-12-25\n**Stance:** Open — Local. **Capabilities:** the first-party `pkg/http` package's declared set (`Clock`, `Fs`, `Net`, `Process`, `Random`, `Scheduler`) plus this spell's own `Fs` read of the policy file, the `Clock`, and `Stdio`.\n**Writing:** the Ledger writing, cast on the Communion chain. Census speaks to COM-03, COM-06, COM-07, and COM-11. No COM gate is marked passed by this chapter; the battery stands 0/12.\n\nA read-only XRPL account observer. The spell speaks exactly one method, `account_info`, and returns the account in a normalized shape with provenance: integer drops arithmetic, `lsf` flag names, and a witness line naming the node, the ledger, and the retrieval time. **The spell never signs. The spell never submits.** No code path in this spell builds a transaction.\n\n## Protocol\n\n```\n$ blood_census fixtures/policy-testnet.txt r4p5dvZ9qg4Uy5Ct8GZFDkqmvam52rvEML\nCENSUS account=r4p5dvZ9qg4Uy5Ct8GZFDkqmvam52rvEML balance_drops=98999990 balance_xrp=98.999990 sequence=792138 flags=0 flag_names=none\nWITNESS node=http://s.altnet.rippletest.net:51234/ ledger_index=792793 retrieved_unix=1798236381 validated=true\n\n$ blood_census fixtures/policy-testnet.txt r4p5dvZ9qg4Uy5Ct8GZFDkqmvam52rvEM0\nCENSUS_ERROR account_shape account=r4p5dvZ9qg4Uy5Ct8GZFDkqmvam52rvEM0\n```\n\nThe account meets a shape check before the wire: length, a leading `r`, the XRPL base58 alphabet. The check is shape only — this spell does **not** verify the address checksum, and [SPELL.md](SPELL.md) says so in the open. The full verdict set, the flag table, and the failure modes stand in SPELL.md.\n\n## Proof tier\n\nThe headline proof is a **live read**. The recorded fixture in `fixtures/` (a real `account_info` response captured 2026-12-25 at ledger 792431) is the lab case and a regression anchor, labeled as a fixture wherever it appears. The fixture is not the headline proof, and this chapter does not dress it as one.\n\n## Caller\n\n`census.py` is the independent cross-check. It ports the render to Python, runs the Blood binary against Blood Mock serving the recorded fixture, then against the live testnet node with a curl control, then against a checksum-valid address that does not exist.\n\n- `python3 census.py check` — every line must read AGREE\n\n## Patch 0.1.1 (2026-12-25) — the witness ledger name\n\nBatch B's cross-checks found that a node's ledger reference travels under either of two names, and the name depends on the node's build: `ledger_index` on the validated answer this spell requests, `ledger_current_index` on builds that name the current ledger instead. Five Batch B spells took the fallback fix after live runs exposed witnesses reading 0. Census, cast earlier, read `ledger_index` alone — against a node answering under the other name, its witness would have printed 0 the same way.\n\nThe patch adds `ledger_current_index` to the decode struct and resolves the witness in the Batch B fallback shape (Blood Mirror, Blood Oracle): current first, then the plain index, then zero. Two unit tests cover the new name. The cross-check gains two cases: the Mock serving the same recorded response with the reference under the other name, and a live witness check that holds the spell's witness ledger index against a `server_info` control fetched from the same node — non-zero, and within a few ledgers of the node's own validated sequence. The spell's one method is unchanged: Census still speaks only `account_info`. The `server_info` call belongs to the cross-check, not to the spell.\n\n## Receipts (2026-12-25, patch 0.1.1)\n\n- `blood check` ok · `blood lint` 0 findings · `blood test` **8/8** (both response shapes decode through `@derive(std.Json)`, integer drops rendering, lsf flag names, the shape check, the full census block, and the two `ledger_current_index` patch tests)\n- Binary: `blood_census`, 1,849,152 bytes, native ELF\n- Lab run: Blood Mock served the recorded fixture and the spell rendered its block, ledger 792431, witness line complete; the Mock also served the `ledger_current_index` variant and the witness named the same ledger\n- Live run: the spell read the account from the public testnet node (ledger 795468 at the patch run) and matched the curl control on account, balance, sequence, and flags; the witness ledger index stood non-zero against the `server_info` control; a checksum-valid unknown account earned the node's own `actNotFound`, rendered verbatim; the denying policy earned `DENY rule=cleartext_http` with no wire contact\n- Cross-check: `census.py check` — **AGREE** on all seven cases\n\n### Receipts at the cast (2026-12-25, 0.1.0)\n\n- `blood check` ok · `blood lint` 0 findings · `blood test` **6/6**\n- Binary: `blood_census`, 1,847,296 bytes, native ELF\n- Live run: ledger 792793 at the run, matched the curl control; cross-check **AGREE** on all five cases\n\n## The law\n\nBlood is an early pre-alpha language. Nothing in this org touches keys, payments, or production systems. Every spell declares its reach in its own source, and the compiler enforces the declaration. A manifest describes intent. Only the compiler, the execution environment, and independent tests enforce it.\n\n*Agents bound by Blood.*\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

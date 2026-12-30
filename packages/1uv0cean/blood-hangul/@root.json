@@ -1,0 +1,53 @@
+{
+  "key": "1uv0cean/blood-hangul",
+  "owner": "1uv0cean",
+  "repo": "blood-hangul",
+  "path": "",
+  "repo_id": 1514472677,
+  "first_party": false,
+  "name": "hangul",
+  "version": "0.3.1",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Korean text processing in pure Blood. Search Hangul by initials and syllables, highlight matches, choose particles, and convert two-set keyboard input. Try it in WebAssembly.",
+  "topics": [
+    "blood-lang",
+    "hangul",
+    "jamo",
+    "korean",
+    "korean-language",
+    "text-processing",
+    "unicode",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "bccf7bfe08ef94f6460b51ddda4f678cbc5bcbe1",
+  "latest_commit": 1798444784,
+  "versions": [
+    "v0.3.1",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 5,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "[![blood-hangul · Korean text processing in pure Blood](docs/banner.png)](https://1uv0cean.github.io/blood-hangul/?lang=en)\n\n# blood-hangul\n\n[![CI](https://github.com/1uv0cean/blood-hangul/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/1uv0cean/blood-hangul/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/1uv0cean/blood-hangul?color=dc1f3a)](https://github.com/1uv0cean/blood-hangul/releases/latest) [![License](https://img.shields.io/badge/license-MIT-232323)](LICENSE)\n\n**Keep 한글 in the results while someone types ㅎ → 하 → 한 → 한ㄱ → 한그 → 한글.** Rank exact matches ahead of suggestions and highlight the original bytes, even when a syllable is stored as separate Unicode characters. The same Blood package handles Korean particles, two-set typing and jamo conversion.\n\nWritten in [Blood](https://github.com/anomalyco/blood/tree/v0.0.25). No external dependencies, host permissions or API keys.\n\n**[Try it in your browser](https://1uv0cean.github.io/blood-hangul/?lang=en)** · [한국어 사용법](docs/USAGE.ko.md) · [API reference](docs/API.md) · [Benchmarks](bench/README.md) · [Changelog](CHANGELOG.md)\n\n| Search for | 한글 교실 | 한국어 사전 | 환경 보고서 |\n| --- | --- | --- | --- |\n| `ㅎㄱ` · two initials | **한글** 교실 | **한국**어 사전 | **환경** 보고서 |\n| `한ㄱ` · a syllable and an initial | **한글** 교실 | **한국**어 사전 | — |\n| `한글` · two full syllables | **한글** 교실 | — | — |\n\nTry `한그` while the last syllable is still being composed, `gksrmf` with the wrong keyboard layout, or `한굴` with one mistyped key. Live search explains each result. Your app decides whether to offer it.\n\n## Install\n\nIn a Blood 0.0.25 project, run\n\n```sh\nblood pkg add github:1uv0cean/blood-hangul@v0.3.1 --name hangul\n```\n\nStarting from scratch? Run `blood new my_app` and `cd my_app` first. Keep `package.lock` with your app. See [toolchain setup](CONTRIBUTING.md#toolchain) for local installs.\n\n## Rank results and highlight the original text\n\nReplace `main.blood` in `my_app` with this example. Run `blood run` to print `한글` and `한국`.\n\n```blood\nnamespace my_app\n\npub fn main() {\n    let titles: Vec<str> = [\"한글 교실\", \"한국어 사전\", \"환경 보고서\"]\n    let query = hangul.SmartQuery.new(\"한ㄱ\", hangul.SearchOptions.live())\n    for result in query.top(titles, 5) {\n        let title = titles[result.row]\n        let hit = result.hit\n        let _ = dbg(title[hit.start..hit.end].clone())\n    }\n    let partial = hangul.SmartQuery.new(\"한그\", hangul.SearchOptions.live())\n    assert partial.find(\"한글\") is .Some(_)\n    assert hangul.find_match(\"한글\", \"한그\") == .None\n}\n```\n\n`result.row` is the original zero-based row number. `hit.start` and `hit.end` are UTF-8 byte offsets, with the end excluded. If a title contains `한` stored as three jamo instead of a single `한`, the same query finds it and the slice retains the original bytes.\n\nTry `go` on a bilingual list. It finds the literal English word and skips `해`. Type `gksrmf` to recover `한글`. If the user explicitly asks to switch layouts, `hangul.from_keys(\"go\")` still returns `해`. [How the layout filter works](docs/API.md#keyboard-layout-suggestions) · [Measured trade-offs](bench/README.md#keyboard-layout-accuracy)\n\nRead `hit.kind` before displaying a suggestion. A layout or typo match is a candidate, so keep the user's input intact. The [search options](docs/API.md#ranked-search) let you enable each behavior independently.\n\n## Pick a search method\n\n| Task | Use | Result |\n| --- | --- | --- |\n| Suggest up to five results while typing | `SmartQuery.new(input, SearchOptions.live()).top(rows, 5)` | Ranked rows, original ranges and match reasons |\n| Search the same list after every edit | `SmartIndex.new(rows)` then `index.top(query, 5)` | The same ranked hits with a reusable snapshot |\n| Check one label with selected options | `SmartQuery.new(input, options).find(label)` | A `SearchHit` or `None` |\n| Offer a fix when an input method joins two initials | `expand_initial_clusters(\"ㄳ\")` | `ㄱㅅ` for a second search. The original query stays literal. |\n| Highlight a match once | `find_match(\"😀한글\", \"한ㄱ\")` | `Some(Match { start: 4, end: 10 })` |\n| Filter many rows by one query | `SearchQuery.new(\"한ㄱ\")` | Reuse `find` for ranges or `matches` for a boolean |\n| Match only the initials of both strings | `contains_initials(\"한국\", \"한글\")` | `true` because both produce `ㅎㄱ` |\n| Repeatedly search a stable list by initials | `InitialIndex.new(rows)` | `count` or `find_all` with zero-based row numbers |\n\n**Upgrading from v0.2.0?** Existing calls keep their behavior. Use `SearchQuery` for exact syllables mixed with initials. Empty queries match every row in the initials APIs and no rows in the highlighting APIs. Rebuild either index after editing or reordering the list. See [when to build an index](docs/API.md#choosing-an-index).\n\n## More examples\n\n| Expression | Output |\n| --- | --- |\n| `hangul.with_particle(\"서울\", .Direction)` | `Some(\"서울로\")` |\n| `hangul.with_particle(\"부산\", .Direction)` | `Some(\"부산으로\")` |\n| `hangul.with_particle(\"2026\", .Subject)` | `None` · the pronunciation is unknown |\n| `hangul.from_keys(\"dkssud\")` | `안녕` |\n| `hangul.to_keys(\"한글\")` | `gksrmf` |\n| `hangul.decompose(\"값\", .Compatibility)` | `ㄱㅏㅄ` |\n| `hangul.compose(\"ㄱㅏㅂㅅㅏ\", .Compatibility)` | `갑사` |\n| `hangul.initials(\"대한민국\")` | `ㄷㅎㅁㄱ` |\n\n`from_keys` translates every ASCII letter. Offer it as a suggestion when English might be intentional. See the [API notes](docs/API.md) for limits on round trips, case sensitivity and input boundaries.\n\n## Performance on a million labels\n\nThese are v0.3.0 median times for the best ten results with all four search options enabled. The two paths return identical row numbers, reasons and source ranges.\n\n| Query | Prepared `SmartQuery` | Reused `SmartIndex` |\n| --- | ---: | ---: |\n| `한글` · complete | 229.35 ms | 29.52 ms |\n| `한그` · still composing | 269.29 ms | 75.26 ms |\n| `한굴` · one wrong key | 1013.73 ms | 138.12 ms |\n\nThe index took **336.28 ms** to build and requested **132.15 MiB** in cumulative heap allocations. Use it when the same list receives repeated queries. The measurements cover ten samples per query on one Windows laptop with synthetic data. See the [full benchmark, limitations and downloads](bench/README.md).\n\n## Verification\n\nThe [reference tests](src/oracle_tests.blood) cover **11,172 modern Hangul syllables**. The [typing tests](web/tests/smart.test.mjs) check each of **41,230** intermediate and final states against precomposed and decomposed text, with keyboard and typo recovery disabled. The [example app](examples/main.blood) exercises the public package. The [browser demo](https://1uv0cean.github.io/blood-hangul/?lang=en) runs the library compiled to WebAssembly and processes input locally.\n\nThis is an independent community library for [Blood](https://blood-lang.org/). The droplet with ㅎ and the lettering are original artwork for this project.\n\n[How to run the tests](CONTRIBUTING.md) · [Mobile keyboard tests](web/tests/mobile/README.md) · [Timing and allocation data](bench/README.md) · [Report an issue](https://github.com/1uv0cean/blood-hangul/issues/new) · [MIT license](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "1uv0cean/blood-hangul/bench",
+    "1uv0cean/blood-hangul/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

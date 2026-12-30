@@ -1,0 +1,52 @@
+{
+  "key": "adonm/blood-quack-wire",
+  "owner": "adonm",
+  "repo": "blood-quack-wire",
+  "path": "",
+  "repo_id": 1508792464,
+  "first_party": false,
+  "name": "quack_wire",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Archived: consolidated into https://github.com/adonm/blood-sql",
+  "topics": [
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "cdabbbf91032ecd7ef7231f6a0377629352f72db",
+  "latest_commit": 1798068258,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": true,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-quack-wire (`quack_wire`)\n\nPure-[Blood](https://github.com/anomalyco/blood) (`caps: []`, zero runtime dependencies, zero FFI) **DuckDB Quack v3** binary wire protocol codec — byte-for-byte compatible with official DuckDB `v2.0.1` (`LOAD quack; ATTACH 'quack:...'`).\n\nLets any Blood client or server speak DuckDB's Quack v3 binary RPC and `StorageVersion::V2_0_0` columnar `DataChunk` wire format without pulling in a full SQL engine.\n\n## Features\n\n- **DuckDB binary framing (`BinaryWriter` / `BinaryReader`)** — standard ULEB128/SLEB128 VarInts, little-endian IEEE-754 `f32`/`f64`, 128-bit `HugeInt`, `optional_idx`, length-prefixed UTF-8 strings, byte slices, key-value string maps, and `0xFFFF`-terminated tagged objects.\n- **Full DuckDB `v2.0.1` type & vector codec** — `LogicalType` (primitives, `DECIMAL`, `LIST`, `STRUCT`, `MAP`, `ARRAY`, `ENUM`, `GEOMETRY`, aliases, collations), `StorageVersion::V2_0_0` `VARCHAR`/`BLOB` (`107`/`108`/`109`) plus legacy `102` strings, 64-bit packed `ValidityMask` bitmaps, `FLAT`/`CONSTANT`/`SEQUENCE`/`DICTIONARY` vectors, lossless `LIST(VARCHAR)` columns, and nullable `DataChunkWrapper` framing.\n- **All 14 Quack v3 RPC messages** — `ConnectionRequest`, `ConnectionResponse`, `PrepareRequest`, `PrepareResponse`, `FetchRequest`, `FetchResponse`, `SendDataRequest`, `SendDataResponse`, `SuccessResponse`, `DisconnectMessage`, `CancelRequest`, `Acknowledgement`, `HeartbeatRequest`, and `ErrorResponse` (including trailing chunk blobs).\n- **Standalone & fuzz-hardened** — self-contained `ColumnType`, `ColumnSpec`, `Value`, `ColumnVector`, and `RowBatch` types with strict allocation, nesting-depth, and varint-overflow bounds; rejects malformed or truncated wire payloads with typed `quack_wire.Error` values instead of trapping.\n- **Pure Blood** — `caps: []`, zero runtime dependencies, zero `unsafe`, zero FFI.\n\n## Installation\n\nAdd `quack_wire` to your Blood package (targets Blood `v0.0.21`):\n\n```sh\nblood pkg add --name quack_wire github:adonm/blood-quack-wire@v0.1.0\n```\n\nOr add the dependency directly in `package.blood`:\n\n```blood\ndeps: [Dep { name: \"quack_wire\", source: .Git { url: \"https://github.com/adonm/blood-quack-wire.git\", tag: \"v0.1.0\" } }]\n```\n\n## Usage\n\n### Encode and decode a Quack v3 handshake envelope\n\n```blood\nlet req = quack_wire.Envelope {\n    header: quack_wire.MessageHeader {\n        msg_type: .ConnectionRequest\n        client_query_id: .Some(1)\n    }\n    body: .ConnectionRequest(quack_wire.ConnectionRequest {\n        auth_string: \"secret-token\"\n        client_duckdb_version: quack_wire.DEFAULT_DUCKDB_VERSION\n        client_platform: quack_wire.DEFAULT_PLATFORM\n        min_supported_quack_version: quack_wire.PROTOCOL_VERSION\n        max_supported_quack_version: quack_wire.PROTOCOL_VERSION\n        client_id: \"my-blood-client\"\n        heartbeat_timeout_seconds: 60\n    })\n}\n\nlet bytes = quack_wire.encode_envelope(req)\nlet decoded = quack_wire.decode_envelope(bytes.view_of())?\nassert decoded.header.msg_type == .ConnectionRequest\n```\n\n### Build a `RowBatch` and frame a `PrepareResponse`\n\n```blood\nlet specs: Vec<quack_wire.ColumnSpec> = [\n    quack_wire.ColumnSpec.from_column_type(\"id\", .Int64),\n    quack_wire.ColumnSpec.from_column_type(\"name\", .Varchar),\n]\nlet rows: Vec<Vec<quack_wire.Value>> = [\n    [.Int64(10), .Varchar(\"alpha\")],\n    [.Int64(20), .Null],\n]\nlet batch = quack_wire.RowBatch.from_rows(specs.view_of(), rows.view_of())\n\nlet resp = quack_wire.Envelope {\n    header: quack_wire.MessageHeader { msg_type: .PrepareResponse }\n    body: .PrepareResponse(quack_wire.PrepareResponse.with_schema(\n        specs.view_of(),\n        [move batch],\n        quack_wire.HugeInt { upper: 0, lower: 42 },\n        false,\n    ))\n}\n\nlet wire = resp.encode()\nlet parsed = quack_wire.Envelope.decode(wire.view_of())?\n```\n\n### Low-level `BinaryWriter` / `BinaryReader` primitives\n\n```blood\nlet w = quack_wire.BinaryWriter.new()\nw.write_uleb128(2048)\nw.write_sleb128(-2053)\nw.write_str(\"hello\")\nw.write_logical_type(quack_wire.LogicalType.decimal(10, 2))\n\nlet r = quack_wire.BinaryReader.from_bytes(w.as_bytes())\nassert r.read_uleb128()? == 2048\nassert r.read_sleb128()? == -2053\nassert r.read_str()? == \"hello\"\nassert r.read_logical_type()? == quack_wire.LogicalType.decimal(10, 2)\n```\n\n## Public API (`namespace quack_wire`)\n\n### Protocol Framing (`protocol.blood`)\n\n| Symbol | Description |\n|---|---|\n| `PROTOCOL_VERSION`, `CONTENT_TYPE`, `ENDPOINT_PATH`, `DEFAULT_DUCKDB_VERSION`, `DEFAULT_PLATFORM`, `DEFAULT_INLINE_ROWS`, `MAX_HEARTBEAT_TIMEOUT_SECONDS` | DuckDB Quack v3 protocol constants (`v3`, `application/vnd.duckdb`, `/quack`) |\n| `MessageType` | All 14 Quack v3 message codes + `Invalid` (`to_wire`, `from_wire`, `label`) |\n| `MessageHeader`, `Body`, `Envelope` | Full RPC frame (`Envelope.encode`, `Envelope.decode`) |\n| `ConnectionRequest`, `ConnectionResponse`, `PrepareRequest`, `PrepareResponse`, `FetchRequest`, `FetchResponse`, `SendDataRequest`, `SendDataResponse`, `CancelRequest`, `Acknowledgement`, `ErrorResponse` | Typed payload structs for all 14 Quack v3 RPC messages (`PrepareResponse.with_schema`, `PrepareResponse.schema`) |\n| `write_message_header`, `read_message_header` | Low-level `MessageHeader` framing |\n| `encode_envelope`, `decode_envelope` | Encode/decode complete Quack v3 frames including trailing chunk blobs |\n| `encode_success_response`, `encode_error_response` | Convenience encoders for `SuccessResponse` and `ErrorResponse` |\n\n### Standalone Types & Columnar Batches (`types.blood`)\n\n| Symbol | Description |\n|---|---|\n| `Error` (`Error.message`) | Typed codec error (`UnexpectedEof`, `FieldMismatch`, `ExpectedTerminator`, `Overflow`, `InvalidValue`, `UnsupportedType`) |\n| `HugeInt`, `format_uuid` | DuckDB 128-bit signed integer (`zero`, `is_zero`, `to_hex_key`) and `8-4-4-4-12` UUID formatter |\n| `ColumnType` (`ColumnType.label`) | Standalone columnar storage type (`Null`, `Bool`, `Int64`, `Float64`, `Varchar`, `Date`, `Timestamp`, `Blob`) |\n| `LogicalType`, `StructField`, `TYPE_ID_*`, `TYPE_INFO_*`, `VECTOR_TYPE_*` | Full DuckDB v2.0.1 wire `LogicalType` (`primitive`, `decimal`, `list`, `struct_ty`, `map_ty`, `array_ty`, `from_column_type`, `to_column_type`) |\n| `ColumnSpec` | Named column descriptor (`ColumnSpec.from_column_type`) |\n| `Value` | Scalar value (`ty`, `is_null`, `equals`, `to_display_str`, `cast_to`) |\n| `ValidityMask`, `ColumnVector`, `Column`, `RowBatch` | Columnar storage with packed 64-bit validity bitmaps, lossless `LIST(VARCHAR)` support, and row/column builders (`RowBatch.from_vectors`, `from_columns`, `from_rows`, `get_value`, `equals`) |\n\n### Binary Codec (`codec.blood`)\n\n| Symbol | Description |\n|---|---|\n| `BinaryWriter` | DuckDB `v2.0.1` `BinarySerializer` (`write_uleb128`, `write_sleb128`, `write_f32_le`, `write_f64_le`, `write_hugeint`, `write_optional_idx`, `write_str`, `write_data_ptr`, `prop_*`, `write_logical_type`, `write_column_vector`, `write_list_varchar_vector`, `write_column`, `write_row_batch`, `write_row_batch_wrapper`) |\n| `BinaryReader` | DuckDB `v2.0.1` `BinaryDeserializer` (`read_uleb128`, `read_sleb128`, `read_f32_le`, `read_f64_le`, `read_hugeint`, `read_optional_idx`, `read_str`, `read_data_ptr`, `read_str_map`, `read_logical_type`, `read_vector`, `read_column`, `read_row_batch`, `read_row_batch_wrapper`) |\n| `validity_mask_byte_len` | Compute DuckDB's 8-byte-aligned validity bitmap size `((count + 63) / 64) * 8` |\n\n## Development\n\n```sh\nblood pkg fetch\nblood check --all-errors\nblood lint quack_wire\nblood test\n```\n\n## License\n\nApache-2.0 — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,72 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/utxo-diff-versioned-batch",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/utxo-diff-versioned-batch",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_utxo_diff_versioned_batch",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_versioned_store_keys",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_diff_value",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_value_codec",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/utxo-diff-versioned-batch/README.md",
+  "readme": "# Versioned UTXO diff immutable byte batch and inverse\n\nThis distinct Blood package composes the already verified versioned\nUTXO-diff key policy and outer UTXO-diff value codec to model a bounded\nimmutable physical-key/value batch. It is an offline synthetic image\nmodel, not RocksDB, a durable writer, cache, active UTXO set, consensus\nauthority, real migration, or current state admission.\n\nPinned Rusty Kaspa v2.3.0 commit\n2607c4629fe3eddad4e957247c6955358fc96e04:\n\n- consensus/src/model/stores/utxo_diffs.rs::DbUtxoDiffsStore\n  insert_batch and delete_batch call the version-aware CachedDbAccess.\n- database/src/access.rs::has, write, delete, build_write_key,\n  delete_both_layouts: any matching versioned row blocks insert,\n  serialize then cache insert before queueing write; remove cached key\n  then delete current and legacy exact physical keys.\n- database/src/writer.rs::BatchDbWriter::put/delete: enqueue in existing\n  WriteBatch; no physical DB write while queueing.\n- database/src/key.rs and registry: prefix 25, raw hash32, current\n  suffix 1, legacy key has no suffix.\n\nImportant original behavior proved by compiled methods:\ndelete_batch queued for existing legacy removes cache and appends two\ndeletions, but following insert_batch of that same hash still queries\nthe unchanged physical DB and returns HashAlreadyExists. No automatic\nUTXO-diff value rewrite occurs on ordinary legacy read. Pending\nduplicate insert is refused by the cache even while physical DB remains\nunchanged. A delete of an absent hash followed by insert is allowed\nupstream. The new immutable planner deliberately requires distinct\nlogical hashes per request batch; repeated logical hash requests\nincluding delete+insert are refused. This prevents exposing partially\napproved ordered writes after an error.\n\n## API and exact byte flow\n\nimage(revision, rows) builds an opaque bounded canonical diagnostic image\nfrom public supplied physical key/value bytes. Rows are sorted\nlexicographically by exact physical key, duplicates refused. Bounds:\n64 rows, max physical key 256 bytes, max each value 4 MiB (outer codec\ncap), aggregate physical rows including lengths ≤8 MiB; at most 16\ndistinct logical requests per batch. These are lab resource limits, not\nKaspa consensus limits. Receipt hashes use domains KBDIFROW and KBDIFGEN;\nthey are **not** chain UTXO commitments, authenticated disk state, or\ncurrent authority.\n\nread_diff(image, hash32) dispatches via the previous strict versioned-key\nclassifier, binds exact physical row bytes, and calls the actual prior\nexplicit legacy/current outer codec. Legacy read is lazy; no migration\nor image change occurs.\n\nprepare(base, requests) returns a sealed Plan or refuses the entire\nrequest list:\n\n- kind0 Insert: previous version-aware insert_key must allow the logical\n  hash; actual previous outer codec emits canonical current bytes.\n- kind1 Delete: emit the original current-key then legacy-key delete,\n  even for absent rows. Unknown other suffixes are not deleted.\n- kind2 Migrate: must be exactly one valid **legacy** row, no current,\n  duplicate, malformed or unknown overlapping version. Explicit legacy\n  value decode and previous migrate_to_current produce canonical\n  current bytes with all legacy covenants None. Stage original exact\n  lower-level order: delete current key (absent/no-op), delete legacy\n  key, put current canonical value. This is a **new explicit atomic\n  Blood byte-plan**, not a claim the upstream high-level same-batch\n  delete_batch+insert_batch already authorizes that migration.\n\nAll requests are simulated in a private vector; malformed/unknown\nmigration or a later failed insert never exposes a partially accepted\nPlan. The inverse records original exact previous value bytes, not a\nre-encoding that could lose original arbitrary HashMap row ordering.\nOrder is reversed for inverse application. A no-op delete contributes\nno inverse write.\n\ncommit(base, plan, optional_fail_after) requires exact base generation\nand content; applies all ordered operations to a private immutable\ncopy; validates expected successor generation and content; returns\na new Image only if successful. The fixture interruption parameter\n0..ops.len() simulates failure before any private step, after each\nprivate step, or after all private steps before publication. No partial\nimage is returned. rollback(after, plan, optional_fail_after) requires\nthe exact expected forward successor; applies inverse privately;\nrestores original exact content but advances generation again. That\nprevents equal-content ABA and replay of stale earlier Plan. This is\npure value-level atomic simulation, **not** physical atomicity, process\ncrash recovery, locking, WAL or power-loss durability.\n\n## Original differential evidence\n\ngenerate.py pins exact original source files and previous frozen package\nmanifests/Entry source and verifies every previous package hash.\nIt extracts original unchanged DbKey layout methods, CachedDbAccess\nhas/write/delete/build_write_key/delete_both_layouts,\nDbUtxoDiffsStore insert_batch/delete_batch, DbWriter trait and actual\nBatchDbWriter methods. Rust 1.85.1 compiles these bodies with std-only\nBTreeMap, in-memory cache/queue and adapter that returns the previously\nencoded exact fixture value bytes instead of actual bincode serialization.\nEleven original queue traces match independent Python, including\nprecommit physical bytes, cache keys, ordered writes/deletes, refused\noperations and synthetic post-queue image. Two cases explicitly compare\ndirect lower-level BatchDbWriter key/value sequence for the new\nmigration plan; they do not imply upstream high-level migration exists.\n\nSix Blood positive immutable cases compose the **unchanged** key and\nouter codec packages: current insert, legacy delete, dual delete\npreserving unknown suffix, explicit migration, mixed three distinct\nrequests and absent delete/empty-diff insert. Every forward and inverse\noperation byte, base/next content and generation digest, exact restored\nbyte image, and advancing rollback generation match the independent\nPython model. 41 private interruption boundaries (forward/inverse\nbefore/after each step), stale/ABA, duplicate/unknown/malformed,\nlazy read, shape and old-image invariants are verified. No actual\nphysical storage, bincode crate, daemon cache, real network, current\nacceptance or real UTXO/consensus updates were performed. Original\nfailure traces merely expose queue/cache order in the adapter;\nproduction atomic persistence and safe cache publication remain\nseparate work.\n\n## Reproduce\n\nUse verified Blood 0.0.22 with working native compilation toolchain and\nlocal Rust compiler. Run BLOOD=/path/blood RUSTC=/path/rustc\n./test.sh NEW_SCRATCH. Strict source pins, original extraction, independent\nfixture regeneration, staged source pins, check/lint, nine VM and nine\nnative tests and four external compiler privacy denials. The package\nis cap-free and the full input is source-only synthetic public data and\nalready emitted exact original value fixture bytes.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/utxo-diff-durable-migration"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "key": "coreyhaines31/blood-email-verifier",
+  "owner": "coreyhaines31",
+  "repo": "blood-email-verifier",
+  "path": "",
+  "repo_id": 1512881579,
+  "first_party": false,
+  "name": "email_verifier",
+  "version": "0.1.0",
+  "toolchain": "0.0.23",
+  "caps": null,
+  "entry": "email_verifier.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Open-source email verification engine written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "4f0884fe23edc8efb6ca294b09d68bb751cccefc",
+  "latest_commit": 1798327546,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-email-verifier\n\nAn open-source email verification engine written in [Blood](https://github.com/anomalyco/blood). It is one small binary, `email-verifier`, that checks an address on your own machine:\n\n- **Syntax**: RFC 5321/5322 dot-atom addresses, with length limits.\n- **Domain**: whether the domain exists.\n- **Mail servers**: MX records, the domain's own address when it has no MX (RFC 5321 §5.1), and null MX (RFC 7505).\n- **Disposable domains**: matches against a bundled list of 12,730 disposable-email domains.\n- **Mailbox**: an SMTP `RCPT TO` probe that asks the domain's mail server whether it accepts the address. It **never sends a message**. When the server offers STARTTLS, the probe switches to TLS first.\n\nIt prints a readable report or JSON. There are no accounts, no hosted service, no paid APIs, no analytics and no tracking. The only network traffic goes to your nameserver and to the domain's own mail servers.\n\n> [!WARNING]\n> **Blood is pre-alpha** and changes a lot, with no backward compatibility before 1.0. This project pins Blood **0.0.23** and may need changes to build on later versions. Treat this verifier as a v1 tool, not production infrastructure.\n\n## Build\n\nYou need the Blood toolchain and Clang 16 or newer, on macOS 15+ (Apple Silicon) or Linux (x86-64 or arm64).\n\n```sh\n# Install Blood (see https://github.com/anomalyco/blood#get-started)\ncurl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood toolchain install 0.0.23   # the version package.blood pins\n\n# Build the binary\ngit clone https://github.com/coreyhaines31/blood-email-verifier\ncd blood-email-verifier\nblood build email_verifier.main -o email-verifier\n```\n\n## Run\n\n```sh\n./email-verifier someone@example.org\n./email-verifier --json someone@example.org other@example.net\n./email-verifier --no-smtp someone@example.org   # syntax, DNS and disposable checks only\n```\n\nA typical report:\n\n```text\nno-such-user-7f3a9c@gmail.com\n  verdict      UNDELIVERABLE\n  reason       the mail server rejected the address (550 5.1.1 The email account that you tried to reach does not exist. ...)\n  syntax       valid\n  domain       exists; mail servers from MX records\n  mail servers 5 gmail-smtp-in.l.google.com  173.194.43.27, 2607:f8b0:400e:c0c::1b\n               10 alt1.gmail-smtp-in.l.google.com  142.250.101.26, 2607:f8b0:4023:c06::1b\n               ...\n  disposable   no\n  mailbox      rejected by gmail-smtp-in.l.google.com: 550 5.1.1 The email account that you tried to reach does not exist. ...\n  catch-all    not checked\n  tls          STARTTLS (TLS 1.3, certificate verified)\n  attempts     gmail-smtp-in.l.google.com (173.194.43.27:25): RCPT TO: 550 5.1.1 ...\n```\n\nWith `--json`, one address prints one object and several print an array. Each object has `address`, `verdict` and `reason`, plus `syntax`, `domain` (with `mail_servers`), `disposable` and `smtp` (with `mailbox`, `catch_all`, `tls`, the deciding `reply`, and every connection `attempt`).\n\n### Options\n\n| Option | Meaning |\n|---|---|\n| `--json` | Print JSON instead of text |\n| `--no-smtp` | Skip the SMTP probe |\n| `--no-catch-all` | Skip the random-address catch-all check |\n| `--dns-server IP[:PORT]` | Nameserver to ask. Default: the first IPv4 `nameserver` in `/etc/resolv.conf` |\n| `--helo NAME` | Name to give in `EHLO`. Default: this machine's hostname when it's a fully qualified name (not `localhost`), else `verifier.local`. Servers trust a name with matching forward and reverse DNS, so use a host name you control |\n| `--from ADDRESS` | `MAIL FROM` address. Default: the null sender `<>` |\n| `--smtp-port PORT` | Default: 25 |\n| `--timeout SECONDS` | Limit for each network step. Default: 10 |\n\n### Verdicts and exit status\n\n| Verdict | When |\n|---|---|\n| `deliverable` | The mail server accepted the address and rejected a random address at the same domain |\n| `undeliverable` | Bad syntax, no such domain, null MX, no mail servers, or the server rejected the mailbox |\n| `risky` | The domain is on the disposable list and nothing made it undeliverable |\n| `unknown` | Anything the verifier can't confirm, below |\n\n`unknown` covers a **catch-all** domain (the server also accepted the random address, so its yes means nothing), **greylisting** and other temporary failures (try again in a few minutes), policy blocks such as `5.7.1`, timeouts, unreachable servers, DNS failures, and `--no-smtp`. The verifier reports what the server said and never upgrades a guess to `deliverable`.\n\nThe exit status is 0 when every address is deliverable, 1 when any is undeliverable, 2 otherwise, and 64 for a usage error.\n\n## How the SMTP probe behaves\n\nFor each MX host in preference order (up to 3 hosts, 2 addresses each), the probe connects, reads the greeting, and sends `EHLO` (falling back to `HELO`), `MAIL FROM`, `RCPT TO:<address>` and, if that's accepted, `RCPT TO:<verify-probe-random@domain>` for the catch-all check. It ends with `QUIT`. It never sends `DATA`, so no message can be delivered.\n\nIf the `EHLO` reply lists `STARTTLS`, the probe sends `STARTTLS`, switches to TLS 1.3, checks the server's certificate against the system's CAs and the MX host name, and says `EHLO` again before `MAIL FROM` (RFC 3207). The `tls` field says how that went:\n\n| `tls` | Meaning |\n|---|---|\n| `encrypted` | `MAIL FROM` and `RCPT TO` went over TLS 1.3 with a verified certificate |\n| `not_offered` | The server didn't offer STARTTLS, so the probe ran without encryption |\n| `refused` | The server offered STARTTLS but refused it, so the probe went on without encryption |\n| `failed` | The handshake failed (an untrusted certificate, a name mismatch, or a server without TLS 1.3), so the probe reconnected and ran without encryption. `attempts` says why |\n| `not_checked` | No session got as far as `EHLO` |\n\nSome things to know before you run it at volume:\n\n- **Many networks block outbound port 25**, including most home ISPs and many cloud providers. You'll see `unreachable` with `connection refused` or a timeout in `attempts`.\n- **Mail providers rate-limit and blocklist probing IPs.** Probe slowly, set `--helo` to a name with matching forward and reverse DNS, and only check addresses you have a reason to check.\n- **Some providers accept every `RCPT` and bounce later**, and some always say yes or always refuse probes. Those come out `unknown` or `blocked`, by design.\n\n## Tests\n\n```sh\nblood test                           # unit and end-to-end tests\nblood build email_verifier.main -o email-verifier && sh tests/cli_smoke.sh ./email-verifier\n```\n\nGitHub Actions runs `blood check`, `blood lint`, `blood test`, the build and the smoke test with the pinned toolchain on every push and pull request.\n\nThe tests never touch the internet and never send mail. End-to-end tests start a fake nameserver (UDP, plus TCP for truncated answers) and a scripted fake SMTP server on loopback in forked tasks, then run the real resolver and probe against them. They cover accepted, rejected, catch-all, greylisted, refused, silent, garbled and unreachable servers, MX fallback, NXDOMAIN, null MX, implicit MX, SERVFAIL and timeouts. The fake SMTP server can offer STARTTLS with a throwaway test certificate (`sh tools/gen_test_certs.sh` remakes it), and the tests cover an encrypted session, an untrusted certificate, a name mismatch, a refused STARTTLS, and replies injected before the handshake. The fake SMTP server records every command, and the tests check that `DATA` never appears.\n\n## Limitations in v1\n\n- Quoted local parts (`\"john doe\"@example.com`), IP-literal domains and internationalized (non-ASCII) addresses are refused as unsupported.\n- STARTTLS is opportunistic, as it is between mail servers: when TLS fails, the probe falls back to plain text, so someone on the network path can force an unencrypted check. It speaks TLS 1.3 only, using Blood's own TLS library, which is pre-alpha and unaudited.\n- Only IPv4 nameservers are read from `/etc/resolv.conf`; pass `--dns-server` otherwise. DNS replies aren't DNSSEC-validated.\n- Addresses are checked one after another, not in parallel.\n\n## The disposable-domain list\n\n`data/disposable_domains.txt` is the CC0 list from [disposable-email-domains](https://github.com/disposable-email-domains/disposable-email-domains), pinned to a commit in [`data/README.md`](data/README.md). `sh tools/gen_disposable.sh` compiles it into `src/disposable_list.blood`, so the binary needs no data files. A domain matches when it or a parent domain is listed (`x.mailinator.com` matches `mailinator.com`).\n\n## Layout\n\n| Path | What it does |\n|---|---|\n| `src/address.blood` | Syntax checks |\n| `src/disposable.blood` | Disposable-domain matching (list in `src/disposable_list.blood`) |\n| `src/dns.blood` | DNS wire format |\n| `src/resolver.blood` | UDP/TCP stub resolver and mail routing |\n| `src/netio.blood` | Sockets with time limits, and the switch to TLS for STARTTLS |\n| `src/smtp.blood` | SMTP reply parser and RCPT probe |\n| `src/verify.blood` | Runs the checks, decides the verdict, builds the report |\n| `src/render.blood`, `src/main.blood` | Text output and the command line |\n| `src/testkit/` | Fake nameserver, fake SMTP server and test TLS certificate for tests |\n\n## License\n\nMIT. See [LICENSE](LICENSE). The bundled disposable-domain list is CC0 1.0.\n\n## Hosted verification\n\nThis checks syntax, domain, mail servers, disposable domains, and whether a mailbox accepts mail. For hosted verification, including catch-all and reputation checks, see [Truelist](https://truelist.io).\n\n## Other Blood primitives\n\nOther small open-source tools in the same set of Blood primitives:\n\n- [blood-analytics](https://github.com/coreyhaines31/blood-analytics): a small self-hosted collector for pageviews and custom events\n- [blood-seo-crawler](https://github.com/coreyhaines31/blood-seo-crawler): crawls a site and reports SEO problems\n- [blood-forms](https://github.com/coreyhaines31/blood-forms): a single-binary endpoint that stores HTML form submissions\n- [blood-links](https://github.com/coreyhaines31/blood-links): a short-link and UTM redirector with click reports\n- [blood-sitemap](https://github.com/coreyhaines31/blood-sitemap): checks sitemaps and robots.txt, and generates sitemaps\n- [blood-structured-data](https://github.com/coreyhaines31/blood-structured-data): checks a page's JSON-LD structured data\n- [blood-og-image](https://github.com/coreyhaines31/blood-og-image): writes 1200x630 Open Graph PNG images\n- [blood-link-preview](https://github.com/coreyhaines31/blood-link-preview): reads a page's title, description, and Open Graph and Twitter tags\n- [blood-uptime](https://github.com/coreyhaines31/blood-uptime): checks a site's status, response time, and TLS certificate expiry\n- [blood-webhooks](https://github.com/coreyhaines31/blood-webhooks): stores incoming webhooks and forwards them with retries\n- [blood-invoice](https://github.com/coreyhaines31/blood-invoice): renders an invoice PDF from JSON\n- [blood-email-auth](https://github.com/coreyhaines31/blood-email-auth): checks a domain's SPF, DMARC, and DKIM records\n- [blood-llms-txt](https://github.com/coreyhaines31/blood-llms-txt): checks that a site's llms.txt exists and has the usual shape\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "key": "alexnicita/blinter",
+  "owner": "alexnicita",
+  "repo": "blinter",
+  "path": "",
+  "repo_id": 1513214554,
+  "first_party": false,
+  "name": "blinter",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": "blinter.cli.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A tiny Rust linter written in Blood. Nine checks, zero dependencies, no Cargo required.",
+  "topics": [
+    "blood",
+    "cli",
+    "clippy",
+    "linter",
+    "rust",
+    "simd",
+    "static-analysis"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9fd79373976e2e3448b5a25a2e9ec15f4eb8e31f",
+  "latest_commit": 1798337198,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blinter 🩸\n\nA tiny Rust linter written entirely in [Blood](https://github.com/anomalyco/blood). Catch debug prints, placeholders and panic sites before your code compiles.\n\n```console\n$ echo 'let value = dbg!(cache.pop().unwrap());' | ./blinter -\n<stdin>:1:13: dbg_macro: Remove the debug probe\n<stdin>:1:30: unwrap_used: Handle the other case or propagate it with ?\n```\n\n## Run it\n\n[Download a binary](https://github.com/alexnicita/blinter/releases/latest) for Apple Silicon or Linux (x86-64 and ARM64). Or build from source with [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24).\n\n```sh\ngit clone https://github.com/alexnicita/blinter\ncd blinter\nblood build --release -o blinter\n./blinter --list\n```\n\n```sh\n./blinter path/to/crate\n./blinter --only dbg_macro,todo src/main.rs\n./blinter --json src tests\n```\n\nWith no arguments Blinter walks the current directory. It scans `.rs` files, skipping symlinks, hidden directories and `target`. Explicit files can have any extension. Use `-` for stdin. Exit codes are **0** for clean, **1** for findings and **2** for errors.\n\n## What it checks\n\n| Rule | Calls |\n| --- | --- |\n| `dbg_macro` | `dbg!` |\n| `print_stdout` · `print_stderr` | `print!`, `println!` · `eprint!`, `eprintln!` |\n| `todo` · `unimplemented` | `todo!` · `unimplemented!` |\n| `panic` · `unreachable` | `panic!` · `unreachable!` |\n| `unwrap_used` · `expect_used` | `.unwrap()`, `.unwrap_err()` · `.expect(…)`, `.expect_err(…)` |\n\nBlood’s SIMD operations scan 64 bytes at a time. Blinter skips strings and nested comments, calculates positions only for hits and preserves output order across parallel workers.\n\nChecks use names as written. A custom `.unwrap()` can trigger, an alias can slip through, and code behind `#[cfg]` stays visible. Blinter ignores lint attributes. Keep [Clippy](https://doc.rust-lang.org/clippy/) for type-aware checks and macro expansion.\n\n## Allow one call\n\nPut a comment immediately before the name, on the same line. The rule must match. A second call on that line is still checked.\n\n```rust\n/* blinter:allow print_stdout */ println!(\"done\");\nlet n = checked./* blinter:allow unwrap_used */ unwrap();\n```\n\n## Check staged Rust files\n\nInstall `blinter` on your PATH, add this entry under `repos` in `.pre-commit-config.yaml` and run `pre-commit install`.\n\n```yaml\n- repo: https://github.com/alexnicita/blinter\n  rev: v0.2.0\n  hooks:\n    - id: blinter\n```\n\nIn Vim or Neovim, run `:cexpr system('blinter .')` and `:copen` to jump between findings.\n\n## Use the library\n\n```sh\nblood pkg add github:alexnicita/blinter@v0.2.0\n```\n\n```blood\ntest \"reject placeholders\" {\n    let hits = blinter.lint(\"todo!()\")\n    assert hits[0].rule == \"todo\"\n    assert hits[0].offset == 0\n}\n```\n\n[`blinter.lint`](src/lint.blood) borrows bytes and returns a `Vec<Finding>` in source order. No dependencies or host permissions. Each finding has a rule ID, zero-based byte offset, one-based line and one-based byte column. `--json` emits one object per line with `path`, `finding` and `message`.\n\n## Blood vs optimized Rust\n\nMedian microseconds per in-memory scan on an Apple M1 Pro, macOS 26.3. Both scanners use 64-byte SIMD, the same nine rules and the same exception syntax.\n\n| Input | Bytes | Hits | Blood | Rust |\n| --- | ---: | ---: | ---: | ---: |\n| [Camino 1.2.6](https://github.com/camino-rs/camino/blob/86ed28351d83fa7ef8287bcd5af36b8a4f073c0c/src/lib.rs) | 118,642 | 2 | 33.99 | 51.71 |\n| Nested comments and raw strings | 671,744 | 0 | 253.26 | 320.44 |\n| Same with occasional calls | 672,648 | 72 | 263.81 | 435.64 |\n| Dense calls | 115,712 | 9,216 | 177.93 | 193.08 |\n\n[Run the comparison](bench/run.py) with Python 3, Blood 0.0.24 and rustup. Pass any additional Rust files as arguments.\n\n```sh\nrustup toolchain install nightly-2025-07-24 --profile minimal\ncurl -fsSL https://raw.githubusercontent.com/camino-rs/camino/86ed28351d83fa7ef8287bcd5af36b8a4f073c0c/src/lib.rs -o /tmp/camino.rs\nRUST_TOOLCHAIN=nightly-2025-07-24 python3 bench/run.py /tmp/camino.rs\n```\n\nThe harness alternates order for 11 measured pairs after one warm-up pair. Each process scans about 16 MB in batches for the inputs above. Timing includes building and dropping findings. Startup, file reads and printing are excluded. Every pair must agree on counts, ordered IDs, offsets, lines and byte columns.\n\n[Blood](cli/bench.blood) uses release mode, optimization level 3 and full LTO. The [Rust reference](bench/rust.rs) uses nightly portable SIMD, `-O`, native CPU tuning, LTO and panic abort. These results compare two implementations on one machine. They don't establish a general language ranking.\n\n[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT License](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "alexnicita/blinter/cli"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

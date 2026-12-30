@@ -1,0 +1,48 @@
+{
+  "key": "uhudsavasindankacanokcu2/vein",
+  "owner": "Uhudsavasindankacanokcu2",
+  "repo": "vein",
+  "path": "",
+  "repo_id": 1515807685,
+  "first_party": false,
+  "name": "vein",
+  "version": "1.0.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "vein.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Zero-dependency equality-saturation (e-graph) algebraic, bitwise, and tensor compute superoptimizer written 100% in Anomaly Blood",
+  "topics": [
+    "blood-lang",
+    "compiler",
+    "e-graph",
+    "equality-saturation",
+    "formal-verification",
+    "performance",
+    "superoptimizer",
+    "tensor",
+    "wgsl",
+    "anomaly-blood"
+  ],
+  "default_branch": "main",
+  "latest_sha": "6fc02da097ac7a8297cd8a0c9ae7c60050023be9",
+  "latest_commit": 1798499058,
+  "versions": [
+    "v1.0.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <picture>\n    <source media=\"(prefers-color-scheme: dark)\" srcset=\"assets/logo-dark.svg\" />\n    <source media=\"(prefers-color-scheme: light)\" srcset=\"assets/logo-light.svg\" />\n    <img alt=\"vein\" src=\"assets/logo.svg\" width=\"520\" />\n  </picture>\n</p>\n\n<p align=\"center\">\n  <strong>Zero-dependency equality-saturation (e-graph) algebraic, bitwise, and tensor compute superoptimizer written 100% in <a href=\"https://github.com/anomalyco/blood\">Blood</a>.</strong>\n</p>\n\n<p align=\"center\">\n  <a href=\"https://github.com/Uhudsavasindankacanokcu2/vein/actions/workflows/ci.yml\"><img src=\"https://github.com/Uhudsavasindankacanokcu2/vein/actions/workflows/ci.yml/badge.svg\" alt=\"CI\" /></a>\n  <a href=\"LICENSE\"><img src=\"https://img.shields.io/badge/license-MIT-blue.svg\" alt=\"MIT License\" /></a>\n  <img src=\"https://img.shields.io/badge/language-Blood%20v0.0.26-e11d48.svg\" alt=\"Blood v0.0.26\" />\n  <img src=\"https://img.shields.io/badge/binary-554%20KB-10b981.svg\" alt=\"554 KB native binary\" />\n</p>\n\n---\n\n`vein` takes arithmetic, bitwise, ML, and tensor expressions, saturates an equivalence graph (e-graph) over 45+ algebraic and linear-algebraic rewrite rules, extracts the globally lowest-cost form for `cpu`, `gpu`, or `circuit` cost models, differentially verifies numerical equivalence, benchmarks real wall-clock speedup, and emits ready-to-compile **Blood**, **Rust**, **C99**, **WGSL**, **Graphviz DOT**, **JSON**, or **SVG** scorecards.\n\nInstead of buying faster silicon, `vein` discovers rewrites like `matvec(matmul(A, B), v) -> matvec(A, matvec(B, v))` (`O(N^3) -> O(N^2)`), Horner + FMA fusion (`a * x * x + b * x + c -> fma(x, fma(a, x, b), c)`), transcendental merging (`exp(a) * exp(b) + log(exp(c)) -> exp(a + b) + c`), and bitwise strength reduction (`bitxor(x * 8 + x * 0, bitxor(bitand(y, y), y)) -> shl(x, 3)`).\n\n<p align=\"center\">\n  <img src=\"assets/before-after-dag.svg\" alt=\"vein before and after scorecard\" width=\"760\" />\n</p>\n\n## Why Blood\n\n`vein` is built directly on [Anomaly's Blood (`v0.0.26`)](https://github.com/anomalyco/blood) with zero external packages:\n\n- **Effect-isolated core (`needs {}`)**: The parser (`expr.blood`), e-graph (`egraph.blood`), rewrite engine (`rules.blood`), cost extractor (`cost.blood`), differential verifier (`verify.blood`), and code generators (`emit.blood`) are 100% pure. Only `main.blood` provides `std.sys.Host`.\n- **Compile-time / runtime allocation budgets**: The union-find hot path is checked with `@budget(max_heap_allocs: 0)` in `vein_tests.blood`.\n- **Seeded property testing and virtual filesystems**: `blood test --seeds 16` exercises randomized equivalence checks via `(seed: u64, mut t: std.Tape)` and SVG writes are tested offline under `provide { std.sys.MemFs }`.\n- **Small native output**: `blood build vein.main -o vein` produces a **554 KB** standalone native executable (`arm64` macOS / `x86-64-v3` Linux) with ~2.0 MiB peak RSS during `-O3` benchmarks.\n\n## Live Demo Output\n\nMeasured on Apple Silicon (`blood build vein.main -o vein && ./vein demo`):\n\n```text\nvein v1.0.0 | E-Graph Compute Superoptimizer (pure Blood)\n================================================================================\n[matrix-chain] (gpu) Matrix-Vector Chain O(N^3) -> O(N^2)\n  before : matvec(matmul(A, B), v)  (cost 1235)\n  after  : matvec(A, matvec(B, v))  (cost 70, -94%)\n  egraph : 6 classes, 7 nodes, 1 rewrites | verify=PASS | bench=5.88x\n\n[horner-fma] (cpu) Polynomial Horner + FMA Fusion\n  before : a * x * x + b * x + c  (cost 16)\n  after  : fma(x, fma(a, x, b), c)  (cost 8, -50%)\n  egraph : 13 classes, 56 nodes, 44 rewrites | verify=PASS | bench=1.25x\n\n[factor-mul] (cpu) Distributive Factoring + FMA\n  before : a * x + b * x + c  (cost 12)\n  after  : fma(x, a + b, c)  (cost 6, -50%)\n  egraph : 11 classes, 42 nodes, 32 rewrites | verify=PASS | bench=1.27x\n\n[exp-fusion] (gpu) Transcendental Exp/Log Fusion\n  before : exp(a) * exp(b) + log(exp(c))  (cost 53)\n  after  : exp(a + b) + c  (cost 16, -69%)\n  egraph : 9 classes, 17 nodes, 10 rewrites | verify=PASS | bench=1.62x\n\n[bit-hack] (circuit) Bitwise Self-XOR Annihilation & Shift Strength\n  before : bitxor(x * 8 + x * 0, bitxor(bitand(y, y), y))  (cost 71)\n  after  : shl(x, 3)  (cost 1, -98%)\n  egraph : 9444 classes, 19369 nodes, 9916 rewrites | verify=PASS | bench=4.92x\n\n[strength-mul] (cpu) Strength Reduction & Cancellation\n  before : x * 2 / 2 + (y - y) * 16 + z * 1  (cost 34)\n  after  : x + z  (cost 2, -94%)\n  egraph : 215 classes, 1519 nodes, 1126 rewrites | verify=PASS | bench=3.05x\n\n[tensor-hoist] (gpu) Transpose Double-Involution + Loop-Invariant Scale Hoist\n  before : sum(scale(s, matvec(transpose(transpose(A)), v)))  (cost 103)\n  after  : s * sum(matvec(A, v))  (cost 50, -51%)\n  egraph : 8 classes, 11 nodes, 5 rewrites | verify=PASS | bench=2.41x\n\n[softmax-shift] (gpu) Softmax Shift-Invariance + ReLU Idempotence\n  before : softmax(add_t(relu(relu(v)), c))  (cost 50)\n  after  : softmax(relu(v))  (cost 41, -18%)\n  egraph : 5 classes, 7 nodes, 2 rewrites | verify=PASS | bench=1.46x\n\n================================================================================\nTotal cost: 1574 -> 194 (-87%) | All 8 presets verified: true\n```\n\n## Benchmarks (`blood bench`)\n\n```text\nname                              median ns/iter  p95 ns/iter  peak RSS\n-----------------------------------------------------------------------\nvein.bench_saturate_exp_fusion             20802        29116   2.0 MiB\nvein.bench_saturate_horner_fma             32685        33022   2.1 MiB\nvein.bench_saturate_matrix_chain           24173        24443   2.0 MiB\nbench: 3 benchmarks (-O3)\n```\n\n## Quickstart\n\nInstall [Blood `v0.0.26`](https://github.com/anomalyco/blood/releases), then build and run `vein`:\n\n```sh\ngit clone https://github.com/Uhudsavasindankacanokcu2/vein.git\ncd vein\nblood check\nblood lint\nblood test\nblood test --seeds 16\nblood build vein.main -o vein\n./vein demo\n```\n\n### Optimize Any Expression and Emit Target Code\n\n```sh\n# Emit fused Rust code\n./vein opt \"a * x * x + b * x + c\" --target cpu --emit rust\n# #[inline]\n# pub fn kernel(a: f64, b: f64, c: f64, x: f64) -> f64 {\n#     (x).mul_add((a).mul_add(x, b), c)\n# }\n\n# Emit WGSL GPU kernel for matrix-vector chain\n./vein opt matrix-chain --target gpu --emit wgsl\n\n# Emit C99, Blood, Graphviz DOT, JSON, or an SVG scorecard\n./vein opt \"exp(a) * exp(b) + log(exp(c))\" --target gpu --emit c\n./vein opt matrix-chain --target gpu --emit json\n./vein opt matrix-chain --target gpu --svg scorecard.svg\n```\n\n## Architecture\n\n| File | Role | Effects |\n|---|---|---|\n| `expr.blood` | 29-op flat-arena AST, recursive-descent parser, pretty-printer | Pure (`needs {}`) |\n| `egraph.blood` | Path-halving union-find, hashconsing, constant folding, congruence closure | Pure (`needs {}`) |\n| `rules.blood` | 45+ algebraic, FMA, bitwise, ML, and tensor rewrite rules + saturation loop | Pure (`needs {}`) |\n| `cost.blood` | `cpu`, `gpu`, and `circuit` cost tables + Bellman-Ford fixed-point extractor | Pure (`needs {}`) |\n| `verify.blood` | SplitMix64 differential verifier (scalar + dense `N x N` tensor) + `std.perf.now_ns()` bench | Pure (`needs {}`) |\n| `emit.blood` | Codegen for Blood, Rust, C99, WGSL, Graphviz DOT, JSON, and dark-theme SVG | Pure (`needs {}`) |\n| `presets.blood` | 8 real-world compute optimization presets | Pure (`needs {}`) |\n| `main.blood` | CLI (`demo`, `opt`, `presets`, `version`) | `provide { std.sys.Host }` |\n| `vein_tests.blood` | 9 unit/property/`@budget`/`MemFs` tests + 3 `std.perf.Bencher` benchmarks | Test / Bench |\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "key": "dhanushnehru/bodydouble",
+  "owner": "DhanushNehru",
+  "repo": "bodydouble",
+  "path": "",
+  "repo_id": 1512937397,
+  "first_party": false,
+  "name": "bodydouble",
+  "version": "0.1.0",
+  "toolchain": "0.0.23",
+  "caps": [
+    "Net",
+    "Clock",
+    "Stdio",
+    "Env"
+  ],
+  "entry": "bodydouble.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "One 1 MB program that stands in for Redis, S3, a mail server and a webhook catcher while you build and test. Written in Blood.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "developer-tools",
+    "local-development",
+    "mock-server",
+    "redis",
+    "s3",
+    "smtp",
+    "testing",
+    "webhooks"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9df124244b2e7251eb8082e043695dcebf8a396a",
+  "latest_commit": 1798313598,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\"docs/demo.gif\" alt=\"One command starts Redis, S3, mail and webhooks. The dashboard shows a caught mail, then one world is forked for each test.\" width=\"800\"></p>\n\n# Body Double\n\n**One 1 MB program that stands in for Redis, S3, a mail server and a webhook catcher while you build and test.**\n\nYour app keeps its normal clients. You only change the addresses.\n\n```bash\nbodydouble\n```\n\n```\nDashboard  http://localhost:4000\nRedis      redis://:WORLD@localhost:4000\nS3         http://localhost:4000          access key WORLD, any secret\nWebhooks   http://localhost:4000/_/hook/WORLD\nMail       smtp://WORLD:x@localhost:4025\n```\n\n`WORLD` is any name you like. Each world is a separate, empty backend.\n\n## A clean backend for every test\n\nFill one world with test data, then copy it for each test. Tests can run at the same time and never see each other's data.\n\n```bash\ncurl -X POST 'localhost:4000/_/worlds/seed/fork?to=test-1'\n```\n\n```js\nimport Redis from \"ioredis\";\n\ntest(\"checkout sends a receipt\", async () => {\n  const world = `test-${crypto.randomUUID()}`;\n  await fetch(`http://localhost:4000/_/worlds/seed/fork?to=${world}`, { method: \"POST\" });\n\n  const redis = new Redis(`redis://:${world}@localhost:4000`);\n  // ... run your code with this world's name as the Redis password,\n  //     the S3 access key and the mail user name ...\n\n  const mail = await (await fetch(`http://localhost:4000/_/worlds/${world}/mail`)).json();\n  assert.equal(mail[0].subject, \"Your receipt\");\n});\n```\n\nA fork copies the keys, files, mail and webhooks. With 1,000 keys it takes about 0.2 ms.\n\n## Install\n\n**Download** for macOS (Apple silicon) or Linux (x86-64) from [Releases](https://github.com/DhanushNehru/bodydouble/releases):\n\n```bash\ncurl -fsSL https://github.com/DhanushNehru/bodydouble/releases/latest/download/bodydouble-macos-arm64.tar.gz | tar -xz bodydouble\n./bodydouble\n```\n\nOn Linux, use `bodydouble-linux-x86_64.tar.gz`.\n\n**Or build it** with [Blood](https://blood-lang.org) 0.0.23:\n\n```bash\ngit clone https://github.com/DhanushNehru/bodydouble && cd bodydouble\nblood build -o bodydouble\n```\n\n## Connect your app\n\n| Service | Setting |\n|---|---|\n| Redis | `REDIS_URL=redis://:shop@localhost:4000` |\n| S3 | `AWS_ENDPOINT_URL_S3=http://localhost:4000`, `AWS_ACCESS_KEY_ID=shop`, `AWS_SECRET_ACCESS_KEY=any`, and path-style addresses |\n| Mail | `SMTP_URL=smtp://shop:x@localhost:4025` |\n| Webhooks | Send to `http://localhost:4000/_/hook/shop/anything` |\n\nWithout a password or key you get the world called `default`.\n\n## Look inside from a test\n\n| Request | What it does |\n|---|---|\n| `GET /_/worlds` | Lists the worlds |\n| `GET /_/worlds/NAME` | Everything in one world, as JSON |\n| `GET /_/worlds/NAME/mail` | Caught mail with subject, text, HTML and attachments. Also `/keys`, `/objects`, `/hooks` |\n| `GET /_/worlds/NAME/mail/ID` | One mail exactly as it was sent |\n| `POST /_/worlds/NAME/fork?to=OTHER` | Copies a world, replacing `OTHER` if it exists |\n| `POST /_/worlds/NAME/reset` | Empties a world |\n| `DELETE /_/worlds/NAME` | Removes a world. `/mail` or `/hooks` after the name clears only those |\n\n## Numbers\n\nOn an Apple silicon Mac, from `python3 tests/measure.py ./bodydouble`:\n\n| | |\n|---|---|\n| Program size | 0.95 MB |\n| From launch to the first Redis reply | 3.2 ms |\n| Memory when idle | 2.4 MB |\n| Copying a world with 1,000 keys | 0.19 ms |\n\nWith `redis-benchmark`, `SET`, `GET` and `INCR` run at about the speed of Redis itself (170,000 to 185,000 a second with 50 clients). `LPUSH` on very long lists is much slower: about 8,000 a second against 183,000.\n\n## What works\n\n**Redis**, RESP2 and RESP3: strings, lists, hashes, sets, sorted sets, expiry, `SCAN`, transactions with `WATCH`, blocking pops, publish and subscribe, 16 databases.\n\n**S3**: buckets, objects, metadata, ranges, copies, multipart uploads, presigned links, listing with prefixes and pages, conditional writes, CORS.\n\n**Mail**: plain and HTML messages, attachments, `PLAIN` and `LOGIN` sign-in.\n\nEvery change is tested with ioredis, node-redis, the AWS SDK and nodemailer.\n\n## What does not\n\n- **Lua scripts and streams.** Libraries built on them, such as BullMQ, do not work yet.\n- **Saving to disk.** Everything is in memory and gone when you stop.\n- **Security.** Passwords and signatures are not checked. It only listens on your own computer unless you pass `--host`. Never use it in production.\n- **S3 extras** such as versions, tags, policies and form uploads. They answer \"not implemented\".\n- **TLS**, on any port.\n\n## How it works\n\nOne thread, one event loop, no dependencies. Redis, S3 and HTTP share a port: the first bytes a client sends show which one it speaks. Mail needs its own port because there the server speaks first.\n\n`src/server.blood` is the only file that touches sockets. Everything else takes bytes and returns bytes, which is how the tests drive it.\n\n```bash\nblood test                                                  # the core, with random input\nblood build -o bodydouble && (cd tests/clients && npm ci && npm test)   # real client libraries\n```\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

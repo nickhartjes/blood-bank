@@ -1,0 +1,87 @@
+{
+  "key": "got-root/logseq-mcp",
+  "owner": "got-root",
+  "repo": "logseq-mcp",
+  "path": "",
+  "repo_id": 1515510220,
+  "first_party": false,
+  "name": "logseq-mcp",
+  "version": "0.2.1",
+  "toolchain": "0.0.27",
+  "caps": null,
+  "entry": "logseq_mcp.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Self-hosted MCP server for Logseq desktop database graphs, written in Blood 🩸",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "logseq",
+    "logseq-db"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f71ce74584334205d7dc3bf023a16bb985ab1cf682733dd57455773d79f2de38",
+  "latest_commit": 1798608271,
+  "versions": [
+    "v0.2.1",
+    "v0.2.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Logseq MCP\n\nA Blood MCP server for Logseq desktop DB graphs. It provides page and block\nlookup, search, and verified writes over modern Streamable HTTP.\n\n## Build and test\n\nUse Blood `0.0.27`, Bash, and `jq`. Fetch the pinned packages once for a fresh\ncache, then run the build script before the remaining checks:\n\n```sh\nblood pkg fetch\nbash scripts/build.sh\nblood --frozen check\nblood --frozen lint\nblood --frozen test --engine native --timeout 20\n```\n\nThe build script embeds the `package.blood` version in the executable through\na generated Blood source file. Re-run it after changing the manifest version.\n\nThe native Blood tests exercise the HTTP handler and use a loopback fixture for\nthe desktop API. One test launches `build/logseq-mcp` and checks discovery over\na loopback socket. The tests use dummy credentials and leave the desktop graph\nalone.\n\nFor version tags, CI packaging, and publishing, see [RELEASING.md](RELEASING.md).\nTo move to a newer Blood release, see [BLOOD_UPGRADE.md](BLOOD_UPGRADE.md).\n\n## Run locally\n\nStart the desktop HTTP API in Logseq and open the intended DB graph.\nWith both tokens exported in the server environment, run `./build/logseq-mcp`:\n\n| Variable | Purpose |\n| --- | --- |\n| `LOGSEQ_TOKEN` | Desktop API bearer token; only the server needs it. |\n| `LOGSEQ_MCP_TOKEN` | Separate bearer token for local MCP clients. |\n| `LOGSEQ_PORT` | Desktop API port; defaults to `12315`. |\n| `LOGSEQ_MCP_PORT` | MCP listener port; defaults to `12316`. |\n| `LOGSEQ_MCP_HOST` | IPv4 listener address; defaults to `127.0.0.1`. |\n| `LOGSEQ_MCP_ALLOW_PLAINTEXT` | Set to `1` to permit a non-loopback bind. Keep the default loopback bind for a local TLS proxy. |\n\nPoint a modern MCP client at `http://127.0.0.1:12316/mcp` and configure\n`Authorization: Bearer <LOGSEQ_MCP_TOKEN>`. The server accepts protocol\n`2026-07-28` and returns a single JSON response per POST. It keeps no MCP\nsession across requests and refuses browser origins. Clients send the modern\nMCP metadata in the request body and matching HTTP headers; no `initialize`\nhandshake is used. Keep both bearer tokens out of source control. Only the\nMCP token belongs in the client configuration.\n\nFor background operation, see the [systemd user-service runbook](deploy/README.md).\n\n## Tools\n\n| MCP tool | Purpose |\n| --- | --- |\n| `active_graph`, `get_page`, `get_page_blocks`, `get_block`, `search`, `get_tag`, `list_tags`, `list_pages` | Graph identity, lookup, block trees, search, native tag discovery and page inventory. |\n| `append_note`, `append_block`, `prepend_block`, `insert_block`, `update_block`, `move_block`, `delete_block` | Block mutations. Every call returns a write receipt. |\n| `create_page`, `rename_page`, `delete_page` | Page lifecycle. Supply `parent` to create a sub-page using Logseq's `Title #Page` insertion path. |\n| `move_page` | Reparent an existing page using the desktop move operation. |\n| `create_tag`, `add_tag`, `remove_tag`, `set_property`, `remove_property` | Native tag creation, tag membership and property value mutations. `add_tag` and `remove_tag` only apply a tag that already exists. |\n\n### Write receipts\n\nEvery write tool reads the target before writing, reads it back after, and\nanswers with one JSON receipt. The `outcome` field tells an agent what it\nknows:\n\n| `outcome` | Meaning | Is the graph in the requested state? |\n| --- | --- | --- |\n| `verified` | A write was sent and read-back shows the requested state. | Yes, when the receipt was built. |\n| `already_satisfied` | Read-back already showed the requested state, so no write was sent. | Yes. |\n| `not_applied` | Logseq accepted a write, but read-back shows the requested state did not result. | No. `note` says what was found. |\n\nA receipt carries what the tool changed where that applies: `block` for block\ntools, `page` for page tools and `tag` for `create_tag`. `note` adds what an\nagent needs to know, such as an item being in Recycle.\n\nRead-back checks what each tool names, and nothing more. For `insert_block`\nthat is the block's UUID, content and parent; where it landed relative to the\ntarget, before or after it, is not checked.\n\nErrors carry a label that an agent can match:\n\n- `rejected_before_write:` the request was refused, or a read before the write\n  failed. Nothing was written. Fix the request or read the target again.\n- `unsupported_api:` the Logseq build does not expose the method. Nothing was\n  written.\n- `outcome_unknown:` a write was sent and its result could not be confirmed,\n  because Logseq did not answer, read-back failed, or the active graph changed\n  during the call. The graph may have changed. The message names the method and\n  target and says how to retry.\n\nRetries are safe because every write tool checks the requested state before\nwriting. Reuse the same UUIDs, titles and values when retrying an\n`outcome_unknown` error:\n\n- An `append_note` or block retry whose UUID already holds the requested\n  content returns `already_satisfied`.\n- A `delete_block` or `delete_page` retry on an item that is no longer there\n  returns `already_satisfied`. This cannot tell your earlier delete from a\n  delete made elsewhere.\n- A `create_tag` retry finds the tag by name and returns `already_satisfied`.\n\nUse the graph URL for the intended graph; don't substitute the currently open\ngraph if it differs. The active graph is checked after each step that reads from\nLogseq and immediately before every write. These checks do not make the desktop\ngraph selection atomic with a write.\n\nKeep tool grants and write approvals in the MCP client. The supplied token\nauthenticates the connection to this server; it does not grant different\npermissions per tool. The desktop app determines which graph is open and\nwhich operations it supports. `create_tag` is a write tool and needs its own\ngrant and approval in the client; `get_tag`, `list_tags` and `list_pages` are\nread-only.\n\n### Recycle\n\nDeleting does not necessarily remove a page or block for good. Logseq may move\nit to Recycle, where it still exists under its UUID and keeps its title. The\nreceipt then says `verified` with a `note` that the item is in Recycle. Without\nthat note, the item no longer resolves by its UUID.\n\nA page in Recycle still owns its title. Asked to create a page with that title,\nLogseq restores the recycled page with its old content and UUID instead of\nmaking a new one. When Logseq reports the recycled page for that title,\n`create_page` refuses the request before writing anything. When Logseq does not\nreport it, the write goes ahead, Logseq restores the page, and the receipt is\n`not_applied` with a note naming the restored page's UUID. Either way no new\npage is created. To use that title again, restore the page or delete it\npermanently in Logseq, or choose another title. This server has no tool for\nrestoring or purging a recycled page.\n\nA block in Recycle is treated the same way. A write that would change a block\nor page in Recycle, reuse its UUID, or use it as a target or parent is refused\nbefore anything is sent. The tag and property tools refuse such a target too.\nCreating a tag with the name of a tag that is in Recycle is not refused.\n\n### Native tags\n\nA native tag is a Logseq class. It is not the same as an ordinary page with the\nsame title, and it is not the `Page Tags` property, which stores\n`:logseq.property/page-tags` without adding a native tag. To create and apply\none:\n\n1. Run `create_tag` with a title. It calls Logseq's native tag-creation API\n   (`logseq.DB.createTag`), then reads the tag back by name before reporting\n   success. The receipt is `{\"outcome\":\"verified\",\"tag\":{...}}` with the tag's\n   `id`, `uuid`, `title` and `ident`.\n2. Apply it to a page or block with `add_tag`, using the tag title from the\n   receipt. `add_tag` verifies the tag is in the target's native `tags` field.\n3. Use `get_tag` when you need to know what a name refers to. It returns a\n   `status` of `tag`, `ambiguous`, `ordinary_page` or `missing`. `list_tags`\n   lists native tags up to a `limit` of 500; its order is Logseq's and is not\n   stable across calls.\n\n`create_tag` is safe to retry with the same title. A retry finds an existing\nnative tag by name and returns `{\"outcome\":\"already_satisfied\",...}` without\nwriting again. Logseq matches tag names without regard to case, so a retry of\n`person` returns an existing `Person` tag, and the receipt shows the stored\ntitle.\n\nIts errors carry a label that an agent can match:\n\n- `rejected_before_write:` the title is invalid, an ordinary page already has\n  that title, or several native tags share the name. Nothing was written or\n  converted. `create_tag` never turns a page into a tag.\n- `unsupported_api:` the Logseq build does not expose the method. Nothing was\n  written. Create the tag in the Logseq UI and apply it with `add_tag`.\n- `outcome_unknown:` a write was sent and could not be confirmed, or the\n  active graph changed during the call. A tag with that title may now exist.\n  Run `create_tag` again with the same title and graph before writing\n  anything else; an existing tag is returned without another write.\n\nThe graph is checked before and after each step. These checks are separate\ncalls, so a graph switch between the final check and the write, or a switch\naway and back between two checks, is not detected.\n\n### Page inventory\n\n`list_pages` lists the pages of the graph in the title order Logseq returns\nthem in.\n\n- `filter` matches text anywhere in a title. Case is ignored for ASCII\n  letters; other scripts are matched exactly.\n- `limit` (default 100, at most 500) bounds one call. When more pages match,\n  the receipt carries `next_cursor`; pass it back to continue after the last\n  page returned. A cursor names a page, so it stops working if that page is\n  renamed or deleted between calls.\n- Each page says `is_tag` and `is_property`, taken from Logseq's own lists of\n  tags and properties. A page can be both.\n\nLogseq has no server-side paging or filtering, so every call reads the whole\npage set and this server filters it. A graph whose page list exceeds the 512\nKB desktop response limit cannot be listed; the tool returns an error that\nsays so. `list_pages` does not report whether a page is in Recycle.\n\n## Validated baseline\n\n- Live OpenCode checks covered discovery after a systemd restart, graph and\n  page lookup, search, note append and same-UUID retry, page creation and\n  reparenting, rename, block insert/update/move/delete, and page recycling.\n- The synthetic meeting pilot confirmed two notes landed on the same page in\n  append order. A live meeting workflow and later rediscovery are still\n  untested.\n- Tag and typed-property mutations have native fixture coverage only.\n- Native tag creation and lookup (`create_tag`, `get_tag`, `list_tags`) have\n  native fixture coverage only. Their desktop calls (`logseq.DB.createTag`,\n  `logseq.DB.getTagsByName` and `logseq.DB.getAllTags`) were confirmed in the\n  Logseq 2.0.4 source, not on an installed build. An unsupported build is\n  reported as `unsupported_api` rather than by a fallback.\n- The write receipts, the Recycle check in `create_page` and `list_pages`\n  have native fixture coverage only. `list_pages` reads the pages with\n  `logseq.Editor.getAllPages` and classifies them with `logseq.DB.getAllTags`\n  and `logseq.DB.getAllProperties`; these were confirmed in the Logseq 2.0.4\n  source, not on an installed build. The live checks above were made before\n  write receipts existed, when write tools returned plain entities or\n  sentences.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

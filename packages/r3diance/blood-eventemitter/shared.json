@@ -1,0 +1,79 @@
+{
+  "key": "r3diance/blood-eventemitter/shared",
+  "owner": "R3DIANCE",
+  "repo": "blood-eventemitter",
+  "path": "shared",
+  "repo_id": 1511881673,
+  "first_party": false,
+  "name": "eventemitter.shared",
+  "version": "0.3.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "blood_core",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Event emitter, typed event bus and publish/subscribe for Blood (observer pattern): topics, queues, derived state, and shared events for client and server",
+  "topics": [
+    "blood-lang",
+    "event-bus",
+    "event-driven",
+    "event-emitter",
+    "events",
+    "observer-pattern",
+    "publish-subscribe",
+    "pubsub",
+    "reactive",
+    "client-server",
+    "networking",
+    "tcp"
+  ],
+  "default_branch": "main",
+  "latest_sha": "cf1d766752cf083feff0cfe6c49ba8d1d9206026",
+  "latest_commit": 1798283063,
+  "versions": [
+    "v0.3.0",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "shared/README.md",
+  "readme": "# eventemitter.shared\n\nEvents that a client and a server share, for [Blood](https://blood-lang.org/): one contract for both\nprograms, broadcasts and rooms, requests with replies, and nothing lost or repeated when a connection\nbreaks and comes back. It works over any connection, because it never opens one: it hands you bytes\nto send, and you hand it the bytes that arrived.\n\n```sh\nblood pkg add github:R3DIANCE/blood-eventemitter@v0.3.0 --path shared --name eventemitter.shared\n```\n\n```blood\nnamespace app\n\n/// What a client may send.\n@derive(bind.Pack, eventemitter.shared.Contract)\nenum ToServer {\n    Enter { name: str },\n    /// Only for those who have entered.\n    @eventemitter.shared.Contract(level: 1)\n    Say { text: str },\n}\n\n/// What the server sends.\n@derive(bind.Pack, eventemitter.shared.Contract)\nenum ToClient {\n    Said { who: str, text: str },\n}\n\nconst LOBBY: u64 = 1\n\nstruct Backend {\n    net: eventemitter.shared.Server<ToServer, ToClient>,\n    names: Map<eventemitter.shared.Peer, str> = Map.new(),\n}\n\n/// Handles everything that has arrived.\nfn Backend.run(mut b: Backend) {\n    while b.net.next() is .Some(got) {\n        match got {\n            .Event { from, event: .Enter { name }, .. } => {\n                b.names.put(from, name)\n                b.net.set_level(from, 1)\n                b.net.join(from, LOBBY)\n            },\n            .Event { from, event: .Say { text }, .. } => {\n                let who = b.names.get_cloned(from) ?? \"?\"\n                b.net.send(.Room(LOBBY), .Said { who, text })\n            },\n            .Left { peer, .. } => { let _ = b.names.take_or_default(peer) },\n            _ => (),\n        }\n    }\n}\n\nfn main() needs { std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {\n    let limits = eventemitter.shared.Limits {}\n    let secret = std.sys.Random.bytes(32)?\n    let backend = Backend { net: eventemitter.shared.Server.new(limits, secret.view_of()) }\n    let client: eventemitter.shared.Client<ToServer, ToClient> = eventemitter.shared.Client.new(limits)\n\n    client.send(.Enter { name: \"Ada\" })\n    client.send(.Say { text: \"Hello\" })\n\n    // A connection in memory. Between two programs, this is your socket.\n    let .Some(link) = backend.net.open(0) else { return }\n    client.open(0)\n    eventemitter.shared.carry(mut backend.net, link, mut client, 0)\n    backend.run()\n    eventemitter.shared.carry(mut backend.net, link, mut client, 0)\n\n    while client.next() is .Some(got) {\n        if got is .Event { event: .Said { who, text }, .. } { std.sys.Stdio.write_out(\"$who: $text\\n\")? }\n    }\n}\n```\n\n```text\nAda: Hello\n```\n\nThe package needs no permissions (`caps: []`); the program above needs `.Stdio` and `.Random`. Its one\ndependency is Blood's own `blood_core`. A chat over TCP with two separate programs is in\n[chat](https://github.com/R3DIANCE/blood-eventemitter/tree/main/examples/chat).\n\n## The contract\n\nTwo enums, one for each direction. That way the compiler refuses to send an event in the wrong\ndirection, and each `match` has only the events that can arrive. An event that goes both ways is in\nboth enums. An event's number is its place in the enum.\n\nWhen a client connects, both sides compare a fingerprint of all names, types and rules. If it\ndiffers, the client gets `Left { why: .OtherContract }` and nothing is ever read in a wrong way. So\na change of the contract means that both programs are updated.\n\n`@eventemitter.shared.Contract(..)` on an event sets how it travels:\n\n| | |\n|---|---|\n| `delivery: .Sure` (the default) | in order, exactly once while the session lives |\n| `delivery: .Latest` | at most once; replaces an older one that still waits, and is dropped when a newer one has arrived. For positions and other states. `key: true` on an unsigned number, such as a player's id, keeps apart what does not replace each other |\n| `delivery: .Loose` | at most once; for what is worthless when it is late |\n| `level: 1` | only for clients that you gave this level with `set_level` |\n\n## Local or remote\n\n`send` always goes to the other side, and only there. For your own side there are the emitters of\n[eventemitter](../eventemitter/README.md), and an event for both takes both lines. What arrives comes\nout of `next`, and you hand it to `emit` or handle it in a `match`. Nothing that arrives is ever\npassed on by itself.\n\nA server sends to `.One(peer)`, `.All`, `.AllBut(peer)`, `.Room(id)` or `.RoomBut { room, but }`, and\nwith `send_to` to any list of clients. An event is packed once for all of them.\n\n## Requests\n\n```blood\nlet ticket = client.ask(.Add { a: 2, b: 3 }, now, 5000)\n```\n\nThe server gets the event with an `ask` and answers with `server.reply(ask, .Sum(5))`. The client\ngets `.Reply { ticket, event }`, or `.Unanswered { ticket }` after 5000 milliseconds. A server can ask\na client the same way.\n\n`client.send` returns a `Sent`, and `client.arrived(sent)` tells whether the server has confirmed it.\n\n## Your connection\n\n| your loop | server | client |\n|---|---|---|\n| connected | `open(now)` gives a `Link` | `open(now)` |\n| a packet arrived | `receive(link, bytes, now)` | `receive(bytes, now)` |\n| the connection broke | `close(link, now)` | `close(now)` |\n| what happened | `next()` | `next()` |\n| some ten times a second | `tick(now)` | `tick(now)` |\n| packets to send | `ready()` gives each `Link` with some, then `write(link, now, mut out)` until it is not `.Send` | `write(now, mut out)` until it is not `.Send` |\n\n`now` is in milliseconds and does not go back. A packet has to arrive in one piece, as with a\nWebSocket. For a stream such as TCP, `Stream` and `put_in_stream` mark where packets end.\nFor UDP set `unreliable: true` and `packet: 1200`: then what got lost is sent again.\n\n`Backoff` says how long to wait before you connect again.\n\nFor TCP, [eventemitter.net](../net/README.md) does all of this, with an event loop and connecting again.\nIt is a package of its own, so that you get no permissions you do not need here. For the same reason `Backoff` is its own and not from Blood's `schedule`, which needs\n`.Clock`.\n\n## What is guaranteed\n\nA session starts when a client connects for the first time, and it survives broken connections for\n`keep` milliseconds.\n\n- While the session lives, `.Sure` events and answers arrive exactly once and in order, whatever the\n  connection does.\n- When it ends, events that were on their way may have arrived or not, but none arrives twice. If it\n  could not be resumed, the client's `Opened` counts them in `lost`, and it starts empty. A server\n  that restarts ends all sessions.\n- `.Latest` and `.Loose` events arrive at most once, over any connection. They are not sent again.\n- If more than `waiting` events are unconfirmed, a client's `send` returns `.None`, and a server ends\n  the session of that client with `.TooSlow`. If more than `loose` others wait, the oldest is\n  dropped.\n\n\"Arrived\" means that the other program got it out of the packet. What it does with it is not known.\n\n## Security\n\n- **This package neither encrypts nor signs in.** Use a connection that encrypts, such as TLS, and\n  sign clients in with events of your contract. Who can read an unencrypted connection can take\n  over its session.\n- The sender in `from` comes from the server's own table, never from the packet.\n- A client can do nothing but send events. It cannot join a room or reach another client unless your\n  code does that. Check each event before you act on it.\n- Every client is limited in bytes and events for each second, packet size, open requests, rooms and\n  what may wait for it. [Limits](limits.blood) has the numbers. Who sends more or sends bytes that\n  nobody with this contract sends loses the session.\n- A packet cannot claim more than it has: a few bytes cannot cause a large allocation or much work.\n  Tests feed random and changed packets to both sides.\n\n## Memory\n\n| | bytes |\n|---|---|\n| client of a server | 328, and 32 for its connection |\n| waiting event | the event once, and 4 for each client it goes to (8 for `.Latest` and `.Loose`) |\n| in a packet | 1 for each event with less than 32 bytes, 2 with less than 4,096, and 2 to 28 for the packet |\n\nOnce warm, sending and receiving do not allocate, except for what your events own, such as a `str`.\n\n## Speed\n\nOn an i7-14700KF, for an event with a number and two coordinates:\n\n| | |\n|---|---|\n| pack it, read it | 3.9 ns, 2.7 ns |\n| to 1 client, with its packet and confirmation | 47.7 ns |\n| to 100 clients | 3.2 us |\n| to 10,000 | 332.6 us |\n| 100 events from a client to the server, handled and confirmed | 3.4 us |\n\nThese are without a network. How they were measured is in\n[BENCHMARKS.md](https://github.com/R3DIANCE/blood-eventemitter/blob/main/BENCHMARKS.md).\n\n## Limits\n\n- An event has to fit into one packet. Send files in parts.\n- A lost packet makes everything after it come again, which is simple but not the best use of a\n  connection that loses a lot.\n- Server and client belong to one thread each.\n- An entity of `blood-ecs` or a `Listener` means something only in the program that made it. Send ids\n  of your own.\n\n## Licence\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "r3diance/blood-eventemitter/net"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

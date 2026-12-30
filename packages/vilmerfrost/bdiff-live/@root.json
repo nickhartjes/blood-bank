@@ -1,0 +1,75 @@
+{
+  "key": "vilmerfrost/bdiff-live",
+  "owner": "vilmerfrost",
+  "repo": "bdiff-live",
+  "path": "",
+  "repo_id": 1512912866,
+  "first_party": false,
+  "name": "bdiff_live",
+  "version": "1.5.3",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bdiff_live.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "watch",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "btelemetry",
+      "source": "git",
+      "url": "https://github.com/vilmerfrost/btelemetry.git",
+      "tag": null,
+      "branch": null,
+      "rev": "eadbecc12be38da4d1345de07addf2e2ac8194b0",
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Real-time multi-worktree semantic collision & merge-conflict radar in Pure Blood",
+  "topics": [
+    "ai-agents",
+    "blood",
+    "blood-lang",
+    "cli",
+    "git",
+    "worktree"
+  ],
+  "default_branch": "main",
+  "latest_sha": "57a0fe9c97150fea920dbf15d17e798e8824a195",
+  "latest_commit": 1798586185,
+  "versions": [
+    "v0.4.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"logo/wordmark-dark.svg\">\n  <img src=\"logo/wordmark-light.svg\" alt=\"bdiff-live\" height=\"56\">\n</picture>\n\n## Version 1.5.3\n\nUse `bdiff-live claim-check --files AGENTS.md` before splitting work. `claim-check`, `scan` and `export-active` use the current directory unless you set `--repo`. Scan totals include active, stale, clean, branch-filtered and unavailable worktrees. Unavailable includes bare, prunable and missing checkouts.\n\nIf Git cannot read a peer, `scan`, `claim-check` and `export-active` exit 2 and identify the peer. A missing `.git` marker counts as unavailable. Permission errors do not.\n\nUse `bdiff-live COMMAND --help` for usage. Invalid flags, repeated single-value options and missing inputs such as `alerts --repo` without a path exit 2 with the relevant help command.\n\nbdiff-live compares the git worktrees of one repository and reports the changes that will break each other, before anyone merges. It is a single native [Blood](https://blood-lang.org) binary and only reads your worktrees.\n\nRun `scan` for a single check, or leave `watch` running and let agents ask before they edit a file.\n\n| Command | What it does |\n|---|---|\n| `scan` | Checks the active worktrees once. It skips those idle for 7 days, and clean merged ones idle for a day. `--active-only` states that default, `--include-stale` checks everything and `--max-age DAYS` changes the limit. |\n| `watch` | Keeps checking as files change and prints the shared alerts directory first. Override it with `--alerts-dir`. |\n| `alerts` | Reads that folder. Filter with `--branch` or `--worktree`. Unknown branches get a note on stderr. |\n| `claim-check` | Tells an agent whether another lane already touches the files it wants to edit. |\n| `train-order` | Suggests an order for merging the branches. [bmerge](https://github.com/vilmerfrost/bmerge) can read its `--json` output. |\n| `mcp` | Offers the same checks to any MCP client. |\n\n## What git misses\n\nLane 1 adds a required argument to `charge()`. Lane 2 writes a new call to the old version, in a different file. `git merge-tree` merges the two without a conflict, and the result is broken. The scan names both lines (output trimmed):\n\n```console\n$ bdiff-live scan --repo .\n[SEMANTIC_BREAK] (signature) lane-1 app/billing.py:1 <-> lane-2 app/worker.py:5\n  A (lane-1): charge(user_id, amount) (2 args) -> charge(user_id, amount, currency) (3 args)\n  B (lane-2): charge(7, 100)\n```\n\n| Alert | One lane | The other lane |\n|---|---|---|\n| `FILE_OVERLAP` | modifies a claimed file | needs a path check, including binary or unavailable text |\n| `TEXT_CONFLICT` | edits some lines | edits the same lines, committed or not |\n| `SEMANTIC_BREAK` | removes a function or changes its arguments | still calls the old one |\n| `FLAG_BREAK` | removes a CLI flag or an export | still uses it |\n| `SCHEMA_BREAK` | removes a SQL column, field or key | still reads it |\n| `MANIFEST_CONTENTION` | edits an entry in a shared config file | edits the same entry |\n\nIt reads Python, Blood, TypeScript, JavaScript, SQL, TOML, JSON and TSV. Files that look like secrets, such as `.env` and `*.pem`, are never opened.\n\n## Before an agent edits a file\n\nBy default, `claim-check` checks dirty worktrees and clean peers with unmerged commits from the last 14 days. The window uses the tip’s commit time. A fresh checkout of an old tip stays quiet. Staged, unstaged and untracked changes count at any age. A missing timestamp keeps the peer in scope.\n\nUse `--all` to include older tips. Commits already in the base or the claiming branch (`--branch`, otherwise `HEAD`) stay excluded. An explicit `--base` selects the sole comparison target. Dirty changes on a landed branch are compared with its own tip.\n\nEach peer gets one file warning per claimed path. Distinct contract changes count separately. Text and JSON show up to 5 warnings per peer and 20 overall. JSON includes `historical_skipped`, `total_warnings`, `shown_warnings` and `truncated`. When the list is truncated, the hint explains how to see the rest. Use `--verbose` to remove both display limits, or combine `--all --verbose` for the full history and warning list. The MCP tool accepts the booleans `all` and `verbose`.\n\nLive claims filter Git status and changed paths before reading peer files. They check the named paths and explicit imports or file references in claimed source. Use `scan` for repository-wide checks such as a schema change in a migration whose filename the consumer never mentions.\n\nIn a linked checkout, `claim-check` infers the current lane. Use `--branch` to override it. The main checkout still sees its own edits. An absolute path can point into any worktree of this repository. A relative path uses the caller’s subfolder if the file exists there and is absent at the root.\n\n`watch`, `alerts`, `claim-check`, `train-order` and MCP share a default directory under `TMPDIR` (or `/tmp`) keyed by the common Git directory. Run `bdiff-live watch` and use `bdiff-live alerts --branch NAME` from another checkout. The first watch line includes the directory, under `alerts_dir` for JSON. A custom directory needs the same override on readers.\n\nThe watcher refreshes when the base or worktree list changes. Claims and train ordering scan live if the snapshot is incomplete, belongs to another repository, has a different base or lacks a heartbeat within five seconds. `watch --once` leaves a snapshot for `alerts` only. Claims also scan live for binary, generated, oversized and ignored targets. Each event records the alert count. Unchanged alerts are omitted from `events.jsonl`.\n\nMCP defaults `repo` to the server working directory. Supply `files`, `paths`, `path` or `file` to `bdiff_claim_check`. Empty claims return `isError`. Local file overlaps show the peer directory, commit state and available line ranges. A zero line means that no location is known.\n\n```console\n$ bdiff-live claim-check --repo . --files main.blood\nbdiff-live heads-up: [FILE_OVERLAP] main already modifies claimed main.blood (uncommitted, lines 40-52, in /path/to/checkout)\n```\n\nThis took about 20 ms on a small repository, or about 0.12 ms with `--alerts-dir` and a running `watch`. A warning still exits with 0, because the check never blocks an edit. Without a match, stdout stays empty for hooks and one `clear` line goes to stderr. If the specified repository is missing or git can't scan it, `claim-check` prints the reason and exits with 2, since \"could not check\" is not the same as \"no conflicts\".\n\n`BDIFF_OFF=1` or `BDIFF_LIVE_OFF=1` turns `claim-check` and `mcp` off. `claim-check --json` then prints valid JSON with `\"disabled\":true` and exits with 0. `scan` still runs.\n\n## Scan benchmarks\n\nMedian of 25 rounds on an Apple M5 that was also running other work. The test repository has 200 Python files, and each lane has one committed change. `merge-tree` runs `git merge-tree` once for every pair of lanes. Shorter bars are better. Each panel uses its own scale.\n\n<!-- picture -->\n<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"docs/numbers-dark.svg\">\n  <img src=\"docs/numbers-light.svg\" alt=\"4 lanes, 6 pairs: git merge-tree 51 ms, bdiff-live 65 ms. 8 lanes, 28 pairs: bdiff-live 89 ms, git merge-tree 248 ms. 16 lanes, 120 pairs: bdiff-live 160 ms, git merge-tree 1.24 s.\" width=\"760\">\n</picture>\n<!-- end picture -->\n\nGit was faster with 4 lanes. Each repository held two breaks: bdiff-live found both, and `git merge-tree` found the text conflict only. The 16-lane scan peaked at 8.8 MB of memory.\n\nVery large setups are still slow: a real repository with 144 worktrees took 4 to 12 seconds, most of it in `git status`. [All measurements](STATUS.md#anonymized-benchmarks-macos-release-build)\n\n## Compare active lanes across hosts\n\n```sh\nbdiff-live export-active --repo . --base main --host east --json > /tmp/east.json\n# Copy the JSON to the other machine, then run these there.\nbdiff-live scan --repo . --merge-remote /tmp/east.json --json\nbdiff-live claim-check --repo . --files src/api.py --merge-remote /tmp/east.json --json\n```\n\nRepeat `--merge-remote` for more hosts. Use distinct host labels and the same base ref. The default label is the short hostname with unsafe characters replaced. The export contains active lanes, branch and commit IDs, relative paths, contract and call metadata, migration targets and changed keys with value fingerprints. It excludes fenced files, file bodies and worktree directories. A manifest must fit below 50 KB. Use `--branches` to narrow a large export. Invalid, duplicate or incompatible remote lanes fail the scan.\n\nRemote lanes use `host:lane` labels. Shared remote paths generate `FILE_OVERLAP`. Only local pairs have enough source for a three-way merge. The scanner compares exported signatures against calls in either direction. A remote claim requires a live repository and bypasses the alerts cache.\n\n`MIGRATION_COLLISION` reports a shared 14-digit prefix on new SQL migrations or changes to the same table in ALTER, DROP or CREATE TABLE statements, including `TEMPORARY`, `UNLOGGED` and `IF [NOT] EXISTS` forms and every table of a `DROP TABLE a, b` list. A backslash before a quote ends a string in some databases and not in others, so such files are read both ways. `MANIFEST_CONTENTION` compares changed keys with different resulting values in the same file, including the scanned repository’s ci/gate.toml, `ci/gate-inputs.d/*.toml`, `pyproject.toml`, `package.json` scripts and dependencies, and `package.blood` fields and named dependencies.\n\nThe release gate is `./bdiff-live torture-check --all` (17/17). It creates its own Git fixtures and can run from outside a repository.\n\n## Build\n\n```sh\nblood check && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test              # needs Blood 0.0.26 and git\nblood build --release -o bdiff-live    # makes ./bdiff-live, about 2.3 MB\n```\n\nRun `./bdiff-live scan --repo PATH`. Add `--base BRANCH` if your lanes do not start from `main`, and `--json` for scripts. A scan that finds breaks still exits with 0, so scripts should read `alerts` in the compact JSON. If one peer is unreadable, `scan` and `claim-check` retain the other results, name the peer in `error` and exit 2. A vanished checkout counts as unavailable.\n\nDiscovery includes nested untracked files. A scan fetches up to 1,500 Git blobs. Above 32 active lanes it checks up to 512 version pairs across the scan. Unchecked pairs get path warnings. Missing text cannot establish a contract removal. Scoped live claims load every relevant version.\n\n## Local usage log\n\nEach finished call appends one JSON line to `~/.cache/bloodtools/telemetry.jsonl` through [btelemetry](https://github.com/vilmerfrost/btelemetry): the subcommand, the repository folder name, duration, peak memory, stdout bytes and exit code. It never records arguments, paths or output, and nothing leaves the machine. `watch` and `mcp` add their line when they exit. Set `BLOODTOOLS_TELEMETRY=0` to turn it off, or `BLOODTOOLS_TELEMETRY_FILE=PATH` to move it.\n\n[Design](DESIGN.md) · [Plan](PLAN.md) · [Status](STATUS.md)\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

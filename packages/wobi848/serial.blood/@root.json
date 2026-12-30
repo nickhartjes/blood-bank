@@ -1,0 +1,46 @@
+{
+  "key": "wobi848/serial.blood",
+  "owner": "Wobi848",
+  "repo": "serial.blood",
+  "path": "",
+  "repo_id": 1517273238,
+  "first_party": false,
+  "name": "serial",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Serial ports for Blood on Linux: open, set, read, write and list them, at any speed, without stty or C code. Pre-alpha.",
+  "topics": [
+    "blood-lang",
+    "linux",
+    "rs485",
+    "serial-port"
+  ],
+  "default_branch": "main",
+  "latest_sha": "cfba1b4fda0d2313aa76d40e92bdbdd00b26d7a8",
+  "latest_commit": 1798615560,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# serial.blood\n\nSerial ports for [Blood](https://github.com/anomalyco/blood), in Blood alone: no `stty` or other program, no C code.\nThe speed is a number, so 76800 or 250000 baud work if the adapter can make them.\n\n**State: pre-alpha, Linux and Windows, built with Blood 0.0.26.** Tested on x86-64 with WCH CH343 and CH340 RS-485\nadapters up to 115200 baud. Not tested: arm64, other adapters and drivers (FTDI, CP210x), faster speeds, a long line,\nRS-485 mode, control lines on wires. What is new: [CHANGELOG.md](CHANGELOG.md).\n\n## Add it to a package\n\nIt declares system calls (`ffi`), which you must allow; `.Fs` is for the list of ports:\n`blood pkg add github:Wobi848/serial.blood@v0.3.0 --name serial --caps Fs --allow-ffi`, or by hand:\n\n```text\nPackage {\n    name: \"app\"\n    entry: \"app.main\"\n    caps: [.Fs, .Stdio]\n    deps: [Dep { name: \"serial\", source: .Git { url: \"https://github.com/Wobi848/serial.blood.git\", tag: \"v0.3.0\" }, caps: [.Fs], allow_ffi: true }]\n}\n```\n\n## Open, write, read, close\n\nA `Port` has one owner and must be closed: `defer`. `write` hands the octets to the driver, `drain` waits until it\nhas sent them. `read` waits for the first octet at most the time given, appends what arrived (at most 4096 a call)\nand returns 0 if nothing came; a message may come in pieces. Provide `serial.System` once, around the code.\n\n```rust\n/// Sends a question and returns what came back until the line was quiet for 100 ms.\nfn ask(path: str, question: [u8]) -> std.bytes.Bytes needs { serial.System, std.sys.Poll } fails { serial.Error } {\n    let port = serial.open(path, serial.Settings { baud: 38400 })?\n    defer port.close()\n    port.write(question, 1_000_000_000)?\n    port.drain()?\n    let answer = std.bytes.Bytes.new()\n    let wait_ns: u64 = 1_000_000_000\n    while answer.len() < 4096 && port.read(mut answer, wait_ns)? > 0 { wait_ns = 100_000_000 }\n    answer\n}\n\npub fn main() needs { std.sys.Stdio, std.sys.Poll } fails { std.sys.IoError } {\n    provide { serial.System } {\n        match try { ask(\"/dev/ttyUSB0\", std.bytes.of_str(\"hello\\n\"))? } {\n            .Ok(answer) => std.sys.Stdio.write_out(\"${answer.len()} octets\\n\")?\n            .Err(error) => std.sys.Stdio.eprintln(advice(error))\n        }\n    }\n}\n```\n\n`Settings { baud: 38400 }` is 8N1 without flow control; `port.change` sets it anew. The rest:\n- `data_bits` `.Five` to `.Eight`, `parity` `.None`, `.Even`, `.Odd`, `.Mark`, `.Space`, `stop_bits` `.One`, `.Two`.\n- `flow` `.RtsCts` or `.XonXoff` (not for binary data: takes out 0x11 and 0x13). Both test adapters ignored a 0x13.\n- `line_errors: .Marked` marks wrong parity, frame errors and breaks where the driver reports them (neither test adapter\n  did); `MarkDecoder` takes the marks apart. `hang_up_on_close: true` lowers DTR and RTS on close.\n- `set_rts`, `set_dtr`, `input_lines` (CTS, DSR, DCD, RI); opening a port raises DTR and RTS.\n- `input_waiting` (Linux counts at most 4095), `output_waiting` (what the driver says is still to send).\n- `set_break(true)` holds the line until `set_break(false)`. `drain` first: a break may destroy octets on their way.\n- `set_rs485(.Some(serial.Rs485 {}))`, `rs485`: Linux's RS-485 mode. Stays on after `close`; while on, `set_rts`, `set_dtr` do nothing.\n\n## List the ports\n\n`serial.list_ports()` opens no port; USB adapters first. `serial.list()` needs no `serial.System`, but is Linux only.\nA `PortInfo` has `path`, `usb`, `manufacturer`, `product`, `serial_number`, `vendor_id`, `product_id` and `by_id`.\n\n```rust\nfn print_ports() needs { serial.System, std.sys.Fs, std.sys.Stdio } fails { serial.Error, std.sys.IoError } {\n    for port in serial.list_ports()? {\n        let name = port.product ?? \"\"\n        std.sys.Stdio.write_out(\"${port.path}  $name\\n\")?\n    }\n}\n```\n\n## port_tool and Windows\n\n[examples/port_tool](examples/port_tool): `list`, `lines PORT` (switches RTS and DTR), `listen`, `loop` (TX joined to\nRX) and `pair PORT_A PORT_B` (two joined adapters). `loop` and `pair` **send**: not on a plant, nor `lines`. On Windows\na `path` is a COM port such as `COM3`. `.Marked` and `hang_up_on_close` are `Refused`, the RS-485 mode is `Unsupported`,\nas is `set_rts` with `.RtsCts`. `write` returns only when nearly all is sent: give it the time the octets take and a\nmargin. A port in use and a missing right are both `InUse`. Untried: unplugging, flow control, breaks, inputs.\n\n## Errors\n\nErrors are values of `serial.Error`, never ready-made texts. What to tell the user is up to the program:\n\n```rust\nfn advice(error: serial.Error) -> str {\n    match error {\n        .NotFound => \"no such port: is the adapter plugged in?\"\n        .Denied => \"not allowed: add your user to the group dialout (or uucp), then log in again\"\n        .InUse => \"the port is in use: stop the other program (ModemManager and serial monitors take ports)\"\n        .NotSerial => \"that path is no serial port\"\n        .Unsupported => \"the driver or the port cannot do this\"\n        .Refused { setting } => \"the driver does not take this setting: $setting\"\n        .Disconnected => \"the port is gone: close it, then open it again once it is back\"\n        .WriteTimeout { written } => \"the line took nothing more after $written octets\"\n        .System { code } => \"the operating system reports error $code\"\n    }\n}\n```\n\n- **Denied** (Linux): `sudo usermod -aG dialout \"$USER\"` (`uucp` on some distributions), then log in again.\n- **InUse** (Linux): a program with neither a lock nor `TIOCEXCL` is not noticed if it came first; root is not kept out.\n- **Unsupported** is not certain: some drivers accept a call and do nothing. **Refused:** settings are read back, speed ±2 %.\n  After a failed `change` or `set_rs485` set them again.\n\n## Limits\n\n- `read` and `write` have your limit (that of `write` starts again whenever the port takes something). `drain`,\n  `set_break(true)` and `close` wait for the line without one; `close` usually at most 30 s.\n- With flow control the other end can stop the line: then `drain` and `set_break(true)` can wait forever.\n  `output_waiting` lets you look first; `discard_output` before `close` works on `cdc_acm`, not on `ch341`.\n- `drain` can return early (70 ms at 9600 baud): allow for that before you switch the direction of the line.\n- Opening discards what had arrived. A wrong parity may arrive as 0 or unchanged: only your checksum finds it.\n- `Settings.duration_ns` and `bit_time_ns` give the time octets or bit times take (Modbus RTU, MS/TP).\n\nMore: [docs/concept.md](docs/concept.md). To work on it: `blood check && blood lint && blood test`. MIT, see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "wobi848/bacnet.blood/examples/reader",
+    "wobi848/bacnet.blood/mstp"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

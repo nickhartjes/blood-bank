@@ -1,0 +1,60 @@
+{
+  "key": "vampirichq/vamp_mysql",
+  "owner": "VampiricHQ",
+  "repo": "vamp_mysql",
+  "path": "",
+  "repo_id": 1517144807,
+  "first_party": false,
+  "name": "vamp_mysql",
+  "version": "0.0.1",
+  "toolchain": null,
+  "caps": [
+    "Clock"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Vampiric MySQL adapter for Blood sql.Db with prepared statements, transactions and verified TLS",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0745c34f4554d001a78a0cff8d835343f42e53d1",
+  "latest_commit": 1798598811,
+  "versions": [
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# vamp_mysql\n\nUse Blood’s `sql.Db` API with MySQL. The adapter is written in Blood 0.0.24 and links to MariaDB Connector/C 3.x for the MySQL wire protocol. Each `Open` layer owns one connection. Queries use the connector’s [prepared statement parameter bindings](https://mariadb.com/docs/connectors/mariadb-connector-c/api-prepared-statement-functions/mysql_stmt_bind_param) and [result bindings](https://mariadb.com/docs/connectors/mariadb-connector-c/api-prepared-statement-functions/mysql_stmt_bind_result).\n\n## Install\n\nInstall MariaDB Connector/C with its development library (`libmariadb`). This experimental release targets little-endian LP64 systems. Tests used Linux x86-64, Connector/C 3.4.12 and MySQL 8.4.13. The native binding layout is specific to Connector/C. Do not substitute Oracle’s `libmysqlclient`.\n\n```sh\nblood pkg add github:VampiricHQ/vamp_mysql@v0.0.1 --caps Clock --allow-ffi\n```\n\nUse the standard `sql` package in your app. Review native access before linking. The connector has access to the network, Unix sockets and the CA files you configure.\n\n## Query a table\n\n```blood\npriv fn event_title(config: vamp_mysql.Config, id: i64) -> str fails { sql.Error } {\n    provide { vamp_mysql.Native } {\n        provide { vamp_mysql.Open(config) } {\n            sql\"SELECT title FROM events WHERE id = $id\".scalar<str>()?\n        }\n    }\n}\n```\n\nYour app supplies the password from its secret store. Use a local Unix socket or a verified TLS endpoint. Choose the database, host, CA file and user from trusted server configuration.\n\n```blood\nlet local = vamp_mysql.Config {\n    endpoint: .Socket(\"/run/mysqld/mysqld.sock\"),\n    database: \"garden\", user: \"garden\", password,\n}\n```\n\nFor a managed MySQL database such as RDS or Aurora MySQL, pass the database endpoint hostname and the provider’s current trusted CA bundle. The example uses a reserved hostname. Cloud deployments have not been tested.\n\n```blood\nlet remote = vamp_mysql.Config {\n    endpoint: .Tls { host: \"db.example.org\", port: 3306, ca: \"/etc/garden/db-ca.pem\" },\n    database: \"garden\", user: \"garden\", password,\n    timeout_seconds: 5,\n}\n```\n\nTCP requires TLS with certificate verification. The connector disables automatic reconnection and local file loading. The timeout applies to connect, read and write operations.\n\n## Transactions\n\nKeep a connection open for the lifetime of one database worker. Use a separate layer for each independent worker. Database calls block the calling worker. Typed SQL interpolation binds values, including text containing quotes, Unicode and embedded NUL bytes. For `sql.exec`, use `?` markers and a separate array of `sql.Val` values. Keep identifiers and SQL structure in application code.\n\n```blood\npriv fn reserve(id: i64) -> i64 needs { sql.Db } fails { sql.Error } {\n    sql.tx_write(|mut tx: sql.Tx| -> i64 {\n        tx.exec(sql\"UPDATE events SET seats = seats - 1 WHERE id = $id AND seats > 0\")?\n    })?\n}\n```\n\nUse InnoDB. A failed statement in a managed transaction requires a full rollback. Other work cannot use that connection until the transaction finishes. Managed savepoints support explicit rollback before errors. Deferred and immediate modes both start a regular MySQL transaction. Exclusive mode is unsupported.\n\n## Boundaries\n\n- Issue one statement per call, including `exec_script`. DDL runs outside managed transactions because MySQL can commit it implicitly. Use MySQL-specific schema changes. This adapter does not generate or convert application migrations.\n- Queries begin with a supported SQL verb. Stored procedures, session commands, leading comments, multi-statement scripts and raw transaction controls are outside this release.\n- Binary columns return bytes. Integer columns, including booleans, return signed 64-bit integers. Floating-point columns return doubles. Exact decimals and date/time fields return text. SQL NULL is preserved.\n- Limits are 256 parameters, 1 MiB of statement text, 16 MiB of parameter storage including alignment, 64 result columns, 64 KiB per result field, 16 MiB total result payload and 50,000 rows. Oversized fields return a decoding error. Select smaller projections and use pagination.\n- There is no automatic connection pool, failover, IAM token generator or retry policy. Replace a disconnected layer and decide at the application boundary whether an operation is safe to retry.\n\n## Verify\n\nRun `blood check --frozen`, `blood lint` and `blood test --engine native`. Live tests are opt-in and use connection-local temporary tables. Run them only against a disposable MySQL instance.\n\n- Set `VAMP_MYSQL_TEST_SOCKET` to a private, isolated MySQL Unix socket with a database named `vamp_fixture` and a fixture-only local root account without a password. Disable networking on this instance.\n- For the separate TLS test, set `VAMP_MYSQL_TEST_TLS_PORT`, `VAMP_MYSQL_TEST_CA` and `VAMP_MYSQL_TEST_PASSWORD`. The fixture connects to 127.0.0.1 as `fixture` and requires a certificate for that address. It checks that an unavailable CA is rejected first.\n\nMIT licensed.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "vampirichq/nightwire/clients/mysql",
+    "vampirichq/coven/clients/mysql",
+    "vampirichq/fangmates/clients/mysql",
+    "vampirichq/vampiric.dev/benchmarks/database/mysql",
+    "vampirichq/hemocortex/bench/journeys",
+    "vampirichq/hemocortex/bench/preview"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "key": "danieljohnmorris/valve",
+  "owner": "danieljohnmorris",
+  "repo": "valve",
+  "path": "",
+  "repo_id": 1515844159,
+  "first_party": false,
+  "name": "valve",
+  "version": "0.3.0",
+  "toolchain": "0.0.26",
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood, zero-capability (caps: []) RBAC, ABAC, and Google Zanzibar-style ReBAC authorization engine",
+  "topics": [
+    "abac",
+    "authorization",
+    "blood",
+    "blood-lang",
+    "blood-so",
+    "casbin",
+    "rbac",
+    "rebac",
+    "zanzibar"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d243e000c726411391b52671ba45aaca3964960a",
+  "latest_commit": 1798582237,
+  "versions": [
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# valve\n\n[![CI](https://github.com/danieljohnmorris/valve/actions/workflows/ci.yml/badge.svg)](https://github.com/danieljohnmorris/valve/actions/workflows/ci.yml)\n[![blood.so](https://img.shields.io/badge/blood.so-listed-dc1f3a)](https://blood.so/project/danieljohnmorris--valve/?utm_source=github&utm_medium=badge)\n[![Blood](https://img.shields.io/badge/blood-0.0.26-8B0000)](https://blood-lang.org)\n[![Capabilities](https://img.shields.io/badge/caps-none%20(%5B%5D)-brightgreen)](./package.blood)\n[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)\n\n**Zero-capability (`caps: []`), pure-Blood RBAC, ABAC, and Google Zanzibar-style ReBAC authorization engine for [Blood](https://github.com/anomalyco/blood) (`v0.0.26`).**\n\n`valve` performs deterministic, in-memory authorization evaluation with **zero host capabilities** and **zero FFI** required in `package.blood`.\n\n## Features\n\n- **Zero host capabilities (`caps: []`):** Pure in-memory computation—no filesystem, network, clock, or FFI grants required.\n- **Indexed multi-tenant RBAC (`RoleGraph`):** Transitive role inheritance with enforced `role:` namespace separation, O(1) link deduplication, adjacency-indexed BFS with independent depth/visited/edge-work budgets, fail-closed on incomplete closure, and `role_chain_explain`.\n- **Three-valued ABAC (`Predicate` + `AttrBag`):** Bounded-depth, bounded-node, bounded-payload attribute predicates (`Eq`, `Neq`, `Lt`, `Lte`, `Gt`, `Gte`, `Contains`, `And`, `Or`, `Not`) with strict `Match` / `NoMatch` / `Indeterminate` semantics and step budgets enforced even on standalone `eval_predicate` calls.\n- **Indexed, tenant-scoped Zanzibar ReBAC (`RebacGraph`):** Typed `EntityRef` (`kind:id`) tuples indexed by `(tenant, object, relation)` so unrelated tenants' tuples are never scanned during `check_explain` or `list_objects`, shared `Implies` and typed `TupleToUserset` schema rewrites, explicit opt-in direct public wildcards (`set_public_wildcards(true)`), structured `ProofStep` traces, explicit `RebacOutcome`, and fallible `list_objects` (never silently truncates).\n- **Field-specific selectors & ReDoS-proof matcher:** Install-time validated selectors for subjects, domains, canonical path patterns (`/api/v1/*`, `/orgs/:org_id/members`), opaque object IDs, and iterative worst-case `O(N * M)` action globs (`read:*`).\n- **Conflict resolution & explainability:** `DenyOverrides` (default), `AllowOverrides`, and `PriorityOrder`, with allocation-lean `enforce` and full-trace `enforce_explain`.\n- **Transactional Cedar-style policy DSL (`load_cedar_into` / `load_cedar`):** Additive policy frontend supporting `@id(\"...\")`, `permit(...)` / `forbid(...)`, `principal` / `action` / `resource` (`==`, `in`, unconstrained), `when { ... }` / `unless { ... }` (`&&`, `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `has`, `.contains(...)`, `principal.*` / `resource.*` / `context.*` refs), `//` and `/* */` comments, and strict bounded parsing compiling directly into `PolicyRule` + three-valued `Predicate` with fail-closed deny overrides.\n- **Transactional CSV interchange (`load_csv` / `dump_csv`):** Strict 6-field `p` and 4-field `g` records with pre-commit staging, collision-safe ID allocation, and infallible commit. `dump_csv` refuses to silently strip ABAC conditions, non-zero priorities, or non-default strategies.\n\n## Install\n\n```sh\nblood pkg add github:danieljohnmorris/valve@v0.3.0\n```\n\nOr in `package.blood`:\n\n```blood\ndeps: [\n    Dep {\n        name: \"valve\"\n        source: .Git { url: \"https://github.com/danieljohnmorris/valve.git\", tag: \"v0.3.0\" }\n        caps: []\n    }\n]\n```\n\n## Quick start\n\n### Multi-tenant RBAC + ABAC (`Enforcer`)\n\n```blood\nlet e = valve.Enforcer.new()\ne.add_role(\"alice\", \"role:admin\", \"org_1\")?\ne.add_role(\"role:admin\", \"role:editor\", \"org_1\")?\n\ne.add_policy(valve.PolicyRule.allow(\"p1\", valve.PolicyTarget {\n    subject: \"role:editor\"\n    domain: \"org_1\"\n    object: \"/docs/*\"\n    action: \"write\"\n}))?\ne.add_policy(valve.PolicyRule.deny(\"p2\", valve.PolicyTarget {\n    subject: \"alice\"\n    domain: \"org_1\"\n    object: \"/docs/locked\"\n    action: \"write\"\n}))?\n\nassert e.enforce(valve.Request.of(valve.PolicyTarget {\n    subject: \"alice\"\n    domain: \"org_1\"\n    object: \"/docs/spec\"\n    action: \"write\"\n}))\n\nlet denied = e.enforce_explain(valve.Request.of(valve.PolicyTarget {\n    subject: \"alice\"\n    domain: \"org_1\"\n    object: \"/docs/locked\"\n    action: \"write\"\n}))\nassert !denied.allowed\nassert denied.matched_rule_id == .Some(\"p2\")\n```\n\n### Tenant-scoped Zanzibar ReBAC (`RebacGraph`)\n\n```blood\nlet g = valve.RebacGraph.new()\nlet alice = valve.EntityRef.new(\"user\", \"alice\")\nlet team_eng = valve.EntityRef.new(\"team\", \"eng\")\nlet folder_specs = valve.EntityRef.new(\"folder\", \"specs\")\nlet doc42 = valve.EntityRef.new(\"doc\", \"42\")\n\ng.add_rule(.Implies { object_type: \"doc\", from_relation: \"editor\", grants_relation: \"viewer\" })?\ng.add_rule(.TupleToUserset {\n    object_type: \"doc\"\n    relation: \"editor\"\n    tupleset_relation: \"parent\"\n    parent_type: \"folder\"\n    computed_relation: \"editor\"\n})?\n\ng.add_tuple(valve.Tuple.direct(\"acme\", team_eng, \"member\", alice))?\ng.add_tuple(valve.Tuple.userset(\"acme\", folder_specs, \"editor\", team_eng, \"member\"))?\ng.add_tuple(valve.Tuple.direct(\"acme\", doc42, \"parent\", folder_specs))?\n\nassert g.check(\"acme\", alice, \"viewer\", doc42)\nassert !g.check(\"other_corp\", alice, \"viewer\", doc42)\n```\n\n## Security model & trust boundaries\n\n- **Fail-closed evaluation:** Unmatched requests, invalid/wildcard concrete fields, non-canonical paths (`..`, `.`, `//`, `\\`, `?`, `#`), concrete subjects using the reserved `role:` prefix, RBAC depth/visited/edge exhaustion, and indeterminate conditional `Deny` predicates (under **all** combining strategies, including `AllowOverrides` and `PriorityOrder`) all evaluate to `allowed: false`.\n- **Three-valued ABAC:** Missing attributes, incompatible `AttrValue` variants, oversized attribute payloads, or evaluation step overflow return `PredicateResult.Indeterminate`. `Not(Indeterminate)` remains `Indeterminate`.\n- **Caller responsibilities (authentication & provenance):** `valve` evaluates supplied facts; it does not authenticate principals or verify attribute provenance. Callers must authenticate `request.subject` and `request.domain`, normalize/percent-decode URL paths before calling `valve`, and ensure security-sensitive `subject_attrs`, `resource_attrs`, and `env_attrs` come from trusted sources rather than untrusted request input.\n- **ReBAC schema trust boundary:** Tuples are strictly tenant-isolated (both logically and via per-tenant index keys), while `RelationRule` rewrite schemas are shared across the `RebacGraph` instance. Use separate `RebacGraph` instances if tenants administer independent schemas.\n- **CSV interchange scope:** `load_csv` / `dump_csv` are a basic ACL/RBAC policy interchange format (not a full `Enforcer` snapshot: custom policy IDs and `RoleGraph` traversal limits are not encoded in CSV). Store ABAC or custom-strategy policies in structured storage.\n\n## API overview\n\n| Module | Key types & functions |\n| :--- | :--- |\n| [enforcer.blood](./enforcer.blood) | `Enforcer`, `PolicyTarget`, `PolicyRule`, `Request`, `Decision`, `enforce`, `enforce_explain`, `batch_enforce` |\n| [rbac.blood](./rbac.blood) | `RoleGraph`, `RoleLink`, `RoleChainOutcome`, `with_limits`, `with_work_limits`, `inherited_roles`, `role_chain_explain` |\n| [abac.blood](./abac.blood) | `AttrBag`, `AttrValue`, `ValueRef`, `Predicate`, `PredicateResult`, `validate_predicate`, `eval_predicate` |\n| [rebac.blood](./rebac.blood) | `RebacGraph`, `EntityRef`, `Tuple`, `RelationRule`, `ProofStep`, `RebacOutcome`, `set_public_wildcards`, `check`, `check_explain`, `list_objects` |\n| [matcher.blood](./matcher.blood) | `is_canonical_path`, `is_valid_path_pattern`, `match_object`, `match_action`, `match_domain` |\n| [cedar.blood](./cedar.blood) | `load_cedar_into`, `load_cedar`, `MAX_CEDAR_BYTES`, `MAX_CEDAR_TOKENS`, `MAX_CEDAR_POLICIES`, `MAX_CEDAR_DEPTH`, `MAX_CEDAR_EXPR_NODES` |\n| [codec.blood](./codec.blood) | `load_csv`, `dump_csv`, `MAX_CSV_BYTES`, `MAX_CSV_RECORDS` |\n| [error.blood](./error.blood) | `ROLE_PREFIX`, `Error`, `Effect`, `CombineStrategy` |\n\n## Benchmarks\n\nMeasured with `blood run --release` on Apple M3 Max (single-threaded, `blood 0.0.26`):\n\n| Workload | Throughput | Latency |\n| :--- | ---: | ---: |\n| **ABAC `enforce`** (3-clause three-valued predicate + `/docs/:id`) | **~2,720,000 ops/s** | ~0.37 µs/op |\n| **Zanzibar ReBAC 4-hop `check`** (503 tuples across 501 tenants) | **~1,084,000 ops/s** | ~0.92 µs/op |\n| **Multi-tenant RBAC `enforce`** (50 rules, 3-hop role chain, `/docs/*`) | **~144,000 ops/s** | ~6.9 µs/op |\n\n## Verification\n\n```sh\nblood check --all-errors\nblood lint\nblood test\nBLOOD_RT_SCRUB=1 BLOOD_RT_NOCACHE=1 blood test --release\n```\n\n## Contributing & Security\n\n- See [CONTRIBUTING.md](./CONTRIBUTING.md) for local verification requirements and PR guidelines.\n- See [SECURITY.md](./SECURITY.md) for vulnerability reporting.\n\n## License\n\nMIT — Copyright (c) 2026 Daniel John Morris\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

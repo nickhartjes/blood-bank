@@ -1,0 +1,56 @@
+{
+  "key": "braedenkilburn/omarchy-sun-nightlight",
+  "owner": "BraedenKilburn",
+  "repo": "omarchy-sun-nightlight",
+  "path": "",
+  "repo_id": 1513309790,
+  "first_party": false,
+  "name": "sun_nightlight",
+  "version": "0.2.0",
+  "toolchain": "0.0.25",
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Process",
+    "Stdio"
+  ],
+  "entry": "sun_nightlight.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Turns Omarchy's Night Light on at sunset and off at sunrise. Offline, native, and written in Blood.",
+  "topics": [
+    "arch-linux",
+    "blood",
+    "blood-lang",
+    "blue-light-filter",
+    "hyprland",
+    "hyprsunset",
+    "linux",
+    "night-light",
+    "omarchy",
+    "sunrise-sunset",
+    "systemd",
+    "wayland"
+  ],
+  "default_branch": "main",
+  "latest_sha": "13fa0be2e869ea00d00d10ad1aefa27eb5735fc2",
+  "latest_commit": 1798398253,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# 🌅 omarchy-sun-nightlight\n\n**[Omarchy](https://omarchy.org)'s Night Light, on at sunset and off at sunrise, wherever you are.**\n\n![Animation of one day: at noon the schedule is updated, at sunset the screen turns warm, and at sunrise it turns back](docs/demo.gif)\n\n<sub>An illustration with New York's times. The tint is the one hyprsunset applies at 4000K.</sub>\n\nOmarchy's Night Light can follow a schedule, but only at fixed times. This keeps those times at your real sunrise\nand sunset, all year.\n\n- **Uses the location you already set** for Omarchy's weather.\n- **Works offline.** It calculates the sun's position with NOAA's solar equations.\n- **Keeps the Night Light toggle working**, and the bar icon up to date.\n- **Leaves your config alone**, apart from the two `time` lines. It works with one day and one night profile, and a\n  symlinked config stays a symlink.\n\n## Why Blood?\n\nIt's written in [Blood](https://github.com/anomalyco/blood), which compiles to a small native program. There's no\nruntime to start and no garbage collector.\n\n| One full run | |\n|---|---|\n| Time | **0.8 ms** |\n| Peak memory | **2.1 MB** |\n| Heap allocations | **21**, 2.6 KiB in total |\n| Program size | **545 KB** |\n\nFor scale, `console.log(\"hi\")` in Bun 1.5 took 3.3 ms and 12 MB on the same laptop, using a 143 MB runtime.\n\n<sub>Measured on an M1 running Arch Linux ARM, with Blood 0.0.24. Time and memory are medians of five runs in which the\nschedule was already up to date, so they don't include restarting hyprsunset. Allocations are from\n`blood profile --alloc`.</sub>\n\nWould you notice the difference in something that runs once a day? No. But Blood helps in a way that matters more:\n**the compiler checks what the program is allowed to touch.** [`package.blood`](package.blood) lists all of it:\n\n```blood\ncaps: [.Clock, .Env, .Fs, .Process, .Stdio]\n```\n\nThere's no `.Net`, so code here that opens a network connection doesn't compile. The program reads your home's\ncoordinates, and that's a good reason to want this checked. (`.Process` is there to run one command, `systemctl`.)\n\nFailures are part of each function's type too, so the compiler makes the code handle a missing location, an odd config\nfile or a polar night with no sunrise.\n\n## Install\n\nYou need Omarchy, on x86_64 or aarch64. To upgrade, see the [changelog](CHANGELOG.md).\n\n1. Set your location, if you haven't already. It has to include coordinates:\n\n   ```sh\n   omarchy weather location --set Home 40.7128,-74.0060\n   ```\n\n2. Download and install the program, or [build it yourself](#build-it-yourself):\n\n   ```sh\n   curl -fL \"https://github.com/BraedenKilburn/omarchy-sun-nightlight/releases/latest/download/sun-nightlight-linux-$(uname -m).tar.gz\" | tar xz\n   cd sun-nightlight\n   install -Dm 755 sun-nightlight ~/.local/bin/sun-nightlight\n   ```\n\n3. Add the day and night profiles. This replaces `hyprsunset.conf` and keeps a backup:\n\n   ```sh\n   cp --backup=numbered hyprsunset.conf ~/.config/hypr/hyprsunset.conf\n   ```\n\n4. Start it now and at every login:\n\n   ```sh\n   mkdir -p ~/.config/systemd/user\n   cp -r systemd/. ~/.config/systemd/user/\n   systemctl --user daemon-reload\n   systemctl --user enable --now hyprsunset.service sun-nightlight.service sun-nightlight.timer sun-nightlight-icon.service\n   ```\n\nTo see the times it picked, run `journalctl --user -u sun-nightlight`.\n\n### Build it yourself\n\nThis needs [Blood](https://github.com/anomalyco/blood), in the version `package.blood` names, and Clang 16 or newer. Do this in place of step 2:\n\n```sh\ngit clone https://github.com/BraedenKilburn/omarchy-sun-nightlight\ncd omarchy-sun-nightlight\nblood build sun_nightlight.main -o sun-nightlight\ninstall -Dm 755 sun-nightlight ~/.local/bin/sun-nightlight\n```\n\n## Use\n\n- **Toggle Night Light** as usual. Your choice lasts until the next sunrise or sunset, the noon update, or a login.\n- **Change the warmth** with `temperature` in `~/.config/hypr/hyprsunset.conf`, then run\n  `systemctl --user restart hyprsunset`.\n- **After moving**, set the new weather location and run `systemctl --user start sun-nightlight`.\n- **After `omarchy refresh hyprsunset`**, repeat step 3 of the install and run `systemctl --user start sun-nightlight`.\n  That command puts back Omarchy's own config, which has no night profile.\n\n## How it works\n\n| Part | Job |\n|---|---|\n| `sun-nightlight` | Works out the next sunrise and sunset, writes them to `hyprsunset.conf`, and restarts hyprsunset if they changed |\n| `sun-nightlight.timer` | Runs it every day at noon, or on waking if the computer slept through noon. It also runs at login |\n| `hyprsunset.service` | Comes with hyprsunset, and does the switching |\n| `sun-nightlight-icon.service` | Watches hyprsunset's log and refreshes the bar icon after each switch, and once a minute in case it missed one |\n\nIf the sun doesn't rise or set in the next day, the schedule is left as it was.\n\n## Uninstall\n\n```sh\nsystemctl --user disable --now sun-nightlight.timer sun-nightlight.service sun-nightlight-icon.service hyprsunset.service\nrm ~/.local/bin/sun-nightlight ~/.config/systemd/user/sun-nightlight{.service,.timer,-icon.service}\nrm ~/.config/systemd/user/hyprsunset.service.d/single.conf\nsystemctl --user daemon-reload\n```\n\n## Develop\n\n```sh\nblood test\nblood check && blood lint\n```\n\n[`sun.blood`](sun.blood) has the solar maths, [`config.blood`](config.blood) edits the config, and\n[`main.blood`](main.blood) connects them. The tests compare the results with published times for New York, Sydney and\nLondon. [`docs/demo.ts`](docs/demo.ts) draws the animation.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

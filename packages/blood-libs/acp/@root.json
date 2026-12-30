@@ -1,0 +1,69 @@
+{
+  "key": "blood-libs/acp",
+  "owner": "Blood-Libs",
+  "repo": "acp",
+  "path": "",
+  "repo_id": 1517578463,
+  "first_party": false,
+  "name": "acp",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "jsonrpc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) sans-I/O Agent Client Protocol (ACP v1) SDK with BFS model checking",
+  "topics": [
+    "acp",
+    "ai-agents",
+    "blood",
+    "blood-lang",
+    "json-rpc",
+    "wasm32",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "dbaf4cd06f62b7d94ee36341cb57acebd0f9112a",
+  "latest_commit": 1798605206,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `acp` — Agent Client Protocol SDK for Blood (v0.0.26)\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/acp@v0.1.0` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nPure-Blood, zero-`unsafe`, capability-free (`caps: []`), WASM-ready, sans-I/O implementation of the **Agent Client Protocol (ACP v1)** — a clean-room Blood port of [`agentclientprotocol/rust-sdk`](https://github.com/agentclientprotocol/rust-sdk) following the sans-I/O architecture of Blood's official `pkg/mcp` and `pkg/jsonrpc`.\n\n## Highlights\n\n- **Core `caps: []`, `0 unsafe`, WASM-ready:** No ambient I/O, no FFI, no hidden threads, no process spawning in the core SDK.\n- **Two clean architectural layers:**\n  1. **ACP v1 Wire Schema + JSON-RPC 2.0 Bidirectional Codec + Bounded NDJSON Framing:** Faithful wire-format compatibility with `agent-client-protocol-schema` v1.26.1 (`ProtocolVersion` `u16`, tagged unions, flattened `ToolCallUpdate`, untagged `McpServer.Stdio` & `AuthMethod.Agent` fallbacks, default omission on `ToolCall`, `default_on_null!` response compatibility, tri-state `std.FieldPatch` in `SessionInfoUpdate`, `_meta` validation, and bounded O(1) discard `LineFramer`).\n  2. **Sans-I/O State Machines (`ClientSession`, `AgentSession`) + Generic Transport (`service AcpTransport` / `layer LoopbackTransport`):** Bidirectional `RequestCorrelator`, handshake ordering (`initialize` → `session/*`), auth gating (`-32000`), capability validation, single-active-prompt-per-session enforcement, full mid-prompt Agent → Client callbacks (`session/request_permission`, `fs/*`, `terminal/*`), spec-compliant `session/cancel` auto-cancelling pending permissions, `$/cancel_request` cooperative cancellation, and deterministic in-memory E2E testing via `provide { LoopbackTransport }`.\n- **Formally verified with `pkg/verify`:** Exhaustive BFS finite-state model check (`verify.spec`) + live SUT conformance (`sp.conform`) directly driving real `ClientSession` and `AgentSession`, plus randomized `verify.property` tape tests over NDJSON fragmentation and out-of-order correlation.\n\n## Package Layout\n\n| File | Layer | Responsibility |\n| --- | --- | --- |\n| `package.blood` | Manifest | `name: \"acp\"`, `caps: []`, deps: `jsonrpc` (+ `verify` for tests) |\n| `error.blood` | Layer 1 | ACP JSON-RPC error codes (`-32700`..`-32022`), `ErrorCode`, `rpc_*` builders, SDK `Error` |\n| `meta.blood` | Layer 1 | Compact validated `Meta` (`_meta`), `RawJson`, tagged-object & `default_on_null` helpers |\n| `frame.blood` | Layer 1 | Bounded `LineFramer` (LF/CRLF, blank-line skip, O(1) overlong discard/resync, EOF flush) & NDJSON encoder |\n| `methods.blood` | Layer 1 | `ProtocolVersion` (`u16`), ACP v1 method constants, `_` extension and `$/` protocol predicates |\n| `content.blood` | Layer 1 | `Role`, `Annotations`, `ContentBlock` (`Text`, `Image`, `Audio`, `ResourceLink`, `Resource` text/blob) |\n| `plan.blood` | Layer 1 | `Plan`, `PlanEntry`, `PlanUpdate` (`Items`/`Markdown`), `PlanRemoved`, `PlanCapabilities` |\n| `tool_call.blood` | Layer 1 | `ToolKind`, `ToolCallStatus`, `ToolCall`, `ToolCallUpdate`, `ToolCallContent` (`Content`/`Diff`/`Terminal`/`Session`), `apply_update`/`from_update`/`to_update` |\n| `mcp.blood` | Layer 1 | `McpServer` (`Stdio` untagged/explicit, `Http`, `Sse`, `Acp`), `EnvVariable`, `HttpHeader` |\n| `schema_agent.blood` | Layer 1 | Agent-side types: `Initialize*`, `Authenticate*`, `Logout*`, `AuthStatus*`, `SessionMode*`, `SessionConfig*`, `New/Load/Resume/Close/List/Delete/SetTitle` session RPCs, `Prompt*`, `StopReason`, `Cancel*` |\n| `schema_client.blood` | Layer 1 | Client-side types: `SessionNotification`, all 13 `SessionUpdate` variants, `RequestPermission*`, `ReadTextFile*`, `WriteTextFile*`, `Create/Output/WaitForExit/Kill/Release` terminal RPCs, `Ext*` |\n| `wire.blood` | Layer 1 | Bidirectional JSON-RPC 2.0 request/response/notification codecs over `pkg/jsonrpc` |\n| `correlator.blood` | Layer 2 | `CallId`, `Outbound`, `ReplyStatus`, bounded bidirectional `RequestCorrelator` |\n| `session_agent.blood` | Layer 2 | Sans-I/O `AgentSession` state machine (`AgentPhase`, `AgentEvent`) |\n| `session_client.blood` | Layer 2 | Sans-I/O `ClientSession` state machine (`ClientPhase`, `ClientEvent`) |\n| `transport.blood` | Layer 2 | `service AcpTransport`, `service LoopbackControl`, `layer LoopbackTransport`, `ClientTransport`, `AgentTransport` |\n| `*_tests.blood` | Tests | `frame_tests`, `schema_tests`, `session_tests`, `e2e_loopback_tests`, `model_tests` |\n\n## Quick Start (End-to-End over `LoopbackTransport`)\n\n```blood\nprovide { acp.LoopbackTransport } {\n    let client = acp.ClientSession.new(acp.ClientSession.Config.new(\"my-ide\", \"0.1.0\"))?\n    let agent = acp.AgentSession.new(acp.AgentSession.Config.new(\"my-agent\", \"0.1.0\"))?\n    let ct = acp.ClientTransport.new()?\n    let at = acp.AgentTransport.new()?\n\n    // 1. Handshake: Client sends initialize -> Agent negotiates version & replies\n    let init_call = client.initialize()?\n    let _ = ct.flush(mut client)?\n    if at.poll(mut agent)? is .Some(.Initialize { call, .. }) {\n        let _ = agent.reply_initialize_default(call)\n    }\n    let _ = at.flush(mut agent)?\n    assert ct.poll(mut client)? is .Some(.Initialized { call, .. }) && call == init_call\n\n    // 2. Open session & run a prompt turn with streaming SessionUpdate\n    let _ = client.new_session(acp.NewSessionRequest.new(\"/workspace\"))?\n    let _ = ct.flush(mut client)?\n    if at.poll(mut agent)? is .Some(.NewSession { call, .. }) {\n        let _ = agent.reply_new_session(call, acp.NewSessionResponse.new(\"sess_1\"))\n    }\n    let _ = at.flush(mut agent)?\n    let _ = ct.poll(mut client)?\n\n    let _ = client.prompt(acp.PromptRequest.text(\"sess_1\", \"Hello ACP\"))?\n    let _ = ct.flush(mut client)?\n    if at.poll(mut agent)? is .Some(.Prompt { call, .. }) {\n        agent.notify_session_update(acp.SessionNotification.new(\n            \"sess_1\",\n            .AgentMessageChunk(acp.ContentChunk.text(\"Hello from Blood ACP!\")),\n        ))?\n        let _ = agent.reply_prompt(call, acp.PromptResponse.new(.EndTurn))\n    }\n    let _ = at.flush(mut agent)?\n    let events = ct.drain_events(mut client)?\n    assert events.len() == 2u64\n}\n```\n\n## Building, Testing, and Linting (Blood v0.0.26)\n\nBlood v0.0.26 requires `BLOOD_DB` and `BLOOD_PKG_CACHE` to point outside the package checkout directory:\n\n```sh\nblood check\nblood test --engine vm\nblood lint\n```\n\n> **Note on VM execution for `LoopbackTransport` tests:** `LoopbackTransport` stores its in-memory pipe queues in `std.sync.Mutex<LoopbackState>` (following the same pattern as official `pkg/sql/recorder.blood`). Under `blood test --engine vm`, Blood marks `std.sync.Mutex` as `vm_safe` for taped tests (`(seed: u64, mut t: std.Tape)`), so E2E loopback tests accept `(seed, mut t: std.Tape)` and draw chunk-fragmentation sizes from `t` — testing 8 deterministic fragmentation patterns per E2E scenario completely on the VM without native toolchains.\n\n## Parity Matrix vs `agentclientprotocol/rust-sdk` (ACP v1)\n\n| Area | Status | Details |\n| --- | --- | --- |\n| Protocol version & error codes | **Complete** | `ProtocolVersion` (`u16`, `PROTOCOL_V0`/`V1`/`LATEST`), `-32700`, `-32600`, `-32601`, `-32602`, `-32603`, `-32800`, `-32000`, `-32002` (URI & sessionId), `-32003`, `-32004`, `-32022` |\n| Client → Agent lifecycle & auth | **Complete** | `initialize`, `authenticate`, `logout`, `auth/status`, `AuthMethod` (`Agent` untagged/explicit, `Terminal`), `AuthState`, `AuthAccount` |\n| Client → Agent session RPCs | **Complete** | `session/new`, `session/load`, `session/resume`, `session/close`, `session/list`, `session/delete`, `session/set_mode`, `session/set_config_option`, `session/set_title`, `session/prompt` (`StopReason`), `session/cancel` |\n| Agent → Client notifications | **Complete** | `session/update` (all 13 `SessionUpdate` variants: `UserMessageChunk`, `AgentMessageChunk`, `AgentThoughtChunk`, `ToolCall`, `ToolCallUpdate`, `Plan`, `PlanUpdate`, `PlanRemoved`, `AvailableCommandsUpdate`, `CurrentModeUpdate`, `ConfigOptionUpdate`, `SessionInfoUpdate` w/ `FieldPatch`, `UsageUpdate`), `auth/status_update` |\n| Agent → Client callbacks | **Complete** | `session/request_permission` (`Selected`/`Cancelled`), `fs/read_text_file`, `fs/write_text_file`, `terminal/create`, `terminal/output`, `terminal/wait_for_exit`, `terminal/kill`, `terminal/release` |\n| Content, MCP, Plans, ToolCalls | **Complete** | `ContentBlock` (`Text`, `Image`, `Audio`, `ResourceLink`, `Resource` text/blob), `Annotations`, `McpServer` (`Stdio`, `Http`, `Sse`, `Acp`), `Plan*`, `ToolCall*` (`apply_update`/`from_update`/`to_update`) |\n| Extensions & cancellation | **Complete** | `_`-prefixed `ExtRequest`/`ExtResponse`/`ExtNotification`, `$/cancel_request` cooperative cancellation, `_meta` object preservation |\n| Sans-I/O state machines & framing | **Complete** | `ClientSession`, `AgentSession`, `RequestCorrelator`, `LineFramer`, `service AcpTransport`, `layer LoopbackTransport`, `ClientTransport`, `AgentTransport` |\n| Formal verification | **Complete** | `verify.spec` exhaustive BFS + live `sp.conform` SUT verification + `verify.property` framing & correlator tests |\n\n### Known Scope Boundaries (Phase 2 / Host Adapters)\n\nThe following `rust-sdk` / experimental items are intentionally outside the pure `caps: []` core:\n\n- **Host-specific I/O transports:** Subprocess `stdio` spawner (`std.sys.Proc`), TCP/Unix socket, and WebSocket/HTTP transports belong in a thin capability-bearing host adapter package implementing `service AcpTransport` (analogous to `pkg/mcp/stdio/`).\n- **ACP v2 preview & unstable RFDs:** ACP v2 draft wire types, proxy conductor chains, and experimental RFD extensions (elicitation, quota/usage limits, LLM providers, cursor pagination helpers, subagent routing, MCP-over-ACP message tunnelling) are not part of stable ACP v1 and can be transported today via `ExtRequest`/`ExtNotification` (`_`-prefixed methods).\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `agent-client-protocol-schema` 1.26.1 + `serde_json` using identical fixtures, identical FNV-1a 64-bit output checksums (`1982380804412112049`), ABBA interleaving, and `5×` liveness gates. Full harness and all 14 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** Decode 600 ACP v1 JSON-RPC NDJSON frames (157 KiB: `initialize`, `session/new`, `session/prompt`, `session/update`, `fs/read_text_file`, `request_permission`), re-encode, and verify typed roundtrip.\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 1.063 ms/call | 1.578 ms/call | **Blood 1.48× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 3004 KiB | 3296 KiB | -9% |\n| **Native ELF binary** (stripped release) | 1090.3 KiB | 1434.4 KiB | -24% |\n| **Release build time** (cold) | 5.6s | 46.1s | 8.2× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 1.734 ms/call | 2.216 ms/call | **Blood 1.28× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 1091.2 KiB / **259.5 KiB** | 1006.7 KiB / 295.0 KiB | -12% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 516.9 KiB / **169.8 KiB** | 662.2 KiB / 222.0 KiB | -24% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=34 executed=34 passed=34 failed=0 skipped=0 refused=0` (3.59s) | — | 0 failed, 0 refused |\n\n> **Honest note:** Blood beats Rust on both Native (1.48×) and WASM32 (1.28×), with 24% smaller native ELF and `wasm-opt -Oz` gzipped WASM (`169.8 KiB` vs `222.0 KiB`), 9% lower RSS, and 8× faster cold compile.\n<!-- blood-libs:benchmarks:end -->\n\n## License\n\nLicensed under the Apache License, Version 2.0 ([`LICENSE`](./LICENSE)). See [`NOTICE.md`](./NOTICE.md) for upstream credits.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "key": "ibraschwan/blood-scan",
+  "owner": "ibraschwan",
+  "repo": "blood-scan",
+  "path": "",
+  "repo_id": 1511373410,
+  "first_party": false,
+  "name": "blood-scan",
+  "version": "0.1.0",
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": "bscan.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Parallel disk-usage scanner that totals folders like du and lists build and dependency folders that are usually safe to delete.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cli",
+    "disk-usage"
+  ],
+  "default_branch": "main",
+  "latest_sha": "118ffa00cb38a224236a46499a049044d96334af",
+  "latest_commit": 1798193124,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-scan\n\nA disk-usage scanner for developer machines, written in [Blood](https://github.com/anomalyco/blood).\nIt walks one or more folders in parallel, totals their size like `du`, and finds the build and\ndependency folders that are usually safe to delete: `node_modules`, Cargo `target`, `.next`,\nvirtualenvs, `__pycache__`, `DerivedData` and 16 more.\n\n```console\n$ blood-scan ~/code --top 5\nDevelopment storage in /Users/me/code\n\ntarget (Cargo)            4.8 MiB   1 folder\nnode_modules              2.9 MiB   1 folder\n.next                     1.1 MiB   1 folder\n.venv / venv            781.5 KiB   1 folder\n__pycache__              39.2 KiB   1 folder\n\nReclaimable total         9.6 MiB\nScanned                   9.6 MiB   8 files, 14 folders, 0 ms\n\nLargest folders:\n    4.8 MiB  /Users/me/code/api/target\n    ...\n```\n\nStatus: **MVP, pre-alpha** (like Blood itself). Built and tested with Blood 0.0.22 on macOS arm64.\nIt only reads; it never deletes anything.\n\n## Build\n\n```sh\nblood test                                    # unit tests (Blood)\nblood build bscan.main -o blood-scan          # release binary\npython3 tests/test_tree.py                    # black-box tests against du and a Python walk\n```\n\n## Usage\n\n```text\nblood-scan [PATH...] [--top N] [--apparent] [--json] [--du]\n```\n\n| Flag | Meaning |\n|---|---|\n| *(none)* | text report: categories, reclaimable total, scanned total, largest folders (`--top`, default 10) |\n| `--apparent` | file lengths instead of allocated blocks (like `du -A`) |\n| `--json` | the same report as one JSON object |\n| `--du` | only the total in KiB, rounded up, like `du -sk` |\n\n`PATH` defaults to `.`. Exit status: `0` ok, `2` a root couldn't be opened (the others are still\nscanned). Entries that can't be read are counted and reported, not fatal. `BLOOD_THREADS=N` sets\nthe number of worker threads (default: all cores).\n\nFolder rules: `target` counts only next to a `Cargo.toml`, `venv`/`.venv` only with a\n`pyvenv.cfg` inside, `.build` only next to a `Package.swift`. A folder inside another build folder\ncounts once, for the outer one.\n\n`examples/run-examples.sh` builds a small demo tree in a temporary folder and runs all three\noutput modes; its output is in `examples/output.txt`.\n\n## How it works\n\n* Folders are read with `openat` + `fdopendir`/`readdir` + `fstatat(AT_SYMLINK_NOFOLLOW)`\n  relative to the parent's descriptor, so there's no path re-resolution and symlinks are never\n  followed.\n* A short breadth-first phase splits the tree into about 8 × cores jobs (down to depth 4), and\n  `std.tasks.par_map_dynamic` runs them on a thread pool. Each job keeps its own totals, which\n  are merged at the end. There's no shared state while scanning.\n* Sizes are `st_blocks × 512`, as in `du`. Files with more than one hard link are counted once\n  per (device, inode). The copy with the smallest path owns the bytes, so the categories don't\n  depend on thread count or timing.\n\n## Tests\n\n* `src/scan_tests.blood` (4 tests): size formatting, argument parsing, a real temporary tree\n  with build folders and marker-file rules (`venv`/`.venv` with and without `pyvenv.cfg`), and a\n  missing root.\n* `tests/test_tree.py` is independent of the Blood code. It builds trees with hard links, an\n  unreadable folder, symlinks to files and folders, a sparse file, Unicode names, nested build\n  folders and marker-file rules. It checks the `--du` total against `du -sk`, and the totals and\n  categories against a separate Python `lstat` walk with the same hard-link rule, at 1, 3 and 10\n  threads, for allocated and apparent sizes, with two roots and with a missing root.\n\nThese tests found one real bug during development: with hard links, the category that got the\nbytes depended on which thread saw the file first. It's fixed with the smallest-path rule.\n\nA review found a second bug that the tests had missed, because the Python oracle copied it:\n`.venv` was counted as a virtualenv without checking for `pyvenv.cfg`, which this README requires.\nBoth the scanner and the oracle now check, and a test covers `.venv` with and without the file.\nThe benchmark trees have no `.venv` folders, so the benchmark results don't change.\n\n## Benchmark\n\n`benchmarks/generate-data` makes seeded synthetic trees of 100,000 files (9,180 folders, 1.1 GiB)\nand 1,000,000 files (92,486 folders, 11.1 GiB) that look like developer folders, including build\nfolders. `benchmarks/run` times each tool 10 times, interleaved, after a warm-up, and checks every\ntotal against `du -sk`. The Python scripts compute the same categories as blood-scan, and their\ncategory totals must match. Competitors: Apple `du -sk`, Python 3.9 `os.walk` + `lstat`, and\nPython `os.scandir`.\n\nResults from 2026-12-25 on an Apple M5 (10 cores, 32 GB), macOS 27, APFS, **warm page cache\nonly**. **The machine was shared with other jobs (load average ≈ 7–9)**, so absolute times are\nnoisy. Every run passed the check. Full tables are in\n[`benchmarks/results/latest.md`](benchmarks/results/latest.md).\n\n| tool | 100k files | 1M files | CPU time (1M) | peak RSS (1M) |\n|---|---:|---:|---:|---:|\n| blood-scan `--du`, all cores | 175 ms | **3.44 s** | 19.4 s | 6.1 MB |\n| blood-scan full report, all cores | **165 ms** | 4.15 s | 21.5 s | 6.2 MB |\n| blood-scan `--du`, 1 thread | 339 ms | 13.9 s | 7.4 s | 4.6 MB |\n| Apple `du -sk` | 348 ms | 15.8 s | 8.5 s | 2.0 MB |\n| Python `os.walk` | 575 ms | 17.8 s | 10.4 s | 8.9 MB |\n| Python `os.scandir` | 509 ms | 11.5 s | 8.0 s | 8.7 MB |\n\nWhat this shows and doesn't show:\n\n* With all cores, blood-scan was 2.0× faster than `du -sk` at 100k files and 4.6× faster at 1M\n  files. On one thread it was about as fast as `du` (1.0–1.1×).\n* The parallel speed-up costs CPU. At 1M files it used 2.6× the CPU time of the single-thread\n  run for a 4× shorter wall time; the kernel's file-system locks are part of the cost.\n* At 1M files the single-thread run's wall time (13.9 s) is far above its CPU time (7.4 s), and\n  so is `du`'s. Not all metadata stayed in memory, so this case is partly I/O-bound.\n* **Cold cache wasn't measured.** Flushing it needs `sudo purge`, which this run didn't have.\n  Network drives and spinning disks weren't tested either.\n* `dust`, `ncdu`, `dua` and `gdu` aren't installed on the test machine and weren't compared.\n\n## Limits\n\n* Read-only report, with no delete or interactive mode.\n* The category list is fixed in `src/scan.blood`.\n* Paths that aren't valid UTF-8 are shown lossily. APFS doesn't allow them, so that case is\n  untested.\n* Tested on macOS only.\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

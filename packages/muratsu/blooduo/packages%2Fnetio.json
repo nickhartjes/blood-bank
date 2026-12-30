@@ -1,0 +1,71 @@
+{
+  "key": "muratsu/blooduo/packages/netio",
+  "owner": "muratsu",
+  "repo": "blooduo",
+  "path": "packages/netio",
+  "repo_id": 1509072947,
+  "first_party": false,
+  "name": "blooduo.netio",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "blooduo.network",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../network",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "blooduo.io",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../io",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "blooduo.utility",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../utility",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a0369827ade768e6d1e992fa00f7676334a1cb05",
+  "latest_commit": 1798499466,
+  "versions": [],
+  "license": "BSD-2-Clause",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/netio/README.md",
+  "readme": "# blooduo.netio\n\nReal TCP and WebSocket client transports for the `blooduo.network` port, with\nloopback helpers and drivers for `NetClient`, `TcpSocketWrapper` and\n`SocketStateModel`.\n\n## Why a bridge?\n\n`blooduo.network.SocketAdapter` is a Blood `trait`. Blood traits are strictly pure\n(they cannot declare `needs`), so an `impl SocketAdapter` cannot make OS socket calls.\nThis package splits the layers:\n\n- `TcpTransport` / `WebSocketTransport` own real descriptors and expose\n  capability-bearing methods (`needs { std.sys.Net, ... }`).\n- `StagedSocketAdapter` implements `SocketAdapter` purely, moving pre-staged bytes and\n  connection outcomes.\n- `TcpNetClient` / `TcpSocketDriver` pump bytes between the real transport and the\n  staging adapter, driving the unmodified `blooduo.network` state machines.\n\n## API\n\n### TCP transport (`tcp_transport.blood`)\n\n| Item | Purpose |\n|---|---|\n| `TcpTransport.new()` | Fresh disconnected transport |\n| `connect(host, port)` | Resolve IP literal or DNS (prefers IPv4), dial `127.0.0.1`/IPv4/IPv6, set non-blocking |\n| `send(data)` | Append to outbox and pump non-blocking `send_from` until drained/`EAGAIN` |\n| `flush_writes()` | Resume a partial outbox write |\n| `pending_write_len()` | Bytes still queued in the outbox |\n| `read(buffer)` | Non-blocking `recv_upto`: `.Data`, `.Empty` (`WouldBlock`), `.Disconnected` (EOF), `.Error(code)` |\n| `wait_readable(timeout_ns)` / `wait_writable(timeout_ns)` | `std.sys.Poll` readiness helpers |\n| `disconnect()` / `dispose()` | Half-close + close; close without half-close (idempotent) |\n| `local_ip()` / `local_port()` / `peer_port()` | Endpoint metadata (`Some(loopback)` for loopback peers) |\n| `map_io_error` / `map_errno` | Map `IoError`/errno to `SocketErrorCode` (`ConnectionReset`, `NotConnected`, `SocketError`) |\n\n`TcpTransport` stores its descriptor as a raw `i32` internally and converts it back to\na linear `std.os.Fd` when closing. Call `disconnect()` or `dispose()` before dropping it.\n\n### Drivers\n\n- `TcpNetClient` (`net_client_driver.blood`): `load`, `initialize_encryption`,\n  `enable_compression`, `connect`, `send` (queue + login/game encryption), `flush`\n  (dequeue into adapter, real write, feed failure back into NetClient), `collect_available_data`\n  (real read, decrypt/Twofish-MD5 + Huffman decode), `wait_readable`, `disconnect`, `dispose`.\n- `TcpSocketDriver` (`socket_driver.blood`): same loop for `TcpSocketWrapper` +\n  `SocketStateModel`, including `Connected`/`Disconnected`/`Error` events.\n- `WsNetClient` (`ws_net_client_driver.blood`): drives `NetClient` over\n  `WebSocketTransport` (`connect_start`/`finish_connect` or blocking `connect`, login/game\n  encryption, Huffman compression, binary frames, statistics and events).\n\n### WebSocket transport (`ws_transport.blood`)\n\nRFC 6455 client over `TcpTransport`:\n\n- `connect_start(host, port, path)` sends the HTTP/1.1 Upgrade request (random 16-byte\n  `Sec-WebSocket-Key`); `finish_connect()` validates `101` and\n  `Sec-WebSocket-Accept = base64(SHA-1(key + GUID))`.\n- `connect(host, port, path)` combines both. Single-threaded callers/tests use\n  `connect_start` + drive the server + `finish_connect`.\n- `send(data)` emits a masked binary frame; `read(buffer)` decodes server binary frames,\n  reassembles continuations, ignores text, auto-answers Ping with Pong, and echoes Close.\n- `encode_websocket_frame(payload, opcode, mask)` is the pure frame encoder.\n- Close/EOF surfaces as `.Disconnected`; oversized (> 1 MiB) frames fail\n  `.Error(.MessageSize)`; malformed handshakes/frames fail `.Error(.SocketError)`.\n\n### Loopback helper (`loopback.blood`)\n\n`LoopbackServer.start()` binds `127.0.0.1:0`, exposes `port()`, `address()`, blocking\n`accept()`, non-blocking `try_accept()`, and `stop()`. Helpers `loopback_read_exact`\nand `loopback_write_all` operate on accepted blocking sockets. No test touches an\nexternal network.\n\n## Tests\n\nRun from the workspace root:\n\n```sh\nblood check packages/netio\nblood test packages/netio\nblood lint packages/netio\n```\n\nSuites:\n\n- `tcp_transport_tests.blood`: real loopback connect, framed bytes, EOF, refused connect,\n  DNS `localhost`, error mapping.\n- `net_client_driver_tests.blood`: UO ping packet framing through `NetClient`, queue and\n  statistics assertions, login crypt send, game Twofish-MD5 + Huffman send/recv,\n  refused connect and peer EOF events.\n- `socket_driver_tests.blood`: `TcpSocketWrapper`/`SocketStateModel` loopback flow,\n  peer close propagation, refused connect, pure staged adapter behavior.\n- `ws_transport_tests.blood`: RFC 6455 masked-frame vector, real HTTP upgrade handshake,\n  binary send/recv, fragmented messages, ping/pong, text ignore, close, bad accept,\n  oversized header rejection, subprotocols/redirects/proxy/permessage-deflate. Native\n  `wss://` SecureTransport/OpenSSL loopback handshake tests are intentionally opt-in\n  manual checks outside `blood test` so the default suite cannot trigger a macOS\n  Keychain prompt. Test identities use `kSecImportToMemoryOnly` when invoked manually.\n\n## Platform notes and limitations\n\n- Uses `std.sys.Net`, `std.sys.Dns`, `std.sys.Poll`, `std.sys.Random` layers; no package\n  `ffi`/`allow_ffi` declaration is needed because the standard library wraps libc/Winsock.\n  macOS (kqueue), Linux (epoll), and Windows (WSAPoll) are covered by `std.sys.Poll.Live`;\n  WASM has no sockets (`std.sys.Net.Live` fails `ENOSYS`, mapped to `.SocketError`).\n- `TcpTransport.connect` dials through the blocking `std.sys.Net.connect` with no timeout\n  parameter and then switches the socket non-blocking. `std.sys.Net` does not expose\n  `getsockname`, so `local_ip()` only reports the loopback value for loopback peers and\n  otherwise returns `.None` (NetClient then falls back to its loopback default).\n- Partial non-blocking writes stay in the outbox; poll with `wait_writable` and call\n  `flush_writes` / driver `flush` again until `pending_write_len() == 0`.\n- WebSocket is plain `ws://` only (no TLS/`wss://`, no proxies, cookies, redirects,\n  subprotocol negotiation or permessage-deflate). For `wss://`, the dependency plan is to\n  add Blood `pkg/http` (WebSocket client) plus `pkg/http/tls`/`pkg/tls.io`, or wrap\n  `TcpTransport` in `pkg/tls.io` before RFC 6455 framing. Masking keys come from a\n  splitmix64 stream seeded from the random handshake nonce rather than a fresh OS random\n  draw per frame.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "muratsu/blooduo/packages/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

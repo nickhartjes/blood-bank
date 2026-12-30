@@ -1,0 +1,62 @@
+{
+  "key": "sukhendu2002/redcell",
+  "owner": "Sukhendu2002",
+  "repo": "redcell",
+  "path": "",
+  "repo_id": 1511719190,
+  "first_party": false,
+  "name": "redcell",
+  "version": "0.0.1",
+  "toolchain": "0.0.22",
+  "caps": null,
+  "entry": "redcell.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Browser automation for AI agents, written in Blood",
+  "topics": [
+    "ai-agents",
+    "blood",
+    "browser-automation",
+    "chrome-devtools-protocol",
+    "mcp"
+  ],
+  "default_branch": "main",
+  "latest_sha": "83ff384180e61e54f2ac2bc753ca44e21e9df87a",
+  "latest_commit": 1798297840,
+  "versions": [
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Red Cell\n\nBrowser automation for AI agents, written in [Blood](https://github.com/anomalyco/blood).\n\nRed Cell drives Chrome over the DevTools Protocol. It has a built-in MCP server, so an agent can open pages, read them as short text snapshots, click and type.\n\n> **Early and experimental.** Blood is pre-alpha and Red Cell's API will change.\n\n- [Features](#features)\n- [Quick start](#quick-start)\n- [Use it](#use-it)\n- [Known limits](#known-limits)\n- [Project layout](#project-layout)\n- [Contributing](#contributing)\n\n## Features\n\n- **Waits for you.** Clicks and fills wait until an element is visible, enabled, still and uncovered.\n- **Clear errors.** A failed action says why: not found, disabled, covered or still moving.\n- **Short snapshots.** A page becomes one line per heading, control or piece of text, with refs such as `@e3` to act on. Iframes are included, and long pages come in parts.\n- **Network rules, dialogs and popups**, and clicks inside cross-site iframes, from the Blood API.\n- **One small program.** About 2 MB, plus your own Chrome.\n\n## Quick start\n\nYou need:\n\n- macOS 15 or newer on Apple Silicon, or Linux on x86-64 or ARM\n- [Blood](https://github.com/anomalyco/blood). `package.blood` pins version 0.0.22, which Blood downloads if you don't have it\n- Clang 16 or newer (on macOS, run `xcode-select --install`)\n- Google Chrome or Chromium\n\nFrom the project folder:\n\n```sh\nblood pkg fetch\nblood build redcell.main -o ./redcell\n```\n\nRed Cell looks for Chrome, Chromium, Edge and Brave in the usual places. To use another one, set `REDCELL_CHROME` to its path. `redcell help` lists every command and setting.\n\n### Docker and root\n\nChrome won't start with its sandbox on when it runs as root, which is common in containers. If you can't use a normal user, set `REDCELL_NO_SANDBOX=1`, and then only open pages you trust.\n\n## Use it\n\n### From an AI agent\n\n`redcell mcp` is an MCP server over stdio. Add it to your MCP client's settings, using full paths:\n\n```json\n{\n  \"mcpServers\": {\n    \"redcell\": {\n      \"command\": \"/path/to/redcell\",\n      \"args\": [\"mcp\"]\n    }\n  }\n}\n```\n\n| Tool | What it does |\n|---|---|\n| `open` | Opens a URL and returns a snapshot. `new_tab` keeps the current page open. `session` keeps its cookies and logins apart from other sessions |\n| `back` | Goes back one page and returns a snapshot |\n| `snapshot` | Returns the page as short text. A long page comes in parts, and `part` picks one. `find` returns only the lines near some text |\n| `click` | Clicks an element |\n| `fill` | Replaces the text in a field |\n| `type` | Types into a field one key at a time |\n| `press` | Presses one key, such as Enter |\n| `select` | Picks an option in a dropdown |\n| `wait` | Waits for an element to appear or go away |\n| `tabs` | Lists the open tabs, switches to one or closes it |\n| `screenshot` | Returns a PNG of the visible page |\n| `evaluate` | Runs JavaScript and returns JSON |\n| `login` | Saves a login or loads a saved one. Only there if you [turn it on](#staying-logged-in) |\n\nEach action also tells the agent what changed: the new page's title and address, a dialog that was answered, or a tab that opened or closed. Dialogs are cancelled unless the agent sets `accept` on a `click` or `press`. It doesn't send a new snapshot unless asked, which saves tokens.\n\n### Staying logged in\n\nSet `REDCELL_LOGINS` to a folder in the agent's `env`, such as `/Users/you/.redcell/logins`. The agent then gets a `login` tool. It saves the current session's cookies and localStorage under a name, and loads them in a later run so it doesn't have to sign in again.\n\n- **A saved login works like a password.** Only your user account can read the files. Keep the folder out of Git, and delete a file when you no longer need it.\n- **The agent never sees what's in a file.** While `REDCELL_LOGINS` is set, it can't open `file:` addresses either. An agent that can also run commands on your computer could still read the files.\n- **Some logins can't be reused.** Sites can end them or tie them to one device, and a few keep them in IndexedDB, which isn't saved.\n\nThe files have the same form as Playwright's `storageState`, so each tool can load the other's.\n\n### Several agents, one browser\n\nEach `redcell mcp` starts its own Chrome. To save memory, agents can share one instead. Start it first, and leave it running:\n\n```sh\nredcell serve\n```\n\nIt prints an address. Set `REDCELL_BROWSER` to that address in each agent's `env`. Agents work at the same time, and each has its own tabs, cookies and logins, which are gone when it disconnects.\n\nThe address gives full control of that browser, so only share it with agents you trust.\n\n### From Node.js\n\n```js\nimport { connect } from './node/client.mjs';\n\nconst page = connect('./redcell');\nawait page.goto('https://example.com');\nconsole.log(await page.evaluate('document.title'));\nawait page.close();\n```\n\n### Choosing an element\n\n| Target | Example |\n|---|---|\n| CSS selector | `#email` |\n| Snapshot ref | `e3` or `@e3`, and `f1e3` in the first iframe |\n| Role and name | `role:button:Save` |\n| Label | `label:Email` |\n| Placeholder | `placeholder:Search` |\n| Text | `text:Total` |\n\n## Known limits\n\n- From an agent or Node.js, pages keep running between commands. A Blood program that drives a page itself has to call `Page.idle` for that.\n- Snapshot refs are the only targets that reach into iframes and shadow DOM. The other kinds search the main page.\n- An element inside an iframe that is scaled or rotated with CSS can't be clicked.\n- Some sites block automated browsers or ask for proof that you're human. Red Cell doesn't try to get around that.\n- Downloads are blocked, and the agent is told when a page tries one.\n- There are no uploads or tracing yet.\n- Pages can detect the helper script (`window.__rc`).\n- On macOS, Chrome takes about 300 ms to report a crashed tab.\n- Windows and Intel Macs are untested.\n\n## Project layout\n\n```text\nsrc/            The program\nsrc/lab/        Speed, stress and feature checks\nnode/           Node.js client and the npm package\ntests/          Blood and Node.js tests, and the pages they open\nscripts/        Test, code generation and packaging scripts\ndocs/           How it works\n```\n\n[docs/architecture.md](docs/architecture.md) explains how the parts fit together.\n\n## Contributing\n\nBug reports, fixes and ideas are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). [ROADMAP.md](ROADMAP.md) shows what's planned. To report a security problem, see [SECURITY.md](SECURITY.md).\n\n## Licence\n\n[MIT](LICENSE). [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) covers the code from other projects.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

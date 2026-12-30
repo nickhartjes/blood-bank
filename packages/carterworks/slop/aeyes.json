@@ -1,0 +1,107 @@
+{
+  "key": "carterworks/slop/aeyes",
+  "owner": "carterworks",
+  "repo": "slop",
+  "path": "aeyes",
+  "repo_id": 1506895702,
+  "first_party": false,
+  "name": "aeyes",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "aeyes.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "time",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "xml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Quick, vibe-coded projects, one per folder",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a3c50d343ad91fcc1a0387ea2c53c71419e1bf9e",
+  "latest_commit": 1798577075,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "aeyes/README.md",
+  "readme": "# aeyes\n\nPronounced \"eyes\". Tracks where you've spent yours: a media diet, kept in SQLite.\n\nIt is a sync server for KOReader and CrossPoint e-readers, which also writes what you read to a\ndiary. Other sources add what you watched and played.\n\n## Run it\n\nOne binary, one database file. The same server does for one reader or for many: every row belongs to\nan account, and accounts cannot see each other.\n\n```sh\npodman compose up -d\n```\n\nThe first build compiles Blood's standard library and takes a few minutes. To run it without a\ncontainer, use `blood build -o aeyes` (see [Develop](#develop)) and start `./aeyes`. On x86-64 it\nneeds a CPU with AVX2.\n\n| Variable | Default | |\n| --- | --- | --- |\n| `AEYES_DB` | `aeyes.db` | Database file, created if missing |\n| `AEYES_PORT` | `7200` | |\n| `AEYES_LISTEN` | `all` | `local` accepts connections from this machine only |\n| `AEYES_REGISTRATION` | `open` | `closed` stops new accounts |\n| `TZDIR` | `/usr/share/zoneinfo` | Where the machine keeps its time zones. The container has its own |\n| `AEYES_TRUSTED_SERVERS` | | Media servers on a private network or without TLS that accounts may follow, as `http://nas:32400 http://nas:8096`. See [Plex and Jellyfin](#plex-and-jellyfin) |\n| `AEYES_STEAM_KEY` | | A [Steam Web API key](https://steamcommunity.com/dev/apikey), shared by every account. Empty turns Steam off |\n\naeyes speaks plain HTTP, and readers send their key with every request. Beyond your own network, put\nit behind a proxy that does TLS. With Caddy:\n\n```\naeyes.example.com {\n    reverse_proxy localhost:7200\n}\n```\n\nIf registration is open to the internet, limit the rate of `POST /users/create` there too. aeyes\nitself allows ten wrong passwords per account per minute.\n\nTo back up while it runs, use `sqlite3 aeyes.db \".backup copy.db\"`.\n\n## Connect a reader\n\n**KOReader**: open a book, then Tools → Progress sync → Custom sync server, and enter\n`http://your-server:7200`. Then Register or Login from the same menu.\n\n**CrossPoint**: Settings → Connectivity → CrossPoint Sync. Enter the same address as Sync Server\nURL, choose CrossPoint as Server Type, then Sign Up or Authenticate. Bookmarks, clippings and reading\nsessions sync as well as progress. Leave Send Metadata on, or the diary has no titles.\n\nBoth use the same account, so a book open on one can continue on the other if both hold the same\nfile.\n\n## Read the diary\n\nThe diary uses the reader's login. The key is the MD5 of your password:\n\n```sh\nauth=(-H \"x-auth-user: ada\" -H \"x-auth-key: $(printf %s 'password' | md5sum | cut -d' ' -f1)\")\ncurl \"${auth[@]}\" 'http://localhost:7200/diary?from=2026-12-01&to=2026-12-31'\n```\n\n| Route | |\n| --- | --- |\n| `GET /diary?from=&to=` | Each day's works: seconds spent, fraction reached, times finished. Up to a year; the last 30 days by default |\n| `GET /diary/works` | Every work: its lifetime total, its hours by year, and each time through |\n| `PUT /diary/marks?id=&mark=&date=` | Say that you `started`, `finished` or `stopped` a work that day. `id` is the one `/diary/works` gives |\n| `DELETE /diary/marks?id=&mark=&date=` | Take a mark back |\n| `GET`, `PUT /diary/time-zone` | Where you live, as `{\"time_zone\": \"America/Denver\"}` |\n| `GET`, `POST /tokens` | List your tokens, or make one with `{\"name\": \"my site\"}` |\n| `DELETE /tokens/{id}` | Revoke one |\n| `GET /sources` | What this server can follow, whom it follows for you, and the last error |\n| `PUT /sources/{source}` | Follow `{\"handle\": \"…\"}` there. See [Sources](#sources) for what else some need |\n| `DELETE /sources/{source}` | Stop. The diary keeps what it has |\n\nSet your time zone first. KOReader and Steam do not send one, so without it an evening in Denver\ncounts towards the next day. Setting it later moves the days already recorded.\n\nYour key can also delete your account, so give websites and scripts a token instead. It reads\n`/diary` and `/diary/works` and nothing else, and you see it only once, when you make it:\n\n```sh\ncurl \"${auth[@]}\" http://localhost:7200/tokens -d '{\"name\": \"my site\"}'\ncurl -H \"Authorization: Bearer aeyes_…\" http://localhost:7200/diary/works\n```\n\n### Times through\n\nReading a book again, or replaying a game, is a pass of its own, with its own start, finish and\nhours:\n\n```json\n\"passes\": [\n  {\"state\": \"finished\", \"started\": \"2026-08-03\", \"finished\": \"2026-08-21\", \"stopped\": null, \"seconds\": 28800, …},\n  {\"state\": \"open\", \"started\": \"2026-10-17\", \"finished\": null, \"stopped\": null, \"seconds\": 28800, …}\n]\n```\n\nA break never starts a new pass, however long: eight hours in August and eight in October are one\nplaythrough until something says otherwise. What does:\n\n- **Films**: each viewing the source lists is a pass.\n- **Seasons**: a season of a show is a work, and finishing every episode finishes a pass. Three\n  episodes watched again start another.\n- **Books**: reaching the last 2% finishes a pass. Going back and then on through two more tenths of\n  the book starts another. Looking something up does not, and nor does a peek at the last page.\n- **Games**: only you know. Mark the day you `finished`, or `started` over.\n\nMarks also correct what aeyes got wrong, such as a finish on paper that no reader saw. Passes are\nworked out afresh each time, so taking a mark back undoes everything it did. `started` is null when\nnobody saw the beginning, and `finished` is null in a finished pass when nobody knows the day.\n\nSources that know a work by the same id, from TMDB or an ISBN, tell one story about it. A viewing\nthat two of them report within a day of each other is one viewing. Two from the same source are\nalways two.\n\n## Sources\n\n| Source | Gives | Handle |\n| --- | --- | --- |\n| KOReader | Position in each book | none, it pushes |\n| CrossPoint | The same, plus time spent reading | none, it pushes |\n| `letterboxd` | Films watched, from the public feed. The feed holds only recent entries | username |\n| `plex` | Films and episodes watched, from the server's whole play history | Account number on the server. The owner is `1` |\n| `jellyfin` | Films and episodes marked as played. It keeps only the last time each was | Username |\n| `steam` | Time played | SteamID64, the 17-digit number. The profile's Game details must be public |\n\nSources with a handle are pulled every six hours. Steam reports only lifetime totals, so what you\nplayed before connecting counts towards a game but not towards a day.\n\n### Plex and Jellyfin\n\nYou run these yourself, so they also need the server's `url` and a `token`:\n\n```sh\ncurl \"${auth[@]}\" -X PUT http://localhost:7200/sources/plex \\\n  -d '{\"handle\": \"1\", \"url\": \"http://nas:32400\", \"token\": \"…\", \"imported_on\": \"2025-03-10\"}'\n```\n\n- For Plex, use the owner's [`X-Plex-Token`](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).\n  For Jellyfin, make an API key in Dashboard → API Keys.\n- `imported_on` is optional. If you once imported a watch history in bulk, everything in it carries\n  the day of the import. What finished that day then counts as finished, on no known day.\n- aeyes stores the token in its database as it is, and never shows it again. Whoever can read the\n  database file can use it.\n- A server is out of reach unless it speaks HTTPS at a public address, or `AEYES_TRUSTED_SERVERS`\n  lists it. Accounts choose the address, so without this anyone with an account could have aeyes\n  call into your network.\n\n### Add one\n\nA source only says what it saw, as `Sighting`s (`diary.blood`): a work, a moment, and one of\n\n- `Spent`: a span of measured time\n- `Tally`: a lifetime counter, as game platforms keep\n- `Reached`: how far through\n- `Finished`: got to the end. Each `key` is another time through\n\nThe diary does the rest: the same report twice counts once, and a counter that grew becomes time\nspent. So a source that we **pull** is one module like `sources/letterboxd.blood`, with `is_handle`,\n`url` and `parse`, plus a line each in the functions of `sources.blood`. If the source knows an id\nthat others share, such as TMDB's, giving it as the work's `identity` is all it takes to merge them. Scheduling, retries and\nerror reports come with that. A source that **pushes** is a route that calls `diary.record`, as\n`sessions.blood` does.\n\n## Develop\n\nWritten in [Blood](https://blood-lang.org), which is pre-alpha. `flake.nix` pins the compiler. On\nNixOS, the compiler needs [`nix-ld`](https://github.com/nix-community/nix-ld).\n\n```sh\nnix develop\nblood test\nblood run\nblood build -o aeyes\n```\n\n| File | |\n| --- | --- |\n| `diary.blood` | Where attention went. Every source ends here |\n| `passes.blood` | Telling one time through a work from the next |\n| `zones.blood` | Time zones by name |\n| `trusted.blood` | Which private servers may be called |\n| `accounts.blood` | Who may read and write what |\n| `tokens.blood` | Tokens that only read the diary |\n| `kosync.blood` | KOReader's protocol, and CrossPoint's richer positions |\n| `annotations.blood`, `sessions.blood` | CrossPoint's bookmarks, clippings and reading sessions |\n| `sources.blood`, `sources/` | What we pull, and when |\n| `api.blood` | aeyes' own routes |\n| `app.blood`, `web.blood` | Routing, and what every route shares |\n\nSQLite comes from Blood's own `sql` and `sql.sqlite` packages, which use `bsqlite`, a\nreimplementation in Blood rather than the C library. TLS to the sources is Blood's own too.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

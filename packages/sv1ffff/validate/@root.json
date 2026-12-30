@@ -1,0 +1,43 @@
+{
+  "key": "sv1ffff/validate",
+  "owner": "sv1ffff",
+  "repo": "validate",
+  "path": "",
+  "repo_id": 1516957661,
+  "first_party": false,
+  "name": "validate",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Schema checking for input. Every failure names the path, the rule, the value that arrived and a message a person can read.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "json",
+    "schema",
+    "validation"
+  ],
+  "default_branch": "main",
+  "latest_sha": "782128770819c369f997a2142c314e8d37d80150",
+  "latest_commit": 1798564794,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# validate\n\nChecks input against a schema and tells you exactly what is wrong with it.\n\nEvery failure comes back as a problem with four parts: the path inside the\ninput where it happened, the rule that failed, the value that actually\narrived, and a sentence a person can read.\n\n```\nage: must be at least 18, got 12 (got 12)\nuser.email: should be text, got a whole number (got 5)\ntags[1]: must be at most 3 characters, got 7 (got \"toolong\")\n```\n\nIt does not own your transport. It takes a `Value`, which you build from\nwhatever you already have: JSON text, a value `std.json` already parsed, a\nquery string, or a url-encoded form body. It gives the value back, or the\nproblems, and nothing else happens.\n\n## Install\n\n```sh\nblood pkg add validate\n```\n\n## Use it\n\nThis program checks a signup body and prints what is wrong with it. It runs as\nwritten, in a package whose `entry` is `validate.main`.\n\n```blood\nnamespace validate\n\npub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {\n    let schema = Schema.record([\n        Field.of(\"name\", Schema.text_len(1, 40)),\n        Field.of(\"age\", Schema.int_between(13, 120)),\n        Field.of(\"role\", Schema.one_of([\"admin\", \"editor\", \"reader\"])),\n    ])\n    let body = \"{\\\"name\\\":\\\"sara\\\",\\\"age\\\":12,\\\"role\\\":\\\"owner\\\"}\"\n    let input = Value.from_json_text(body) ?? Value.Null\n    let outcome = check(schema, input)\n    let out = std.io.StdoutWriter.new()\n    if outcome.is_valid() {\n        out.write_str(\"ok\\n\")?\n        out.flush()?\n        return 0\n    }\n    for issue in outcome.issues() {\n        out.write_str(\"${issue.describe()}\\n\")?\n    }\n    out.flush()?\n    0\n}\n```\n\nThat prints:\n\n```\nage: must be at least 13, got 12 (got 12)\nrole: must be one of \"admin\", \"editor\", \"reader\", got \"owner\" (got \"owner\")\n```\n\nSwap `from_json_text` for `parse_form` when the body is a form or a query\nstring, and nothing else in the program changes:\n\n```blood\nlet input = validate.parse_form(\"name=sara&age=12\")\n```\n\n## What it checks\n\n| Schema | Accepts |\n| --- | --- |\n| `Schema.any()` | anything |\n| `Schema.flag()` | `true` or `false` |\n| `Schema.int()` | a whole number |\n| `Schema.int_between(lo, hi)` | a whole number in range |\n| `Schema.int_min(lo)` | a whole number at least `lo` |\n| `Schema.number()` | a whole or fractional number |\n| `Schema.number_between(lo, hi)` | a number in range |\n| `Schema.text()` | text of any length |\n| `Schema.text_len(lo, hi)` | text whose length in characters is in range |\n| `Schema.one_of([...])` | one of the listed strings |\n| `Schema.list(of)` | a list whose items match `of` |\n| `Schema.record([...])` | an object with those fields |\n| `Schema.optional(of)` | the value, or nothing at all |\n\nText length is counted in characters, not bytes, so `سارة` counts as four.\n\n## Reading values\n\n```blood\nlet v = validate.Value.of_str(\"sara\")\nv.as_str()        // Option<str>\nv.as_int()        // Option<i64>\nv.as_float()      // Option<f64>\nv.as_bool()       // Option<bool>\nv.as_list()       // Option<Vec<Value>>\nv.as_map()        // Option<Map<str, Value>>\nv.get(\"name\")     // Option<Value>\nv.at(0)           // Option<Value>\nv.len()           // items in a list, keys in a map, characters in text\nv.kind_name()     // \"text\", \"a whole number\", \"an object\", ...\nv.show()          // the value as text, quoted when it is text\n```\n\nBuild one with `Value.of_str`, `Value.of_int`, `Value.of_float`,\n`Value.of_bool`, `Value.Null`, `Value.list_of(items)` and\n`Value.map_of(entries)`.\n\n## Checking\n\n```blood\nvalidate.check(schema, value)        // every problem\nvalidate.check_first(schema, value)  // stop after the first\n```\n\nBoth return an `Outcome`. `is_valid()` says which side you got, `value()`\nreturns the checked value, `issues()` returns the problems, and `report()`\nreturns them one per line, ready to log.\n\nA problem is a plain struct, so you can put it in your own response shape:\n\n```blood\nissue.path      // \"user.address.city\"\nissue.rule      // \"required\", \"type\", \"text.min\", \"one_of\", ...\nissue.got       // the value that arrived, as text\nissue.message   // \"must be at most 3 characters, got 7\"\nissue.describe() // \"tags[1]: must be at most 3 characters, got 7 (got \"toolong\")\"\n```\n\nRules are stable names, so a client can branch on them:\n`required`, `type`, `int.min`, `int.max`, `number.min`, `number.max`,\n`text.min`, `text.max`, `one_of`.\n\n## JSON in both directions\n\n```blood\nvalidate.Value.from_json_text(text)  // Option<Value>, none when the text is not JSON\nvalidate.Value.from_json(parsed)     // from a std.json.Value you already have\nvalidate.Value.to_json(value)        // back to std.json.Value\nvalidate.Value.to_json_text(value)   // back to JSON text\n```\n\n## Form bodies\n\n```blood\nvalidate.parse_form(\"name=sara&tag=a&tag=b\")\nvalidate.decode(\"sara+ali\")   // \"sara ali\"\n```\n\nA key that appears more than once becomes a list, in the order it arrived.\nPercent escapes and `+` are decoded.\n\n## Tests\n\n```sh\nblood test\n```\n\nSeventeen tests, no network, no fixtures on disk. They cover the accessors, the\npaths, every rule, the exact text of every message, Arabic length counting,\nform decoding and the JSON round trip.\n\n## Limits\n\n- One schema per value. There is no reference to another schema by name, so a\n  deeply repeated shape is spelled out where it is used.\n- No coercion. A number that arrived as the text `\"30\"` fails `Schema.int()`\n  instead of being converted, because silently changing the input is how a\n  validation layer starts lying.\n- Extra keys in an object are allowed and left alone. Nothing is rejected for\n  being unknown.\n- `Schema.one_of` compares exact strings. There is no case folding.\n- No custom rules. The rule set is the table above.\n\n## License\n\nMIT. See LICENSE.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

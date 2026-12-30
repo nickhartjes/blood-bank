@@ -1,0 +1,64 @@
+{
+  "key": "elcuervo/hgb",
+  "owner": "elcuervo",
+  "repo": "hgb",
+  "path": "",
+  "repo_id": 1509317197,
+  "first_party": false,
+  "name": "hgb",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Process",
+    "Random",
+    "Stdio"
+  ],
+  "entry": "hgb.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "verify",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "AOT Ruby compiler written in Blood.",
+  "topics": [
+    "aot",
+    "compiler",
+    "ruby",
+    "blood"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f9e37e4c5531d2e0b2c5e9170ff5ff1c57908ac1",
+  "latest_commit": 1798598537,
+  "versions": [
+    "v0.0.2",
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "[![hgb — Write Ruby. Drip Blood.](site/readme.png)](https://hgb.dev/)\n\n**Ahead-of-time compiler · Built in [Blood](https://blood-lang.org/)**\n\nhgb checks a [subset of Ruby](docs/ruby-subset.md) for unreachable branches and type errors before compiling it to a standalone executable. [Try the proof checker](https://hgb.dev/#proof) without running your code.\n\n[Install hgb ↓](#02--install) · [First build](#03--first-build) · [Compiler tour](https://hgb.dev/#viewer) · [Benchmarks](#04--native-benchmarks) · [Docs](docs/README.md)\n\n## 02 / Install\n\n**[RubyGems](https://rubygems.org/gems/hgb) · Ruby 3.0+**  \nRubyGems selects the native package for your platform. It includes `hgb`, `hirb` and the matching Blood toolchain.\n\n```sh\ngem install hgb\nhgb --version\n```\n\n**Standalone installer · no Ruby required**\n\n```sh\ncurl -fsSL https://hgb.dev/install.sh | sh\nexport PATH=\"$HOME/.hgb/bin:$PATH\"\n```\n\nAdd the `export` line to your shell profile. The [installer](site/install.sh) also supports [pinned versions and offline archives](docs/development.md#precompiled-packages).\n\n**Apple Silicon** · macOS 15+ with Xcode Command Line Tools  \n**Linux** · glibc on x86-64 or arm64 with Clang 16+ and LTO support\n\n## 03 / First build\n\n### One source. *Two architectures.*\n\nSave this as [`fib.rb`](site/viewer/fib.rb). The same commands work on ARM64 and x86-64.\n\n```ruby\ndef fib(n)\n  return n if n < 2\n\n  fib(n - 1) + fib(n - 2)\nend\n\nputs fib(20)\n```\n\n```console\n$ hgb fib.rb -o fib\n$ ./fib\n6765\n```\n\nhgb infers the types and generates Blood. `blood build` produces the executable. Omit `-o` to read the generated code.\n\n### Which branches are impossible?\n\n```sh\nhgb run . --proof --summary\nhgb run . --proof --excluded\n```\n\nThe first command counts excluded outcomes and affected decisions across the project and by file. The second shows the original Ruby line and why the branch is impossible. Both follow literal `require_relative` links from `main.rb` without executing your app. You can also pass an entry file instead of `.`.\n\nA possible outcome is one the model allows, not one a test ran. Even an excluded branch must type-check. [Try the two-file example](https://hgb.dev/#project) · [Project guide](docs/guides/ruby-projects.md)\n\n### Check an existing repository\n\n```sh\nhgb audit app\nhgb audit app --json\nhgb audit app --sarif > hgb.sarif\n```\n\nThis checks each `.rb` file independently without running Ruby or loading the application. It counts files that pass the AOT front end, files it rejects and checks it skipped, with source locations for impossible outcomes. A rejection can mean unsupported Ruby or missing project context, not necessarily an application bug. Use `hgb run . --proof` instead for linked `require_relative` dependencies.\n\nThe version 1 JSON report includes one `results` entry per checked, rejected or skipped path. CLI columns count UTF-8 bytes from 1; `unicode_column` counts Unicode code points. Symlinked files, unreadable or invalid UTF-8 inputs, files over 8 MiB and bounded searches are reported as skipped. Directory traversal does not follow links. Exit codes: `0` complete, `1` rejected files, `2` incomplete or empty scan, invalid usage or I/O failure.\n\nThe platform gem also exposes the same report to Ruby and Rake:\n\n```ruby\nrequire \"hgb/rake_task\"\nHgb::RakeTask.new\n```\n\nAdd this to your `Rakefile`, set `path: app` in `.hgb.yml`, then run `bundle exec rake hgb`. For a script, `require \"hgb\"` and call `Hgb.audit(\"app\").report`. [Ruby API, configuration and exit codes](docs/guides/ruby-projects.md)\n\n### Find a failing input\n\n```sh\nhgb verify app --bugs --html > review.html\nhgb verify app --bugs --against ../previous/app --json\n```\n\nOpen `review.html` to follow a finding from the guard to its consequence. The default scan uses Ruby with Prism to read code, not boot it. [Compare revisions or replay a witness on trusted code](docs/guides/rails.md#find-bugs-and-compare-revisions).\n\n### Inside the compiler\n\n[Explore the eight compiler stages and step through the Fibonacci lookup.](https://hgb.dev/#viewer)\n\n`hgb --inspect fib.rb --optimizations` explains the rewrites. `hgb --proof fib.rb` reports branch exclusions and type errors without running the file. [Open the native viewer ↗](docs/guides/compiler-inspection.md)\n\n[Review a change without running Ruby](https://hgb.dev/#visibility). Follow shared objects with `hgb --inspect after.rb --ownership`, trace writes with `hgb --inspect after.rb --effects`, or compare compiler facts with `hgb --semantic-diff before.rb after.rb`. The native GUI opens the same comparison with `hgb-viewer after.rb --before before.rb`.\n\n<details>\n<summary>Try Ruby interactively</summary>\n\nRun `hirb` from the package, `nix run .#hirb` from a checkout, or `./hgb hirb` after building locally.\n\n```console\nhirb> n = 21\n=> 21\nhirb> n * 2\n=> 42\n```\n\nVariables and methods persist. `_` holds the last result. Use `:reset`, `:help` or `exit`. Only enter trusted code. `hirb` uses the Blood interpreter, not CRuby or the native compiler.\n\n</details>\n\n<details>\n<summary>Build hgb from source</summary>\n\nUse [Nix](https://nixos.org/download/) with flakes for the pinned toolchain and SDK.\n\n```sh\ngit clone https://github.com/elcuervo/hgb\ncd hgb\nnix develop\nblood build hgb.main -o hgb\n./hgb --inspect examples/fib.rb\n```\n\n</details>\n\n## 04 / Native benchmarks\n\nOn [75 unmodified Ruby programs](https://hgb.dev/#benchmarks), hgb ran **2.55× as fast as Spinel** and **40.64× as fast as CRuby** by geometric mean. Both compilers matched CRuby’s stdout on every program.\n\n| Compared with | Faster launches for hgb | Lower peak memory for hgb |\n| --- | ---: | ---: |\n| Spinel 2026.12.22.1 | 72/75 | 75/75 |\n| CRuby 4.0.10, no JIT | 75/75 | 74/75 |\n\nSpinel led on `bm_ackermann`, `bm_splay` and `bm_tarai`. Four timing pairs were within 5%. hgb produced smaller binaries than Spinel on all 75.\n\nApple M5 Pro · macOS arm64 · median of 15 launches per engine in rotating order · startup included, compilation excluded. [Per-program CSV](site/native.csv) · [Methodology and throughput ↗](docs/performance.md#full-native-comparison-2026-12-29)\n\n[Shipping over HTTP](docs/performance.md#shipping-over-loopback-http) measures five Rack routes over loopback with a fresh Blood interpreter or CRuby process per request. It reports median latency, p95 and requests per second separately from native AOT performance.\n\n## 05 / Compatibility\n\n### Which *Ruby?*\n\nStart with `hgb --check fib.rb`. The compiler infers one concrete signature per method. Classes have fixed fields. Inheritance and reopening classes aren’t supported. [Full Ruby subset ↗](docs/ruby-subset.md)\n\n[Try hirb](https://hgb.dev/#hirb) to run Ruby in the interpreter. Use `hgb run . --proof` to check the methods linked from `main.rb` without running the project. Add `--excluded` to focus on impossible paths. Project linking needs Ruby and Prism.\n\n- [Compare with CRuby](docs/guides/differential-testing.md) · `--diff` executes both versions and compares stdout and stderr byte for byte. Use trusted inputs only.\n- [Run a project](docs/guides/ruby-projects.md) · Link multiple Ruby files with `hgb run`. [Rails hosts](docs/guides/rails.md) use CRuby or JRuby; the separate Blood-only interpreter is experimental.\n- [Build for other targets](docs/guides/targets.md) · Run under WASI or export methods to WebAssembly and shared libraries with JavaScript or C bindings.\n\n---\n\n[Examples](examples/) · [Compiler map](src/README.md) · [Development](docs/development.md) · [Testing](docs/testing.md) · [Security](SECURITY.md) · [MIT license](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "elcuervo/hgb/tools/web",
+    "elcuervo/hgb/viewer"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

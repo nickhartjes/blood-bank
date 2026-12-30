@@ -1,0 +1,48 @@
+{
+  "key": "blockgameentity/bloody/blood/fork/pkg/blas/cblas",
+  "owner": "blockgameentity",
+  "repo": "Bloody",
+  "path": "blood/fork/pkg/blas/cblas",
+  "repo_id": 1475520924,
+  "first_party": false,
+  "name": "blas.cblas",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "blas",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "An experimental compatibility layer for running Xbox Series X|S games as native x86-64 code across platforms.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "4a9266e6a9dd7262004d4dc169b7a7aeb16e3e68",
+  "latest_commit": 1798618041,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 9,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/fork/pkg/blas/cblas/README.md",
+  "readme": "# blas.cblas\n\nThin native FFI bindings to LP64 CBLAS (`namespace blas.cblas`), providing `blas.cblas.Live` as a\nnative implementation of [`blas.Blas`](../) (`pkg/blas`).\n\n## Native dependency setup\n\n`pkg/blas/cblas/package.blood` bundles zero C sources and requires no C headers at compile time:\n\n- **macOS:** links the system `Accelerate` framework (`frameworks: [\"Accelerate\"]`).\n- **Linux:** links `-lopenblas` (`libs: [\"openblas\"]`, e.g. `libopenblas-dev` on Debian/Ubuntu,\n  or point `LIBRARY_PATH` at a local LP64 `libopenblas.{a,so}`).\n- **Windows and other targets:** not auto-linked by `package.blood` (no `windows` `Link` entry).\n  On Windows, pair `LIB` for directories outside the package (or package-relative `lib_dirs` when\n  vendored inside the package) with an explicit `ffi: Ffi { windows: Link { libs: [\"...\"] } }`\n  entry in the root manifest matching your LP64 CBLAS import or static library basename without\n  `.lib` (e.g. `openblas` for `openblas.lib`, or `libopenblas` if prefixed; Windows does not\n  prepend `lib`), keeping the DLL on `PATH` if shared. Pure WebAssembly without a linked CBLAS\n  archive is not supported; use `blas.Ref` instead.\n\nType-checking and linting do not invoke the linker and work without a native BLAS library\ninstalled. Running `blood test` links and executes against the native CBLAS library:\n\n```sh\n# Type-check and lint without a native library:\nblood check pkg/blas/cblas/\nblood lint pkg/blas/cblas/\n\n# Run parity tests (macOS uses system Accelerate automatically; Linux needs libopenblas):\nblood test pkg/blas/cblas/cblas_tests.blood\n```\n\nIf using a non-system OpenBLAS build on Linux, pass `LIBRARY_PATH=/path/to/lib` (and\n`LD_LIBRARY_PATH=/path/to/lib` for a shared library).\n\n## Using `pkg/blas/cblas` from another package\n\nDownstream packages must opt into native FFI explicitly on their dependency edge:\n`Dep { name: \"blas.cblas\", allow_ffi: true }`. On macOS and Linux, a non-external root package that\nwires `provide { blas.cblas.Sys, blas.cblas.Live }` directly in its root `main` (matching\n`pkg.entry`) or a root `test` body needs only that `allow_ffi: true` dependency edge and no\n`ffi: Ffi {}` block. Avoid adding an unnecessary `ffi: Ffi {}` block in the direct-root case,\nsince it grants broader root FFI authority (such as the root's own FFI, `std.os.Libc`, and\neligibility for other root-only capabilities; see `docs/blood-defaults.md`) than the\n`allow_ffi: true` dependency edge alone. On Windows, a root\n`ffi: Ffi { windows: Link { libs: [\"...\"] } }` block is still needed to name the library\nwhen linking through `package.blood` (no `symbols` list is needed when the root declares no foreign\nsymbols itself); because `ffi` presence is target-independent, adding it to a cross-platform\nmanifest grants that broader root FFI authority on all targets, not only Windows. That direct-dep\nwaiver does not cover plain helpers, nested closures or tasks, `test_deps`, transitive dependencies\n(which may also need a root `Grant`), non-root or external packages, secondary `main`s, or\n`@export`/`@c_fn` functions. Adding an `ffi` block still does not authorize a plain helper, `fn` /\nnon-`@inline` scoped closure, `par_map`/`par_for` worker, or `fiber_spawn` fiber to originate\n`provide { blas.cblas.Sys }` (whereas `@inline` closures and `fork`/`all`/`race` or `Tasks.fork`\nbodies directly inside a root entry inherit the root's `ffi` block). Declare `needs { blas.Blas }`\non helpers and provide both `blas.cblas.Sys` and `blas.cblas.Live` at the root outside the call,\nscoped closure, or `fork`/`all`/`race` (`Tasks.fork`) task (`par_map`/`par_for` worker callbacks\ncannot capture `blas.Blas` because `blas.Blas` is not `shareable`; use `needs { blas.cblas.Sys }`\nonly to forward `Sys`, since wiring `provide { blas.cblas.Live }` in a plain helper also requires\nan authorized package `ffi` block, reached via `allow_ffi: true` or a root `Grant` for non-root\npackages).\n\n```blood\nPackage {\n    name: \"my_app\"\n    deps: [\n        Dep { name: \"blas\" },\n        Dep { name: \"blas.cblas\", allow_ffi: true },\n    ]\n}\n```\n\n```blood\nprovide { blas.cblas.Sys, blas.cblas.Live } {\n    let a: [f64; 4] = [1.0, 2.0, 3.0, 4.0]\n    let b: [f64; 4] = [5.0, 6.0, 7.0, 8.0]\n    let c: [f64; 4] = [0.0; 4]\n    blas.Blas.dgemm(.NoTrans, .NoTrans, 2, 2, 2, 1.0, a, 2, b, 2, 0.0, mut c, 2)?\n}\n```\n\n## Trust boundaries and safety notes\n\n- **Trusted native code (`allow_ffi: true`):** CBLAS runs as native C/Fortran code in the same\n  process; Blood's capability system does not sandbox foreign libraries. `pkg/blas/cblas` declares\n  `caps: []`, uses zero `std.Unsafe`, and restricts `ffi.symbols` to the exact 12 `cblas_*` entry\n  points. All raw operations on `Sys` are `priv fn`.\n- **LP64 ABI only (NOT ILP64):** `Sys` binds the standard 32-bit `int` CBLAS ABI (`cblas_*`\n  without `$ILP64` / `64_` suffixes). Do **not** link an ILP64 (64-bit `int`) BLAS library under\n  the un-suffixed symbol names. `Live` caps each individual argument (`n`, `m`, `k`, `inc*`,\n  `ld*`), not computed element spans, at `2_147_483_647` (`i32.MAX`) before calling CBLAS (larger\n  individual arguments fail closed with `blas.Error.DimensionOverflow`), so it requires a linked\n  LP64 backend with 64-bit internal offset arithmetic.\n- **Shared validation, zero-dimension, and `alpha` scaling safety:** `Live` checks `i32` bounds\n  first, then reuses `blas.validate_*` from `pkg/blas` so stride, leading dimension, and\n  buffer-length checks cannot drift from `blas.Ref`. Before crossing FFI:\n  - When `n == 0` (Level 1), `m == 0 || n == 0` (Level 2/3), or `k == 0` (Level 3), `Live` handles\n    any required `beta` scaling via `blas.scale_or_zero_*` and returns without calling CBLAS, so\n    empty slice pointers are never passed across FFI.\n  - When `alpha == 0.0`, `saxpy`/`daxpy` return early and `sgemv`/`dgemv`/`sgemm`/`dgemm` apply\n    `beta` via `blas`'s shared `blas.scale_or_zero_*` helpers (matching `blas.Ref`, avoiding\n    OpenBLAS `<= 0.3.34` `USE_SMALL_MATRIX_OPT` reading `A`/`B` and poisoning outputs with `NaN`,\n    and avoiding Apple Accelerate writing `-0.0` for `alpha == 0.0, beta == -0.0`).\n  - In `sscal`/`dscal`, `alpha == 1.0` returns early, and `alpha == 0.0` runs\n    `x[i * incx] = alpha * x[i * incx]` directly in Blood so `0.0 * NaN` and `0.0 * ±Inf` remain\n    `NaN` (matching `blas.Ref` and avoiding OpenBLAS `< 0.3.28` turning them into `0.0`).\n  - In `snrm2`/`dnrm2`, `Live` delegates directly to CBLAS and falls back to `blas.Ref` only on the\n    cold path where CBLAS returns `NaN`, so repeated `±Inf` elements without `NaN` return `+Inf`\n    instead of `NaN` (avoiding OpenBLAS ARM/ARM64 `nrm2` `Inf / Inf` behavior while preserving\n    `NaN` propagation).\n- **Thread safety:** `Sys` is `shareable` under the assumption that the linked CBLAS library is a\n  thread-safe build (for OpenBLAS, compiled with `USE_THREAD=1` or `USE_LOCKING=1`, as backends may\n  share internal thread pools or scratch state), and Blood's borrowing rules guarantee shared\n  read-only inputs and disjoint mutable outputs.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "key": "gamenerds/blood-numerics/spatial",
+  "owner": "gamenerds",
+  "repo": "blood-numerics",
+  "path": "spatial",
+  "repo_id": 1509592104,
+  "first_party": false,
+  "name": "spatial",
+  "version": "0.3.2",
+  "toolchain": null,
+  "caps": [
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "nd",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "linalg",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "nprand",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Numerical packages for the Blood language: numpy-compatible random numbers, FFT, curves, marching cubes, OpenCV-compatible drawing and filters · 🩸 186k lines of Blood",
+  "topics": [
+    "blood-lang",
+    "fft",
+    "marching-cubes",
+    "numerics"
+  ],
+  "default_branch": "main",
+  "latest_sha": "69240e031ec6c53f1c97a2432c3aed7fc0cbf0be",
+  "latest_commit": 1798483714,
+  "versions": [
+    "v0.3.2",
+    "v0.3.1",
+    "v0.3.0",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "spatial/README.md",
+  "readme": "# spatial\n\nDistances, nearest neighbours, convex hulls, triangulations, Voronoi diagrams and rotations, as `scipy.spatial`, `scipy.spatial.distance` and `scipy.spatial.transform` have them. Works on [`nd`](../nd) arrays. All three are one package with one flat list of names.\n\n```blood\nlet g = nprand.default_rng(1)\nlet points = nd.zeros([200, 2])\nfor i in 0..400 { points.data[i] = g.random() }\n\nlet tree = spatial.KDTree.new(points)\nlet near = tree.query(nd.array([1, 2], [0.5, 0.5]), 3)\nlet far = spatial.pdist(points, .Cityblock).max()\nlet hull = spatial.ConvexHull.new(points)?\nlet t = spatial.Delaunay.new(points)?\nlet inside = t.find_simplex(nd.array([2, 2], [0.5, 0.5, 3.0, 3.0]))\nlet turn = spatial.Rotation.from_euler(\"z\", nd.scalar(90.0), true)\nlet v = turn.apply(nd.list([1.0, 0.0, 0.0]))\n```\n\n`near.d` and `near.i` are the distances and the rows of the three nearest points. The hulls are a port of Qhull and take Qhull's options as text: `HullOptions { qhull_options: .Some(\"QJ\") }`.\n\n## What differs from scipy\n\n- A metric is an enum: `.Minkowski(3.0)`, `.Seuclidean(variances)`, `.Mahalanobis(vi)`. For a function of your own there are `pdist_by` and `cdist_by`.\n- `nan` and `inf` in the points of a `KDTree` or in a query are mistakes in the program and stop it; for hulls and triangulations they are a `QhullError`.\n- `KDTree`: `query_ranks` takes a list of ranks, `query_ball_count` gives the numbers alone, `count_weighted` takes weights, and `nodes` is the tree itself. `query_pairs` gives an array with two columns.\n- `Slerp` and `RotationSpline` are called with `at`. The spline's derivatives are `rate` and `acceleration`. `settled` says whether its search for the rates came to an end.\n- `Rotation` and `RigidTransform` have `mul` and `pow` for the operators, and `slice`, `take`, `compress` and `put` for the brackets.\n- `HalfspaceIntersection.dual_facets` may have rows of different lengths. `dual_vertices` is in rising order.\n- Areas and volumes are right after `add_points`. scipy counts some facets with the area they had before they grew.\n- There are no warnings.\n\n## How it was checked\n\nscipy 1.18.1's own tests ran with a recorder around the functions, and more cases were written for what they do not reach: each option, larger sizes, points on grids, repeated points, badly scaled ones, `nan` and `inf`.\n\n| | Calls | Same | Differs, judged for this package | Not offered | Different |\n| --- | --- | --- | --- | --- | --- |\n| scipy's tests | 15,970 | 15,794 | 148 | 28 | 0 |\n| Other cases | 16,264 | 15,774 | 421 | 68 | 1 |\n\nHulls are compared by what is fixed: the corners, the planes, the volume, that every point is inside, that neighbours fit. The order of the facets and the way tied points are split are free.\n\nThese are, among other things: the areas after `add_points`; `add_points` for points of a grid, which stops with an error; `vertex_to_simplex` for points in `coplanar`; `RigidTransform ** n`, which rounds `n` to single precision; `align_vectors` for nearly opposite vectors.\n\nThe one that differs is a Voronoi diagram of points on a grid with the options \"Q1 Q4 Qbb\", where the last bit of an angle decides what is merged.\n\nAfter `add_points` a triangulation is looked over: where tied points were split so that simplices overlap, it is built anew from all points. 2,400 more triangulations and hulls that grew had no overlap.\n\n918 of the calls are kept as tests in [`spatial_check`](../spatial_check).\n\n## Speed\n\nMilliseconds, the best of several runs, one core, Apple Silicon.\n\n| | Blood | scipy |\n| --- | --- | --- |\n| `cdist`, 2,000 × 2,000 points, 3 numbers each | 7.4 | 5.9 |\n| `cdist`, the same with 40 numbers each | 40 | 42 |\n| `cdist`, Minkowski with p = 3, 40 numbers each | 1,787 | 1,078 |\n| `KDTree`, 300,000 points in 3 dimensions | 78 | 90 |\n| `query`, the 8 nearest of 300,000 | 475 | 939 |\n| `query_pairs`, 300,000 points | 130 | 85 |\n| `sparse_distance_matrix`, 300,000 points | 344 | 165 |\n| `ConvexHull`, 30,000 points on a sphere | 56 | 58 |\n| `Delaunay`, 30,000 points in the plane | 62 | 63 |\n| `Delaunay`, 30,000 points in space | 349 | 356 |\n| `Voronoi`, 30,000 points in space | 498 | 642 |\n| `Rotation.from_euler`, 100,000 | 7.8 | 57 |\n| `Rotation.mul`, 100,000 | 1.1 | 32 |\n| `Rotation.as_matrix`, 100,000 | 0.90 | 0.65 |\n\n## What is not here\n\n- `float32`, `longdouble`, object and masked arrays, array API backends, deprecated names (`tsearch` and the modules `ckdtree`, `kdtree`, `qhull` among them) and plotting.\n- `workers` of the tree's queries and `out` of `pdist` and `cdist`.\n- Qhull's options for scaling the input to a box (`Qbk:n`, `QBk:n`, `QbB`), for a random turn (`QR`), `Qa`, `Qg`, `QV`, `Q15`, `R`, and those that print or trace. They are refused with an error.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "gamenerds/blood-numerics/cluster",
+    "gamenerds/blood-numerics/cluster_check",
+    "gamenerds/blood-numerics/interpolate",
+    "gamenerds/blood-numerics/interpolate_check",
+    "gamenerds/blood-numerics/optimize",
+    "gamenerds/blood-numerics/spatial_check",
+    "gamenerds/blood-numerics/stats",
+    "gamenerds/blood-numerics/stats_dist_check",
+    "gamenerds/blood-numerics/stats_more_check",
+    "gamenerds/blood-numerics/stats_test_check"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

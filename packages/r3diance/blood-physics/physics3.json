@@ -1,0 +1,74 @@
+{
+  "key": "r3diance/blood-physics/physics3",
+  "owner": "R3DIANCE",
+  "repo": "blood-physics",
+  "path": "physics3",
+  "repo_id": 1511971632,
+  "first_party": false,
+  "name": "physics3",
+  "version": "0.4.1",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "physics",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "2D and 3D rigid body physics for Blood, based on Box2D and Box3D",
+  "topics": [
+    "blood-lang",
+    "gamedev",
+    "physics-2d",
+    "physics-3d",
+    "physics-engine",
+    "rigid-body"
+  ],
+  "default_branch": "main",
+  "latest_sha": "bfb2cde15dea46cf0aa0ef0c06cd62fe408e6d5b",
+  "latest_commit": 1798300754,
+  "versions": [
+    "v0.4.1",
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "physics3/README.md",
+  "readme": "# physics3\n\n3D rigid bodies for [Blood](https://blood-lang.org/): stacks, joints, sensors, events, ray casts and\ncontinuous collision, terrain and characters. Part of [blood-physics](https://github.com/R3DIANCE/blood-physics), which has\nthe full description, the measurements and the 2D package. Based on\n[Box3D](https://github.com/erincatto/box3d) by Erin Catto, whose project this is not part of.\n\n![Shapes tumble down stairs while a ball on a chain swings through a wall](https://raw.githubusercontent.com/R3DIANCE/blood-physics/main/docs/3d.gif)\n\n```sh\nblood pkg add github:R3DIANCE/blood-physics@v0.4.1 --path physics3\nblood pkg add github:R3DIANCE/blood-physics@v0.4.1 --path core --name physics\nblood pkg add math\n```\n\n`physics` has the handles, filters and surfaces that 2D and 3D share, and `math` comes with Blood and\nhas the vectors. Your program names types of both.\n\n```blood\nfn at(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3 { x: x, y: y, z: z } }\n\nfn main() needs { std.sys.Stdio } fails { physics.Refused, std.sys.IoError } {\n    let w = physics3.World.new(physics3.WorldDef {})\n\n    let ground = w.add_body(physics3.BodyDef { kind: .Static, pose: physics3.Pose { p: at(0.0, -0.5, 0.0) } })?\n    let _ = w.add_shape(ground, physics3.box(20.0, 0.5, 20.0), physics3.ShapeDef {})?\n\n    // Hulls are made once and shared by as many shapes as you like. Points that make no solid, or\n    // one that is too flat, are refused with `.BadShape`.\n    let gem = w.add_hull(physics3.Hull.new([\n        at(0.0, 0.6, 0.0), at(0.0, -0.6, 0.0), at(0.4, 0.0, 0.0), at(-0.4, 0.0, 0.0), at(0.0, 0.0, 0.4), at(0.0, 0.0, -0.4),\n    ])?)?\n    let last = physics.BodyId.NONE\n    for i in 0..5u64 {\n        last = w.add_body(physics3.BodyDef { pose: physics3.Pose { p: at(0.0, 1.0 + 1.5 * i.to_f32(), 0.0) }, tag: i })?\n        let _ = w.add_shape(last, .Hull(gem), physics3.ShapeDef { density: 1000.0 })?\n    }\n\n    for i in 0..600u64 {\n        // The same time every step. A game loop calls this as often as real time has moved on.\n        let _ = w.step(1.0 / 60.0)\n        for id in w.events.fell_asleep {\n            if w.body(id) is .Some(b) { std.sys.Stdio.write_out(\"step ${i}: gem ${b.tag} sleeps at ${b.pose.p.x} ${b.pose.p.z}\\n\")? }\n        }\n    }\n    if w.ray_cast(at(0.0, 10.0, 0.0), at(0.0, -10.0, 0.0), physics.Lens {}) is .Some(h) {\n        std.sys.Stdio.write_out(\"below the sky: ${h.point.y}, normal ${h.normal.y}\\n\")?\n    }\n}\n```\n\n## Joints\n\n```blood\nfn main() needs { std.sys.Stdio } fails { physics.Refused, std.sys.IoError } {\n    let w = physics3.World.new(physics3.WorldDef {})\n    let frame = w.add_body(physics3.BodyDef { kind: .Static })?\n    let door = w.add_body(physics3.BodyDef { pose: physics3.Pose { p: math.Vec3 { x: 0.5, y: 1.0, z: 0.0 } } })?\n    let _ = w.add_shape(door, physics3.box(0.5, 1.0, 0.03), physics3.ShapeDef { density: 600.0 })?\n\n    // A hinge turns about the z axis of its pose, so the pose is turned to make z point up.\n    let up = physics3.facing_z(math.Vec3 { x: 0.0, y: 1.0, z: 0.0 })\n    let hinge = w.add_joint(physics3.JointDef {\n        limits: .Some(physics3.Limits { low: 0.0, high: 1.5707963 }),\n        motor: .Some(physics3.Motor { speed: 1.0, max: 50.0 }),\n        ..w.joint_at(frame, door, physics3.Pose { p: math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }, q: up })\n    })?\n    for _ in 0..180u64 { let _ = w.step(1.0 / 60.0) }\n    if w.joint(hinge) is .Some(j) { std.sys.Stdio.write_out(\"angle ${j.place}, holds ${j.force.y} N\\n\")? }\n}\n```\n\n## Terrain and a character\n\n```blood\nfn at(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3 { x: x, y: y, z: z } }\n\nfn main() needs { std.sys.Stdio } fails { physics.Refused, std.sys.IoError } {\n    let w = physics3.World.new(physics3.WorldDef {})\n\n    // 65 by 65 heights, a metre apart: a slope that gets steeper, and flat ground before it.\n    let heights: Vec<f32> = []\n    for row in 0..65u64 {\n        for col in 0..65u64 {\n            let x = col.to_f32() - 32.0\n            heights.push(if x > 0.0 { 0.03 * x * x } else { 0.0 })\n        }\n    }\n    let land = w.add_mesh(physics3.Mesh.from_heights(65, 65, 1.0, 1.0, heights)?)?\n    let ground = w.add_body(physics3.BodyDef { kind: .Static, pose: physics3.Pose { p: at(-32.0, 0.0, -32.0) } })?\n    let _ = w.add_shape(ground, .Mesh(land), physics3.ShapeDef {})?\n\n    let ball = w.add_body(physics3.BodyDef { pose: physics3.Pose { p: at(12.0, 6.0, 3.0) } })?\n    let _ = w.add_shape(ball, physics3.sphere(0.5), physics3.ShapeDef { surface: physics.Surface { rolling_resistance: 0.1 } })?\n\n    // Feet at y = 1, 30 cm of radius, 1.8 m tall.\n    let hero = physics3.Mover.new(at(-5.0, 1.0, 0.0), 0.3, 1.8, at(0.0, 1.0, 0.0))?\n    for i in 0..600u64 {\n        let _ = w.step(1.0 / 60.0)\n        match hero.ground {\n            // Walks in the direction of x, and with the ground if that moves.\n            .Some(g) => { hero.velocity = at(4.0, 0.0, 0.0).plus(g.velocity) }\n            .None => { hero.velocity.y -= 10.0 / 60.0 }\n        }\n        let _ = hero.go(w, 1.0 / 60.0)\n        if i % 100 == 99 { std.sys.Stdio.write_out(\"hero at ${hero.at.x} ${hero.at.y}, on the ground: ${!(hero.ground is .None)}\\n\")? }\n    }\n    if w.body(ball) is .Some(b) { std.sys.Stdio.write_out(\"ball at ${b.pose.p.x} ${b.pose.p.y}\\n\")? }\n}\n```\n\nThe hero stops where the slope reaches 45 degrees, the steepest that a `Mover` walks on unless told\notherwise.\n\n- **Meshes and height fields** (`Mesh.new`, `Mesh.from_heights`) are for shapes on static bodies.\n  They are solid from the front only, the side from which the corners of a triangle run\n  counterclockwise; for heights that is above. What gets behind the surface falls through.\n- Bodies rest up to 5 mm above a mesh, and do not trip over the seams between its triangles.\n- A body touches a mesh in up to four places. They are one contact for events, but\n  `contacts_of` lists each.\n- **A `Mover`** is not a body. Nothing in the world feels it; to push things away, go through\n  `touches` and call `World.add_impulse_at`. It climbs steps up to `step`, stays on the ground when it\n  walks down them, and rides on what it stands on if you add `ground.velocity` as above. To jump, give\n  it a velocity upwards.\n- **Wheels** are joints of kind `.Wheel`: suspension on a spring with limits, a motor, and `steer` to\n  turn the axle.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "r3diance/blood-physics/bench",
+    "r3diance/blood-physics/threads3"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

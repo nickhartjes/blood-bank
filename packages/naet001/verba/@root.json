@@ -1,0 +1,68 @@
+{
+  "key": "naet001/verba",
+  "owner": "naet001",
+  "repo": "verba",
+  "path": "",
+  "repo_id": 1515277179,
+  "first_party": false,
+  "name": "verba",
+  "version": "0.1.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": "verba.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Fast push-to-talk voice transcription for X11 & Wayland — resident daemon, Deepgram STT, polybar/waybar spectrum, clipboard + auto-type",
+  "topics": [
+    "blood",
+    "deepgram",
+    "dictation",
+    "i3",
+    "linux-desktop",
+    "pipewire",
+    "polybar",
+    "speech-to-text",
+    "stt",
+    "transcription",
+    "waybar",
+    "wayland",
+    "x11"
+  ],
+  "default_branch": "main",
+  "latest_sha": "5c8da016c484c0511906d49c1655faf04d4016b6",
+  "latest_commit": 1798476897,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# verba\n\nA fast voice-to-text toggle for X11 and Wayland desktops. Press your keybind\n(you manage keybinds yourself), speak, press it again — the transcript lands\non your clipboard and/or gets typed into the focused window. No local models:\naudio is sent to a speech-to-text API (Deepgram first; the provider layer is\npluggable).\n\n## Install\n\n```sh\ncurl -fsSL https://raw.githubusercontent.com/naet001/verba/main/scripts/install.sh | sh\nverba setup\n```\n\nThe installer downloads the latest Linux x86_64 release, verifies its\nchecksum, installs to `~/.local/bin/verba`, and offers to run `verba setup`.\nTo build from source instead, see [Development](#development).\n\n## How it works\n\n```\nverba toggle ──► daemon (resident) ──► pw-record / ffmpeg / parec\n                      │                      │ WAV/PCM capture\n                      ├─ state file ◄── spectrum sampler (▁▂▃▄▅▆▇█)\n                      ├─ STT provider (Deepgram via curl)\n                      └─ clipboard / auto-type / last.txt\n```\n\n- `verba toggle` is a thin client: it auto-starts the daemon if needed and\n  sends one command over loopback TCP. The daemon owns the state machine:\n  `idle → listening → transcribing → idle` (or `error`).\n- While listening, the daemon samples the recording file and publishes a\n  bottom-aligned unicode bar spectrum (`▁▂▃▄▅▆▇█`) that polybar/waybar render.\n- Audio is captured at 16 kHz mono (PipeWire primary via `pw-record`, Pulse\n  fallback via `parec`/`ffmpeg -f pulse`) and sent to Deepgram as WAV.\n\n## Setup\n\nInteractive walkthrough (daemon, provider, audio, output, bar):\n\n```sh\nverba setup\n```\n\nNon-interactive (flags win over env, which win over defaults):\n\n```sh\nexport DEEPGRAM_API_KEY=...   # preferred over storing the key in config\nverba setup --non-interactive \\\n  --provider deepgram \\\n  --model nova-3 \\            # nova-2 or nova-3 only\n  --api-key-env DEEPGRAM_API_KEY \\\n  --audio auto \\              # auto | pipewire | pulse\n  --encode opus \\             # none | opus | flac (smaller upload; needs ffmpeg)\n  --clipboard on \\\n  --autotype off \\\n  --bar auto \\                # auto | polybar | waybar | none\n  --session auto              # auto | x11 | wayland\n\nverba setup --non-interactive --dry-run --model nova-2   # preview, writes nothing\nverba setup --non-interactive --install-service          # also write a systemd --user unit\n```\n\nConfig lives at `$XDG_CONFIG_HOME/verba/config.toml`. Run `verba doctor` to\nverify everything (config, API key, recorder, curl, clipboard/autotype tools)\nis in place.\n\n## Usage\n\n```sh\nverba toggle     # start listening, or stop + transcribe\nverba daemon     # run the daemon in the foreground\nverba cancel     # discard the current recording\nverba status     # bar text output\nverba doctor     # dependency/config checks\nverba config     # print the effective configuration\n```\n\nBind whatever key you like to `verba toggle` in your WM/compositor — verba\ndoes not manage keybinds.\n\n### waybar\n\n```jsonc\n\"custom/verba\": {\n  \"exec\": \"verba status --waybar --follow\",\n  \"return-type\": \"json\",\n  \"on-click\": \"verba toggle\"\n}\n```\n\n### polybar\n\n```ini\n[module/verba]\ntype = custom/script\nexec = verba status --polybar --follow\ntail = true\nclick-left = verba toggle\nclick-right = verba cancel\n```\n\nFull drop-in examples — placement, click actions, and Waybar per-state\nstyling — live in [`examples/`](examples/) (`polybar.ini`, `waybar.jsonc`,\n`waybar-style.css`).\n\nStates: listening → spectrum bars, transcribing → `STT…`, error → `ERR`,\nidle → empty.\n\n## Logs\n\nLeveled logs (events, information, failures) go to stderr; under the systemd\nservice they append to `$XDG_STATE_HOME/verba/verba.log` (default\n`~/.local/state/verba/verba.log`). Toggle events, state transitions, capture\nsize, provider latency, and every failure (missing key, recorder failure,\nprovider errors) are logged with the cause. The default `transport = \"http\"` reuses a persistent\nHTTPS connection across toggles (no per-toggle DNS/connect/TLS);\ntransport failures fall back to curl automatically. Successful\ntranscriptions also log a timing breakdown (`curl[dns=… connect=… tls=… ttfb=… total=…\nup=… down=… code=…]`) so you can see whether latency is DNS/connect/TLS,\nupload, or provider-side. Set `[audio] encode = \"opus\"` (or `\"flac\"`) to\nre-encode before upload when bandwidth-bound. The daemon caches the\nresolved Deepgram IP for 5 minutes and passes `--resolve` to curl, so\nwarm toggles skip DNS entirely (a slow nameserver otherwise adds ~5s\nto some requests); on a network failure it retries once with normal\nDNS. `scripts/bench.sh` measures\nend-to-end stop→transcript latency so you can A/B it.\n\n## Providers\n\nThe STT layer is a small registry (`src/stt.blood`): `transcribe()` dispatches\non the configured provider name with a normalized result/error type. Deepgram\ndefaults to a persistent HTTPS connection (`transport = \"http\"`), with\n`curl` as an automatic fallback. To add a provider later:\nimplement it behind the same dispatch, register the name in\n`known_providers()`, and add its config keys — daemon, bar, and output code\nstay untouched.\n\n## Files\n\n| Path | Purpose |\n|---|---|\n| `$XDG_CONFIG_HOME/verba/config.toml` | configuration (from `verba setup`) |\n| `$XDG_STATE_HOME/verba/verba.log` | daemon logs (service mode) |\n| `$XDG_STATE_HOME/verba/last.txt` | last transcript |\n| `$XDG_RUNTIME_DIR/verba/state.json` | live bar state |\n| `$XDG_RUNTIME_DIR/verba/daemon.port` | daemon loopback port |\n\n## Benchmarks\n\nMeasured with `scripts/bench.sh` (2s recording gap, warm daemon,\nDeepgram nova-3, PipeWire, X11):\n\n```sh\n./scripts/bench.sh -n 5\n```\n\n| Configuration | Start listening (median) | Stop → transcript (median) | Stop range |\n|---|---|---|---|\n| WAV, per-request curl, no DNS cache | 168 ms | 7,800 ms | 3,000–12,200 ms |\n| WAV, curl + daemon IP cache (`--resolve`) | 169 ms | 2,784 ms | 2,296–3,468 ms |\n| WAV, persistent HTTPS | 168 ms | 7,792 ms | 7,466–8,125 ms |\n| Opus 16 kbps, persistent HTTPS | 168 ms | **1,194 ms** | 813–2,305 ms* |\n\n\\* One outlier cycle at 6,793 ms in a sample of five.\n\nPer-request timing breakdown (from daemon logs):\n\n- DNS after IP caching: **0.00002 s**\n- TCP connect: 0.33–0.90 s · TLS complete: 0.68–1.32 s (fresh connections only)\n- Upload + provider, first byte: 1.2–1.9 s (68 KB WAV)\n- Local overhead (recorder stop + write + delivery): ~0.25–0.45 s\n\nReproduce locally:\n\n```sh\n./scripts/bench.sh            # real Deepgram, 10 cycles\n./scripts/bench.sh --fake     # local overhead only (fake curl)\n```\n\nMeasured 2026-12-28. Your numbers will differ with your network and\ndistance to Deepgram.\n\n## Development\n\nBlood project. `blood test` / `blood check` / `blood lint`, and\n`blood build -o ./verba` for a binary. See\n[CONTRIBUTING.md](CONTRIBUTING.md) for toolchain setup, the\n`dev`-branch workflow, tests, and benchmarks. Licensed under the\n[MIT License](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

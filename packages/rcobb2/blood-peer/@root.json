@@ -1,0 +1,59 @@
+{
+  "key": "rcobb2/blood-peer",
+  "owner": "rcobb2",
+  "repo": "blood-peer",
+  "path": "",
+  "repo_id": 1517166793,
+  "first_party": false,
+  "name": "peer",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Net",
+    "Clock",
+    "Env",
+    "Fs",
+    "Stdio",
+    "Random"
+  ],
+  "entry": "peer.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "quic",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Net",
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Experimental: connect Blood programs by public key over QUIC, through NATs and firewalls",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "90e7db792eff9e190251adae8d99264e991d367f",
+  "latest_commit": 1798575697,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# peer\n\nExperimental public-key-addressed QUIC for Blood, with a TCP forwarding example.\nThe `Endpoint` API owns a single UDP socket for STUN, punching, accepting and dialing.\nOpenSSL provides TLS 1.3, including both proofs of Ed25519 private-key possession.\nThe wire protocol is independent of iroh. This code was written with AI assistance.\n\n## Build locally\n\nRequires Blood 0.0.26 and a Blood checkout with the `quic-peer-auth` patch\n([branch](https://github.com/rcobb2/blood/tree/quic-peer-auth)). Use\nthe same ngtcp2, ngtcp2 OpenSSL backend, and OpenSSL dependencies as `pkg/quic`.\nTo make an isolated build directory, copy this checkout to its `peer/` subdirectory,\nand copy the patched checkout's `pkg/quic`, `pkg/tls`, and `pkg/verify` into\nadjacent `quic/`, `tls/`, and `verify/` directories. At the build root add\n`workspace.blood` containing `Workspace { members: [\"peer\", \"quic\", \"tls\", \"verify\"] }`.\n\n```sh\nblood check peer/\nblood test peer/\nblood build peer.main -o peer-cli\n```\n\n## Direct forwarding\n\nUse a different `PEER_IDENTITY` path for each peer on the same machine. Keep the\nprivate file and its parent directory under your control. `peer-cli id` creates\nthe key if it is missing and prints its address as 64 hex characters:\n\n```sh\nPEER_IDENTITY=./keeper.key ./peer-cli id   # run on the serving machine\nPEER_IDENTITY=./worker.key ./peer-cli id   # run on the connecting machine\n```\n\nExchange these public keys over a trusted channel. Set `worker_key` on the\nserving machine and `keeper_key` on the connecting machine to the other key;\nset `keeper_address` on the connecting machine to the serving machine's IP.\n\n```sh\n# Run an HTTP origin on the serving machine, in the directory to share:\nmkdir -p public\npython3 -m http.server 8080 --bind 127.0.0.1 --directory public\n\n# Machine providing the HTTP service:\nPEER_IDENTITY=./keeper.key ./peer-cli listen --to 127.0.0.1:8080 --allow \"$worker_key\"\n\n# Machine using the service, given a directly reachable UDP hint:\nPEER_IDENTITY=./worker.key ./peer-cli connect \"$keeper_key\" \\\n  --hint \"$keeper_address:44330\" --listen 127.0.0.1:8081\ncurl http://127.0.0.1:8081/\n```\n\nTo try Git over the same tunnel, replace the Python origin above with the\nloopback Git HTTP adapter used by the tests. Run these commands from the build\nroot, with the adapter, listener and connector in separate terminals:\n\n```sh\nmkdir repositories\ngit init --bare repositories/repo\ngit -C repositories/repo config http.receivepack true\npython3 peer/tests/http-backend.py repositories 8080\n# Through the tunnel, after starting the listener and connector as above:\ngit clone http://127.0.0.1:8081/repo\n```\n\nThe adapter is for local testing; it does not enforce Git repository authorization.\n\nTCP forwarding is limited to IPv4 loopback. Each TCP connection uses one\nbidirectional stream with independent half-closes. A one-byte TCP-stream preface\nallows the destination to speak first; upgrade both peers to `blood-peer/2`.\nA lost QUIC session resets TCP connections whose incoming data or FIN has not\nbeen handed to TCP; a fully queued response can still drain normally. Existing\nstreams are not replayed. Detecting a dead remote can take one QUIC idle timeout\n(four seconds under otherwise idle conditions); subsequent connections can use\nthe replacement session.\nThe TCP tunnel allows up to 128 simultaneous pipes and limits each pipe's\napplication buffers to 64 KiB per direction, in addition to QUIC and kernel\nbuffers.\nOne authorized peer can consume all available TCP pipes; there is no per-peer pipe quota.\n\nTo drive the library directly, call `step()` until it returns false (true means\nprogress), then wait for readiness on `udp_fd()` with `udp_interest()` or until\n`next_deadline(own_deadline)`. Drive it again after queuing writes or resets. Use `sessions()`\nto find authenticated peers. [The echo example](examples/echo.blood) drives\none stream and calls `close_session()` to retire the session; call `reap()` to\nfree retired links.\n\n## Rendezvous and NAT\n\nFor a pair behind routers, start both peers with `--stun ADDR` and\n`--hints-file FILE`. Feed each peer the other's `mapped` address (and eligible\ninterface candidates) as newline-separated numeric endpoints in that file.\nUpdate by atomic rename. Each file must be regular, at most 4096 bytes, and\ncannot be a symlink. The files and their exchange belong to the caller and\nmust be trusted. The passive command sends punches for its first allowed key;\nthe active command sends punches and dials. With the library, the caller can\nagree on roles by comparing the two keys lexicographically. UDP punching is\nsimultaneous; QUIC still has one TLS client and one TLS server.\n\nSTUN is an unauthenticated address hint. Its result is the mapping only for\ntraffic to that server. Unauthenticated pending handshakes can delay STUN\ndiscovery, which waits for the shared socket to have no active links. The IPv4\ninterface candidates come from Blood's `Net.local_addrs`. Endpoint-independent\nmappings with outbound UDP allowed can\nwork even when inbound filtering requires traffic in both directions first.\nTwo endpoint-dependent mappings with strict filtering generally require a\nrelay; UDP blocks and carrier policies can also make a direct path impossible.\n\n## Security and scope\n\n- Key pins replace certificate chain, hostname and lifetime checks. Protect\n  private PEM files and distribute public keys independently of STUN and hints.\n- The endpoint retains a private PEM copy in process memory for redialing; the\n  Blood buffers are not reliably scrubbed. The OpenSSL and QUIC shims are trusted\n  native code.\n- No bytes are forwarded until the remote key passes TLS. Unlisted peers can\n  still observe QUIC metadata and can receive the server's public certificate\n  during a TLS handshake. There is no identity hiding or denial-of-service\n  protection beyond bounded queues and handshake timeouts.\n- No Windows support, path migration, fallback relay, or automated identity\n  rotation. The package and underlying QUIC binding are unaudited prototypes.\n- A relay needs a packet I/O boundary carrying per-datagram source and\n  destination, allocation/authorization and renewal (for example TURN), and\n  candidate selection that can fall back to the relay. QUIC and the peer pins\n  still terminate on the peers. The relay sees traffic metadata and ciphertext.\n\n## Integration checks\n\nFrom the peer checkout on Linux, `bash tests/run.sh` runs scratch Git transfers against stock\n`git http-backend`, plus failure cases and a UDP loss/reordering proxy.\n`bash tests/run.sh nat` creates two\nrouters and starts a local STUN responder. `bash tests/run.sh transport` checks\nraw throughput, CPU and context switches, concurrent streams, TCP backpressure,\nan idle connection and a netem-impaired path. Add `--half-closes` for slow\nuploads and downloads with early half-closes, or `--faults` for resets and\nserver-first traffic. All commands launch unprivileged\nnetwork namespaces before configuring any interfaces; the NAT check needs\n`ip`, `nft`, `nsenter`, and kernel support for network namespaces and conntrack.\nSet `PEER_BINARY` to the built executable and `PEER_TEST_DIR` to an existing\nprivate scratch directory. Set `GITD_BINARY` and run `bash tests/run.sh gitd`\nto use [gitd](https://github.com/rcobb2/gitd) as the Git server instead.\nThe Git and NAT checks use Python 3 and `curl`; the transport check needs\nPython 3 and `tc`. Set `PEER_GIT_MIB=200` and pass `--transfers-only`\nto `git` or `gitd` for the large-transfer comparison.\n\nMeasured on one busy 12-thread machine inside a network namespace, so read these as rough:\n\n| | Plain loopback | Through the tunnel |\n|---|---|---|\n| Raw stream | | 30 to 83 MiB/s |\n| Raw stream, 20 ms round trip, 0.5% loss | | 1.2 to 1.4 MiB/s |\n| Clone, 200 MiB | 5.8 to 8.6 s | 5.4 to 6.6 s |\n| Push, 200 MiB (random data; mostly Git's own packing) | 73 to 74 s | 58 to 76 s |\n| CPU while connected and idle | | under 0.1% of a core |\n\nLoss-based congestion control (ngtcp2's default, CUBIC) limits the lossy case; plain TCP has the same limit.\nBetween two machines on one Wi-Fi network, both behind host firewalls that block unsolicited UDP and with no port\nopened, a 64 MiB clone and push took 7.6 and 7.7 s; SSH needed 6.7 s to copy as much. Both sides had a `--hint`.\n\nAfter the listener is killed and restarted, new connections work again within about four seconds, the idle\ntimeout. Unfinished inbound handshakes have a separate quota and cannot evict\noutgoing dials or established sessions. This is a resource bound, not flood protection:\nsustained traffic can still delay or displace legitimate inbound handshakes.\nAn Initial per second spoofing a listed peer's address delayed its handshake\nby about three seconds in one test.\nThrough two simulated NATs, endpoint-independent mapping with port-dependent filtering connects;\nendpoint-dependent mapping on both sides does not.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

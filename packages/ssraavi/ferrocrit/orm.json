@@ -1,0 +1,84 @@
+{
+  "key": "ssraavi/ferrocrit/orm",
+  "owner": "ssraavi",
+  "repo": "Ferrocrit",
+  "path": "orm",
+  "repo_id": 1512792157,
+  "first_party": false,
+  "name": "ferro.orm",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Web framework written in Blood: typed routes, validation, OpenAPI 3.1 and a Django-style ORM",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "blood-language",
+    "bloodlang",
+    "openapi",
+    "openapi3",
+    "orm",
+    "orm-framework",
+    "web-framework",
+    "web-frameworks"
+  ],
+  "default_branch": "main",
+  "latest_sha": "cf51624deb782a80df9792151263c4489e06c1c8",
+  "latest_commit": 1798363383,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "orm/README.md",
+  "readme": "# ferro.orm\n\nDjango-style models and lazy querysets.\n\n```blood\n@derive(ferro.orm.Model)\n@ferro.orm.Model(table: \"users\", ordering: \"-created,id\")\nstruct User {\n    @ferro.orm.Model(primary_key: true, auto: true)\n    id: i64 = 0,\n    @ferro.orm.Model(unique: true)\n    email: str,\n    created: i64,\n    age: Option<i64>,\n}\n\nfn adults() -> Vec<User> needs { ferro.orm.Backend }\n    fails { ferro.orm.Error } {\n    ferro.orm.objects<User>()\n        .filter(ferro.orm.col(\"age\").ge(18i64))\n        .exclude(ferro.orm.col(\"email\").ends_with(\"@example.com\"))\n        .limit(20)\n        .all()?\n}\n```\n\n## Querysets\n\n| Build | Run |\n|---|---|\n| `filter`, `exclude` | `all`, `first`, `get` |\n| `order_by`, `reverse` | `count`, `exists` |\n| `limit`, `offset`, `distinct` | `create`, `update`, `delete` |\n\n`get` fails with `DoesNotExist` or `MultipleObjectsReturned`. `update` and\n`delete` respect a limit or offset by selecting keys in a subquery; without\nany filter they affect the whole table.\n\n## Expressions\n\n`eq`, `ne`, `lt`, `le`, `gt`, `ge`, `is_in`, `range`, `is_null`, `contains`,\n`icontains`, `starts_with`, `ends_with`, `and`, `or` and `not`. Values are\nalways bound parameters. Comparing with a `.None` value uses `IS NULL`.\n\n## Relations\n\n```blood\n@derive(ferro.orm.Model)\n@ferro.orm.Model(table: \"posts\", ordering: \"id\")\nstruct Post {\n    @ferro.orm.Model(primary_key: true, auto: true)\n    id: i64 = 0,\n    @ferro.orm.Model(references: \"users.id\", on_delete: \"cascade\")\n    author_id: i64,\n    title: str,\n}\n\nlet posts = ferro.orm.objects<Post>()\nlet pairs = ferro.orm.with_related<Post, User>(posts, \"author_id\")?\n```\n\n| Function | Result |\n|---|---|\n| `with_related`, `with_optional` | Rows with the row they refer to, in one query |\n| `children_of` | The children of many rows, in one query |\n| `join`, `join_children`, `left_join_children` | A queryset that can filter on both tables |\n| `in_query`, `exists`, `subquery` | Conditions and values from another queryset |\n\n`field<User>(\"email\")` names a column of a joined table.\n\n## Reports\n\n```blood\nlet by_author = ferro.orm.join<Post, User>(posts, \"author_id\")\nlet report = by_author.select([\n    ferro.orm.field<User>(\"email\").named(\"email\"),\n    ferro.orm.count_rows().named(\"posts\"),\n])\nlet rows = report.rows<(str, i64)>()?\n```\n\n`select` groups by the terms that are no aggregates. Narrow the groups with\n`having`. There are `count`, `count_distinct`, `sum`, `avg`, `min`, `max`,\n`coalesce`, `lower` and `upper`, and with `over` also `row_number`, `rank`,\n`dense_rank`, `lag` and `lead`.\n\n## Many rows\n\n| Call | Effect |\n|---|---|\n| `bulk_create(rows)` | Inserts all rows in few statements |\n| `create_missing(rows)` | Skips rows that exist |\n| `upsert(rows, ..)` | Updates rows that exist |\n| `bulk_update(rows, ..)` | Changes many rows by key |\n| `cursor(size)` | Reads a table in pieces, by key |\n\n## Transactions\n\n```blood\nferro.orm.atomic { tx =>\n    provide { ferro.orm.InTx(tx) } {\n        let user = ferro.orm.objects<User>().for_update().get(same)?\n        ferro.orm.objects<User>().create(copy)?\n    }\n}?\n```\n\nA failure undoes the block. A nested `atomic` is a savepoint. `for_update` and\n`for_share` lock rows on PostgreSQL and MySQL; SQLite has one writer anyway.\n\n## Signals\n\nProvide a `Listener` and then `Observed` after the backend. `on_change` runs\nbefore and after every write of a queryset, and can refuse it beforehand.\n\n## Tables and migrations\n\n`create_tables([table_def<User>(), table_def<Post>()])` creates what is missing.\nFor a database that lives on, write migrations:\n\n```blood\nlet history: Vec<ferro.orm.Migration> = [\n    ferro.orm.Migration {\n        version: 1,\n        name: \"create users\",\n        up: [\"CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT)\"],\n        down: [\"DROP TABLE users\"],\n    },\n]\nlet done = ferro.orm.migrate(history)?\n```\n\n`migrate` remembers what has run and refuses a history that was edited.\n`revert` runs `down`, and `missing_changes` suggests SQL. MySQL commits every\n`CREATE` and `ALTER` at once, so a migration that fails there can stay half\ndone. [`ferro.cli`](../cli/README.md) has commands for all of this.\n\nColumn types: `i32`, `i64`, `f64`, `bool`, `str`, `Vec<u8>` and `Option` of\nthese. Implement `ColumnType` for your own.\n\n## Databases\n\nQuerysets run on whichever `Backend` layer you provide:\n\n| Layer | Use |\n|---|---|\n| [`ferro.sqlite.Open`](../sqlite/README.md) | A SQLite file |\n| `ferro.sqlite.Memory` | SQLite in memory, for tests |\n| [`ferro.mysql.Open`](../mysql/README.md) | MySQL 8 |\n| `ferro.orm.OverSql` | Any `sql.Db` layer, such as `sql.pg` for PostgreSQL |\n\n[`ferro.mongo`](../mongo/README.md) runs querysets on MongoDB with functions of\nits own.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "ssraavi/ferrocrit/cli",
+    "ssraavi/ferrocrit/core",
+    "ssraavi/ferrocrit/mongo",
+    "ssraavi/ferrocrit/mysql",
+    "ssraavi/ferrocrit/sqlite"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}
