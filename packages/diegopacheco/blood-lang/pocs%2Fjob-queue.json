@@ -1,0 +1,64 @@
+{
+  "key": "diegopacheco/blood-lang/pocs/job-queue",
+  "owner": "diegopacheco",
+  "repo": "blood-lang",
+  "path": "pocs/job-queue",
+  "repo_id": 1515752590,
+  "first_party": false,
+  "name": "job-queue",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": "job_queue.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "blood-lang: https://blood-lang.org/",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "f9ac1f863db413d607e9068b49d37fd16d31d40e",
+  "latest_commit": 1798622920,
+  "versions": [],
+  "license": "Unlicense",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pocs/job-queue/README.md",
+  "readme": "<p align=\"center\"><img src=\"assets/logo.png\" alt=\"Blood\" width=\"320\"></p>\n\n# job-queue\n\nA background job queue in SQLite. A job is a shell command. Failed jobs are tried again, each time after a longer wait, and jobs that never work are kept apart as dead.\n\n## How it works\n\n1. `add` stores the command in `data/jobs.db` as `waiting`.\n2. `work` claims up to 4 due jobs in one transaction and gives each one a lease, which is a deadline for the answer.\n3. The commands run in parallel, and each one is stopped when it takes too long.\n4. Exit code 0 marks the job as `done`. Anything else puts it back with a wait of 1 second, then 2, 4, 8, up to 1 hour.\n5. After its last attempt a job is `dead`. `retry` gives it a new set of attempts.\n\n## Architecture\n\n![Architecture](assets/architecture.svg)\n\n## Features\n\n- Survives restarts: jobs live in SQLite, not in memory.\n- Dead workers: when a worker disappears, its lease ends and another worker takes the job.\n- Late answers are ignored: a worker that lost its lease cannot overwrite the new result.\n- Poison jobs stop: a job that kills its worker every time ends up dead instead of looping.\n\n## Stack\n\n- Blood 0.0.26: pinned in `package.blood`, because the language has no backward compatibility before 1.0.\n- `sql` and `sql.sqlite`: Blood's own SQL interface and SQLite engine, so no C library is needed.\n- Bash: the scripts.\n\n## Commands\n\n| Command | What it does |\n|---|---|\n| `add COMMAND [ATTEMPTS]` | Queues a shell command, tried 5 times unless told otherwise |\n| `work [TIMEOUT_MS]` | Runs until every job is done or dead, 30000 ms per command by default |\n| `list` | Prints every job with its status, attempts and last error |\n| `retry ID` | Queues a dead job again |\n\nExit codes: 0 when it worked, 1 when it failed, 2 when the command was typed wrong.\n\n## Data structures and design decisions\n\n- `Status` is an enum in the code and text in the table, and an unknown text is an error, not a default.\n- The clock, the runner and the report are services, so tests use a fake clock and fake commands. Waits of hours take milliseconds.\n- A result is saved only when the job is still `running` with the same attempt number. That one rule is what ignores late answers.\n- `retry_delay` has `requires` and `ensures`, so a wait outside 1 second to 1 hour stops the program.\n\n## Output of a real run\n\n```text\n$ ./scripts/cli.sh add 'echo hi'\njob 1 queued\n$ ./scripts/cli.sh add 'echo no route >&2; exit 4' 2\njob 2 queued\n$ ./scripts/cli.sh add 'sleep 9' 1\njob 3 queued\n$ ./scripts/cli.sh work 500\njob 1 done on attempt 1: echo hi\njob 2 failed attempt 1, next in 1000 ms: exit 4 no route\njob 3 dead after 1 attempts: stopped after 500 ms\njob 2 dead after 2 attempts: exit 4 no route\n$ ./scripts/cli.sh list\n1 done 1/5 echo hi\n2 dead 2/2 echo no route >&2; exit 4 (exit 4 no route)\n3 dead 1/1 sleep 9 (stopped after 500 ms)\n$ ./scripts/cli.sh retry 2\njob 2 queued again\n```\n\n## Tests\n\n| Kind | File | What it proves |\n|---|---|---|\n| unit | [src/unit_tests.blood](src/unit_tests.blood) | The waits double up to one hour, and only exit code 0 is a success |\n| property | [src/property_tests.blood](src/property_tests.blood) | Random jobs always end done or dead, with exactly the attempts they needed |\n| integration | [src/integration_tests.blood](src/integration_tests.blood) | SQLite and real shell commands: two workers, dead workers, late answers and timeouts |\n\n## Limits\n\n- A job can run twice when a worker dies after the command and before the result is saved. Commands must be safe to repeat.\n- `work` waits for the slowest of its 4 commands before it claims more.\n- `work` runs in the foreground and ends when nothing is left.\n- Jobs run any shell command with your permissions, so do not queue commands you do not trust.\n\n## Scripts\n\nAll scripts live in `scripts/` and run from any directory.\n\n| Script | What it does |\n|---|---|\n| `./scripts/setup.sh` | Checks the tools, downloads the packages and type checks the code |\n| `./scripts/build-all.sh` | Builds the native binary in `bin/app` |\n| `./scripts/cli.sh` | Runs the program with your arguments, and builds it first when it is missing |\n| `./scripts/test-all.sh` | Runs every kind of test and stops at the first failure |\n| `./scripts/unit-test.sh` | Runs only the unit tests |\n| `./scripts/property-test.sh` | Runs only the property tests |\n| `./scripts/integration-test.sh` | Runs only the integration tests |\n| `./scripts/sql-console.sh` | Opens `data/jobs.db` in `sqlite3` |\n\n```bash\n./scripts/setup.sh\n./scripts/build-all.sh\n./scripts/test-all.sh\n./scripts/cli.sh --help\n```\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

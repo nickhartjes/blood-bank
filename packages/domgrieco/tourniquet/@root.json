@@ -1,0 +1,52 @@
+{
+  "key": "domgrieco/tourniquet",
+  "owner": "DomGrieco",
+  "repo": "tourniquet",
+  "path": "",
+  "repo_id": 1509440146,
+  "first_party": false,
+  "name": "tourniquet",
+  "version": "0.1.0",
+  "toolchain": "0.0.21",
+  "caps": [
+    "Stdio",
+    "Fs",
+    "Env",
+    "Clock"
+  ],
+  "entry": "tourniquet.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "A spending cap for programs that pay for each request. Written in Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "b53bcf40d103ae06875eb90d5eb79dc919639cda",
+  "latest_commit": 1798086549,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Tourniquet\n\nA spending cap for programs that pay for each request.\n\nAn agent that may pay for one request can pay for a thousand. Tourniquet makes it ask first. The answer is a ticket\nnumber, or a no.\n\n```\n$ tourniquet init 0.50 1 20\nThe caps and the ledger are in /Users/you/.tourniquet\n\n$ tourniquet hold 0.33 one leap, look 1\n1\n$ tourniquet hold 0.33 one leap, look 2\n2\n$ tourniquet hold 0.33 one leap, look 3\n3\n$ tourniquet hold 0.33 one leap, look 4\ntourniquet: no. $0.99 of $1.00 for 24 hours is taken, so $0.33 does not fit\n```\n\nThe three caps are the most that one request, any 24 hours and any 30 days may cost. Any 24 hours, not a calendar day:\nnobody spends two days' money around midnight.\n\n## In a script\n\n```sh\nticket=$(tourniquet hold 0.33 \"one leap\") || exit   # the most it can cost\n# send the request, once\ntourniquet paid \"$ticket\"                            # or: paid \"$ticket\" 0.21, or: free \"$ticket\"\n```\n\nIf the script dies in the middle, or the provider never answers, nobody knows whether it cost something. Then the\nticket stays open and counts, for a day, a month or a year, until a person looks at the bill and closes it.\n`tourniquet status` lists the open ones.\n\nIt says 0 for yes, 1 for no, and 2 when it could not check: a full disk, a line in the ledger it does not understand,\na missing cap. Take 2 as a no.\n\n## It cannot spend anything itself\n\nTourniquet is written in [Blood](https://blood-lang.org), where a program has to declare what it may touch:\n\n```\ncaps: [.Stdio, .Fs, .Env, .Clock]\n```\n\nNo network, and no other programs. The compiler refuses to build a version that tries, and `sh test/powers.sh` tries\nboth.\n\n## Kling on fal, through the cap\n\n`bin/render` is the other half for one provider: films from Kling 4.5 on [fal](https://fal.ai). It is a Python script\nwithout any packages. It shows you the prompt, the length, the price and what is left, and sends the request only after\nyou typed `yes` in a terminal.\n\n```\n$ bin/render --seconds 5 leap.txt\nTo Kling 4.5 on fal, exactly this:\n\nA girl in a yellow raincoat leaps from roof to roof. A fat grey cat waits on the other side.\n\n5 seconds, 480p, 16:9. It costs $0.33.\n\nOne request may cost $0.50.\nIn 24 hours: $0.00 of $1.00 taken, $1.00 left.\nIn 30 days: $0.00 of $20.00 taken, $20.00 left.\n\nType yes to send it: yes\nsending\nwaiting\nrendering\ndone\nrender-1.mp4   $0.33\nIn 1080p it costs $1.23 more, until 06 January: render finish 1\n```\n\n- It sends a request once. If the connection breaks, it does not try again: the first one may have arrived.\n- It always says how long the film is. Kling can also read the length from the prompt, and then nobody knows the price.\n- It tells fal not to repeat a failed run by itself.\n- If you stop it, the film goes on at fal, and `bin/render resume 1` picks it up without paying again. Between sending\n  and fal's answer, Ctrl-C has to wait a moment, because only that answer says where the film will be. If the disk is\n  full right then, it prints the command that picks the film up later. If the connection breaks or the power goes off\n  right then, look for the film at fal.ai. The ticket stays open until you have.\n- The prices are in the script, as fal showed them on 23 December 2026. If fal changes them, change them there.\n\nKeep the key in the Mac's Keychain. This asks for it without showing it:\n\n```sh\nsecurity add-generic-password -s tourniquet.fal -a \"$USER\" -T \"\" -w\n```\n\n`-T \"\"` takes away the usual free access, so your Mac asks you whenever something wants to read the key. On another\nsystem, put a command that prints the key into `RENDER_KEY_COMMAND`.\n\nFor prompts worth the money, see [Sanguine](https://github.com/DomGrieco/sanguine): `sanguine prompt one-leap-six-looks | bin/render --seconds 5 -`\n\n## What it cannot do\n\n- It believes what it is told, before and after. If a request costs more than was held, `paid` says so, but the money is\n  gone.\n- A program that has the key can go around it. Give the key to the script that asks Tourniquet, not to your agent.\n- Whoever may write in its folder can change the caps and the ledger. An agent should not.\n- A program that drives a terminal can type `yes` too. Then the cap is what is left.\n- It trusts the clock of the computer, and a disk that says that something is written.\n- One computer, one ledger. A folder on a network drive is not the place for it.\n- Blood had its first public release in December 2026, and Tourniquet is as young as that.\n\nfal takes money in advance, so the credits you buy are a wall as well. This one stands in front of it.\n\n## How it is tested\n\n- **Every order of events.** In a model, programs ask, send, are charged, report back or die at any moment, any number\n  of them, for ever. It tries all 321,332 situations that this can lead to, and the provider's own list of charges never\n  passes the cap. The model is simpler than the world: the amounts are small, taking a ticket is a single step, which is\n  what the lock is for, and a request that nobody hears of again costs all that was held. But the yes or no comes from\n  the same function that the real program asks. Four versions with a plausible mistake, such as closing old tickets by\n  itself, are each caught.\n- **Power cuts.** The power goes off before and after everything it writes, each time in 16 ways: 1,056 cuts. Every\n  ticket that anybody was told about is still there afterwards. The same on disks that fail, that forget when they fail,\n  that write only a part or that are full, 7,552 times. That one found a real mistake: the first version could lose a\n  whole new ledger, and with it the count.\n- **Two power cuts in a row,** 201,728 pairs, the second while a line goes over what the first one left. A reviewer\n  suspected that the two halves could make a payment that nobody had reported, and they could: `paid 3` and `2 0.05`\n  became `paid 32 0.05`. Now a line gets its end only when the rest of it is on the disk.\n- **A storm.** 200 real programs at once, twice, against a pretend provider with its own bill and a cap of one dollar.\n  Every call has one chance in three to meet a `kill -9`. Before that, eight programs start the same ledger at the same\n  moment, 20 times, and only the caps of the one that was told yes may count.\n- **A pretend fal** that hangs up, stumbles, babbles, refuses, redirects, forgets the film and sends half of it. At the\n  keyboard sits somebody who says no, thinks for too long, and presses Ctrl-C at the worst moment.\n- **Mistakes on purpose.** 36 copies with one mistake each. The test that is there for it has to notice, every time,\n  and has to complain about what the mistake breaks. Before that was a rule, one of them was only noticed because a\n  number had changed.\n\n```sh\nblood test\npython3 test/storm.py\npython3 test/render.py\npython3 test/mistakes.py\nsh test/powers.sh\n```\n\n## Start\n\nYou need Blood 0.0.21 to build it, and Python 3.9 or newer for `bin/render`.\n\n```sh\nblood build tourniquet.main -o ./tourniquet\n```\n\nPut `tourniquet` in a folder on your `PATH`, choose your caps with `tourniquet init`, and buy as little credit as you\ncan stand to lose.\n\n## Licence\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

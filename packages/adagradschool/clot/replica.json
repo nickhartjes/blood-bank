@@ -1,0 +1,50 @@
+{
+  "key": "adagradschool/clot/replica",
+  "owner": "adagradschool",
+  "repo": "clot",
+  "path": "replica",
+  "repo_id": 1512549018,
+  "first_party": false,
+  "name": "replica",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Random",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Durable Execution Engine : Written in Blood",
+  "topics": [
+    "blood",
+    "durable-execution",
+    "durable-workflows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "2ba0dcfb4f2319343c5d971afc0cfbf7ea83bf45",
+  "latest_commit": 1798622382,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "replica/README.md",
+  "readme": "# replica\n\nKeeps one log on several machines, for clot's [clusters](../docs/run.md#running-a-cluster). It knows nothing about workflows. [docs/design/cluster.md](../docs/design/cluster.md) says why it's built this way.\n\n- `node.blood`: one machine's part. It does no I/O. You hand it messages, ticks and finished flushes,\n  and it leaves messages to send and writes to make.\n- `shelf.blood`: where everything goes in the file, and what a file still says after a crash.\n- `wire.blood`: messages as bytes.\n- `noise.blood`: how two machines make sure of each other, and encrypt what they say.\n- `keeper.blood`: the real thing around those three: connections, clocks, the file, and an `Office` where the engine leaves its orders.\n- `stock.blood`: files that go with the log and are too big for it. A machine only takes an entry once it has the files that it mentions.\n- `cluster_tests.blood`: a whole cluster in one thread, where one seed decides everything.\n- `tla/`: a model of the same rules, for TLC.\n\n## The simulator\n\n```\nblood test replica/cluster_tests.blood\nblood test 'replica.nothing acknowledged is lost, whatever goes wrong' --release --seeds 0:5000\n```\n\nEach seed makes 3 or 5 machines and goes on for a few simulated seconds. Messages are late, lost,\nrepeated and out of order. Links are cut in one direction or both. Machines crash, freeze, lose power\nalone or together, and have clocks up to 10% fast or slow. Flushes are slow or fail. After a power cut, each\nunflushed write is there, gone or torn, in any combination. Machines lose their disks and are replaced, and sometimes the old one is still there. Half the seeds have one disk that keeps going bad,\nand a quarter lose one machine for good. In every other seed the disks are real bytes, in the real file format.\n\nIt checks all the time that:\n\n- no two machines ever disagree about a committed entry\n- there's one leader per term, and the newest one has everything that was ever committed\n- a read is never older than what anyone had already been told\n- once the trouble ends, all machines agree, are repaired, and take new work\n\nA second test tries all 64 ways to cut the links between 3 machines, with each machine leading. If any two\ncan still talk both ways, work has to go on.\n\n`stock_tests.blood` runs three whole keepers, with real files, that make, fetch and delete files while messages get lost, machines crash and one disk loses or damages a file. Whoever has an entry must have its files.\n\n```\nblood test 'replica.whoever has an entry has its files, and in the end everyone has the same' --release --seeds 0:1000\n```\n\n`keeper_tests.blood` plays the other machines and the disk by hand. `shelf_tests.blood` crashes the file alone, thousands of times a second:\n\n```\nblood test replica/shelf_tests.blood --release --seeds 0:60000\n```\n\n## The model\n\n```\nTLA_JAR=tla2tools.jar replica/tla/check.sh 2 1 1 1     # terms, log length, power cuts, damage\nTLA_JAR=tla2tools.jar replica/tla/flaws.sh             # does it catch mistakes?\n```\n\nThe simulator runs the real code in big, random worlds. TLC tries every order of events, in small ones.\nThe model leaves out timers, reads and the notes on disk, which the simulator covers.\n\nWorlds that TLC has gone through completely, without finding a mistake:\n\n| Terms | Log length | Power cuts | Damage | Different states |\n|---|---|---|---|---|\n| 2 | 2 | 0 | 0 | 388,843 |\n| 3 | 1 | 0 | 0 | 224,936 |\n| 2 | 1 | 1 | 1 | 300,976 |\n| 2 | 2 | 1 | 0 | 5,536,846 |\n| 2 | 2 | 0 | 0, with the start of the log dropped | 697,716 |\n\nNot finished: `2 2 0 1` was stopped after 25 minutes and 6.4 million states, with no mistake found and 553,000 states\nto go.\n\n`SPARES=d` adds a machine that can take the place of another one. With 2 terms and 2 entries, TLC went through more than 4 million different states without finding a mistake, but not through all of them.\n\nTo check the checkers, mistakes are planted on purpose. TLC finds 7 of the 10 in `flaws.sh`. An eighth, \"asks before\nflushing\", was in the model by accident once, and TLC found that too. \"Commits an older term's entry\" and \"ignores the\nchain\" need bigger worlds than it could finish here. Direct tests in `cluster_tests.blood` cover both. Of\n22 mistakes planted in the code itself, the tests catch all but one, which only makes repairs rarer.\n\nWhat this found, before there was any network:\n\n- A restart rewrote what it found on disk in a different form. A power cut in the middle lost entries that were safe.\n- During a repair, the routine note of how far the disk was good went backwards, and hid that anything was missing.\n  That could lose committed entries. 40,000 seeds had missed it, until the simulator was made rougher.\n\nWhat it found once there was a real file, before anyone used it:\n\n- Votes are written in two places in turn, so that a power cut in the middle of one leaves the other. But two votes before the\n  same flush went to both places, so a power cut could take the old one too. A machine could then vote twice.\n- After the log had been cut and written again, an old entry could be found behind the new ones and taken for the next one.\n\n31 more mistakes were planted, in the file format, the notes, the messages, the keeper and the server's side. Many got past the tests at\nfirst, so there are more tests now, and 29 are caught. Of the other two, one changes nothing, and one lets a machine speak in\nanother's name, which only one that has the secret could do.\n\nOnce it cut the power in the middle of flushes more often, the simulator found one in the protocol too:\n\n- The note about how far the disk was good outlived the part of the log it was about. If a leader had the end of a log replaced and the\n  power went in the middle of that, it looked like damage. Such a machine won't lead until it's repaired. With real damage on another\n  one, nobody could lead any more, and the cluster stood still for good. Now the note is taken back first, but\n  only by a machine that has everything it vouched for.\n- The test of the file alone then found the same thing by another way: entries that had been cut off could still be there after a\n  power cut, next to half of the new ones, and they say how far the disk was good too. So the cut now has a flush of its own, before\n  the first new entry is written. Both only happen when a new leader has something replaced that was already on disk.\n\nThen came [dropping the start of the log](../docs/design/cluster.md#dropping-the-start-of-the-log). TLC also checks that whoever leads has\nthe whole copy, and finds it broken when machines drop too early (`COPIES=TRUE`). 33 more mistakes were planted. Eight got past the tests at first. Now\n32 are caught, and the last one changes nothing. What was found before anyone used it:\n\n- When an entry replaces an older one, a write that's cut off can leave the first bytes of the old one in front of the new one. They say\n  whether the entry drops anything, and the checksum didn't cover them. So an ordinary entry could turn into one that drops\n  part of the log. It took the test of the file alone 12,000 seeds to find that.\n- With a full disk, making the new file and putting it in place could be one step. That can't be taken back, so the machine stopped\n  instead of going on with the old file.\n\nThen came [replacing machines](../docs/design/cluster.md#replacing-a-machine). TLC finds what goes wrong if that's done in one step, or if a change doesn't wait for the last one.\nThe simulator found one mistake before there was any code around it: a machine that had been replaced took a vote for the new one as its own.\n28 more were planted. 26 are caught. The other two change nothing: one leaves out a rule that follows from another one, and one only makes the new machine wait longer.\n\n`conformance/cluster_check.py` runs three real processes and kills, freezes and isolates them. It also stops only the keeper's\nthread, so that the engine goes on without knowing that it was replaced: that's how it finds a leader that gives old answers.\n\n## What it assumes\n\n- **The newest flushed entries don't go bad in the short time before they're noted down.** A bad last slot is\n  either a write that a power cut broke off, or damage. The node writes down how far it has flushed about\n  every 50 ms, without anything waiting for it, and that tells the two apart. In between, it can't.\n- Only one machine's disk goes bad at a time.\n- A machine whose whole disk is gone is a new machine, and is started like one.\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [
+    "adagradschool/clot/program",
+    "adagradschool/clot/server"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

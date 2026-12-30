@@ -1,0 +1,75 @@
+{
+  "key": "wobi848/bacnet-mstp.blood",
+  "owner": "Wobi848",
+  "repo": "bacnet-mstp.blood",
+  "path": "",
+  "repo_id": 1517882726,
+  "first_party": false,
+  "name": "bacnet_mstp",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Net",
+    "Clock",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "bacnet",
+      "source": "git",
+      "url": "https://github.com/Wobi848/bacnet.blood.git",
+      "tag": "v0.7.0",
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Net",
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "serial",
+      "source": "git",
+      "url": "https://github.com/Wobi848/serial.blood.git",
+      "tag": "v0.2.0",
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "BACnet MS/TP (RS-485) for Blood on Linux: a master station and a network layer for bacnet.blood, without C code. Pre-alpha, never tried with a real controller.",
+  "topics": [
+    "bacnet",
+    "blood-lang",
+    "mstp",
+    "rs485"
+  ],
+  "default_branch": "main",
+  "latest_sha": "17a21b0bb64467b8a99d22545a472095da2acd97",
+  "latest_commit": 1798620997,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bacnet-mstp.blood\n\nBACnet MS/TP (BACnet over an RS-485 trunk) for [Blood](https://github.com/anomalyco/blood), on Linux and in Blood alone: no `stty`,\nno C code. The package `bacnet_mstp` makes a program a master station of the trunk, and gives the client of\n[bacnet.blood](https://github.com/Wobi848/bacnet.blood) a network layer over it: search, read and write are called as over IP.\n\n> **Pre-alpha. Do not try it on a plant.** It has only been run against simulators and other programs, over pseudo-terminals\n> and a short line between two USB adapters, never with a real controller. A station that gets the timing wrong disturbs every\n> station of the trunk. It was also written without the text of the standard at hand.\n\n## Add it to a program\n\nBuilt with Blood 0.0.26; no other version was tried. In `package.blood`:\n\n```text\nPackage {\n    name: \"app\"\n    entry: \"app.main\"\n    caps: [.Fs, .Net, .Clock, .Scheduler, .Stdio]\n    ffi: Ffi {}\n    deps: [\n        Dep { name: \"bacnet\", source: .Git { url: \"https://github.com/Wobi848/bacnet.blood.git\", tag: \"v0.7.0\" }, caps: [.Net, .Clock] },\n        Dep { name: \"bacnet_mstp\", source: .Git { url: \"https://github.com/Wobi848/bacnet-mstp.blood.git\", tag: \"v0.1.0\" }, caps: [.Fs, .Net, .Clock, .Scheduler], allow_ffi: true },\n        Dep { name: \"serial\", source: .Git { url: \"https://github.com/Wobi848/serial.blood.git\", tag: \"v0.2.0\" }, caps: [.Fs], allow_ffi: true },\n    ]\n}\n```\n\nThen `blood pkg lock`. [serial.blood](https://github.com/Wobi848/serial.blood) opens the port. It makes system calls, which is why\n`ffi` has to be allowed.\n\n**The three versions belong together.** A program has one version of `bacnet`: with another tag than the one above,\nBlood refuses with \"incompatible versions\". The [changelog](CHANGELOG.md) says which go with which.\n\n## Read the names on a trunk\n\n`names_on_the_trunk` is called inside `provide { serial.System }`; the whole program is\n[examples/trunk_names](examples/trunk_names/main.blood).\n\n```rust\n/// The names of the devices on the trunk, read as station `station` through the serial device `path`.\nfn names_on_the_trunk(path: str, station: u8) -> Vec<str> needs { serial.System, std.sys.Threads, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, bacnet.Error, bacnet_mstp.BadSettings } {\n    let settings = bacnet_mstp.Settings { address: station, baud: 38400 }\n    let port = bacnet_mstp.Port.serial(path, settings.baud)\n    let monitor = bacnet_mstp.Monitor.new()\n    defer monitor.release()\n    let names: Vec<str> = []\n    provide { bacnet_mstp.Mstp(move port, settings, bacnet_mstp.StationOptions {}, monitor) } {\n        if monitor.wait_joined(10_000_000_000) == .Joined {\n            let client = bacnet.Client.new()\n            client.options.max_apdu = 480\n            let everyone = bacnet_mstp.address_of(bacnet_mstp.BROADCAST)\n            for device in bacnet.search(everyone, .Broadcast, 3_000_000_000)? {\n                names.push(client.read_name(device, device.id)?)\n            }\n        }\n    }\n    names\n}\n```\n\n- `address` is the program's own station, 0 to 127: one that nobody else on the trunk has.\n- Wait for `.Joined` first. It can take 5 s and more, and what is sent before may be dropped.\n- An adapter that gives back what it sends needs `StationOptions { echo: true }`.\n- A write goes to one device and changes it, only when you call it.\n\nEverything else (faults and how they are told, the end of the layer, USB adapters, what was tried and what not) is on the page\n[MS/TP](https://github.com/Wobi848/bacnet.blood/blob/main/docs/mstp.md) of bacnet.blood.\n\n## Where it is written\n\nIn the folder `mstp/` of [bacnet.blood](https://github.com/Wobi848/bacnet.blood), where it is also tested against other\nimplementations. A script copies it here for each version, because Blood 0.0.26 cannot fetch a package from a folder of another one's\nrepository. Please open issues and changes there; the `.blood` files at the top of this repository are overwritten.\n\nMIT licence.\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

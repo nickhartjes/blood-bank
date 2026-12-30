@@ -1,0 +1,48 @@
+{
+  "key": "sting8k/blood-netip",
+  "owner": "sting8k",
+  "repo": "blood-netip",
+  "path": "",
+  "repo_id": 1517964237,
+  "first_party": false,
+  "name": "blood_netip",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "IP addresses, address-port pairs, and CIDR prefixes for Blood (modeled on Go's net/netip; pure Blood, caps: [])",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cidr",
+    "netip",
+    "networking",
+    "blood-so"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f049c441198188af9296ffeeec76f7afe56399db",
+  "latest_commit": 1798628920,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood_netip\n\nIP addresses, address and port pairs, and CIDR prefixes for [Blood](https://github.com/anomalyco/blood),\nwith the strict parsing and the rules of Go's `net/netip`.\n\n- `Addr`: IPv4, or IPv6 with an optional zone (`fe80::1%en0`)\n- `AddrPort`: `192.0.2.1:80`, `[2001:db8::1]:80`\n- `Prefix`: `10.0.0.0/8`, `2001:db8::/32`\n\nAll three are `Copy`, compare with `==` and `<`, sort, and work as `Map` keys. Parsing and\ncalculating with them never uses the heap. The package needs no capabilities and no FFI, and\nbuilds on `std.sys.Ipv4Addr` and `std.sys.Ipv6Addr`, so an address goes to `std.sys.Net`\nwithout being parsed again.\n\n## Install\n\n```sh\nblood pkg add github:sting8k/blood-netip@v0.1.0 --name blood_netip\n```\n\n## Use\n\n```blood\nnamespace demo\n\n/// Where to connect for `target`, such as `10.1.2.3:443`, or `.None` when it is outside `net`.\npub fn inside(net: blood_netip.Prefix, target: str) -> Option<blood_netip.AddrPort> fails { Malformed } {\n    let to = blood_netip.AddrPort.parse(target)?\n    let addr = to.addr.with_zone(blood_netip.Zone.NONE).unmap()\n    if net.contains(addr) { .Some(blood_netip.AddrPort { addr, port: to.port }) } else { .None }\n}\n\ntest \"only the network itself is inside, however it is written\" {\n    let net = blood_netip.Prefix.parse(\"10.0.0.0/8\")?\n    assert inside(net, \"[::ffff:10.1.2.3]:443\")? == .Some(blood_netip.AddrPort.parse(\"10.1.2.3:443\")?)\n    assert inside(net, \"192.0.2.1:443\")? is .None\n}\n```\n\n- **Parse:** `T.parse(str)` and `T.parse_bytes([u8])` fail `std.Malformed` with the offset of the\n  bad byte.\n- **Print:** `.text()`, or `\"$a\"` in a string. IPv6 comes out as RFC 5952 says.\n- **Look inside an address:** `match` on `.V4(v4)` and `.V6 { ip, zone }`, which hold the\n  `std.sys` types.\n- **`std.sys.SocketAddr`:** `AddrPort.from_socket_addr(sa)` and `p.to_socket_addr()?`.\n- **Networks:** `Prefix.new(addr, bits)?` keeps the host bits, and `addr.prefix(bits)?` or\n  `.masked()` clears them.\n\n`blood map --sig 'blood_netip.*'` lists everything.\n\n## Before you use this as a guard\n\nAllow the networks you know, as `inside` does, and connect to the address you checked, not to the\ntext it came from.\n\n**The `is_*` checks are not a list of internal addresses.** They follow the classes of the RFCs, as\nGo's do. `is_global_unicast` is true for private addresses, and also for these ranges, which no\nother check finds:\n\n- `0.0.0.0/8` except `0.0.0.0`, `100.64.0.0/10` (carrier NAT), `192.0.0.0/24`, `198.18.0.0/15`,\n  `240.0.0.0/4` except the broadcast address, and `fec0::/10`\n- IPv6 that carries an IPv4 address, which a gateway may turn into `10.0.0.1` again:\n  `64:ff9b::/96` and `64:ff9b:1::/48` (NAT64), `2002::/16` (6to4), `2001::/32` (Teredo),\n  `::ffff:0:0:0/96`, and `::/96` except `::` and `::1`. `unmap` only undoes `::ffff:0:0/96`.\n\nFirst call `.with_zone(Zone.NONE).unmap()`, because these look at the whole address:\n\n- `is_unspecified` is true only for exactly `0.0.0.0` and `::`. It is false for `::%eth0` and\n  `::ffff:0.0.0.0`, and `is_global_unicast` is then true for `::%eth0`.\n- `Prefix.contains` is false for any address with a zone, and an IPv4 prefix does not contain\n  `::ffff:10.0.0.1`.\n\nThe other `is_*` checks ignore the zone, and all but `is_interface_local_multicast` see through\nan IPv4-mapped address. Go has the same rules.\n\nWrite IPv4 networks as IPv4: `::ffff:10.0.0.0/8` is the network `::/8`, which contains `::1` and\nevery IPv4-mapped address.\n\n## Zones and `std.sys`\n\n`std.sys.SocketAddr` holds a zone as a number, `scope_id`, and `std.sys.IpAddr` has no zone.\n\n- `to_socket_addr` turns `%4` into `scope_id` 4. It fails `Error.NoScopeId` for a name such as\n  `%en0`, which only the host can look up, and for `%0` and `%04`, which would not come back as\n  they were written.\n- `to_ip_without_zone` drops the zone, as its name says. `Prefix.new` and `Addr.prefix` drop it\n  too, as in Go: a prefix never has one.\n\n## Performance\n\nMedian time per call on arm64, `blood` 0.0.26 `--release` against Go 1.27.5, same inputs:\n\n| | blood_netip | Go `net/netip` |\n|---|---|---|\n| Parse IPv4 | 20 ns | 27 ns |\n| Parse IPv6 | 27 ns | 107 ns |\n| Parse IPv4 CIDR | 14 ns | 37 ns |\n| Parse IPv6 CIDR | 24 ns | 75 ns |\n| `Prefix.contains`, IPv4 / IPv6 | 1.5 / 2.0 ns | 3.5 / 4.4 ns |\n\nAddresses are parsed by `std.sys`, so the parse rows measure both together.\n\n## Differences from Go's `net/netip`\n\n- There is no zero, invalid `Addr`, `AddrPort` or `Prefix`. `next` and `prev` return `.None` at\n  the ends of the range, and a prefix length that is too long fails `Error.PrefixTooLong`.\n- A zone is at most 16 printable ASCII characters other than space, `%`, `[`, `]`, `/` and `:`; Go\n  takes any bytes, so `[::1%x]:80]:80` and line breaks pass there. The usual names on Linux and\n  macOS fit. Refused are Windows names that are long or have a space (`Ethernet 2`), and Linux names\n  someone gave a `%`, a bracket or a letter outside ASCII. The number always works: `%12`.\n- A port with a leading zero (`1.2.3.4:080`) is refused, as `std.sys.SocketAddr` does.\n- Left out: the binary and text marshalling methods, `StringExpanded`, and the constructors from\n  bytes, for which `std.sys.Ipv4Addr.from_octets` and `Ipv6Addr.from_octets` serve.\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [
+    "sting8k/blood-socks",
+    "sting8k/blood-socks/example"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

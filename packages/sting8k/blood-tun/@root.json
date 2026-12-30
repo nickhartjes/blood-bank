@@ -1,0 +1,47 @@
+{
+  "key": "sting8k/blood-tun",
+  "owner": "sting8k",
+  "repo": "blood-tun",
+  "path": "",
+  "repo_id": 1517964396,
+  "first_party": false,
+  "name": "blood_tun",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Cross-platform OS TUN interface (macOS utun, Linux /dev/net/tun) for Blood",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "networking",
+    "tun",
+    "vpn",
+    "blood-so"
+  ],
+  "default_branch": "main",
+  "latest_sha": "95ed7ff78402b4347070a61c5baa7ed851e32a02",
+  "latest_commit": 1798628920,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood_tun\n\nOpens a TUN device, a network interface whose raw IP packets come to your program, for\n[Blood](https://github.com/anomalyco/blood) on macOS (`utun`) and Linux (`/dev/net/tun`). Packets\nlook the same on both, nothing is copied twice, and reading and sending use no heap.\n\n## Install\n\n```sh\nblood pkg add github:sting8k/blood-tun@v0.1.0 --name blood_tun --allow-ffi\n```\n\n`--allow-ffi` lets the package make the system calls listed in its `package.blood`.\n\n## Use\n\n```blood\nnamespace demo\n\n/// Sends every waiting packet back where it came from.\npub fn echo(t: blood_tun.Tun) needs { blood_tun.Kernel } fails { std.sys.IoError } {\n    let buf: [u8; 2048] = [0; 2048]\n    let at = blood_tun.Tun.HEADROOM\n    while t.recv(mut buf, at)? is .Some(packet) {\n        let end = at + packet.len()\n        let _ = t.send(mut buf[..end], at)?\n    }\n}\n```\n\n`main` opens the device and provides `blood_tun.Live`:\n\n```blood\nprovide { blood_tun.Live } {\n    let t = blood_tun.Tun.open(\"\")?     // or \"utun7\" on macOS, \"tun0\" on Linux\n    defer blood_tun.Tun.close(move t)\n    // t.name(), t.mtu()?\n}\n```\n\nIn your `package.blood`, the dependency needs `allow_ffi: true`:\n`Dep { name: \"blood_tun\", source: ..., allow_ffi: true, caps: [] }`.\n\n**That grant reaches further than TUN devices.** Any code with `needs { blood_tun.Kernel }` or\n`needs { blood_tun.Sys }` can open any path and read or write any file descriptor, even in a package\nwith `caps: []`. Provide `Live` only around the code that handles the device.\n\n- **The offset:** a packet starts at `buf[offset]`, and the 4 bytes before it\n  (`Tun.HEADROOM`) must be free: macOS puts a header there, which you never see. A larger offset\n  leaves room for a header of your own. An offset below 4 traps on both systems.\n- **Buffer size:** the offset plus the MTU. The system cuts off a longer packet without a word.\n- **`recv`** gives `.None` when no packet is waiting. **`send`** gives `false` when the system has\n  no room, and fails with `IoKind.Invalid` for a packet that is empty or neither IPv4 nor IPv6.\n- **Waiting:** the device never blocks. Register `t.fd()` with `std.sys.Poll`, next to your\n  sockets, and end a wait from elsewhere with a `Waker`. `Poll` needs a capability such as `.Net`\n  in your own package. `example/main.blood` does this.\n- **Tests:** put your own layer in place of `Kernel`, as `tun_tests.blood` does.\n\n`open` fails with `NoPermission`, `NameInUse`, `BadName`, `Unsupported` or `Failed { call, errno }`.\nmacOS wants root. Linux wants `CAP_NET_ADMIN`, or a persistent device that belongs to the user.\n\n## What it does not do\n\nIt sets no address or route and does not bring the interface up, and until someone does, no\npackets flow; on Linux `send` then fails with `EIO`. With the name from `t.name()`:\n\n```sh\nsudo ifconfig utun7 inet 192.0.2.1 192.0.2.2 up                              # macOS\nsudo ip addr add 192.0.2.1/24 dev tun0 && sudo ip link set tun0 up           # Linux\n```\n\nThere are no batches, segmentation offloads or events for a changed MTU or link. `mtu` opens a\nsocket for one call without close-on-exec, so a child started at that moment inherits it.\n\n## Checked on a real device\n\n`blood test` needs no privileges and no device: a fake kernel stands in for both systems. Two\nscripts check the real thing by answering pings with `example/main.blood`. Read them before you\nrun them, since they need privileges:\n\n| | Run | Needs | Last result |\n|---|---|---|---|\n| macOS | `blood build tun_example.main -o example/tunping`, then `sudo example/macos-test.sh` | root | passed on arm64 |\n| Linux | `example/build-linux.sh`, then `example/linux-test.sh` | Docker, with `NET_ADMIN` and `/dev/net/tun` in a container without network | passed on arm64 |\n\nBoth runs covered opening by name, a taken name, the MTU, waiting with `Poll`, and receiving and\nsending IPv4. IPv6 is less proven: the Linux run received it, but only the fake kernel has seen it\nsent, or received on macOS. Not checked at all: x86-64, and persistent Linux devices.\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [
+    "sting8k/blood-tun/example"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

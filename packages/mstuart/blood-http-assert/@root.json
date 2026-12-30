@@ -1,0 +1,70 @@
+{
+  "key": "mstuart/blood-http-assert",
+  "owner": "mstuart",
+  "repo": "blood-http-assert",
+  "path": "",
+  "repo_id": 1517863416,
+  "first_party": false,
+  "name": "httpassert",
+  "version": "0.1.0",
+  "toolchain": "0.0.27",
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Check status, headers, bodies and JSON in Blood HTTP tests.",
+  "topics": [
+    "api-testing",
+    "assertions",
+    "blood",
+    "blood-lang",
+    "bloodlang",
+    "http",
+    "http-client",
+    "testing"
+  ],
+  "default_branch": "main",
+  "latest_sha": "262f838b8e4ff7eef8476a8ec8a8f3968ebc3dc2",
+  "latest_commit": 1798625025,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-http-assert\n\n[![Blood checks](https://github.com/mstuart/blood-http-assert/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/mstuart/blood-http-assert/actions/workflows/check.yml)\n\nCheck the status, headers, and body of a Blood `http.ClientResponse`. Each check borrows the response. A failure reports where the comparison failed without printing the payload or request URL.\n\n[Install](#install-as-a-test-dependency) · [Get started](docs/pages/start.md) · [Assertion guide](docs/pages/guide.md) · [API reference](docs/pages/api.md) · [Examples](#run-all-examples)\n\n```blood\nnamespace examples\n\ntest \"check a catalog response\" {\n    let res = http.ClientResponse {\n        status: 200,\n        body: std.bytes.of_str(r#\"{\"count\":1,\"titles\":[\"Dune\"]}\"#),\n    }\n    res.headers.append(\"Content-Type\", \"application/json\")?\n    httpassert.status(res, 200)?\n    httpassert.header(res, \"content-type\", \"application/json\")?\n    httpassert.json(res, r#\"{\"titles\":[\"Dune\"],\"count\":1}\"#)?\n}\n```\n\nThis test passes even though the header name uses different capitalization and the JSON keys appear in a different order. A second `Content-Type` field would fail the header check before the JSON comparison runs.\n\n## Install as a test dependency\n\nUse [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27), Git, and a native compiler supported by Blood. In an empty directory, run `git init` and save this [manifest](examples/package.blood) as `package.blood`. For an existing package, merge dependencies and grants by name.\n\n```text\nPackage {\n    name: \"examples\"\n    toolchain: \"0.0.27\"\n    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]\n    deps: [\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n    ]\n    test_deps: [\n        Dep { name: \"httpassert\", source: .Git { url: \"https://github.com/mstuart/blood-http-assert.git\", rev: \"8bb260e3a184aad9dcd880233891b1a7eea24076\" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n    ]\n    grants: [\n        Grant { via: [\"http\", \"schedule\"], source: .Blood, caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], source: .Blood, caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], source: .Blood, caps: [.Fs, .Net] }\n    ]\n}\n```\n\nKeep `httpassert` in `test_deps` and `http` in `deps`. The [official HTTP package](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/http/package.blood) requires the listed capabilities and grants. The assertion functions perform no network I/O. For a workspace, put `toolchain` and `grants` in `workspace.blood`.\n\nSave the [catalog test](examples/catalog_tests.blood) as `catalog_tests.blood` next to the manifest. If the package sets `src`, use that directory. Change `namespace examples` to match your package, then run these commands from its root.\n\n```sh\nblood pkg lock\nblood check --frozen\nblood test --engine native --frozen\n```\n\nThe first run fetches packages from GitHub. Commit `package.blood` and `package.lock` together. You can then rerun these in-memory tests with `blood test --engine native --frozen --offline`.\n\nThe [official HTTP package](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/http/README.md) warns that its TLS and cryptography are pre-alpha and unaudited. Don't use them in production.\n\n## Test a response\n\nThe [client example](examples/client_tests.blood) uses the same checks on a response returned by Blood's HTTP stub. For live calls, set a response size limit on the client before buffering the body. The assertions don't read an open stream.\n\n## Choose a check\n\n| What the API promises | Check |\n| --- | --- |\n| One exact status, including a 4xx or 5xx | `status(res, code)` |\n| Any status from 200 through 299 | `success(res)` |\n| Exactly one field with the given bytes | `header(res, name, value)` |\n| A field occurs a fixed number of times, including zero | `header_count(res, name, count)` |\n| [Repeated fields](examples/headers_tests.blood) in order | `header_values(res, name, values)` |\n| An exact [binary payload](examples/body_tests.blood) or exact UTF-8 text | `bytes(res, expected)` or `text(res, expected)` |\n| A JSON document or one [selected value](examples/path_tests.blood) | `json(res, expected)` or `json_at(res, path, expected)` |\n\n## Compare JSON\n\nBoth checks take JSON text, including the quotes around a JSON string. Use `json_at` when a timestamp or cursor can vary. Supply a slice of literal keys and decimal array indices. An absent key differs from JSON `null`.\n\nArray order and number spelling matter. For example, `1` and `1.0` differ. Both checks reject duplicate object keys anywhere in either document and use the standard JSON parser's depth limit of 128. Check the media type separately.\n\n## Diagnose a failure\n\nUse `?` to propagate the first failure or `try` to [inspect the error](examples/error_tests.blood). `.Body` includes both lengths and the first byte offset that differs. `.JsonMismatch` reports the depth and reason. Use synthetic credentials in fixtures because transport errors and application logs can still expose request details.\n\n## Run all examples\n\nFrom the repository root, run the [example project](examples/) with its [pinned dependencies](examples/package.blood). The first run needs GitHub access.\n\n```sh\ncd examples\nblood pkg lock\nblood check --frozen\nblood test --engine native --frozen\n```\n\nExpect `passed=6` and `failed=0`. To test local changes, return to the repository root and run `bash scripts/check-examples.sh`.\n\n## Verify the package\n\nTo check local changes, run these commands from the library root.\n\n```sh\nblood pkg fetch\nblood check --frozen\nblood lint\nblood test --engine native --frozen\nbash scripts/check-examples.sh\n```\n\nThe script tests a snapshot of the working source with a fresh package cache. It needs Git access to Blood's official packages.\n\n## Build the documentation\n\nUse Node.js 24, npm, and Info-ZIP. Run these commands from the repository root.\n\n```sh\ncd docs\nnpm ci --ignore-scripts\nnpm run check\nnpx playwright install chromium\nnpm test\nnpm start\n```\n\nOpen `localhost:4185` in your browser. To use an installed Chromium, set `CHROMIUM_PATH` to its executable and skip the browser installation.\n\n## License\n\n[MIT](LICENSE) © 2026 mstuart.\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

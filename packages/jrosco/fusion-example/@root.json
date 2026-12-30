@@ -15,13 +15,26 @@
   "has_ffi": false,
   "deps": [
     {
-      "name": "model",
+      "name": "fusion",
+      "source": "git",
+      "url": "https://github.com/jrosco/fusion.git",
+      "tag": null,
+      "branch": null,
+      "rev": "6d8181cbf4a91aa6f9f2313aad4f5921ca1f578b",
+      "path": "core",
+      "caps": [
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "aws",
       "source": "git",
       "url": "https://github.com/jrosco/fusion-provider-aws.git",
-      "tag": "v0.9.0",
+      "tag": "v0.12.0",
       "branch": null,
       "rev": null,
-      "path": "model",
+      "path": "aws",
       "caps": [
         "Stdio"
       ],
@@ -32,15 +45,15 @@
   "description": null,
   "topics": [],
   "default_branch": "main",
-  "latest_sha": "aa3e266487f7fbcea475965da56c7cbccf144082",
-  "latest_commit": 1798582541,
+  "latest_sha": "e04b15fd5944c086aeff382384b9cfa4617a09ee",
+  "latest_commit": 1798626823,
   "versions": [],
   "license": null,
   "stars": 0,
   "archived": false,
   "fork": false,
   "readme_path": "README.md",
-  "readme": "# fusion-example\n\nA sample app-config for [fusion](https://github.com/jrosco/fusion) — the template your own app\nrepo should model. This is the **source of truth** for what infrastructure you want; it is\ncompiled and released from here (CI), never edited on a user's machine.\n\nDeclares resources as typed [Blood](https://github.com/anomalyco/blood) via the schema in\n[fusion-provider-aws](https://github.com/jrosco/fusion-provider-aws)'s `model/` package. The\ncompiled binary just prints the desired stack as JSON, which the engine consumes.\n\n## Configure\n\nEdit `config.blood` (add buckets, remove them, change regions — it's real code).\n\n## Build & deploy\n\n```console\nblood pkg lock\nblood build config.main -o ./fusion-config\nfusion plan ./fusion-config\nfusion apply ./fusion-config\n```",
+  "readme": "# Fusion example\n\nA Blood configuration using [Fusion Core](https://github.com/jrosco/fusion) at\n`6d8181c` and [AWS v0.12.0](https://github.com/jrosco/fusion-provider-aws/tree/v0.12.0).\nThe config binary prints a manifest. Fusion, not the config program, contacts\nproviders. The provider IDs are still `aws/iam` and `aws/s3`.\n\n## Start offline (Ubuntu or WSL)\n\nUse Blood 0.0.25, Python 3, Git and a Phase 6 Fusion CLI. Run from this repo:\n\n```sh\nblood check && blood test\nblood lint --dead --entry config.main\npython3 tests/offline.py\n# Or, when the CLI is not on PATH:\n# FUSION_BIN=/absolute/path/to/fusion python3 tests/offline.py\n```\n\nThe lockfile pins both packages. Initial dependency retrieval may require GitHub\naccess. The Python suite builds `config.main` into a temporary directory and\nruns it with a disposable HOME, mock providers, file state and a local bare Git\nremote. It does not use your AWS profile, installed providers or real state.\nIt covers dependency order, parallel creates, guards and retention, partial\nfailure recovery, stale plans, no-op reapply and cross-stack resolution.\n\n## Stacks\n\n| Stack | Resources and behaviour |\n| --- | --- |\n| `dev`, `prod` | IAM role and versioned S3 bucket. The explicit dependency orders the role before the bucket policy. The sample expiration rule applies to objects, not the bucket. |\n| `lifecycle` | A reader role, a protected bucket depending on it, a retained bucket and a normal bucket. Independent operations can run concurrently. |\n| `reports` | A separate bucket tagged with the `arn` output of the `dev` bucket. Deploy `dev` first. |\n\nSee [config.blood](config.blood). Use `aws.resource(payload, fusion.Options { ... })`\nfor normal declarations. `fusion.run` emits named stacks. The `reports` payload\nuses `fusion.Input` because `aws.Tag.value` accepts only a string. Fusion resolves\n`StackOutput` before invoking S3. A Blood test checks the resulting tag against\nthe AWS type. A reference does not deploy or lock the producer stack.\n\n## Before using real AWS\n\n**Do not apply the sample unchanged to an existing stack.** Check `prefix`, `reg`,\n`expiry` and `protect` in `main` first. Preserve existing logical IDs, AWS names,\nregions, policy ARNs, lifecycle rule IDs and expiration days. Changing the prefix\ncan schedule deletion of existing resources. For a new deployment choose a globally\nunique S3 prefix. The sample uses 30-day expiration and `ap-southeast-2`.\n\nThis repo uses Git state (`fusion.json`); check the intended `origin`, stack and\nAWS account. Back up state. Do not switch backends to bypass missing state. Use\n`fusion state version dev` for an existing stack and follow [migration guidance](https://github.com/jrosco/fusion/blob/main/STATE.md#schema-2-to-3)\nif needed. Install the matching v2 [AWS binaries](https://github.com/jrosco/fusion-provider-aws/tree/v0.12.0)\nfrom a stable location. Even `plan` can contact AWS. The following examples are\n**not** offline tests. Review each plan before applying; resources can incur costs.\n\n```sh\nblood build config.main -o ./config\nfusion plan dev ./config --json --out dev.fplan\nfusion plan show dev.fplan --json\nfusion apply dev ./config --plan dev.fplan\nfusion outputs dev\nfusion plan reports ./config\n```\n\nA JSON report is not an executable plan. Saved plans require the original config\nand are rechecked under lock. Use a fresh filename if state, provider, executable\nor upstream data changes. Never commit plans. Review `reports` again when `dev`\nchanges; remove consumers before removing producers.\n\n## Deletion protection and retention\n\n```sh\nfusion plan lifecycle ./config\nfusion apply lifecycle ./config --parallelism 2\nfusion plan lifecycle ./config --json\n```\n\nAfter an unchanged apply, `operations` should be empty. Fusion stores the guard\nin state. Removing the protected declaration or destroying the stack will fail.\nProtection does not prevent external AWS deletion or S3 object expiration.\n\nTo deliberately remove protection:\n\n1. Leave the protected resource declared. Set `protect = false` in `main`, rebuild\n   with `blood build config.main -o ./config`, and review `fusion plan lifecycle ./config`.\n   Run `fusion apply lifecycle ./config --allow-unprotect` to record that change.\n2. Only after that succeeds, remove the resource and review another plan, or run\n   `fusion destroy lifecycle` if you intend to remove the stack. There is no\n   `destroy --allow-unprotect` override. S3 buckets must be empty to delete.\n\n`retain_on_delete` removes the retained bucket from Fusion state without deleting\nit. It can continue to incur AWS charges. Re-adoption requires import approval.\nRestore `protect = true` before using the protected example again.\n",
   "claim_file": null,
   "first_seen": 1798571175,
   "dependents": [],

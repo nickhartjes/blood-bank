@@ -1,0 +1,135 @@
+{
+  "key": "ndilanka/shh/files/encrypted",
+  "owner": "NDilanka",
+  "repo": "shh",
+  "path": "files/encrypted",
+  "repo_id": 1516228067,
+  "first_party": false,
+  "name": "files.encrypted",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Net",
+    "Fs",
+    "Clock",
+    "Stdio",
+    "Process",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "handshake",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Net",
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "quic",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Net",
+        "Clock",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "trial",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Net",
+        "Clock",
+        "Fs",
+        "Scheduler"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "link",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Net"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "files",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Net",
+        "Scheduler"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "forward",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Net",
+        "Process",
+        "Env",
+        "Stdio"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "SSH, rearranged. Your agents stay quiet until they need you.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "7d2f3167b7d66faf52095b2c3dabbcdb1869e2ea",
+  "latest_commit": 1798629342,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "files/encrypted/README.md",
+  "readme": "# Encrypted file and Git controls (Linux)\n\n**Test only. Never deploy this executable or grant it access to real data.**\nBoth endpoints run inside one process. Each attempt creates new test keys and\nuses the real QUIC handshake and stream pump. The handler uses a fixed fixture\nprincipal after authentication, not an enrollment database. These checks do\nnot exercise pairing, login, a network outage or a production revocation\nregistry. Git and rsync go through the ordinary command handler, not SSH.\n\n## Reproduce\n\nUse the [native prerequisites](../../link/handshake/README.md), Python 3,\nutil-linux, Git and rsync. Run from the repository root as an ordinary user.\nUse private Blood stores outside the checkout. The `loopback.py` launcher\nrequires unprivileged user and network namespaces. It enables only the new\nnamespace's loopback interface and drops capabilities before running a test.\n\n```sh\nmake -j2 -f link/handshake/native.mk\nblood pkg fetch\nblood check files/\nblood lint files/\nblood test --engine native files/\npython3 files/encrypted/loopback.py blood test --engine native link/trial/\nblood build files.encrypted.main -o ./build/file-trial\nblood build files.git.main -o ./build/git-remote-shh\npython3 files/encrypted/loopback.py python3 files/encrypted/parallel.py ./build/file-trial\npython3 files/encrypted/loopback.py python3 files/encrypted/endings.py ./build/file-trial\npython3 files/encrypted/loopback.py python3 files/encrypted/check.py ./build/file-trial\npython3 files/encrypted/loopback.py python3 files/test_copy.py ./build/file-trial --disk --files 12000 --mib 128 --cuts 6\nblood build forward.encrypted.main -o ./build/tool-trial\npython3 files/encrypted/loopback.py python3 files/test_tools.py --exec-local ./build/tool-trial --helper ./build/git-remote-shh --mib 128\n```\n\nThe larger copy run needs several GiB and takes minutes. Use the same\n`test_copy.py` command with `--files 100000 --mib 1024 --cuts 12` instead.\nFor Git and rsync the tool-enabled fixture handles `--tool` and literal\n`argv` separately. `--exec-local` describes the fixture convention, not the\ntransport: `tool-trial` uses QUIC, while `forward.local.main` is a socketpair.\nA completed fixture requires both the authenticated pump and its worker\nto complete. `endings.py` also checks the actual client status separately.\nIt contrasts clean half-closes with a missing final FIN after an upload\nreceipt, download commit or command status. For both file cases the test\nwaits until the old destination is replaced with the complete empty file.\nThe client must still report failure on reset. A short payload with a clean\nFIN must fail without replacing the old file. There is no persisted copy\nreceipt query: check actual destination bytes and metadata before deciding\nwhat to do after an ambiguous error. Never infer absence from a failed status.\n\n`check.py` exercises `file-trial cp --check SOURCE DEST`, including empty\nand nonempty post-placement resets, same-size and truncated destinations,\nsource and parent replacement, concurrent mutation, stale partial evidence,\nloss of read rights, different grant roots and missing or malformed replies.\nIt measures the entire loopback exchange for an 8 MiB comparison, not just\nthe application digest, and checks that neither file's timestamps changed.\nThis fixture is not the paired command dispatcher.\n\n## Why `files.Native` can be shared\n\n`shareable` permits calls on independent workers; it does not make operations\non the same file atomic or give a worker ownership of another worker's handles.\n\n- The hash imports are private. `digest` in `../wire.blood` supplies a\n  fresh, writable 32-byte buffer every call, including for empty input. The\n  [OpenSSL implementation](https://github.com/openssl/openssl/blob/openssl-3.5.10/crypto/sha/sha1_one.c)\n  uses a shared static output only for a null output pointer. The pinned\n  build has `OPENSSL_THREADS`. No mutable digest context, random state,\n  application cache or output buffer is shared by file workers. Each\n  comparison owns its own EVP digest context and frees it on scope exit.\n  The process\n  must not reconfigure or tear down OpenSSL while jobs are live.\n- Linux `getrandom` fills a caller-owned challenge buffer without a shared\n  generator in file code. A short fill cannot authorize a handover.\n- `readlinkat`, `symlinkat`, `utimensat` and the descriptor extended-attribute\n  operations borrow caller-owned paths, buffers and descriptors for the\n  duration of a call. They retain no pointers. Linux errno is thread-local.\n  `geteuid` reads the process identity; the service never changes credentials,\n  the working directory, umask, signal disposition or environment. Keep the\n  account and working directory stable. A transfer opens its own directory\n  chain, source and stage. Only their owning scopes close them. No task closes\n  an integer descriptor borrowed from a sibling.\n- The namespace and file contents are still shared. Stage creation uses\n  exclusive creation or verified resumption and a nonblocking advisory lock.\n  Directory operations pin parents and never follow a child symlink.\n  Do not assume isolation from another program running as the same user.\n\n`parallel.py` runs two independent connections in one process. A barrier\nrequires both nonempty stages to coexist. The first job either completes,\nis cancelled mid-file, or loses permission at the last pre-rename check\n(after the partial marker is cleared). The second must always succeed with\nits own bytes. The old first destination must survive both refusals. The\ncancelled copy is resumed through a fresh connection. A post-marker refusal\ncan leave a complete but unmarked stage requiring manual inspection; it is\nnot automatically reused or removed. The test removes its own temporary tree.\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

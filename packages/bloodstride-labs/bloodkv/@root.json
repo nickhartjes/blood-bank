@@ -1,0 +1,43 @@
+{
+  "key": "bloodstride-labs/bloodkv",
+  "owner": "Bloodstride-Labs",
+  "repo": "bloodkv",
+  "path": "",
+  "repo_id": 1517891139,
+  "first_party": false,
+  "name": "bloodkv",
+  "version": "0.2.1",
+  "toolchain": "0.0.25",
+  "caps": null,
+  "entry": "bloodkv.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "A local Redis-compatible RESP2 key-value server and CLI written in Blood.",
+  "topics": [
+    "blood",
+    "cache",
+    "cli",
+    "key-value-store",
+    "redis-compatible",
+    "resp2"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7278b27b7bb5c5174d9f5ec02d31440d667ede9a",
+  "latest_commit": 1798628413,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# BloodKV\n\nA loopback key-value server and command-line client written in Blood. Use it to exercise Redis-style string commands, local caching, expiry and counters with an existing RESP2 client.\n\n**Experimental 0.2.1 · Linux amd64 · Blood 0.0.25** · [Checks](https://github.com/Bloodstride-Labs/bloodkv/actions/workflows/verify.yml) · [Benchmarks](benchmarks/README.md) · [Trust boundary](SECURITY.md) · [Contributing](CONTRIBUTING.md)\n\n## Start a local server\n\nDownload the bloodkv-linux-amd64 artifact from a successful main run, extract it on Ubuntu 24.04 and check the files.\n\n~~~sh\nsha256sum -c SHA256SUMS\nsudo apt install ./bloodkv_0.2.1_amd64.deb\nmkdir -m 700 cache-demo\ncd cache-demo\nbloodkv serve --port 6380 --snapshot cache.bkv\n~~~\n\nRun the server as an ordinary user. Installation starts no daemon. Leave out --snapshot for a memory-only cache. In another terminal, run the following.\n\n~~~sh\nbloodkv-cli SET language Blood EX 60 NX\nbloodkv-cli GET language\nbloodkv-cli INCR visits\nbloodkv-cli MGET language visits missing\nbloodkv-cli SAVE\nredis-cli -h 127.0.0.1 -p 6380 GET visits\n~~~\n\nGET returns Blood until the key expires. INCR returns 1 for the first visit. SAVE persists overrides and absolute expiry times. Stop the process with Ctrl+C, then repeat the same server command in the same directory to reload the last snapshot. Manual mode discards any changes after the last successful SAVE on exit.\n\n## Protect the local server\n\nTo require one shared password, stop the previous server and switch to an empty private directory. Run these commands as your regular user.\n\n~~~sh\numask 077\nopenssl rand -hex 32 > password\nbloodkv serve --snapshot cache.bkv --password-file password\n~~~\n\nIn another terminal, use the same working directory.\n\n~~~sh\nbloodkv-cli --password-file password MSET host localhost port 6380\nbloodkv-cli --password-file password MGET host port\nbloodkv-cli --password-file password SAVE\n~~~\n\nThe server accepts RESP2 AUTH with the password alone or the username default and the password. Login applies only to that connection. The password is kept out of the snapshot. Use this only on a trusted machine.\n\n## Batch writes and recovery\n\nMSET checks all keys and the final payload budget before applying any changes. Repeated keys take their last value. MSETNX writes nothing when a key already exists. A successful replacement clears the key's old expiry. Failed writes preserve existing values and TTLs.\n\nSAVE writes a temporary file, syncs its contents, replaces the snapshot by rename and syncs the directory. New snapshots contain a CRC32 checksum. A 0.1.0 file is readable and is upgraded on the next SAVE. Keep an untouched copy before migration because older binaries cannot read the new format. To test a backup, start another instance from a copy in a separate private directory with a different port.\n\n## Scheduled snapshots\n\nThe default is manual SAVE. To checkpoint changed data once a minute and flush pending changes on normal shutdown, run the following from the private data directory.\n\n~~~sh\nbloodkv serve --snapshot cache.bkv --save-every 60 --password-file password\n~~~\n\nUse LASTSAVE to get the Unix timestamp of the most recent successful save in this process. It starts at zero, including after loading an existing file. Intervals are whole seconds from 1 through 86,400. The event loop checks the monotonic clock after each poll. An idle poll can add up to about a second. A slow write pauses the server, so choose a directory and interval appropriate for the dataset.\n\nThe timer skips clean intervals. A failed checkpoint logs a warning, keeps the data dirty and retries at a later interval. In scheduled mode SIGTERM and Ctrl+C trigger one last checkpoint if needed. A failed final write returns exit status 1. SIGKILL, a machine crash or lost storage can still cost changes since the last successful save. This remains a cache with periodic snapshots.\n\n## Command support\n\n| Use | Commands |\n| --- | --- |\n| Connection | PING, ECHO, QUIT, SELECT 0, AUTH |\n| String values | GET, GETDEL, MGET, MSET, MSETNX, SET with EX or PX and NX or XX |\n| Key management | EXISTS, DEL, DBSIZE |\n| Integers | INCR, DECR, INCRBY with signed 64-bit bounds |\n| Expiry | EXPIRE, PEXPIRE, PERSIST, TTL, PTTL |\n| Persistence | SAVE, LASTSAVE, optional scheduled and shutdown checkpoints |\n\n[RESP2](https://redis.io/docs/latest/develop/reference/protocol-spec/) arrays of bulk strings support binary values, split frames and pipelining. Use a RESP2 client and disable transaction wrapping on pipelines. The CLI accepts shell arguments and prints raw values separated by newlines. It displays missing keys as (nil). It can also query a compatible local Redis endpoint with -p PORT.\n\nThe server accepts up to 64 simultaneous connections with a five-minute idle timeout. One frame may contain 128 arguments and up to 1 MiB. Keys are at most 64 KiB and values at most 512 KiB. The 32 MiB payload budget and 100,000-key cap exclude allocator overhead and socket buffers. The event loop limits retained queued input and output to 16 MiB across all clients. It may close connections on overload. Allocations while processing a request, kernel buffers and snapshots require extra memory. A lost reply does not imply a write failed. Expiry is checked on reads and swept on capacity pressure, DBSIZE and SAVE. A snapshot pauses the single event loop while writing.\n\nNo RESP3, TLS, replication, transactions, eviction policies, Pub/Sub, scripting, collections or Redis RDB support. Use only for trusted local workloads. BloodKV is independent of Redis.\n\n## Build and verify\n\n~~~sh\nsudo apt install build-essential clang lld libssl-dev zlib1g-dev openssl curl ca-certificates redis-server redis-tools python3-redis\nsh scripts/compiler.sh\nexport PATH=\"$PWD/build/toolchain:$PATH\"\nsh scripts/build.sh\n/usr/bin/python3 tests/interop.py\n/usr/bin/python3 tests/recovery.py\n/usr/bin/python3 tests/pressure.py\n/usr/bin/python3 tests/checkpoints.py\nbash tests/load.sh\nsh scripts/package.sh\n~~~\n\nIn a disposable Ubuntu VM, `sudo bash tests/storage.sh` mounts a temporary 2 MiB filesystem in a private mount namespace. It runs the cache as an unprivileged account, tests lost write permission and disk exhaustion, then verifies the previous snapshot after a forced stop.\n\nThe interoperability suite launches temporary servers on independent loopback ports. It compares command replies with Redis, checks both CLIs, splits binary requests across writes, pipelines 6,000 operations across twelve clients and reopens a saved database. The load check uses redis-benchmark with 20 clients and pipeline depth 16 and checks the final 250,000 increments. Its CONFIG probe warns because this server does not implement CONFIG.\n\n[Protocol](protocol.blood) · [Event loop](net.blood) · [Store](store.blood) · [Snapshot format](disk.blood) · [CLI](main.blood)\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

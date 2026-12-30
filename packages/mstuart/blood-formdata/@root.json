@@ -1,0 +1,72 @@
+{
+  "key": "mstuart/blood-formdata",
+  "owner": "mstuart",
+  "repo": "blood-formdata",
+  "path": "",
+  "repo_id": 1517859086,
+  "first_party": false,
+  "name": "multipart",
+  "version": "0.1.0",
+  "toolchain": "0.0.27",
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Encode and parse multipart file uploads in Blood.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "bloodlang",
+    "file-upload",
+    "http",
+    "multipart",
+    "multipart-form-data",
+    "streaming"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7805fd3a444fc805a4d1c8a7c3a3f6e8377ec684",
+  "latest_commit": 1798623678,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Blood FormData\n\n[![Blood checks](https://github.com/mstuart/blood-formdata/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/mstuart/blood-formdata/actions/workflows/check.yml)\n\nBuild a `multipart/form-data` upload or parse one as it arrives in Blood. The `multipart` package preserves repeated fields in order and keeps file bytes intact, including zeros.\n\n[Install](#install-in-an-application) · [Get started](docs/pages/start.md) · [Upload guide](docs/pages/guide.md) · [API reference](docs/pages/api.md) · [Examples](#run-all-examples)\n\n```blood\nnamespace examples\n\ntest \"preserve the caption and every file byte\" {\n    let form = multipart.Builder.new()\n    form.text(\"caption\", \"Field notes\")?\n    let bytes: Vec<u8> = [0, 1, 255]\n    form.file(\"photo\", \"raw.bin\", \"application/octet-stream\", bytes.view_of())?\n\n    let upload = form.finish()?\n    let parts = multipart.parse(upload.content_type(), upload.body())?\n    assert parts.len() == 2\n    assert parts[0].text()? == \"Field notes\"\n    assert parts[1].filename == .Some(\"raw.bin\")\n    assert parts[1].data == bytes\n}\n```\n\n## Install in an application\n\nUse [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27), Git, and a C compiler supported by Blood. Allow Git access to fetch [blood-formdata](https://github.com/mstuart/blood-formdata) and Blood's official `http` package.\n\nFor a new project, run these commands in a directory outside any existing Blood workspace.\n\n```sh\nblood new examples --lib\ncd examples\ngit init -q\n```\n\nReplace the generated `package.blood` with this manifest. The Git revision pins the `multipart` package. The `http` dependency and grants support the request adapter.\n\n```text\nPackage {\n    name: \"examples\"\n    toolchain: \"0.0.27\"\n    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]\n    deps: [\n        Dep { name: \"multipart\", source: .Git { url: \"https://github.com/mstuart/blood-formdata.git\", rev: \"ec9d44037ed54c992015091fdd25ccb72fca6ffe\" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n    ]\n    grants: [\n        Grant { via: [\"http\", \"schedule\"], source: .Blood, caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], source: .Blood, caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], source: .Blood, caps: [.Fs, .Net] }\n    ]\n}\n```\n\nIn an existing application, merge the dependencies by name and include their capabilities and grants. In a workspace, set the toolchain and grants in `workspace.blood`.\n\nSave [`upload_tests.blood`](examples/upload_tests.blood) next to `lib.blood`. For an existing project, use its source directory and change `namespace examples` to match the package name. Run the following commands from the project root.\n\n```sh\nblood pkg lock\nblood check --frozen\nblood test --engine native --frozen\n```\n\nCommit `package.blood` and `package.lock` together. Run `blood pkg lock` again when you change the pinned revision.\n\n## Send and receive files\n\n| Task | What to do |\n| --- | --- |\n| [Attach a file](examples/client_tests.blood) | Call `finish()` and `apply` to replace the request body and set its matching `Content-Type`. Compute signatures after this step. |\n| Read a complete body | Pass the entire `Content-Type` value, including the boundary, to `multipart.parse` with the raw body. |\n| [Read in chunks](examples/chunks_tests.blood) | Call `feed` in arrival order and `drain` to take completed parts. Always call `finish()` at the end. |\n| [Limit uploads](examples/limits_tests.blood) | Set `multipart.Limits` and configure a server limit before buffering. Defaults allow 16 MiB total, 8 MiB per file, and 1 MiB per field. |\n\nA [truncated upload](examples/truncated_tests.blood) can fail after you have drained a valid part. Stage data until `finish()` succeeds. Discard staged data if parsing fails. Generate storage keys locally and validate file contents before publishing them.\n\n## Limits and compatibility\n\nThe builder buffers the whole form. Incremental parsing keeps the current part and any undrained parts in memory. The parser requires CRLF framing and rejects extended names and `Content-Transfer-Encoding`. See [limits](docs/pages/api.md#limits) and [errors](docs/pages/api.md#errors) for the exact rules.\n\nBlood's [HTTP package](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/http/README.md) describes its TLS and cryptography as early pre-alpha and unaudited. Keep them out of production. You can use the codec directly with bytes from your own transport.\n\n## Run all examples\n\nFrom the repository root, run the [example project](examples/) with its [pinned dependencies](examples/package.blood). The first run needs GitHub access.\n\n```sh\ncd examples\nblood pkg lock\nblood check --frozen\nblood test --engine native --frozen\n```\n\nExpect `passed=5` and `failed=0`. To test local changes, return to the repository root and run `bash scripts/check-examples.sh`.\n\n## Test the library\n\nFrom the root of a checkout or the extracted source archive, run the package tests and the examples.\n\n```sh\nblood pkg fetch\nblood check --frozen\nblood test --engine native --frozen\nbash scripts/check-examples.sh\n```\n\nThe Bash script creates a temporary Git snapshot and a fresh application with its own package cache. It tests all five examples against that snapshot. The examples use in-memory data and make no upload requests.\n\n## Run the documentation site\n\nUse Node.js 24 or later, npm, and Info-ZIP's `zip` command. From the repository root, run these commands and open `http://127.0.0.1:4173`.\n\n```sh\ncd docs\nnpm ci --ignore-scripts\nnpm run check\nnpx playwright install chromium\nnpm test\nnpm start\n```\n\nIf you have Chromium installed, set `CHROMIUM_PATH` to its executable and skip the browser installation. `npm run check` runs Ultracite with Biome. `npm run build` writes the static site and source archive to `docs/dist/`.\n\n## License\n\n[MIT](LICENSE) © 2026 mstuart.\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [
+    "mstuart/blood-formdata/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

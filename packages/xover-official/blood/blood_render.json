@@ -1,0 +1,87 @@
+{
+  "key": "xover-official/blood/blood_render",
+  "owner": "Xover-Official",
+  "repo": "blood",
+  "path": "blood_render",
+  "repo_id": 1517808391,
+  "first_party": false,
+  "name": "blood_render",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "blood_math",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "blood_ecs",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "blood_gltf",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure-Blood math, ECS, glTF 2.0 loader and wgpu-native 3D renderer",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "503dd6ae97b6e657ad8d29acfa8cb1433fc6d461",
+  "latest_commit": 1798626889,
+  "versions": [
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood_render/README.md",
+  "readme": "# blood_render\n\nA small 3D renderer in Blood over wgpu-native v29 (Vulkan). It reuses the Linux\nVulkan setup from Anomaly's `pkg/ui` (`webgpu.h`, XCB surface, callback polling) and\nkeeps all GPU work in `render.c` behind the `RenderSys` extern service. Shaders are\nWGSL embedded with C23 `#embed`; no Python/JS is used at runtime.\n\n## Packages\n\n- `blood_render` — renderer + scene packing + C wrapper.\n- `blood_gltf` — pure-Blood glTF 2.0 binary loader: triangle-expanded meshes, normals,\n  tangents, UVs, PBR materials, decoded PNG/JPEG textures, node instances, skins\n  (joints + inverse bind matrices) and animation channels.\n- `blood_render_demo` — windowed viewer with a headless image export mode.\n- `blood_ecs` / `blood_math` — Transform/Bounds archetypes and math types.\n- `blood_physics` — pure-Blood raycasts, overlaps, swept-AABB sliding collision and\n  ECS fixed-timestep stepping.\n\n## Build requirements\n\n- wgpu-native v29 headers and library at `~/.local/wgpu-native/{include,lib}`.\n- A clang wrapper that adds those include/lib paths, and run Blood with it:\n\n```sh\nBLOOD_CC=$HOME/was/wgpu-clang blood test blood_render\nBLOOD_CC=$HOME/was/wgpu-clang blood run blood_render_demo -- --headless --out /tmp/demo.png\n```\n\n## Phase A (forward)\n\n- `Scene.add_model(model)` adds a GLB's meshes, PBR materials, textures and node\n  instances. `Scene.add_model_geometry(model)` adds geometry only when instances come\n  from the ECS or from `Scene.add_instance`.\n- Textures are packed into three 2D-array textures (baseColor sRGB, normal,\n  metallic/roughness) with layer 0 defaults, so every material uses one bind group.\n- Instances are grouped by mesh on upload; Phase A draws one `draw_indexed` per mesh\n  with Cook-Torrance PBR + one directional light (no IBL, no mipmaps).\n- An optional depth-only shadow pass renders all instances into a single 1024x1024\n  `Depth32Float` map before Phase A/B using `Renderer.set_shadow(r, light_vp, bias,\n  strength)`. The forward and resolve shaders sample it with 3x3 PCF and scale the\n  direct light term. Shadows are off until `set_shadow` is called.\n\n## Phase B (compute culling + visibility buffer)\n\n- `cull.wgsl` runs one invocation per instance, tests its world-space bounding sphere\n  against the six frustum planes (`Frame.frustum`, built from `blood_math`), and writes\n  one `DrawIndexedIndirect` block per instance (`instance_count` 0 or 1).\n- The visibility pass uses `MultiDrawIndexedIndirect` into an `rg32uint` target:\n  `(instance + 1, triangle id)` where triangles are de-indexed (3 unique vertices each).\n- The resolve pass draws one fullscreen triangle and shades only pixels with a visible\n  triangle, reconstructing perspective-correct barycentrics from the storage buffers.\n- Device requires the `IndirectFirstInstance` adapter feature (used to select the\n  instance per indirect command).\n\n## ECS integration\n\n`Scene.add_ecs(world, mesh, tint)` calls\n`blood_ecs.World.for_each_entity_transform_bounds`: every entity with `Transform` +\n`Bounds` becomes an instance. `Transform` (position, Euler XYZ rotation, scale) becomes\nthe model matrix; `Bounds` becomes the world-space culling sphere.\n\n## Demo\n\n```sh\n# windowed: V toggles forward/visibility mode, Esc quits\nBLOOD_CC=$HOME/was/wgpu-clang blood run blood_render_demo\n# headless export (no DISPLAY needed)\nBLOOD_CC=$HOME/was/wgpu-clang blood run blood_render_demo -- --headless --out /tmp/demo.png [--forward] [--glb path] [--angle deg]\n```\n\n## Skeletal animation\n\n`blood_gltf` parses `JOINTS_0` / `WEIGHTS_0`, node hierarchies, skins and TRS\nanimation clips. `Scene.add_model` stores the rig and assigns joint-matrix ranges\nto skinned instances; `Scene.update_animation(r, rig, anim, time)` samples the\nclip and uploads the joint matrices. Vertex and resolve shaders run linear-blend\nskinning with up to 4 influences per vertex. Because joint matrices carry the world\nplacement, `Scene.update_animation` also recomputes each skinned instance's culling\nsphere from the joint matrices applied to the rest mesh AABB corners.\n\n## Known limits\n\n- Window creation supports X11/XCB only (same as `pkg/ui` Linux baseline).\n- Skinning: 4 weights per vertex, LINEAR / STEP keys (CUBICSPLINE tangents ignored),\n  skinned instances ignore `model`; culling spheres are rebuilt from joint matrices\n  when `Scene.update_animation` runs.\n- Shadows: one 1024x1024 orthographic cascade, fixed depth/normal bias, 3x3 PCF;\n  no cascades or soft shadow filter.\n- No mipmaps, no IBL, one directional light, no MSAA, single color target.\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [
+    "xover-official/blood/blood_render_demo"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "key": "afterschoolsncks0kj/blood-httpd",
+  "owner": "AfterSchoolSncks0KJ",
+  "repo": "blood-httpd",
+  "path": "",
+  "repo_id": 1517908587,
+  "first_party": false,
+  "name": "webserver",
+  "version": "1.1.0",
+  "toolchain": "0.0.27",
+  "caps": null,
+  "entry": "webserver.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A lightweight static HTTP/1.1 server written in Blood for Ubuntu and Debian, with byte-range requests, health checks, and graceful shutdown.",
+  "topics": [
+    "blood",
+    "debian",
+    "http-server",
+    "linux",
+    "static-site-server",
+    "systemd",
+    "ubuntu"
+  ],
+  "default_branch": "main",
+  "latest_sha": "5597518ea6a2fbcfad6f957c360de617809c7164",
+  "latest_commit": 1798627387,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<img align=\"right\" width=\"160\" src=\"public/server.svg\" alt=\"\">\n\n# blood-httpd\n\nA lightweight static HTTP/1.1 server for Linux written in [Blood](https://github.com/anomalyco/blood), with an optional HTTPS listener.\n\nPut a site in `public/` and start the server. It listens on `127.0.0.1:8080` by default, serves directory index pages, and supports conditional requests, single byte ranges, and graceful shutdown.\n\n## Quick start\n\n### From source\n\nOn Ubuntu 24.04 or Debian 13, run these commands from the repository root.\n\n```sh\nsudo apt update\nsudo apt install build-essential clang curl git ca-certificates wget diffutils\n./build.sh\n./blood-httpd\n```\n\nThe build script uses **Blood 0.0.27**. If that version is missing, the script downloads the official compiler to a temporary directory and verifies its SHA-256 checksum. It fetches the locked dependencies, checks the code, runs the unit tests, and builds the executable. Run it as a regular user.\n\n### From a Linux release archive\n\nIf you have the prebuilt x86-64 archive and its checksum, you can start the server without a compiler.\n\n```sh\nsha256sum -c blood-httpd-linux-amd64.tar.gz.sha256\ntar -xzf blood-httpd-linux-amd64.tar.gz\ncd blood-httpd\n./blood-httpd\n```\n\nOpen [http://127.0.0.1:8080/](http://127.0.0.1:8080/). Edit `public/index.html` and refresh the browser to see your changes. Press **Ctrl+C** to stop the server.\n\n## HTTPS\n\nThe HTTPS launcher starts the Blood application on a private Unix socket. It uses Go's standard TLS library and defaults to **TLS 1.2 and 1.3** on `127.0.0.1:8443`. Both executables are included in the `blood-httpd-https-linux-amd64.tar.gz` archive. Extract it in a fresh directory to keep an existing site intact.\n\nFrom source, install `golang-go` and `openssl` alongside the normal build dependencies and run `./build.sh --https`. With both executables in place, run the following for a local test.\n\n```sh\n./dev-cert.sh\nTLS_CERT_FILE=certs/cert.pem TLS_KEY_FILE=certs/key.pem ./blood-https\n```\n\nIn another terminal, run `curl --cacert certs/cert.pem https://127.0.0.1:8443/health`.\n\nThe [HTTPS guide](docs/https.md) covers existing certificates, a dedicated systemd service, TLS version limits, and isolated compatibility testing with deprecated TLS 1.1. TLS 1.0 is always disabled.\n\n## Try HTTP\n\nIn another terminal, check the process and request just the first five bytes of the sample page.\n\n```sh\ncurl -fsS http://127.0.0.1:8080/health\n# {\"status\":\"ok\"}\n\ncurl -fsS --range 0-4 http://127.0.0.1:8080/index.html\n# <!doc\n```\n\n| Request | Result |\n| --- | --- |\n| `GET /` | Serves `public/index.html` |\n| `GET /docs/` | Serves `public/docs/index.html` if present |\n| `HEAD /index.html` | Returns headers without a body |\n| `GET /health` | Returns a JSON process check, independent of site content |\n| `GET /.env` | Returns 404, even if the hidden file exists |\n| `POST /` | Returns 405 with `Allow: GET, HEAD` |\n\n## Configuration\n\n| Variable | Default | Accepted values |\n| --- | --- | --- |\n| `PORT` | `8080` | 1 through 65535 |\n| `BLOOD_HOST` | `127.0.0.1` | `127.0.0.1` for local access or `0.0.0.0` for all IPv4 interfaces |\n\nIf port 8080 is already in use, start another instance on a free port.\n\n```sh\nPORT=9090 ./blood-httpd\n```\n\nSee the [Linux guide](docs/linux.md) for SSH access, systemd setup, and troubleshooting.\n\n> [!IMPORTANT]\n> Use this project for development and testing. Blood is in [early pre-alpha](https://github.com/anomalyco/blood/tree/v0.0.27#readme). The standalone `blood-httpd` process uses plain HTTP. Neither mode provides application login. Keep the loopback binding for local tests.\n\nThe server buffers up to 8 MiB per file or requested range. It blocks dotfiles, symbolic links, and directory listings. Only trusted users should have write access to `public/` and its parents. Server-side scripts are served as static files, so keep secrets and private code outside the site directory.\n\n## Development\n\nThe application lives in `main.blood`. The tests in `main_tests.blood` cover port validation, routing, HTTP methods, byte ranges, and hidden files. The manifest and lockfile pin the compiler and dependencies.\n\n```sh\n./build.sh     # Check, unit-test and compile\n./test.sh      # Run HTTP checks against a temporary loopback server\n./package.sh   # Write an HTTP archive and checksum to dist/\n```\n\nThe HTTP tests use port 18080. To choose another port, run `TEST_PORT=18081 ./test.sh`. The packaging script includes the sample site's five named files. Run it from a clean checkout before distributing a build.\n\nUse `./build.sh --https` and `./package.sh --https` to include the TLS launcher. GitHub Actions checks HTTP and HTTPS on Ubuntu for pushes to `main` and pull requests. Publication is manual.\n\n## License\n\nCopyright © 2026 [AfterSchoolSncks0KJ](https://github.com/AfterSchoolSncks0KJ). Released under the [MIT License](LICENSE).\n\nSee the separate [Blood notices](licenses/blood/) and [Go license](licenses/go/LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798627270,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}
