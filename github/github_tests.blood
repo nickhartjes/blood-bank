@@ -240,3 +240,29 @@ test "a look-down request lists the root's folders that hold a package" {
     assert f[0].folders[0].dirs == ["docs", "net", "empty"]
     assert f[0].folders[0].nested == ["net"]
 }
+
+// ---- rate-limit waits (DISC-19) --------------------------------------------------------
+
+test "a rate limit with Retry-After is waited out, one second over" {
+    let r = Reply { status: 403, body: "You have exceeded a secondary rate limit", retry_after_s: .Some(300) }
+    assert rate_wait_s(r, 0) == .Some(301)
+    assert rate_wait_s(r, MAX_RATE_WAITS - 1) == .Some(301)
+}
+
+test "a rate limit without Retry-After waits a minute" {
+    let r = Reply { status: 429, body: "", retry_after_s: .None }
+    assert rate_wait_s(r, 0) == .Some(DEFAULT_RATE_WAIT_S + 1)
+}
+
+test "the scan stops waiting after a few tries or a long Retry-After" {
+    let r = Reply { status: 429, body: "", retry_after_s: .Some(60) }
+    assert rate_wait_s(r, MAX_RATE_WAITS) == .None
+    let long = Reply { status: 429, body: "", retry_after_s: .Some(MAX_RATE_WAIT_S + 1) }
+    assert rate_wait_s(long, 0) == .None
+}
+
+test "only rate limits are waited out" {
+    assert rate_wait_s(Reply { status: 403, body: "Resource not accessible", retry_after_s: .Some(5) }, 0) == .None
+    assert rate_wait_s(Reply { status: 502, body: "", retry_after_s: .None }, 0) == .None
+    assert rate_wait_s(Reply { status: 200, body: "{}", retry_after_s: .None }, 0) == .None
+}

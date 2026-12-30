@@ -73,12 +73,22 @@ pub layer Api.Live(move token: str, move search_token: str, record: bool): Api n
         if path.starts_with("/search/repositories") { throttle(last_repo_search, REPO_SEARCH_GAP_NS) }
         let auth = if is_code_search && !search_token.is_empty() { search_token } else { token }
         let reply = send(http.ClientRequest.get("$API_BASE$path"), auth)?
+        let waits: u64 = 0
+        while wait_out(reply, waits) {
+            waits += 1
+            reply = send(http.ClientRequest.get("$API_BASE$path"), auth)?
+        }
         if record { keep(log, get_key(path), reply) }
         reply
     }
 
     fn graphql(body: str) -> Reply fails { GitHubError } {
         let reply = send(http.ClientRequest.post("$API_BASE/graphql").with_text_body(body), token)?
+        let waits: u64 = 0
+        while wait_out(reply, waits) {
+            waits += 1
+            reply = send(http.ClientRequest.post("$API_BASE/graphql").with_text_body(body), token)?
+        }
         if record { keep(log, graphql_key(body), reply) }
         reply
     }
@@ -88,6 +98,33 @@ pub layer Api.Live(move token: str, move search_token: str, record: bool): Api n
 
 fn keep(log: std.sync.Shared<std.sync.Mutex<Vec<Fixture>>>, key: str, r: Reply) {
     std.sync.Shared.with_mutex(log, { mut l => l.push(Fixture { key: key.clone(), status: r.status, body: r.body.clone() }) })
+}
+
+/// Rate-limit waits per request before the scan gives up.
+pub const MAX_RATE_WAITS: u64 = 3
+/// The longest single wait; a longer `Retry-After` fails the scan instead.
+pub const MAX_RATE_WAIT_S: u64 = 900
+/// The wait when GitHub gives no `Retry-After` (its docs say at least a minute).
+pub const DEFAULT_RATE_WAIT_S: u64 = 60
+
+/// How long to wait before retrying `r`, or `.None` to stop. GitHub's short-term ("secondary")
+/// limits send a `Retry-After`; waiting it out beats failing an hour-long scan (DISC-19).
+pub fn rate_wait_s(r: Reply, waits: u64) -> Option<u64> {
+    if !is_rate_limited(r) || waits >= MAX_RATE_WAITS { return .None }
+    let s = r.retry_after_s ?? DEFAULT_RATE_WAIT_S
+    if s > MAX_RATE_WAIT_S { .None } else { .Some(s + 1) }
+}
+
+/// Sleeps out a rate limit on `r`; true when the request should be sent again.
+fn wait_out(r: Reply, waits: u64) -> bool needs { std.sys.Clock } {
+    let .Some(s) = rate_wait_s(r, waits) else { return false }
+    std.sys.Clock.sleep(std.time.Duration { ns: (s * 1_000_000_000).to_i64() })
+    true
+}
+
+/// A 429, or a 403 whose body says the rate limit was hit.
+pub fn is_rate_limited(r: Reply) -> bool {
+    r.status == 429 || (r.status == 403 && std.text.lower(r.body).contains("rate limit"))
 }
 
 /// Waits until at least `gap` has passed since the previous search of the same kind.
@@ -134,7 +171,7 @@ fn retry_after(h: http.ClientHeaders) -> Option<u64> {
 /// Turns a non-2xx reply into the matching error.
 pub fn check_status(r: Reply, what: str) fails { GitHubError } {
     if r.status >= 200 && r.status < 300 { return }
-    if r.status == 429 || (r.status == 403 && std.text.lower(r.body).contains("rate limit")) {
+    if is_rate_limited(r) {
         fail GitHubError.RateLimited { retry_after_s: r.retry_after_s ?? 0 }
     }
     if r.status == 404 { fail GitHubError.NotFound { what: what.clone() } }

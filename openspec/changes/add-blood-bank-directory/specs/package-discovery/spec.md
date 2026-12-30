@@ -129,7 +129,7 @@ Each scan SHALL report how many candidate files it fetched, and SHALL warn whene
 - **THEN** the scan summary lists that query as possibly incomplete
 
 ### Requirement: Resilience to API failure
-A failing or rate-limited scan SHALL never remove or alter existing listings.
+A failing or rate-limited scan SHALL never remove or alter existing listings. On a rate limit the scan SHALL wait as long as GitHub's `Retry-After` says (a minute when absent) and retry, up to 3 times per request and at most 15 minutes per wait, before it fails.
 
 #### Scenario: DISC-19 Rate limit mid-scan
 - **WHEN** the GitHub API returns a rate-limit error partway through a scan and the retry budget is spent
