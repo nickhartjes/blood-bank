@@ -62,7 +62,9 @@ pub const REPO_SEARCH_GAP_NS: u64 = 2_100_000_000
 /// The live API. `token` is used for everything but code search, which uses `search_token` when
 /// it is set (design D3: the Actions token can't search code). With `record`, every answer is
 /// also kept for `Api.recorded()` so a run can save fixtures (task 6.7).
-pub layer Api.Live(move token: str, move search_token: str, record: bool): Api needs { http.Client, std.sys.Clock } {
+pub layer Api.Live(move token: str, move search_token: str, record: bool): Api needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+    // Requests sent so far (code search, repo search, other REST, GraphQL), then the time of the first.
+    let sent: std.sync.Shared<std.sync.Mutex<Vec<u64>>> = std.sync.Shared.new_mutex<Vec<u64>>([0, 0, 0, 0, 0])
     let last_search: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
     let last_repo_search: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
     let log: std.sync.Shared<std.sync.Mutex<Vec<Fixture>>> = std.sync.Shared.new_mutex<Vec<Fixture>>([])
@@ -72,6 +74,8 @@ pub layer Api.Live(move token: str, move search_token: str, record: bool): Api n
         if is_code_search { throttle(last_search, CODE_SEARCH_GAP_NS) }
         if path.starts_with("/search/repositories") { throttle(last_repo_search, REPO_SEARCH_GAP_NS) }
         let auth = if is_code_search && !search_token.is_empty() { search_token } else { token }
+        let kind: u64 = if is_code_search { 0 } else if path.starts_with("/search/repositories") { 1 } else { 2 }
+        progress(sent, kind)
         let reply = send(http.ClientRequest.get("$API_BASE$path"), auth)?
         let waits: u64 = 0
         while wait_out(reply, waits) {
@@ -83,6 +87,7 @@ pub layer Api.Live(move token: str, move search_token: str, record: bool): Api n
     }
 
     fn graphql(body: str) -> Reply fails { GitHubError } {
+        progress(sent, 3)
         let reply = send(http.ClientRequest.post("$API_BASE/graphql").with_text_body(body), token)?
         let waits: u64 = 0
         while wait_out(reply, waits) {
@@ -115,9 +120,28 @@ pub fn rate_wait_s(r: Reply, waits: u64) -> Option<u64> {
     if s > MAX_RATE_WAIT_S { .None } else { .Some(s + 1) }
 }
 
+/// Counts a request of `kind` and, every PROGRESS_EVERY requests, prints the counts and the
+/// minutes since the scan started on stderr, so a slow run shows where its time goes.
+fn progress(sent: std.sync.Shared<std.sync.Mutex<Vec<u64>>>, kind: u64) needs { std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    let c = std.sync.Shared.with_mutex(sent, { mut l => { l[kind] = l[kind] + 1; if l[4] == 0 { l[4] = now }; l.clone() } })
+    let total = c[0] + c[1] + c[2] + c[3]
+    if total % PROGRESS_EVERY != 0 { return }
+    let min = (now - c[4]) / 60_000_000_000
+    std.sys.Stdio.eprintln(progress_line(c, min))
+}
+
+/// Requests between progress lines.
+pub const PROGRESS_EVERY: u64 = 25
+
+pub fn progress_line(c: Vec<u64>, min: u64) -> str {
+    "progress: ${min} min, ${c[0]} code searches, ${c[1]} repo searches, ${c[2]} REST, ${c[3]} GraphQL"
+}
+
 /// Sleeps out a rate limit on `r`; true when the request should be sent again.
-fn wait_out(r: Reply, waits: u64) -> bool needs { std.sys.Clock } {
+fn wait_out(r: Reply, waits: u64) -> bool needs { std.sys.Clock, std.sys.Stdio } {
     let .Some(s) = rate_wait_s(r, waits) else { return false }
+    std.sys.Stdio.eprintln("rate limited (HTTP ${r.status}): waiting ${s}s, try ${waits + 1} of $MAX_RATE_WAITS")
     std.sys.Clock.sleep(std.time.Duration { ns: (s * 1_000_000_000).to_i64() })
     true
 }

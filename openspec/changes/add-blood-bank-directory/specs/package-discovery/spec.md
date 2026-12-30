@@ -37,7 +37,7 @@ Each listing SHALL be identified by host, lower-cased owner and repo, and the fo
 - **THEN** the listing moves to `alice/csv_plus`, keeps its claim, and is not removed
 
 ### Requirement: Which packages are listed
-A genuine package SHALL be listed if it is at its repo's root, or if it is nested and has a tag on its repo, a seed entry, a claim, a dependent, a repo with no root package, or a listing already. Nested packages under `test`, `tests`, `fixtures`, `testdata` or `examples` folders, or inside an `experiments`, `experiment`, `bench`, `benches`, `benchmarks`, `demo`, `demos`, `poc` or `sandbox` folder (the package's own folder may have one of these names), SHALL be listed only when claimed.
+A genuine package SHALL be listed if it is at its repo's root, or if it is nested and has a tag on its repo, a seed entry, a claim, a dependent, a repo with no root package, or a listing already. Nested packages under a test folder (`test`, `tests`, `fixtures`, `testdata`, `examples`), or inside a scratch folder such as `experiments`, `bench`, `demo`, `results` or `exercises` (the package's own folder may have one of these names), SHALL be listed only when claimed.
 
 #### Scenario: DISC-07 Untagged nested package
 - **WHEN** a repo with no tags has `engine/package.blood` that nothing depends on, and the repo is not seeded or claimed

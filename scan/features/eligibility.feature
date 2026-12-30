@@ -67,6 +67,19 @@ Feature: Which packages are listed
     When it is judged
     Then it is excluded as "fixture"
 
+  Scenario: Run outputs in a repo with no root package
+    Given a genuine package "ws" at "owner/study/results/full/run-1/ws"
+    And the repo has no root package
+    When it is judged
+    Then it is excluded as "fixture"
+
+  Scenario: Exercises stay excluded after they were listed
+    Given a genuine package "quiz1" at "owner/learn/exercises/08_quiz/quiz1"
+    And the repo has no root package
+    And the listing was listed before
+    When it is judged
+    Then it is excluded as "fixture"
+
   Scenario: A package named like a scratch folder is still listed
     Given a genuine package "bench" at "owner/repo/pkgs/bench"
     And the listing has a tagged repo

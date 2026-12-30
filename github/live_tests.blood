@@ -6,7 +6,7 @@ namespace github
 fn header_of(r: http.ClientRequest, name: str) -> str { r.headers.get(name) ?? "" }
 
 test "live requests carry the token, a user agent and the API version" {
-    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("tok123", "", false) } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Stdio.Capture, Api.Live("tok123", "", false) } {
         http.ClientStubCtrl.on_get("/repos/a/b", 200, r#"{"owner":{"login":"a","type":"User"}}"#)
         let o = repo_owner("a", "b")?
         assert o == RepoOwner { login: "a", is_org: false }
@@ -19,7 +19,7 @@ test "live requests carry the token, a user agent and the API version" {
 }
 
 test "graphql posts the query body" {
-    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", "", false) } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Stdio.Capture, Api.Live("t", "", false) } {
         http.ClientStubCtrl.on_post("/graphql", 200, r#"{"data":{"r0":null}}"#)
         let reqs: Vec<FactsRequest> = [FactsRequest { owner: "x", repo: "y", folders: [""] }]
         let facts = fetch_facts(reqs)?
@@ -31,7 +31,7 @@ test "graphql posts the query body" {
 }
 
 test "code searches are spaced out, other requests are not" {
-    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", "", false) } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Stdio.Capture, Api.Live("t", "", false) } {
         http.ClientStubCtrl.on_get("/search/code", 200, r#"{"total_count":0,"incomplete_results":false,"items":[]}"#)
         http.ClientStubCtrl.on_get("/orgs/o/public_members/u", 204, "")
         std.sys.Clock.Test.advance(std.time.Duration { ns: 1_000_000_000 })
@@ -47,7 +47,7 @@ test "code searches are spaced out, other requests are not" {
 }
 
 test "a rate limit that outlasts the retry budget surfaces as RateLimited" {
-    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", "", false) } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Stdio.Capture, Api.Live("t", "", false) } {
         let h = http.ClientHeaders.new()
         h.set("Retry-After", "30")?
         http.ClientStubCtrl.add_route(http.StubRoute.ok(http.Method.Get, http.StubMatch.Prefix { prefix: "/search/repositories" }, 429, h, std.bytes.of_str("slow down")))
@@ -62,7 +62,7 @@ test "a rate limit that outlasts the retry budget surfaces as RateLimited" {
 }
 
 test "a 403 secondary rate limit is RateLimited, a plain 403 is not" {
-    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", "", false) } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Stdio.Capture, Api.Live("t", "", false) } {
         http.ClientStubCtrl.on_get("/repos/a/limited", 403, r#"{"message":"You have exceeded a secondary rate limit."}"#)
         http.ClientStubCtrl.on_get("/repos/a/private", 403, r#"{"message":"Resource not accessible"}"#)
         let a = try {
@@ -79,7 +79,7 @@ test "a 403 secondary rate limit is RateLimited, a plain 403 is not" {
 }
 
 test "a transport failure is a Network error" {
-    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", "", false) } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Stdio.Capture, Api.Live("t", "", false) } {
         let got = try {
             repo_owner("a", "b")?
             GitHubError.Network { what: "no failure" }
@@ -91,7 +91,7 @@ test "a transport failure is a Network error" {
 
 test "record mode keeps every answer as a fixture that Recorded replays" {
     let kept: Vec<Fixture> = []
-    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("t", "", true) } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Stdio.Capture, Api.Live("t", "", true) } {
         http.ClientStubCtrl.on_get("/repos/a/b", 200, r#"{"owner":{"login":"acme","type":"Organization"}}"#)
         repo_owner("a", "b")?
         kept = Api.recorded()
@@ -103,7 +103,7 @@ test "record mode keeps every answer as a fixture that Recorded replays" {
 }
 
 test "the search token is used for code search and nothing else" {
-    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("actions", "pat", false) } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Stdio.Capture, Api.Live("actions", "pat", false) } {
         http.ClientStubCtrl.on_get("/search/code", 200, r#"{"total_count":0,"incomplete_results":false,"items":[]}"#)
         http.ClientStubCtrl.on_get("/search/repositories", 200, r#"{"total_count":0,"incomplete_results":false,"items":[]}"#)
         code_search("filename:package.blood", 1)?
@@ -115,7 +115,7 @@ test "the search token is used for code search and nothing else" {
 }
 
 test "an empty token sends no Authorization header" {
-    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, Api.Live("", "", false) } {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Stdio.Capture, Api.Live("", "", false) } {
         http.ClientStubCtrl.on_get("/orgs/o/public_members/u", 404, "")
         assert !is_public_member("o", "u")?
         assert http.ClientStubCtrl.requests()[0].headers.get("authorization") == .None
