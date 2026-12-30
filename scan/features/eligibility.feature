@@ -26,6 +26,26 @@ Feature: Which packages are listed
       | is claimed         |
       | has a dependent    |
 
+  @ID-DISC-25
+  Scenario: Untagged package in a repo with no root package
+    Given a genuine package "net" at "dana/tools/net"
+    And the repo has no root package
+    When it is judged
+    Then it is listed
+
+  Scenario: A test fixture is excluded even with no root package
+    Given a genuine package "demo" at "dana/tools/tests/demo"
+    And the repo has no root package
+    When it is judged
+    Then it is excluded as "fixture"
+
+  @ID-DISC-26
+  Scenario: Nested package that is already listed
+    Given a genuine package "engine" at "owner/repo/engine"
+    And the listing was listed before
+    When it is judged
+    Then it is listed
+
   @ID-DISC-08
   Scenario: Nested package someone depends on
     Given a genuine package "aes" at "a/b/pkgs/aes"

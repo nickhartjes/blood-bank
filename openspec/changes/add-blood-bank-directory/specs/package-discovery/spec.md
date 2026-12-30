@@ -7,7 +7,7 @@ Finds Blood packages on GitHub without anyone having to register them, lists the
 ## ADDED Requirements
 
 ### Requirement: Discover packages from multiple sources
-The scanner SHALL collect candidates from GitHub code search for `package.blood` files, from repos with the `blood-package` topic, from the seed list, from repos named in claim files, and from Git dependencies declared in indexed packages, and SHALL merge them without duplicates.
+The scanner SHALL collect candidates from GitHub code search for `package.blood` files, from repos with the `blood-package`, `blood-lang`, `blood-language`, `bloodlang` or `blood` topics, from the seed list, from repos named in claim files, and from Git dependencies declared in indexed packages, and SHALL merge them without duplicates.
 
 #### Scenario: DISC-01 Same package found by two sources
 - **WHEN** a repo is returned by code search and is also listed in the seed list
@@ -37,7 +37,7 @@ Each listing SHALL be identified by host, lower-cased owner and repo, and the fo
 - **THEN** the listing moves to `alice/csv_plus`, keeps its claim, and is not removed
 
 ### Requirement: Which packages are listed
-A genuine package SHALL be listed if it is at its repo's root, or if it is nested and has at least one of: a tag on its repo, a seed entry, a claim, or a dependent among listed packages. Nested packages under `test`, `tests`, `fixtures`, `testdata` or `examples` folders, or inside an `experiments`, `experiment`, `bench`, `benches`, `benchmarks`, `demo`, `demos`, `poc` or `sandbox` folder (the package's own folder may have one of these names), SHALL be listed only when claimed.
+A genuine package SHALL be listed if it is at its repo's root, or if it is nested and has a tag on its repo, a seed entry, a claim, a dependent, a repo with no root package, or a listing already. Nested packages under `test`, `tests`, `fixtures`, `testdata` or `examples` folders, or inside an `experiments`, `experiment`, `bench`, `benches`, `benchmarks`, `demo`, `demos`, `poc` or `sandbox` folder (the package's own folder may have one of these names), SHALL be listed only when claimed.
 
 #### Scenario: DISC-07 Untagged nested package
 - **WHEN** a repo with no tags has `engine/package.blood` that nothing depends on, and the repo is not seeded or claimed
@@ -98,6 +98,28 @@ Discovery SHALL exclude the Blood Bank repo itself, anything on the blocklist, a
 #### Scenario: DISC-17 Archived repo
 - **WHEN** a candidate repo is archived
 - **THEN** it is listed and marked archived
+
+#### Scenario: DISC-26 Nested package that is already listed
+- **WHEN** a refresh, which runs no code search, can't see the examples that depend on a listed nested package
+- **THEN** the package stays listed while its `package.blood` exists
+
+### Requirement: Topic search beyond the result cap
+Repo search returns at most 1,000 repos per query, so a topic with more SHALL be searched again by creation date, splitting the date range in halves until each part fits. A single day that still doesn't fit SHALL be reported as possibly incomplete.
+
+#### Scenario: DISC-23 Topic with more repos than one search returns
+- **WHEN** `topic:blood-lang` reports 1,500 repos
+- **THEN** the scan searches it again in date halves and keeps every repo from each half
+
+### Requirement: Packages one folder down
+For a repo found by topic, the scan SHALL also read which folders directly under its root hold a `package.blood`, and SHALL fetch those folders as candidates. For every repo with a nested candidate, the scan SHALL read the repo root to learn whether it holds a package.
+
+#### Scenario: DISC-24 Package one folder down in a repo found by its topic
+- **WHEN** `dana/tools` is found only by its topic, has no root package, and keeps a package in `net/`
+- **THEN** `dana/tools/net` is listed
+
+#### Scenario: DISC-25 Untagged package in a repo with no root package
+- **WHEN** a nested, untagged package's repo has no `package.blood` at its root
+- **THEN** it is listed, unless its folder is a test fixture or experiment
 
 ### Requirement: Complete discovery reporting
 Each scan SHALL report how many candidate files it fetched, and SHALL warn whenever any query may have returned incomplete results.

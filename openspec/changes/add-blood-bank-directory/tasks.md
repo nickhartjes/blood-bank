@@ -125,3 +125,4 @@ Test-first throughout. For behaviour tasks, "scenario" means writing the Gherkin
 - [x] 11.5 Write README.md and CONTRIBUTING.md (claiming, seeding, opting out, reporting) and pull-request templates
 - [ ] 11.6 Check #11805 for replies and act on them; announce, linking back to it
 - [x] 11.7 Refetch only repos with a new commit (DISC-21, 22): details-only query first, rebuild unchanged listings from the index
+- [x] 11.8 Search the topics authors use, past the 1,000 cap, and list packages one folder down (DISC-23, 24, 25)

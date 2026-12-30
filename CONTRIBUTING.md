@@ -5,11 +5,13 @@ packages are found without anyone asking. This page covers the cases where you w
 
 ## Adding a package
 
-The daily scan finds packages through GitHub code search, the `blood-package` repo topic, and
-the Git dependencies of packages already listed. Code search misses some repos, especially new
+The daily scan finds packages through GitHub code search, the repo topics `blood-lang`,
+`blood-language`, `bloodlang`, `blood` and `blood-package`, and the Git dependencies of packages
+already listed. For a repo found by topic it also looks one folder down for a `package.blood`. Code search misses some repos, especially new
 ones, so if yours isn't listed after a day or two:
 
-1. **Easiest:** add the topic `blood-package` to your repo.
+1. **Easiest:** add the topic `blood-lang` to your repo, and keep `package.blood` at the root or
+   one folder down.
 2. Or open a pull request that adds your repo to [`data/seeds.toml`](data/seeds.toml):
 
    ```toml

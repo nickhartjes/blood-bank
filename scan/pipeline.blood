@@ -52,6 +52,8 @@ pub struct Summary {
     searches: u64,
     /// Listings rebuilt from the index because their repo has no new commit (DISC-21).
     reused: u64 = 0,
+    /// Repo-search requests for topics (DISC-23).
+    topic_searches: u64 = 0,
 }
 
 @derive(Eq, Show)
@@ -175,12 +177,11 @@ fn discover(input: ScanInput, mut cands: Vec<core.Candidate>, mut summary: Summa
     summary.searches = sw.queries
     summary.incomplete = sw.incomplete.clone()
     for h in sw.hits { cands.push(core.Candidate.found(h.owner, h.repo, core.folder_of(h.path), .CodeSearch)) }
-    let page: u64 = 1
-    loop {
-        let p = github.repo_search("topic:${core.DISCOVERY_TOPIC}", page)?
-        for r in p.repos { cands.push(core.Candidate.found(r.owner, r.repo, "", .Topic)) }
-        if p.repos.len() < github.SEARCH_PAGE || page * github.SEARCH_PAGE >= github.SEARCH_CAP { break }
-        page = page + 1
+    for topic in core.discovery_topics() {
+        let ts = github.topic_sweep(topic, github.FIRST_DAY, input.now / 86400)?
+        summary.topic_searches = summary.topic_searches + ts.queries
+        for q in ts.incomplete { summary.incomplete.push(q.clone()) }
+        for r in ts.repos { cands.push(core.Candidate.found(r.owner, r.repo, "", .Topic)) }
     }
 }
 
@@ -283,6 +284,17 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
         seen.insert(c.key())
         pending.push(c.clone())
     }
+    // A nested package's repo root is read too, to learn whether the repo has a root package
+    // (DISC-25).
+    let roots: Vec<core.Candidate> = []
+    for c in pending {
+        if c.path.is_empty() { continue }
+        let root = core.Candidate { owner: c.owner.clone(), repo: c.repo.clone(), path: "", sources: [] }
+        if seen.contains(root.key()) { continue }
+        seen.insert(root.key())
+        roots.push(root)
+    }
+    for r in roots { pending.push(r.clone()) }
     let round: u64 = 0
     while !pending.is_empty() && round < MAX_ROUNDS {
         let by_key: Map<str, core.Candidate> = Map.new<str, core.Candidate>()
@@ -292,6 +304,15 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
         let full = split_changed(pending, prev, mut kept)?
         for batch in plan_batches(full) { collect(mut found, batch, github.fetch_facts(batch)?, by_key) }
         pending = []
+        // A repo found by topic may keep its package one folder down (DISC-24).
+        for i in start..found.len() {
+            for d in found[i].folder.nested {
+                let c = core.Candidate.found(found[i].cand.owner, found[i].cand.repo, d, .Topic)
+                if seen.contains(c.key()) { continue }
+                seen.insert(c.key())
+                pending.push(c)
+            }
+        }
         let manifests: Vec<core.Manifest> = []
         for i in start..found.len() {
             let .Some(text) = found[i].folder.manifest else { continue }
@@ -340,6 +361,10 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
     let dependents: Map<str, Vec<str>> = Map.new<str, Vec<str>>()
     for d in core.compute_dependents(nodes) { dependents.insert(d.key.clone(), d.by.clone()) }
 
+    // Repos whose root was read and holds no package.blood (DISC-25).
+    let rootless: Set<str> = Set.new<str>()
+    for f in found { if f.repo.found && f.folder.folder.is_empty() && f.folder.manifest.is_none() { rootless.insert(repo_key(f.repo.owner, f.repo.repo)) } }
+
     // Judge each package (DISC-07..17).
     let listed: Vec<Parsed> = []
     let listed_fp: Vec<bool> = []
@@ -352,7 +377,8 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
             owner: f.repo.owner.clone(), repo: f.repo.repo.clone(), path: f.folder.folder.clone(), name: p.manifest.name.clone(),
             tagged: !f.repo.tags.is_empty(), seeded: f.cand.sources.contains(core.Source.Seed),
             claimed: claim_of(input.claims, key).is_some(), has_dependents: !by.is_empty(),
-            fork: f.repo.fork, archived: f.repo.archived,
+            fork: f.repo.fork, archived: f.repo.archived, rootless: rootless.contains(repo_key(f.repo.owner, f.repo.repo)),
+            listed_before: prev.lookup(key).is_some(),
         }
         match core.judge(policy, facts) {
             .Listed { first_party, .. } => {
@@ -432,7 +458,7 @@ pub fn run_scan(input: ScanInput) -> ScanResult needs { github.Api } fails { git
 
 /// The summary as printed at the end of a scan.
 pub fn Summary.text(s: Summary) -> str {
-    let out = "scan: ${s.candidates} candidates, ${s.listed} listed (${s.first_party} first-party), ${s.searches} code searches\n"
+    let out = "scan: ${s.candidates} candidates, ${s.listed} listed (${s.first_party} first-party), ${s.searches} code searches, ${s.topic_searches} topic searches\n"
     for c in s.excluded { out.push("  excluded ${c.label}: ${c.n}\n") }
     for r in s.refused { out.push("  refused $r\n") }
     for q in s.incomplete { out.push("  possibly incomplete: $q\n") }

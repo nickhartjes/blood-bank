@@ -225,3 +225,18 @@ test "a 404 batch is not split" {
         assert gone
     }
 }
+
+test "a look-down request lists the root's folders that hold a package" {
+    let reqs: Vec<FactsRequest> = [FactsRequest { owner: "dana", repo: "tools", folders: [""], look_down: true }]
+    assert facts_query(reqs).contains("entries { name type object { ... on Tree { entries { name type } } } }")
+    assert !facts_query([FactsRequest { owner: "dana", repo: "tools", folders: [""] }]).contains("object { ... on Tree { entries { name type } } } }")
+    let body = r#"{"data":{"r0":{"nameWithOwner":"dana/tools","databaseId":5,"f0":null,"t0":{"entries":[
+        {"name":"README.md","type":"blob","object":{}},
+        {"name":"docs","type":"tree","object":{"entries":[{"name":"index.md","type":"blob"}]}},
+        {"name":"net","type":"tree","object":{"entries":[{"name":"package.blood","type":"blob"},{"name":"src","type":"tree"}]}},
+        {"name":"empty","type":"tree","object":null}]}}}}"#
+    let f = decode_facts(reqs, Reply { status: 200, body, retry_after_s: .None })?
+    assert f[0].folders[0].manifest == .None
+    assert f[0].folders[0].dirs == ["docs", "net", "empty"]
+    assert f[0].folders[0].nested == ["net"]
+}

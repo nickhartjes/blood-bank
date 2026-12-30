@@ -26,6 +26,7 @@ pub struct WorldState {
     encodings: Vec<str>,
     fixtures: Vec<github.Fixture>,
     sweep: Option<github.Sweep>,
+    topic_sweep: Option<github.TopicSweep> = .None,
     gh: Vec<ModelRepo>,
     facts_status: u16,
     dir: str,
@@ -39,7 +40,15 @@ pub struct WorldState {
 
 /// A repo the binary scenarios' fake GitHub serves.
 @derive(Eq, Show)
-pub struct ModelRepo { owner: str, repo: str, id: u64, tags: Vec<str>, pkgs: Vec<ModelPkg> }
+pub struct ModelRepo {
+    owner: str,
+    repo: str,
+    id: u64,
+    tags: Vec<str>,
+    pkgs: Vec<ModelPkg>,
+    /// Code search misses it; only topic search finds it (DISC-24).
+    topic_only: bool = false,
+}
 
 @derive(Eq, Show)
 pub struct ModelPkg { name: str, path: str, readme: bool, after_tags: bool = false }
@@ -143,6 +152,12 @@ pub fn genuine_package(name: str, location: str) needs { World } fails { bdd.Fai
 
 /// @step the listing has a tagged repo
 pub fn has_tags() needs { World } fails { bdd.Failed } { let f = facts()?; f.tagged = true; put_facts(f) }
+
+/// @step the repo has no root package
+pub fn is_rootless() needs { World } fails { bdd.Failed } { let f = facts()?; f.rootless = true; put_facts(f) }
+
+/// @step the listing was listed before
+pub fn was_listed() needs { World } fails { bdd.Failed } { let f = facts()?; f.listed_before = true; put_facts(f) }
 
 /// @step the listing is seeded
 pub fn is_seeded() needs { World } fails { bdd.Failed } { let f = facts()?; f.seeded = true; put_facts(f) }
@@ -638,6 +653,71 @@ pub fn search_found(list: str) needs { World } fails { bdd.Failed } {
     bdd.expect_eq("found", std.text.join(got, ", "), list)?
 }
 
+// ---- topic search (DISC-23) --------------------------------------------------------------
+
+fn repo_item(full: str) -> str fails { bdd.Failed } {
+    let (owner, repo) = repo_parts(full)?
+    "{\"id\":1,\"name\":${jstr(repo)},\"fork\":false,\"archived\":false,\"owner\":{\"login\":${jstr(owner)}}}"
+}
+
+fn day_of(date: str) -> u64 fails { bdd.Failed } {
+    let t = try { core.parse_time("${date}T00:00:00Z")? } catch { std.Malformed { .. } => fail bdd.Failed { msg: "not a date: $date" } }
+    t / 86400
+}
+
+fn topic_key(topic: str, from: str, to: str) -> str fails { bdd.Failed } {
+    let s = github.TopicSlice { lo: day_of(from)?, hi: day_of(to)?, whole: false }
+    github.get_key(github.repo_search_path(s.query(topic), 1))
+}
+
+/// @step repo search reports {int} repos for topic {string}
+pub fn topic_reports(total: u64, topic: str) needs { World } {
+    add_fixture(github.Fixture { key: github.get_key(github.repo_search_path("topic:$topic", 1)), status: 200, body: search_page_body(total, []) })
+}
+
+/// @step repo search reports {int} repos for topic {string} created {string} to {string}
+pub fn topic_reports_dates(total: u64, topic: str, from: str, to: str) needs { World } fails { bdd.Failed } {
+    add_fixture(github.Fixture { key: topic_key(topic, from, to)?, status: 200, body: search_page_body(total, []) })
+}
+
+/// @step repo search finds {string} for topic {string} created {string} to {string}
+pub fn topic_finds_dates(full: str, topic: str, from: str, to: str) needs { World } fails { bdd.Failed } {
+    add_fixture(github.Fixture { key: topic_key(topic, from, to)?, status: 200, body: search_page_body(1, [repo_item(full)?]) })
+}
+
+/// @step the scan searches topic {string} for repos created {string} to {string}
+pub fn searches_topic(topic: str, from: str, to: str) needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    let (lo, hi) = (day_of(from)?, day_of(to)?)
+    let r = try {
+        provide { github.Api.Recorded(w.fixtures.clone()) } { github.topic_sweep(topic, lo, hi)? }
+    } catch { e => fail bdd.Failed { msg: "search failed: ${std.text.show(e)}" } }
+    w.topic_sweep = .Some(r)
+    World.put(w)
+}
+
+fn topic_swept() -> github.TopicSweep needs { World } fails { bdd.Failed } {
+    World.get().topic_sweep ?? fail bdd.Failed { msg: "no topic search ran" }
+}
+
+/// @step the topic search found {string}
+pub fn topic_found(list: str) needs { World } fails { bdd.Failed } {
+    let got: Vec<str> = []
+    for r in topic_swept()?.repos { got.push("${r.owner}/${r.repo}") }
+    bdd.expect_eq("found", std.text.join(got, ", "), list)?
+}
+
+/// @step the topic search lists {string} as possibly incomplete
+pub fn topic_incomplete(q: str) needs { World } fails { bdd.Failed } {
+    let s = topic_swept()?
+    bdd.check(s.incomplete.contains(q), "\"$q\" is among: ${std.text.join(s.incomplete, "; ")}")?
+}
+
+/// @step the topic search lists no query as possibly incomplete
+pub fn topic_none_incomplete() needs { World } fails { bdd.Failed } {
+    bdd.expect_eq("possibly incomplete topic queries", topic_swept()?.incomplete.len(), 0)?
+}
+
 // ---- the scan program (binary driver) --------------------------------------------------
 
 /// The scenarios' scan date: 2026-12-29; repos' last commit is 2026-12-01.
@@ -683,6 +763,15 @@ pub fn gh_root(full: str, name: str) needs { World } fails { bdd.Failed } { add_
 /// @step {string} has package {string} at {string}
 pub fn gh_nested(full: str, name: str, path: str) needs { World } fails { bdd.Failed } { add_pkg(full, ModelPkg { name: name.clone(), path: path.clone(), readme: false })? }
 
+/// @step {string} is found only by its topic
+pub fn gh_topic_only(full: str) needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    for i in 0..w.gh.len() {
+        if "${w.gh[i].owner}/${w.gh[i].repo}" == full { w.gh[i].topic_only = true; World.put(w); return }
+    }
+    fail bdd.Failed { msg: "no repo $full; add it with \"GitHub has repo\" first" }
+}
+
 /// @step GitHub answers the facts query with a rate limit
 pub fn gh_rate_limited() needs { World } {
     let w = World.get()
@@ -696,6 +785,21 @@ pub fn index_holds_listing(full: str, id: u64) needs { World, std.sys.Env, std.s
     let dir = scenario_dir()?
     let r = core.ListingRecord.minimal(owner, repo, "", id, repo)
     r.first_seen = SCAN_NOW - 86400
+    let file = "$dir/index/${listing_file(r)}"
+    let text = try { core.encode_listing(r)? } catch { std.Malformed { .. } => fail bdd.Failed { msg: "listing does not encode" } }
+    try {
+        std.sys.Fs.make_dir_all("$dir/index/packages/${std.text.lower(owner)}/${std.text.lower(repo)}")?
+        std.sys.Fs.write(file, std.bytes.of_str(text))?
+    } catch { e => fail fs_fail("writing $file", e) }
+}
+
+/// @step the index holds listing {string} at {string} with ID {int} at the current commit
+pub fn index_holds_nested(full: str, path: str, id: u64) needs { World, std.sys.Env, std.sys.Fs } fails { bdd.Failed } {
+    let (owner, repo) = repo_parts(full)?
+    let dir = scenario_dir()?
+    let r = core.ListingRecord.minimal(owner, repo, path, id, path)
+    r.first_seen = SCAN_NOW - 86400
+    r.latest_sha = MODEL_SHA
     let file = "$dir/index/${listing_file(r)}"
     let text = try { core.encode_listing(r)? } catch { std.Malformed { .. } => fail bdd.Failed { msg: "listing does not encode" } }
     try {
@@ -726,7 +830,7 @@ fn jstr(s: str) -> str { std.json.encode(s) }
 
 fn manifest_of(p: ModelPkg) -> str { "Package {\n    name: \"${p.name}\"\n}\n" }
 
-fn repo_json(r: ModelRepo, folders: Vec<str>, first_alias: u64) -> str {
+fn repo_json(r: ModelRepo, folders: Vec<str>, first_alias: u64, look_down: bool) -> str {
     let tags: Vec<str> = []
     for t in r.tags { tags.push("{\"name\":${jstr(t)}}") }
     let o = "{\"nameWithOwner\":${jstr("${r.owner}/${r.repo}")},\"databaseId\":${r.id},\"description\":null,\"stargazerCount\":3,"
@@ -737,19 +841,37 @@ fn repo_json(r: ModelRepo, folders: Vec<str>, first_alias: u64) -> str {
         let j = first_alias + k
         let pkg: Option<ModelPkg> = .None
         for p in r.pkgs { if p.path == folders[k] { pkg = .Some(p.clone()) } }
+        // The root of a topic hit also shows which folders under it hold a package (DISC-24).
+        let below: Vec<str> = []
+        if look_down && folders[k].is_empty() {
+            for p in sorted_pkgs(r) {
+                if p.path.is_empty() || p.path.contains("/") { continue }
+                below.push("{\"name\":${jstr(p.path)},\"type\":\"tree\",\"object\":{\"entries\":[{\"name\":\"package.blood\",\"type\":\"blob\"}]}}")
+            }
+        }
         match pkg {
-            .None => o.push(",\"f$j\":null,\"t$j\":null"),
+            .None => {
+                o.push(",\"f$j\":null")
+                if below.is_empty() { o.push(",\"t$j\":null") } else { o.push(",\"t$j\":{\"entries\":[${std.text.join(below, ",")}]}") }
+            },
             .Some(p) => {
                 let m = manifest_of(p)
                 o.push(",\"f$j\":{\"text\":${jstr(m)},\"byteSize\":${m.len()}}")
                 let entries = "{\"name\":\"package.blood\",\"type\":\"blob\"},{\"name\":\"src\",\"type\":\"tree\"}"
                 if p.readme { entries.push(",{\"name\":\"README.md\",\"type\":\"blob\"}") }
+                for b in below { entries.push(",$b") }
                 o.push(",\"t$j\":{\"entries\":[$entries]}")
             },
         }
     }
     o.push("}")
     o
+}
+
+fn sorted_pkgs(r: ModelRepo) -> Vec<ModelPkg> {
+    let sorted = r.pkgs.clone()
+    sorted.sort_by { (a: ModelPkg, b: ModelPkg) -> std.Ordering => a.path.cmp(b.path) }
+    sorted
 }
 
 fn model_repo(w: WorldState, owner: str, repo: str) -> Option<ModelRepo> {
@@ -764,6 +886,7 @@ fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
     if discover {
         let hits: Vec<str> = []
         for r in w.gh {
+            if r.topic_only { continue }
             for p in r.pkgs {
                 let path = if p.path.is_empty() { "package.blood" } else { "${p.path}/package.blood" }
                 hits.push("{\"path\":${jstr(path)},\"repository\":{\"id\":${r.id},\"name\":${jstr(r.repo)},\"fork\":false,\"owner\":{\"login\":${jstr(r.owner)}}}}")
@@ -771,7 +894,13 @@ fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
             }
         }
         out.push(github.Fixture { key: "GET /search/code*", status: 200, body: search_page_body(hits.len(), hits) })
-        out.push(github.Fixture { key: "GET /search/repositories*", status: 200, body: search_page_body(0, []) })
+        let topic_hits: Vec<str> = []
+        for r in w.gh {
+            if !r.topic_only { continue }
+            topic_hits.push("{\"id\":${r.id},\"name\":${jstr(r.repo)},\"fork\":false,\"archived\":false,\"owner\":{\"login\":${jstr(r.owner)}}}")
+            cands.push(core.Candidate.found(r.owner, r.repo, "", .Topic))
+        }
+        out.push(github.Fixture { key: "GET /search/repositories*", status: 200, body: search_page_body(topic_hits.len(), topic_hits) })
     }
     for kind in ["seed", "claim"] {
         for e in w.extra {
@@ -782,6 +911,10 @@ fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
         }
     }
     for r in w.index { cands.push(core.Candidate { owner: r.owner.clone(), repo: r.repo.clone(), path: r.path.clone(), sources: [] }) }
+    // The scan also reads the root of every repo with a nested candidate (DISC-25).
+    let roots: Vec<core.Candidate> = []
+    for c in core.merge_candidates(cands) { if !c.path.is_empty() { roots.push(core.Candidate { owner: c.owner.clone(), repo: c.repo.clone(), path: "", sources: [] }) } }
+    for r in roots { cands.push(r.clone()) }
     // The repo details without folders, for every candidate repo (DISC-21).
     let repos: Vec<github.FactsRequest> = []
     let seen_repos: Set<str> = Set.new<str>()
@@ -800,7 +933,7 @@ fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
         for i in hstart..hend { hb.push(repos[i].clone()) }
         let parts: Vec<str> = []
         for i in 0..hb.len() {
-            let body = match model_repo(w, hb[i].owner, hb[i].repo) { .None => "null", .Some(r) => repo_json(r, [], 0) }
+            let body = match model_repo(w, hb[i].owner, hb[i].repo) { .None => "null", .Some(r) => repo_json(r, [], 0, false) }
             parts.push("\"r$i\":$body")
         }
         out.push(github.Fixture { key: github.graphql_key(github.facts_query(hb)), status: 200, body: "{\"data\":{${std.text.join(parts, ",")}}}" })
@@ -816,12 +949,46 @@ fn model_fixtures(w: WorldState, discover: bool) -> Vec<github.Fixture> {
         let alias: u64 = 0
         for i in 0..batch.len() {
             let req = batch[i].clone()
-            let body = match model_repo(w, req.owner, req.repo) { .None => "null", .Some(r) => repo_json(r, req.folders, alias) }
+            let body = match model_repo(w, req.owner, req.repo) { .None => "null", .Some(r) => repo_json(r, req.folders, alias, req.look_down) }
             parts.push("\"r$i\":$body")
             alias = alias + req.folders.len()
         }
         let body = if w.facts_status == 200 { "{\"data\":{${std.text.join(parts, ",")}}}" } else { "{\"message\":\"API rate limit exceeded\"}" }
         out.push(github.Fixture { key: github.graphql_key(github.facts_query(batch)), status: w.facts_status, body })
+    }
+    // The next round: packages one folder down in repos only topic search found (DISC-24),
+    // fetched after their repo's details. Scenarios keep one such repo, so the order is plain.
+    let below: Vec<core.Candidate> = []
+    for r in w.gh {
+        if !r.topic_only || !discover { continue }
+        for p in sorted_pkgs(r) { if !p.path.is_empty() && !p.path.contains("/") { below.push(core.Candidate.found(r.owner, r.repo, p.path, .Topic)) } }
+    }
+    if !below.is_empty() {
+        let hb: Vec<github.FactsRequest> = []
+        let seen_below: Set<str> = Set.new<str>()
+        for c in below {
+            if seen_below.contains(core.listing_key(c.owner, c.repo, "")) { continue }
+            seen_below.insert(core.listing_key(c.owner, c.repo, ""))
+            hb.push(github.FactsRequest { owner: c.owner.clone(), repo: c.repo.clone(), folders: [] })
+        }
+        let hparts: Vec<str> = []
+        for i in 0..hb.len() {
+            let body = match model_repo(w, hb[i].owner, hb[i].repo) { .None => "null", .Some(r) => repo_json(r, [], 0, false) }
+            hparts.push("\"r$i\":$body")
+        }
+        out.push(github.Fixture { key: github.graphql_key(github.facts_query(hb)), status: 200, body: "{\"data\":{${std.text.join(hparts, ",")}}}" })
+        for batch in plan_batches(below) {
+            let parts: Vec<str> = []
+            let alias: u64 = 0
+            for i in 0..batch.len() {
+                let req = batch[i].clone()
+                let body = match model_repo(w, req.owner, req.repo) { .None => "null", .Some(r) => repo_json(r, req.folders, alias, req.look_down) }
+                parts.push("\"r$i\":$body")
+                alias = alias + req.folders.len()
+            }
+            out.push(github.Fixture { key: github.graphql_key(github.facts_query(batch)), status: 200, body: "{\"data\":{${std.text.join(parts, ",")}}}" })
+        }
+        for c in below { cands.push(c.clone()) }
     }
     let treqs: Vec<github.TextRequest> = []
     let texts: Vec<str> = []

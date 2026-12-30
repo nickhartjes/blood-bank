@@ -98,3 +98,32 @@ Feature: Running a scan
     Then the scan succeeds
     And listing "alice/csv" has versions "v1.0.0"
     And listing "alice/csv" has 3 stars and README text "# kept"
+
+  @ID-DISC-24
+  Scenario: Package one folder down in a repo found by its topic
+    Given GitHub has repo "dana/tools" with ID 5 and tags ""
+    And "dana/tools" has package "net" at "net"
+    And "dana/tools" has package "deep" at "a/b"
+    And "dana/tools" is found only by its topic
+    When the scan runs with discovery
+    Then the scan succeeds
+    And the index holds:
+      """
+      packages/dana/tools/net.json
+      state.json
+      """
+
+  Scenario: A refresh keeps a nested listing whose dependents it can't see
+    Given the index holds listing "bob/mono" at "pkgs/aes" with ID 2 at the current commit
+    And GitHub has repo "bob/mono" with ID 2 and tags ""
+    And "bob/mono" has package "mono" at the root
+    And "bob/mono" has package "aes" at "pkgs/aes"
+    When the scan runs without discovery
+    Then the scan succeeds
+    And the index holds:
+      """
+      packages/bob/mono/@root.json
+      packages/bob/mono/pkgs%2Faes.json
+      state.json
+      """
+    And the scan summary says "2 listed"

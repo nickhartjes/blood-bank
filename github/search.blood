@@ -91,3 +91,70 @@ pub fn sweep(start: SearchSlice) -> Sweep needs { Api } fails { GitHubError } {
     }
     out
 }
+
+// ---- topic search ----------------------------------------------------------------------
+// Repo search has the same 1,000-result cap. A topic with more repos than that is searched
+// again by creation date, split in halves until each part fits (DISC-23).
+
+/// 2008-01-01, before any GitHub repo, in days since the epoch.
+pub const FIRST_DAY: u64 = 13879
+
+/// Days `lo..hi` (inclusive) of creation dates, or the whole topic when `whole`.
+@derive(Copy, Eq, Show)
+pub struct TopicSlice { lo: u64, hi: u64, whole: bool }
+
+pub fn TopicSlice.query(s: TopicSlice, topic: str) -> str {
+    if s.whole { return "topic:$topic" }
+    "topic:$topic created:${core.date_of(s.lo * 86400)}..${core.date_of(s.hi * 86400)}"
+}
+
+/// The two halves to search instead, or none when the slice is a single day.
+pub fn TopicSlice.split(s: TopicSlice) -> Vec<TopicSlice> {
+    if s.hi <= s.lo { return [] }
+    let mid = s.lo + (s.hi - s.lo) / 2
+    [TopicSlice { lo: s.lo, hi: mid, whole: false }, TopicSlice { lo: mid + 1, hi: s.hi, whole: false }]
+}
+
+@derive(Eq, Show)
+pub struct TopicSweep {
+    repos: Vec<RepoHit>,
+    /// Queries that may have missed results (DISC-18).
+    incomplete: Vec<str>,
+    /// Repo-search requests made.
+    queries: u64,
+}
+
+/// Every repo with `topic`, created between the days `first` and `last` (days since the epoch,
+/// inclusive). The first query asks for the whole topic; only a split names dates.
+pub fn topic_sweep(topic: str, first: u64, last: u64) -> TopicSweep needs { Api } fails { GitHubError } {
+    let out = TopicSweep { repos: [], incomplete: [], queries: 0 }
+    let todo: Vec<TopicSlice> = [TopicSlice { lo: first, hi: std.num.max(last, first), whole: true }]
+    while !todo.is_empty() {
+        let s = try { todo.pop()? } catch { std.NotFound { .. } => break }
+        let q = s.query(topic)
+        let first = repo_search(q, 1)?
+        out.queries = out.queries + 1
+        let parts = s.split()
+        if first.total > SEARCH_CAP && !parts.is_empty() {
+            todo.push(parts[1])
+            todo.push(parts[0])
+            continue
+        }
+        let fetched: u64 = first.repos.len()
+        let incomplete = first.incomplete
+        for r in first.repos { out.repos.push(r.clone()) }
+        let page: u64 = 1
+        let last_len: u64 = fetched
+        while last_len == SEARCH_PAGE && fetched < first.total && page * SEARCH_PAGE < SEARCH_CAP {
+            page = page + 1
+            let p = repo_search(q, page)?
+            out.queries = out.queries + 1
+            last_len = p.repos.len()
+            fetched = fetched + last_len
+            if p.incomplete { incomplete = true }
+            for r in p.repos { out.repos.push(r.clone()) }
+        }
+        if fetched < first.total || incomplete { out.incomplete.push(q) }
+    }
+    out
+}

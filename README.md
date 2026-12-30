@@ -9,7 +9,7 @@ install command on each page is plain `blood pkg add`.
 ## How it works
 
 - **Scan.** A GitHub Actions job finds repos with a `package.blood` (code search, the
-  `blood-package` topic, the seed list and Git dependencies of listed packages), reads each
+  `blood-lang` and related topics, the seed list and Git dependencies of listed packages), reads each
   manifest, README and tags through the GitHub API, and writes one JSON file per listing to the
   `index` branch. Discovery runs daily; listings are refreshed every six hours.
 - **Claims.** Owners can set a listing's description, tags and homepage, or hide it, with a small

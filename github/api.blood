@@ -56,17 +56,21 @@ fn replay(fixtures: Vec<Fixture>, key: str) -> Reply fails { GitHubError } {
 pub const API_BASE: str = "https://api.github.com"
 /// Code search allows 10 requests a minute per user; stay under it (design D3).
 pub const CODE_SEARCH_GAP_NS: u64 = 6_700_000_000
+/// Repo search allows 30 a minute (DISC-23).
+pub const REPO_SEARCH_GAP_NS: u64 = 2_100_000_000
 
 /// The live API. `token` is used for everything but code search, which uses `search_token` when
 /// it is set (design D3: the Actions token can't search code). With `record`, every answer is
 /// also kept for `Api.recorded()` so a run can save fixtures (task 6.7).
 pub layer Api.Live(move token: str, move search_token: str, record: bool): Api needs { http.Client, std.sys.Clock } {
     let last_search: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    let last_repo_search: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
     let log: std.sync.Shared<std.sync.Mutex<Vec<Fixture>>> = std.sync.Shared.new_mutex<Vec<Fixture>>([])
 
     fn get(path: str) -> Reply fails { GitHubError } {
         let is_code_search = path.starts_with("/search/code")
-        if is_code_search { throttle(last_search) }
+        if is_code_search { throttle(last_search, CODE_SEARCH_GAP_NS) }
+        if path.starts_with("/search/repositories") { throttle(last_repo_search, REPO_SEARCH_GAP_NS) }
         let auth = if is_code_search && !search_token.is_empty() { search_token } else { token }
         let reply = send(http.ClientRequest.get("$API_BASE$path"), auth)?
         if record { keep(log, get_key(path), reply) }
@@ -86,12 +90,12 @@ fn keep(log: std.sync.Shared<std.sync.Mutex<Vec<Fixture>>>, key: str, r: Reply) 
     std.sync.Shared.with_mutex(log, { mut l => l.push(Fixture { key: key.clone(), status: r.status, body: r.body.clone() }) })
 }
 
-/// Waits until at least `CODE_SEARCH_GAP_NS` has passed since the previous code search.
-fn throttle(last: std.sync.Shared<std.sync.Mutex<u64>>) needs { std.sys.Clock } {
+/// Waits until at least `gap` has passed since the previous search of the same kind.
+fn throttle(last: std.sync.Shared<std.sync.Mutex<u64>>, gap: u64) needs { std.sys.Clock } {
     let prev = std.sync.Shared.with_mutex(last, { l => l })
     let now = std.sys.Clock.now()
-    if prev > 0 && now < prev + CODE_SEARCH_GAP_NS {
-        std.sys.Clock.sleep(std.time.Duration { ns: (prev + CODE_SEARCH_GAP_NS - now).to_i64() })
+    if prev > 0 && now < prev + gap {
+        std.sys.Clock.sleep(std.time.Duration { ns: (prev + gap - now).to_i64() })
     }
     let at = std.sys.Clock.now()
     std.sync.Shared.with_mutex(last, { mut l => { l = at } })
@@ -210,7 +214,11 @@ pub fn code_search(query: str, page: u64) -> CodeSearchPage needs { Api } fails 
 }
 
 pub fn repo_search(query: str, page: u64) -> RepoSearchPage needs { Api } fails { GitHubError } {
-    decode_repo_search(Api.get("/search/repositories?q=${url_encode(query)}&per_page=100&page=$page")?)?
+    decode_repo_search(Api.get(repo_search_path(query, page))?)?
+}
+
+pub fn repo_search_path(query: str, page: u64) -> str {
+    "/search/repositories?q=${url_encode(query)}&per_page=100&page=$page"
 }
 
 // ---- ownership -------------------------------------------------------------------------
@@ -240,7 +248,14 @@ pub fn is_public_member(org: str, user: str) -> bool needs { Api } fails { GitHu
 
 /// One repo and the folders whose `package.blood` and file list to fetch.
 @derive(Eq, Show)
-pub struct FactsRequest { owner: str, repo: str, folders: Vec<str>, rev: str = "HEAD" }
+pub struct FactsRequest {
+    owner: str,
+    repo: str,
+    folders: Vec<str>,
+    rev: str = "HEAD",
+    /// Also list which folders directly under the root hold a `package.blood` (DISC-24).
+    look_down: bool = false,
+}
 
 @derive(Eq, Show)
 pub struct FolderFacts {
@@ -252,6 +267,8 @@ pub struct FolderFacts {
     files: Vec<str>,
     /// Names of the folders directly in it.
     dirs: Vec<str>,
+    /// With `look_down`, the folders directly under the root that hold a `package.blood`.
+    nested: Vec<str> = [],
 }
 
 @derive(Eq, Show)
@@ -302,7 +319,8 @@ pub fn facts_query(reqs: Vec<FactsRequest>) -> str {
         for f in r.folders {
             q.push(" f$j: object(expression: ${gql_str(file_expr(r.rev, f, "package.blood"))}) { ... on Blob { text byteSize } }")
             let tree = "${r.rev}:$f"
-            q.push(" t$j: object(expression: ${gql_str(tree)}) { ... on Tree { entries { name type } } }")
+            let sub = if r.look_down && f.is_empty() { " object { ... on Tree { entries { name type } } }" } else { "" }
+            q.push(" t$j: object(expression: ${gql_str(tree)}) { ... on Tree { entries { name type$sub } } }")
             j = j + 1
         }
         q.push(" }")
@@ -349,6 +367,23 @@ fn entry_names(tree: std.json.Cursor, kind: str) -> Vec<str> fails { std.json.Ba
     out
 }
 
+/// The folders in `tree` whose own entries include a `package.blood` file.
+fn nested_packages(tree: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    let .Some(entries) = tree.opt_field("entries")? else { return out }
+    let cur = entries
+    loop {
+        let .Some(e) = cur.next_elem()? else { break }
+        if opt_str_at(e, ["type"])? != .Some("tree") { continue }
+        let .Some(name) = opt_str_at(e, ["name"])? else { continue }
+        let .Some(obj) = e.opt_field("object")? else { continue }
+        if obj.kind()? is .Null { continue }
+        let files = entry_names(obj, "blob")?
+        if files.contains("package.blood") { out.push(name) }
+    }
+    out
+}
+
 fn decode_repo(req: FactsRequest, node: std.json.Cursor, first_alias: u64) -> RepoFacts fails { std.json.Bad } {
     let lic = opt_str_at(node, ["licenseInfo", "spdxId"])?
     // GraphQL follows renames; `nameWithOwner` is where the repo lives now (DISC-06).
@@ -383,6 +418,7 @@ fn decode_repo(req: FactsRequest, node: std.json.Cursor, first_alias: u64) -> Re
         if node.opt_field("t$j")? is .Some(tree) {
             ff.files = entry_names(tree, "blob")?
             ff.dirs = entry_names(tree, "tree")?
+            if req.look_down && ff.folder.is_empty() { ff.nested = nested_packages(tree)? }
         }
         f.folders.push(ff)
     }
