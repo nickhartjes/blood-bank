@@ -48,6 +48,8 @@ pub struct ModelRepo {
     pkgs: Vec<ModelPkg>,
     /// Code search misses it; only topic search finds it (DISC-24).
     topic_only: bool = false,
+    /// The `owner/repo` it had before a rename; GitHub still answers to it (DISC-06).
+    old_name: str = "",
 }
 
 @derive(Eq, Show)
@@ -772,6 +774,15 @@ pub fn gh_topic_only(full: str) needs { World } fails { bdd.Failed } {
     fail bdd.Failed { msg: "no repo $full; add it with \"GitHub has repo\" first" }
 }
 
+/// @step {string} was renamed from {string}
+pub fn gh_renamed(full: str, old: str) needs { World } fails { bdd.Failed } {
+    let w = World.get()
+    for i in 0..w.gh.len() {
+        if "${w.gh[i].owner}/${w.gh[i].repo}" == full { w.gh[i].old_name = old.clone(); World.put(w); return }
+    }
+    fail bdd.Failed { msg: "no repo $full; add it with \"GitHub has repo\" first" }
+}
+
 /// @step GitHub answers the facts query with a rate limit
 pub fn gh_rate_limited() needs { World } {
     let w = World.get()
@@ -875,7 +886,10 @@ fn sorted_pkgs(r: ModelRepo) -> Vec<ModelPkg> {
 }
 
 fn model_repo(w: WorldState, owner: str, repo: str) -> Option<ModelRepo> {
-    for r in w.gh { if core.listing_key(r.owner, r.repo, "") == core.listing_key(owner, repo, "") { return .Some(r.clone()) } }
+    for r in w.gh {
+        let k = core.listing_key(owner, repo, "")
+        if core.listing_key(r.owner, r.repo, "") == k || (!r.old_name.is_empty() && std.text.lower(r.old_name) == k) { return .Some(r.clone()) }
+    }
     .None
 }
 

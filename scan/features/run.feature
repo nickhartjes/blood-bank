@@ -127,3 +127,18 @@ Feature: Running a scan
       state.json
       """
     And the scan summary says "2 listed"
+
+  Scenario: A refresh keeps a nested listing after its repo is renamed
+    Given the index holds listing "stephen/tools" at "framework/place" with ID 7 at the current commit
+    And GitHub has repo "horton/tools" with ID 7 and tags ""
+    And "horton/tools" was renamed from "stephen/tools"
+    And "horton/tools" has package "tools" at the root
+    And "horton/tools" has package "place" at "framework/place"
+    When the scan runs without discovery
+    Then the scan succeeds
+    And the index holds:
+      """
+      packages/horton/tools/@root.json
+      packages/horton/tools/framework%2Fplace.json
+      state.json
+      """
