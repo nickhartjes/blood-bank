@@ -1,0 +1,58 @@
+{
+  "key": "mr-process/blast",
+  "owner": "Mr-Process",
+  "repo": "blast",
+  "path": "",
+  "repo_id": 1518408784,
+  "first_party": false,
+  "name": "blood_blast",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Train and use small local models, in Blood: BPE tokenizer, dataset tools, local embedding index, eval scorer and numeric kernels.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "281f92ecb2c7c9f2ce2c833b1b95cd7f1e974a72",
+  "latest_commit": 1798650999,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blast — train and use small local models, in Blood\n\n<div align=\"center\">\n\n<img src=\"docs/banner.svg\" alt=\"blast — train and use small local models, in Blood.\" width=\"100%\">\n\n[![version](https://img.shields.io/badge/version-0.1.0-fb923c?style=flat-square)](CHANGELOG.md)\n[![license](https://img.shields.io/badge/license-MIT-fb923c?style=flat-square)](LICENSE)\n[![language](https://img.shields.io/badge/language-Blood-fb923c?style=flat-square)](https://github.com/anomalyco/blood)\n[![tests](https://img.shields.io/badge/tests-27%20passed-2ea043?style=flat-square)](#tests)\n\n**Train and use small local models, in Blood.**\n\n</div>\n\n`blast` is a model-building toolkit written in [Blood](https://github.com/anomalyco/blood) for the\nsmall local models you run on Apple hardware (Ollama, MLX-class small language models) — the parts\nthat make sense in a fast native language with no Python ecosystem. One binary:\n\n| Piece | What it does |\n| --- | --- |\n| **Tokenizer** | Byte-level BPE: train merges from a corpus, encode text to ids, decode back to bytes, JSON vocabulary file. |\n| **Dataset tools** | Validate a JSONL training file (`{\"text\": \"...\"}` per line), count tokens, histogram record lengths, deterministic train/val split with shards. |\n| **Vector store** | Embed a corpus through a local Ollama endpoint (`127.0.0.1:11434/api/embed`), store the vectors in a JSONL index, cosine top-k search. |\n| **Eval scorer** | Exact match, token-level F1, and a unigram-model perplexity proxy over JSONL cases. |\n| **Numeric kernels** | Softmax, log-softmax, cross-entropy and its gradient, a finite-difference gradient check, a LoRA rank helper and merge. |\n\nNo paid API, no keys, no network beyond the local Ollama endpoint.\n\n## Build and run\n\nRequires Blood 0.0.26 or newer.\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood pkg lock\nblood check\nblood test\nblood build blood_blast_cli.main -o blast\n```\n\n## Usage\n\n```sh\n./blast train-bpe FILE VOCAB_SIZE OUT.json\n./blast encode VOCAB.json FILE [IDS_OUT]\n./blast decode VOCAB.json IDS_FILE OUT\n./blast stats FILE.jsonl VOCAB.json [BUCKET_WIDTH]\n./blast split FILE.jsonl VAL_PERCENT OUT_DIR [SHARDS]\n./blast embed INDEX.jsonl MODEL DOCS.txt [ENDPOINT]\n./blast search INDEX.jsonl MODEL QUERY [TOP_K] [ENDPOINT]\n./blast eval FILE.jsonl\n./blast kernels\n```\n\nReal runs on 2026-12-30 (Blood 0.0.26, macOS arm64):\n\n```text\n$ ./blast train-bpe ~/Dev/active/blood/README.md 420 vocab.json\ntokens: 420 (256 bytes + 164 merges)\ncorpus bytes: 10100\ncorpus tokens: 5712  bytes/token: 1.7682\nvocab: vocab.json\n\n$ ./blast encode vocab.json README.md ids.txt\nbytes: 10100  tokens: 5712  bytes/token: 1.7682\nids: ids.txt\n\n$ ./blast decode vocab.json ids.txt back.md\ndecoded 5712 tokens -> 10100 bytes          # cmp README.md back.md: identical\n\n$ ./blast stats examples/sample.jsonl vocab.json 4\nlines: 12  records: 12  blanks: 0  invalid: 0\nbytes: 768  tokens: 491  min: 27  max: 52  mean: 40.9167\nlength histogram (bucket width 4):\n  24-27: 1 #\n  28-31: 2 ##\n  ...\n  52-55: 2 ##\n\n$ ./blast split examples/sample.jsonl 25 /tmp/blast-split 2\ntrain: 7  val: 5  (25% validation)\nshards: 2 train + 2 val\n\n$ ./blast embed index.jsonl nomic-embed-text docs.txt\nembedded: 4  index records: 4  model: nomic-embed-text\n\n$ ./blast search index.jsonl nomic-embed-text \"how do tokens convert back to text?\" 2\n0.7535  doc-0  The tokenizer turns text into token ids.\n0.4538  doc-3  Datasets are split into train and validation shards.\n\n$ ./blast eval examples/cases.jsonl\nc1  exact  token-F1 1.0000\nc2         token-F1 0.8571\nc3         token-F1 0.3333\nc4         token-F1 0.9091\ncases: 4  exact: 1  mean token-F1: 0.7749  unigram perplexity: 13.8219\n\n$ ./blast kernels\nsoftmax([2.0, 1.0, 0.1]) = [0.6590, 0.2424, 0.000986]\ncross-entropy(logits, target 0) = 0.4170\ncross-entropy(logits, target 2) = 2.3170\ngradient check (max |analytic - numeric|) = 2.105761121029559e-10\nLoRA rank 8 on 512x512: 8192 trainable params, scale 2.0000\n```\n\nDataset record format (one JSON object per line, extra fields ignored):\n\n```json\n{\"text\": \"The tokenizer turns text into ids and back again.\"}\n```\n\nEvaluation case format:\n\n```json\n{\"id\": \"c1\", \"expected\": \"the cat sat on the mat\", \"actual\": \"the cat sat on the mat\"}\n```\n\n![blast running in a terminal](docs/screenshot.png)\n\n## Tests\n\n```sh\n$ blood check\nok: check\n\n$ blood test\nok listed=0 picked=27 executed=6 passed=27 failed=0 skipped=0 refused=0 cached=21\n\n$ blood build blood_blast_cli.main -o blast\nok: built blood_blast_cli.main -> blast\n```\n\n27 tests cover: byte-token round trips, BPE training on a known string, encode/decode identity for\nASCII and UTF-8, vocabulary JSON round trip, JSONL validation with line numbers, token stats and\nhistogram, deterministic split and sharding, softmax/log-softmax/cross-entropy against known\nvalues (ln 2, ln 4), the analytic gradient against finite differences (max error 2.1e-10), LoRA\nparameter count/scale/merge, cosine search ranking, index JSONL round trip, and an Ollama\n`/api/embed` response parsed through the HTTP stub.\n\n## Layout\n\n```text\ntokenizer.blood   byte-level BPE, vocab JSON\ndataset.blood     JSONL validate / stats / split / shards\nvector.blood      Ollama /api/embed, cosine search, JSONL index\neval.blood        exact match, token F1, unigram perplexity\nkernels.blood     softmax, cross-entropy, gradient check, LoRA\ncli/main.blood    the blast binary\nexamples/         sample.jsonl, cases.jsonl\n```\n\n## What this is not\n\nBlood 0.0.26 has no ML framework, no tensor/autograd runtime and no GPU/MLX binding, and `pkg/gguf`\nreads GGUF metadata rather than running inference. `blast` is therefore the honest shell around\nthose: preprocessing, data hygiene, a retrieval index, scoring and kernels a real trainer would\ncall — **not** a trainer. A real gradient-descent loop over model weights is not something this\ntoolkit fakes.\n\n## Originality\n\nChecked the Blood repo (`pkg/`, `apps/`, `std/`) and the published team repos: no tokenizer/BPE,\nno dataset splitter, no embedding index, no softmax/cross-entropy/LoRA kernels. `assay` scores\nexact/contains/prefix; `blast` adds token F1 and unigram perplexity. `trail` is an agent-loop\njournal. The unusual bit is the whole pre-training/data path in one native Blood binary, no\nPython.\n\n## License\n\nMIT © NovaTerra Ventures LLC. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "mr-process/blast/cli"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

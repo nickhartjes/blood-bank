@@ -1,0 +1,88 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-q4-ple",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-q4-ple",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "q4_ple",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "forward",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-forward",
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "weights",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-weights",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "quant",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-quant",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "A local model server written from the ground up in Blood. Runs GGUF models on CPU or NVIDIA GPU, and includes a manager that swaps other model servers on one card.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference"
+  ],
+  "default_branch": "main",
+  "latest_sha": "af2e957d07cc75cd6e00a43d633b02c557ab6344",
+  "latest_commit": 1798701023,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-q4-ple/README.md",
+  "readme": "# Qwen4Exp block 1 PLE\n\nCall `q4_ple.apply(layer, table, mut state, ids, mut residual)?` before the\nblock 1 attention mixer. Provide `std.tasks.Tasks`. The optional last arguments\nare a boolean embedding mask and a worker count (default one, capped at four).\nFor text, omit the mask or pass `[]`. An embedding position still needs a\nplaceholder ID. Its mask bit selects the configured image ID.\n\nUse one `q4_ple.State.new()` per contiguous sequence. Keep it across calls,\nincluding EOS. It holds two token IDs and a nine-row ring separate from\nrecurrent attention. Start a new state when starting a different sequence.\nEach call modifies the contiguous residual in token, stream, channel order.\nA failed gather leaves the input and state unchanged.\n\n`q4_ple.Layer<M>` takes key and value projections through `forward.Mat`.\nUse a mapped matrix for each projection or `forward.Dense` with D inputs.\nThe three norms and convolution borrow flat f32 slices in GGUF order.\nPass the block's\n`ple_key`, `ple_value`, `ple_norm_key`, `ple_norm_query`, `ple_norm_conv` and\n`ple_conv1d` as the fields with that prefix removed. Set its `config` from\nthe PLE EOS and image IDs, layer multipliers, head offsets, head vocab sizes\nand RMS epsilon. This path assumes four streams, four taps and an unscaled\ntable. The offset count H is even. The first H/2 heads use bigrams and the\nrest use trigrams. Each row has D/H elements for stream width D. The real\nmodel uses H=16 and the packed fixture uses H=8. For row IDs alone, use\n`q4_ple.Context.new()` then `context.rows(config, id, mut rows, embedding)?`\nwith H output slots.\n\nKeep the mapped table open. An adapter around `quant.Matrix` needs one method.\n\n```blood\n@derive(Copy)\npub struct Table { matrix: quant.Matrix }\n\nimpl q4_ple.RowReader for Table {\n    fn read_row(table: Table, index: u64, mut out: [f32]) fails { q4_ple.Error } {\n        table.matrix.row(index, mut out) catch { _ => fail .Row { index } }\n    }\n}\n```\n\n## Source details\n\nAt llama.cpp 4066b9d, `src/models/qwen4exp.cpp` lines 110–120 and\n`llm_graph_input_qwen4exp_ple::set_input` use EOS for an absent or zero\nimage ID. `src/llama-kv-cache.cpp` lines 1197–1205 store that same ID\nfor later lookups. The header in the SPEC has a nonzero image ID.\nThe loader also requires each head's offset plus size to fit signed\n32 bits, despite the unsigned 64-bit metadata. EOS cuts only the\npredecessor window. The convolution keeps the previous normalized rows.\n\n## Checks\n\nRun these in eng-q4-ple with Blood 0.0.28 and the fabricated fixture\ndescribed in `../models/ref-qwen4/README.md`. NumPy and the fixture's\ngguf-py are only used by the independent float64 test.\n\n```sh\nexport QWEN4_REF=\"$(cd ../models/ref-qwen4 && pwd)\"\nexport OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 BLOOD_JOBS=3\nexport PLE_NUMPY=\"$(mktemp)\"\nPYTHONDONTWRITEBYTECODE=1 PYTHONPATH=\"$QWEN4_REF/llama.cpp/gguf-py\" \\\n    python3 oracle.py \"$QWEN4_REF\" --out \"$PLE_NUMPY\"\nblood check .\nblood lint .\nBLOOD_NO_VERDICT_CACHE=1 blood test . --show-output\nrm \"$PLE_NUMPY\"\nunset PLE_NUMPY\n```\n\nThe reference test runs automatically if the local tiny model is present.\nAn explicit `QWEN4_REF` makes missing fixture files an error. It checks\nevery row index and gathered float exactly, and every output against\nllama.cpp within 1e-4 in plain, loop2 and loop3 prefill and decode.\nPLE precedes the repeated blocks, so all modes use the same prefill\nreference from NumPy when `PLE_NUMPY` is set.\n\nSet `PLE_WEIGHTS` to `models/ref-qwen4/quant/tiny.gguf` and `QWEN4_REF`\nto `models/ref-qwen4/exact` (absolute paths) for the packed weights with\nfloat activations. The quantized llama.cpp graph rounds BF16 inputs too.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-q4",
+    "jesposito/hemogoblin/engine/eng-q4-gpu",
+    "jesposito/hemogoblin/engine/eng-q4-ple-gpu"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

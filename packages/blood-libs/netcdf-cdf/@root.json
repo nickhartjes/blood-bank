@@ -1,0 +1,48 @@
+{
+  "key": "blood-libs/netcdf-cdf",
+  "owner": "Blood-Libs",
+  "repo": "netcdf-cdf",
+  "path": "",
+  "repo_id": 1519174257,
+  "first_party": false,
+  "name": "netcdf_cdf",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Unidata NetCDF-3 Classic (CDF-1) & 64-bit Offset (CDF-2) scientific N-D array codec: all 6 types, UNLIMITED records & NetCdfWriter",
+  "topics": [
+    "arrays",
+    "blood",
+    "blood-lang",
+    "cdf",
+    "data",
+    "netcdf",
+    "scientific-computing",
+    "wasm32",
+    "zero-alloc",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7bfb229d0be42efd6e75fa27039d4c27c10faca7",
+  "latest_commit": 1798703911,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `netcdf_cdf` — Pure Blood Zero-Alloc Unidata NetCDF-3 (CDF-1 & CDF-2) Scientific N-D Array Codec\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/netcdf-cdf@v0.1.0 --name netcdf_cdf` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nClean-room, zero-allocation binary codec for **Unidata NetCDF-3 Classic (`CDF\\x01`, 32-bit offsets)**\nand **64-bit Offset (`CDF\\x02`, 64-bit offsets)** scientific N-D array datasets in pure **Blood\n`v0.0.26`**, inspired by `julienbt/netcdf3` (`netcdf3 0.6.1`).\n\nSupported format features:\n\n- **Header Binary Codec (`header.blood`):**\n  - Magic `\"CDF\\x01\"` (CDF-1 Classic, 32-bit `begin` offsets) and `\"CDF\\x02\"` (CDF-2 64-bit Offset,\n    64-bit `begin` offsets), plus `numrecs` including `STREAMING` (`0xFFFFFFFF`) file-length\n    resolution.\n  - Zero-allocation `@derive(Copy)` streaming iterators & views: `NetCdfView`, `DimIter` /\n    `DimView` (fixed + `UNLIMITED` `len == 0`), `AttrIter` / `AttrView` (global & per-variable\n    across all 6 NetCDF-3 types with strict 4-byte zero padding), `VarIter` / `VarView`, and\n    `DimIdIter`.\n  - Automatic `recsize` computation and full support for the **Unidata NetCDF-3 §2.2\n    single-record-variable unpadded byte/char/short exception**.\n- **Zero-Allocation Data Decoders & Iterators (`data.blood`):**\n  - Direct big-endian decoders (`read_i8_into`, `read_chars`, `read_i16_into`, `read_i32_into`,\n    `read_f32_into`, `read_f64_into`), per-record decoders (`read_record_*_into`), and zero-copy\n    raw slices (`raw_fixed_bytes`, `raw_record_bytes`, `chars_slice`).\n  - Typed `@derive(Copy)` streaming iterators (`VarI8Iter`, `VarCharIter`, `VarI16Iter`,\n    `VarI32Iter`, `VarF32Iter`, `VarF64Iter`) supporting fixed-size, multi-variable interleaved\n    record, and single-unpadded-record variables transparently with O(1) division-free stepping and\n    random-access `get(index)`.\n- **Canonical Writer (`writer.blood`):**\n  - `NetCdfWriter` emitting spec-compliant CDF-1 and CDF-2 files with fixed & `UNLIMITED`\n    dimensions, global & variable attributes in all 6 types (`NC_BYTE`, `NC_CHAR`, `NC_SHORT`,\n    `NC_INT`, `NC_FLOAT`, `NC_DOUBLE`), full and per-record writes, canonical Unidata `NC_FILL_*`\n    fill values & padding, optional `STREAMING` header flag, and exact byte-for-byte parity with\n    Unidata `libnetcdf-c` reference datasets and `netcdf3 0.6.1`.\n\nDesign highlights:\n\n- **Pure & freestanding:** `caps: []`, `0 unsafe`, `0 extern service`, zero external dependencies\n  (`std` only), zero disk/network I/O — runs identically on native LLVM, BIR VM, and freestanding\n  `wasm32-unknown-unknown` (`0` host imports).\n- **Proven zero-allocation reads:** `NetCdfView`, `DimIter`, `AttrIter`, `VarIter`, `DimIdIter`,\n  `VarI8Iter`..`VarF64Iter`, and all `read_*_into` decoders perform **0 heap allocations** —\n  proven by `@budget(max_heap_allocs: 0)` unit tests and across the full 248.38 KiB / 76,760-element\n  dual-dataset (CDF-1 + CDF-2) benchmark fixture in the Blood BIR VM.\n- **Overflow-safe & fuzz-hardened:** All dimension products, `vsize` / `recsize` calculations,\n  4-byte padding checks, `STREAMING` divisions, and variable/record bounds use checked `u64`\n  arithmetic with zero traps on arbitrary or mutated bytes.\n\n## Installation\n\nAdd `netcdf_cdf` to your `package.blood`:\n\n```blood\nPackage {\n    name: \"my_climate_reader\"\n    src: \".\"\n    deps: [\n        Dep { name: \"netcdf_cdf\", git: \"https://github.com/Blood-Libs/netcdf-cdf\", tag: \"v0.1.0\", caps: [] }\n    ]\n    caps: []\n}\n```\n\n## Quick Start\n\n### Zero-Alloc NetCDF-3 Parsing (CDF-1 & CDF-2)\n\n```blood\nlet view: netcdf_cdf.NetCdfView = netcdf_cdf.NetCdfView.parse(nc_bytes)?\n\n// Inspect dimensions\nlet dit: netcdf_cdf.DimIter = view.dims()\nloop {\n    let .Some(dim) = dit.next() else { break }\n    let _ = (dim.id, dim.name, dim.len, dim.is_unlimited)\n}\n\n// Inspect global attributes across all 6 types\nif view.find_global_attr(\"title\") is .Some(title) {\n    let _ = title.as_chars()?\n}\n\n// Stream fixed or UNLIMITED record variables with 0 heap allocations\nif view.find_var(\"temperature\") is .Some(temp) {\n    let it: netcdf_cdf.VarF32Iter = temp.iter_f32()?\n    loop {\n        let .Some(val) = it.next() else { break }\n        let _ = val\n    }\n}\n```\n\n### Canonical CDF-1 / CDF-2 Writing\n\n```blood\nlet w: netcdf_cdf.NetCdfWriter = netcdf_cdf.NetCdfWriter.offset64()\nlet d_lat: u32 = w.add_dim(\"lat\", 2u32)?\nlet d_time: u32 = w.add_unlimited_dim(\"time\", 2u32)?\nw.add_global_attr_char(\"Conventions\", \"CF-1.8\")?\n\nlet v_time: u32 = w.add_var(\"time\", .Double, [d_time])?\nlet v_temp: u32 = w.add_var(\"temperature\", .Float, [d_time, d_lat])?\nw.add_var_attr_char(v_temp, \"units\", \"degC\")?\n\nw.set_var_f64(v_time, [0.0f64, 6.0f64])?\nw.set_var_f32(v_temp, [18.5f32, 19.25f32, 20.0f32, 21.5f32])?\n\nlet bytes: Vec<u8> = w.finish()?\n```\n\n## Verification & Gates\n\n```bash\nblood check\nblood lint\nblood test --engine vm\n```\n\n- `blood check`: `ok: check`\n- `blood lint`: `ok: 0 lint findings`\n- `blood test --engine vm`: `19/19` passing (including 7 byte-exact Unidata `libnetcdf-c` parity\n  vectors, `@budget(max_heap_allocs: 0)` proofs, `std.Tape` round-trip property tests, and\n  zero-trap fuzzing).\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `netcdf3` 0.6.1 using identical fixtures, identical FNV-1a 64-bit output checksums (`8584639912353786597`), ABBA interleaving, and `5×` liveness gates. Full harness and all 189 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 186-netcdf-cdf Benchmark Workload (Unidata NetCDF-3 Classic CDF-1 & 64-bit Offset CDF-2)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.061 ms/call | 0.088 ms/call | **Blood 1.45× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 1864 KiB | 2516 KiB | -26% |\n| **Native ELF binary** (stripped release) | 157.3 KiB | 365.3 KiB | -57% |\n| **Release build time** (cold) | 1.7s | 6.8s | 4.0× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.073 ms/call | 0.097 ms/call | **Blood 1.33× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 18.1 KiB / **7.5 KiB** | 87.6 KiB / 30.5 KiB | -76% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 12.0 KiB / **5.9 KiB** | 73.4 KiB / 30.8 KiB | -81% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=19 executed=19 passed=19 failed=0 skipped=0 refused=0` (1.11s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 1.45× faster natively** (`0.061 ms` vs `0.088 ms`) and **Blood is 1.33× faster in WASM32** (-81% `Oz` gz), with `0 unsafe`, `caps: []`, -57% native ELF, and -26% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License\n\nMIT — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

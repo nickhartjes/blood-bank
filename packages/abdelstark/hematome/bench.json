@@ -1,0 +1,105 @@
+{
+  "key": "abdelstark/hematome/bench",
+  "owner": "AbdelStark",
+  "repo": "hematome",
+  "path": "bench",
+  "repo_id": 1517878231,
+  "first_party": false,
+  "name": "hematome.bench",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Stdio",
+    "Env",
+    "Process",
+    "Clock"
+  ],
+  "entry": "hematome.bench.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "hematome.wasm",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "hematome.vm",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "hematome.cap",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "hematome.sandbox",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "hematome.unmetered",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A capability-safe, deterministic WebAssembly sandbox written in Blood, checked against an executable Lean 4 model.",
+  "topics": [
+    "agentic-workflow",
+    "blood-lang",
+    "harness-engineering",
+    "sandbox",
+    "sandbox-escape"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d37edd8d7f152839de253d6f5ddaf8369e5464ab",
+  "latest_commit": 1798670868,
+  "versions": [
+    "v0.1.0-alpha.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bench/README.md",
+  "readme": "# Benchmarks\n\nMeasures hematome with fixed guests. [RFC-0016](../docs/rfcs/RFC-0016-benchmarks.md) has the design.\n\n```sh\nblood run bench --release > bench.json     # about a minute\nnode bench/schema.mjs bench.json           # checks the report against schema.json\n```\n\n`node bench/wasm/run.mjs` prints a report of the same format for `hematome.wasm` in Node.js. It uses the file in the root of the repository, so [build it](../CONTRIBUTING.md) first, and set `BLOOD_CC` to the Clang that built it. The report has the version of Node.js, whose engine compiles the module. The browser is not measured.\n\nThe report has the commit, the versions of the tools, the processor and the size of the memory. It has no name of the machine or of its user. `BENCH_RUNNER` sets the class of the runner, which is `local` without it. Two reports can only be compared if the class and the processor are equal.\n\nIf a workload gives a wrong result, also in the warmup, the harness says so, prints no report and exits with 1.\n\n## Comparison\n\n```sh\nnode bench/compare.mjs bench/results/native.json bench.json\n```\n\nThis names each metric whose median moved by more than 10% if the quartiles do not overlap either. It compares only reports with the same target, runner class and processor, and else says \"not comparable\". CI does this on each pull request and shows changes as warnings. They never fail a job: a new layout of the same code can be enough for one.\n\n`results/` has the baselines, which [section 08](../docs/spec/08-performance-budget.md#metrics) and the front page show. To replace them, take the artifact `bench` of a CI run on `main` with the same processor, and change section 08 and the changelog in the same pull request.\n\n## Metrics\n\n| Metric | Unit | What is measured |\n|---|---|---|\n| `instructions_per_second` | 1/s | Completed steps in a second of `Program.invoke`, which also creates the instance and hashes its memory. In WebAssembly, of `hm_step`, which hashes the memory and records the host calls |\n| `metering_overhead` | percent | How much longer the machine takes for `loop` than the same machine without charges for fuel, in pairs of runs |\n| `cold_start` | ns | From the bytes of `tiny` to its result: `load` and `invoke`, or `hm_open` and `hm_step` |\n| `memory_per_instance` | bytes | Peak memory of a process that holds 100 instances of `tiny`, less that of a process that holds none, divided by 100 |\n| `transcript_per_1000_calls` | bytes | Size of the transcript of `calls`, for 1,000 host calls. It is the same in each run, so there is one sample |\n| `module_gzip` | bytes | Size of `hematome.wasm` after `gzip -9 -n`. Only in the report for WebAssembly |\n\n`metering_overhead` and `memory_per_instance` are only in the native report. `hematome.wasm` has no machine without charges, and the memory of a WebAssembly instance only grows.\n\n`metering_overhead` is only right if the compiler treats both loops alike. A helper of the loop in `vm` therefore needs `@inline(always)`: with the hint `@inline`, Clang inlined it in `unmetered`, which has one caller, and not in `vm`. To check this, compare the machine with an identical copy: leave out all replacements in `unmetered.mjs`, write the package again, and remove the check of the fuel in `time_unmetered`. The result should be about 0. It was −3.7% on an Apple M4 Max with Clang 23, so a change of a few points says nothing.\n\nEach result has the median and the quartiles of its samples. A noisy machine gives wide quartiles, so close other programs first.\n\nThe machine without charges is `unmetered/`, a copy of `vm/` that `unmetered.mjs` writes. Only this package may use it, and a gate checks that. After a change of `vm/`, write it again with `node bench/unmetered.mjs`. A test fails if you forget.\n\n## Workloads\n\n| Id | Guest | Full size | Reduced size |\n|---|---|---|---|\n| `fib` | Recursive Fibonacci | 27 | 10 |\n| `sieve` | Counts the primes below a number, with one byte for each number | 1,048,576 | 1,000 |\n| `loop` | Mixes integers in a loop, without calls or memory | 10,000,000 | 1,000 |\n| `tiny` | Returns a constant. The module has 10 KiB of other functions, for the cold start | none | none |\n| `calls` | Reads the clock and 64 bytes of a file in each round | 1,000 | 5 |\n\nEvery workload has a fixed budget of fuel and a known result, so a broken interpreter cannot look fast. `blood test bench` runs both sizes and compares:\n\n- The result of the full size with that of the WebAssembly engine of Node.js. For all but `loop`, `workloads.mjs` also has the value from arithmetic.\n- The result, the steps and the remaining fuel of the reduced size with those of the Lean model.\n\n## Files\n\n| File | Contents |\n|---|---|\n| `workloads/ID.wat`, `workloads/ID.wasm` | Source and module. `workloads.mjs` generates the source of `tiny` |\n| `workloads/manifest.json` | The [manifest](../docs/rfcs/RFC-0006-capability-manifest-and-policy.md) of all workloads |\n| `schema.json` | The format of a report, as a JSON Schema |\n| `results/native.json`, `results/wasm32.json` | The baselines |\n| `workloads.json` | Arguments, fuel and expected results. Written by `workloads.mjs` |\n\nAfter a change of a workload, write the modules and the results again:\n\n```sh\nnode bench/workloads.mjs     # needs lake, and wat2wasm from WABT 1.0.42\n```\n\nNever edit `workloads.json` by hand. CI writes it again and fails if the result differs.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

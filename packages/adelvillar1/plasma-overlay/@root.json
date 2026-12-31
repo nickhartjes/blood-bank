@@ -1,0 +1,48 @@
+{
+  "key": "adelvillar1/plasma-overlay",
+  "owner": "adelvillar1",
+  "repo": "plasma-overlay",
+  "path": "",
+  "repo_id": 1518601260,
+  "first_party": false,
+  "name": "overlay",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "geom",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Plasma overlay (L1 pure) \\u2014 screen-space label declutter, box/point hit-test, click test",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "125e47ff27190b58719e3159405ed3c8d416c369",
+  "latest_commit": 1798230526,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# overlay\n\nUse when a 2D screen needs HUD/label declutter, rectangle or point hit\ntesting, and click-versus-drag classification — with the caller supplying\npriority ranks instead of any app vocabulary.\n\nStatus: **v0.1.0** (Blood 0.0.19). Pure library, depends on `geom` only; no\nservices, failures, or traps.\n\n## Contract\n\nAll items live in `namespace overlay`. `RectItem.rect` is a `geom.Rect` in\nminimum-corner form; convert a centred label anchor with\n`geom.Rect.new(cx - w / 2.0, cy - h / 2.0, w, h)` before calling.\n\n### Public types\n\n- `RectItem { pub id: u64, pub rect: geom.Rect, pub priority: i32 }` —\n  `@derive(Copy)` rectangle candidate. Higher `priority` wins.\n- `PointItem { pub id: u64, pub x: f64, pub y: f64, pub radius: f64,\n  pub priority: i32 }` — `@derive(Copy)` point target with a drawn hit radius\n  and injected rank.\n\n### Functions and constants\n\n| Signature | Meaning |\n| --- | --- |\n| `RectItem.new(id: u64, rect: geom.Rect, priority: i32) -> RectItem` | Build a rectangle candidate. |\n| `PointItem.new(id: u64, x: f64, y: f64, radius: f64, priority: i32) -> PointItem` | Build a point target. |\n| `declutter(items: [RectItem], obstacles: [geom.Rect], pad: f64) -> Vec<u64>` | Greedy keep pass: ids of placed items in placement order. |\n| `hit_box(items: [RectItem], x: f64, y: f64) -> Option<u64>` | Topmost rectangle containing `(x, y)`, or `.None`. |\n| `pick_point(items: [PointItem], x: f64, y: f64) -> Option<u64>` | Id of the point target picked at `(x, y)`, or `.None`. |\n| `is_click(dx: f64, dy: f64, ms: f64) -> bool` | Click vs drag test using the reference distance/duration limits. |\n| `pub const MAX_CLICK_DISTANCE: f64 = 6.0` | Maximum pointer travel accepted by `is_click`. |\n| `pub const MAX_CLICK_MS: f64 = 400.0` | Maximum press duration accepted by `is_click`. |\n\n### Exact rules\n\n- **`declutter` order**: priority descending (larger first), then rectangle\n  centre `y` ascending, then centre `x` ascending, then earlier input. Walk\n  that order and keep an item only if its rectangle collides (with `pad`)\n  with neither any obstacle nor any previously kept rectangle. Returns kept\n  ids in that placement order. Obstacles block every priority.\n- **Collision with `pad`** mirrors the reference `intersects(a, b, pad)`\n  exactly: collide when `a.x < b.x + b.w + pad`, `b.x < a.x + a.w + pad`,\n  `a.y < b.y + b.h + pad`, and `b.y < a.y + a.h + pad`. This is a gap\n  tolerance on the right/bottom edges of each rectangle, not a symmetric\n  per-side expansion; exact touching at the threshold does not collide\n  (strict `<`), `pad` may be zero, negative, or fractional, and empty/zero\n  extent rectangles follow the same inequalities (a zero-width rect inside\n  another can collide).\n- **`hit_box`**: closed `geom.Rect.contains` test (edges and degenerate rects\n  count). Highest priority wins; equal priorities resolve to the later input\n  item (painted on top).\n- **`pick_point`**: candidate when `hypot(px - x, py - y) <= radius`\n  (boundary included); score `priority * 1_000_000.0 + (radius - distance)`;\n  strictly highest score wins, exact ties keep the earlier input item.\n- **`is_click`**: `hypot(dx, dy) <= 6.0 && ms >= 0.0 && ms <= 400.0`.\n\n### Guarantees\n\n- Pure and total: no `needs { ... }`, no `fails { ... }`, no panics, no I/O,\n  no allocation beyond returned `Vec`s. Every function returns for every\n  input.\n- Priorities are ordinary `i32` values injected by the caller; negative,\n  zero, and large values are valid ranks with no enum or label table baked\n  into the library.\n- Finite rects/points produce deterministic results independent of input\n  order except where the documented tie-breaks say otherwise. NaN inputs\n  compare false in predicates and never crash; sorting with NaN coordinates\n  is deterministic but not meaningful.\n- `is_click` accepts distance exactly 6 and duration exactly 0 or 400;\n  `pick_point` accepts a point exactly on the radius boundary.\n\n### Explicit limits\n\n- **Single-threaded, O(n²)** in the worst case: declutter uses stable\n  insertion sort and scans kept rectangles/obstacles linearly; intended for\n  per-frame label/HUD counts, not millions of rectangles.\n- **`pick_point` score bleed**: the 1e6 scale means radii/distances differing\n  by more than 1_000_000 units can outweigh a one-step priority difference;\n  within normal screen ranges priority dominates. This mirrors the reference\n  score rather than a lexicographic rank.\n- **No rect serialization/union, no clipping, no occlusion depth, no label\n  text measurement or layout.** `hit_box` uses one rule for all rectangles;\n  there is no per-kind exemption.\n- **Non-finite coordinates** are not sanitized; predicates return false for\n  NaN comparisons and arithmetic propagates NaN/Infinity.\n- **No async/streaming state**: stateless functions, caller owns ordering and\n  storage.\n\n## Non-goals\n\nRendering, DOM/event wiring, camera projection, text measurement, label\nanimation, collision resolution (items are dropped, never moved), spatial\nindexing for huge scenes, physics, and app-specific kind/priority tables.\n\n## Named second consumer\n\nA chart-annotation or tactical-map editor can reuse `overlay` with its own\npriority numbers: `declutter` drops colliding marker labels around toolbars\nsupplied as `geom.Rect` obstacles, `hit_box` selects the frontmost annotation\nbox, and `pick_point`/`is_click` separate marker clicks from pan drags. It\nneeds no sky or planet vocabulary.\n\n## Runnable Example\n\nExact body of the `readme example` test in `tests/overlay_tests.blood`:\n\n```sh\nblood test . -k \"readme example\"\n```\n\n```blood\ntest \"readme example\" {\n    let items = [\n        RectItem.new(1, geom.Rect.new(0.0, 0.0, 40.0, 20.0), 2),\n        RectItem.new(2, geom.Rect.new(10.0, 5.0, 40.0, 20.0), 5),\n        RectItem.new(3, geom.Rect.new(200.0, 0.0, 40.0, 20.0), 1)\n    ]\n    let obstacles = [geom.Rect.new(300.0, 0.0, 50.0, 50.0)]\n    let kept = declutter(items, obstacles, 2.0)\n    let want: [u64; 2] = [2, 3]\n    assert same_ids(kept.view_of(), want)\n    if hit_box(items, 12.0, 6.0) is .Some(id) {\n        assert id == 2\n    } else {\n        assert false\n    }\n    let targets = [\n        PointItem.new(10, 100.0, 100.0, 12.0, 3),\n        PointItem.new(11, 100.0, 100.0, 30.0, 1),\n        PointItem.new(12, 300.0, 300.0, 8.0, 4)\n    ]\n    assert pick_point(targets, 100.0, 100.0) == .Some(10)\n    assert pick_point(targets, 400.0, 400.0).is_none()\n    assert is_click(6.0, 0.0, 400.0) && !is_click(6.0, 0.0, 401.0)\n}\n```\n\n## Testing\n\n```sh\nblood check .    # ok: check\nblood test .     # fixture tables + hand/property cases\nblood lint .    # ok: 0 lint findings\n```\n\n`tests/overlay_tests.blood` reads the committed fixture tables under\n`tests/fixtures/` (`declutter.tsv`, `pick_point.tsv`, `is_click.tsv`),\ngenerated by running the original skiesabove TypeScript functions, and adds\nhand-checked cases for disjoint ordering, overlap priority, obstacle blocking,\nstrict pad thresholds, box hit ties, point boundaries/ties/negatives, and\nclick thresholds. Provenance and regeneration details are in\n`tests/fixtures/NOTES.md`.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

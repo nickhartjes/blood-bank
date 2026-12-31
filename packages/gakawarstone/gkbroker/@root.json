@@ -1,0 +1,64 @@
+{
+  "key": "gakawarstone/gkbroker",
+  "owner": "gakawarstone",
+  "repo": "gkbroker",
+  "path": "",
+  "repo_id": 1020855758,
+  "first_party": false,
+  "name": "gkbroker",
+  "version": "0.2.0",
+  "toolchain": "0.0.23",
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": "gkbroker.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "basic http broker",
+  "topics": [],
+  "default_branch": "master",
+  "latest_sha": "77ed0ce2aa13506f10e724097874983db0847991",
+  "latest_commit": 1798278025,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# gkbroker\n\nAn in-memory task broker with an HTTP API, written in [Blood](https://github.com/anomalyco/blood). Producers enqueue tasks, workers claim them and submit results, and producers read the results back.\n\n> [!WARNING]\n> Blood is pre-alpha (0.0.23) and its authors say its TLS and cryptography are not ready for production. This server uses neither TLS nor WebSockets. Put a reverse proxy in front of it if it must face the internet.\n\n## API Endpoints\n\n### Enqueue a Task\n\n*   **POST** `/enqueue`\n*   **Payload:**\n    ```json\n    {\n        \"function\": \"function_name\",\n        \"data\": [\"any\", \"data\"]\n    }\n    ```\n*   **Response:**\n    ```json\n    {\n        \"task_id\": \"some-uuid\",\n        \"status\": \"queued\"\n    }\n    ```\n\n### Enqueue Tasks in a Batch\n\n*   **POST** `/enqueue/batch`\n*   All items are validated before any task is enqueued.\n*   **Payload:**\n    ```json\n    {\n        \"tasks\": [\n            {\"function\": \"function_name\", \"data\": [\"first\"]},\n            {\"function\": \"function_name\", \"data\": [\"second\"]}\n        ]\n    }\n    ```\n*   **Response:**\n    ```json\n    {\n        \"tasks\": [\n            {\"task_id\": \"task-1\", \"status\": \"queued\"},\n            {\"task_id\": \"task-2\", \"status\": \"queued\"}\n        ]\n    }\n    ```\n\n### Get a Task\n\n*   **POST** `/tasks/claim?function=function_name`\n*   The legacy **GET** `/get_task?function=function_name` endpoint remains available but is deprecated.\n*   **Response (Task available):**\n    ```json\n    {\n        \"task_id\": \"some-uuid\",\n        \"function\": \"function_name\",\n        \"data\": [\"any\", \"data\"]\n    }\n    ```\n*   **Response (No task available):**\n    ```json\n    {\n        \"task_id\": null,\n        \"function\": null,\n        \"data\": null\n    }\n    ```\n\n### Claim Tasks in a Batch\n\n*   **POST** `/tasks/claim/batch?function=function_name&limit=10`\n*   `limit` defaults to 10 and must be between 1 and 100.\n*   Tasks are returned in queue order. An empty `tasks` list means none are available.\n*   **Response:**\n    ```json\n    {\n        \"tasks\": [\n            {\n                \"task_id\": \"task-1\",\n                \"function\": \"function_name\",\n                \"data\": [\"any\", \"data\"]\n            }\n        ]\n    }\n    ```\n\n### Submit a Result\n\n*   **POST** `/submit_result`\n*   **Payload:**\n    ```json\n    {\n        \"task_id\": \"some-uuid\",\n        \"result\": \"task result\"\n    }\n    ```\n*   **Response:**\n    ```json\n    {\n        \"status\": \"completed\",\n        \"task_id\": \"some-uuid\"\n    }\n    ```\n\n### Submit Results in a Batch\n\n*   **POST** `/submit_results/batch`\n*   Each item is processed independently. Unknown IDs are reported in `missing`,\n    while tasks that are not running are reported in `rejected`.\n*   **Payload:**\n    ```json\n    {\n        \"results\": [\n            {\"task_id\": \"task-1\", \"result\": \"first result\"},\n            {\"task_id\": \"task-2\", \"result\": \"second result\"}\n        ]\n    }\n    ```\n*   **Response:**\n    ```json\n    {\n        \"completed\": [\"task-1\"],\n        \"missing\": [],\n        \"rejected\": [\n            {\n                \"task_id\": \"task-2\",\n                \"status\": \"cancelled\",\n                \"reason\": \"Cannot complete task in cancelled state\"\n            }\n        ]\n    }\n    ```\n\n### Submit an Error\n\n*   **POST** `/submit_error`\n*   **Payload:**\n    ```json\n    {\n        \"task_id\": \"some-uuid\",\n        \"error_message\": \"task failed\"\n    }\n    ```\n*   **Response:**\n    ```json\n    {\n        \"status\": \"failed\",\n        \"task_id\": \"some-uuid\"\n    }\n    ```\n\n### Submit Errors in a Batch\n\n*   **POST** `/submit_errors/batch`\n*   Like batch result submission, each item has an independent outcome.\n*   **Payload:**\n    ```json\n    {\n        \"errors\": [\n            {\"task_id\": \"task-1\", \"error_message\": \"first failure\"},\n            {\"task_id\": \"task-2\", \"error_message\": \"second failure\"}\n        ]\n    }\n    ```\n*   **Response:**\n    ```json\n    {\n        \"failed\": [\"task-1\"],\n        \"missing\": [\"task-2\"],\n        \"rejected\": []\n    }\n    ```\n\n### Check Task Result\n\n*   **GET** `/result/{task_id}`\n*   **Response:**\n    ```json\n    {\n        \"task_id\": \"some-uuid\",\n        \"status\": \"queued\" | \"running\" | \"completed\" | \"failed\" | \"cancelled\",\n        \"result\": \"task result\" | null\n    }\n    ```\n\n### Check Batch Task Results\n\n*   **POST** `/results/batch`\n*   **Payload:**\n    ```json\n    {\n        \"task_ids\": [\"task-1\", \"task-2\"]\n    }\n    ```\n*   **Response:**\n    ```json\n    {\n        \"tasks\": {\n            \"task-1\": {\"status\": \"completed\", \"result\": \"task result\"},\n            \"task-2\": {\"status\": \"missing\"}\n        }\n    }\n    ```\n\n### Cancel Batch Tasks\n\n*   **DELETE** `/cancel/batch`\n*   **Payload:**\n    ```json\n    {\n        \"task_ids\": [\"task-1\", \"task-2\"]\n    }\n    ```\n*   **Response:**\n    ```json\n    {\n        \"cancelled\": [\"task-1\"],\n        \"missing\": [\"task-2\"],\n        \"not_cancelled\": []\n    }\n    ```\n\n## How to Run\n\nWith Docker:\n\n```bash\ndocker compose up --build\n```\n\nFrom source, with [Blood 0.0.23](https://github.com/anomalyco/blood#get-started) and Clang 16 or newer:\n\n```bash\nmake build\nPORT=8000 ./gkbroker\n```\n\nThe server listens on every interface. `PORT` defaults to 8000. On x86-64 it needs a CPU with AVX2, unless you build it with `BLOOD_CPU=generic`.\n\n`make test` runs the Blood unit tests and the HTTP tests, which need [uv](https://docs.astral.sh/uv/). `make bench` needs Go and Linux.\n\n## How to Use\n\n1.  **Enqueue a task:**\n    ```bash\n    curl -X POST http://127.0.0.1:8000/enqueue -H \"Content-Type: application/json\" -d '{\"function\": \"my_function\", \"data\": [1, 2, 3]}'\n    ```\n2.  **Get a task (by a worker):**\n    ```bash\n    curl -X POST \"http://127.0.0.1:8000/tasks/claim?function=my_function\"\n    ```\n3.  **Submit a result (by a worker):**\n    ```bash\n    curl -X POST http://127.0.0.1:8000/submit_result -H \"Content-Type: application/json\" -d '{\"task_id\": \"your-task-id\", \"result\": \"some result\"}'\n    ```\n4.  **Check the result:**\n    ```bash\n    curl http://127.0.0.1:8000/result/your-task-id\n    ```\n\n## Limits\n\n- Tasks live in process memory. A restart loses them, and two instances do not share them. Run one instance.\n- The server deletes a finished task one day after it finished. It checks once an hour.\n- A request body can be up to 64 MiB.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

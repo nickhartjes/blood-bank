@@ -1,0 +1,66 @@
+{
+  "key": "mkecasewire/bloodline-daw/repair",
+  "owner": "mkecasewire",
+  "repo": "bloodline-daw",
+  "path": "repair",
+  "repo_id": 1518337546,
+  "first_party": false,
+  "name": "repair",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "audio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "stretch",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A free, open source digital audio workstation that runs in the browser, written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "5c1ee8cbb8bd7d2b60ec5db8aec4b6283fc93783",
+  "latest_commit": 1798707619,
+  "versions": [],
+  "license": "MIT",
+  "stars": 8,
+  "archived": false,
+  "fork": false,
+  "readme_path": "repair/README.md",
+  "readme": "# Recording clean-up\n\nPass planar audio as `repair.Sample { rate, left, right }`. The rate is a whole\nnumber of Hz between 8000 and 192000. Both channels are `Vec<f32>` and must be\nthe same length. Omit the right channel for mono.\n\n```blood\nlet original = repair.Sample { rate: 48000, left, right }\nlet quiet = repair.Span { start: 0, end: 12000 }\nlet less_hiss = original.denoise(.Some(quiet), amount: 0.8)\nlet less_hum = less_hiss.dehum(.{})\nlet take = less_hum.declick(.{})\nlet parts = take.sound(threshold: 0.01, gap: 9600, padding: 2400)\n```\n\nEach edit borrows the input and returns a new sample with the same timing.\nKeep the original for undo. For successive edits the caller can discard the\nintermediate results. The amount is a linear wet mix from 0 to 1, default 1.\nNonpositive or nonfinite amounts and invalid input layouts return an exact copy.\nActive repairs treat nonfinite samples as silence. Invalid layouts or thresholds\ngive no sound ranges.\n\nTimes are frame indices. All ranges include the start and exclude the end.\nThe optional `chunk` setting defaults to 4096 frames and is at least one.\nPass the whole take once. The tools step through it in chunks, reading context\non either side directly from the input. Analysis windows stay on a fixed grid\nregardless of chunk boundaries. Scratch space is independent of take length.\nThese are offline operations, with no net delay in the result.\n\n- **Noise.** Supply a noise-only interval, or pass `.None` to search for one.\n  The search accepts only an unbroken quarter second, with no digital silence\n  in it, whose level is steady to within 3 dB (measured with treble weighted up)\n  and which is not tonal. It learns from the quietest of those. If there is\n  none, the take comes back unchanged: ask for a selection. That happens with\n  clean gated loops, takes whose pauses are too short, and hum\n  clearly louder than the hiss (run `dehum` first). A steady noise that belongs to the music,\n  such as a long shaker or cymbal wash, can still be mistaken for hiss.\n  Windows holding digital silence inside a selection are left out.\n  The analysis pass measures mean spectral power. The filter uses\n  Ephraim and Malah's 1984\n  [decision-directed SNR estimate](https://webee.technion.ac.il/Sites/People/IsraelCohen/Publications/icassp04.pdf)\n  with Wiener gain, a 0.16 gain floor and mild smoothing across bins. Where a\n  group of bins jumps above its own recent level, the current frame counts for\n  more, so onsets pass. Both channels share a gain computed from their combined power.\n  Lookahead is one FFT window, the smallest power of two covering 20 ms, at\n  least 256 frames. A profile containing music can dull it. Noise louder than the learned stretch\n  is reduced less: steady hiss falls by about 15 dB, but by about 12 dB when it\n  is 3 dB louder and 6 dB when it is 6 dB louder. Noise bursts may remain\n  audible. Quiet broadband bursts, such as consonants and hats, lose up to about\n  3 dB when they start 10 dB above the hiss and about 0.5 dB at 20 dB.\n  An empty or silent selection bypasses filtering.\n- **Hum.** A first pass over the take chooses 50 or 60 Hz. The fundamental must\n  stand out in a quarter of the windows that are not silent, or nothing is cut.\n  Local sinusoid fits then make narrow cuts there and at up to five overtones.\n  Both channels share the frequency and the decision to cut.\n  Each cut needs a peak above the two neighbouring guard frequencies, and stops\n  where the audio holds less energy than the hum. Up to about a second next to a\n  point where hum starts or stops may keep part of it.\n  Quiet audio up to about 60 ms before hum starts or after it stops can gain a little hum.\n  Digital silence longer than a millisecond stays silent.\n  Fits overlap by at least half a window, with at most one second of lookahead.\n  Takes under half a second pass through. A missing fundamental, rapid drift,\n  drift beyond 0.5 Hz, hum in only a small part of the take, or strong bass or\n  frequent kicks can hide hum. If bass hides it in more than three quarters of\n  the take, nothing is cut, not even in the pauses where the hum is heard: pass\n  each pause of half a second or more as its own sample. Notes within 0.5 Hz of a mains frequency, and\n  regular kicks with energy there, can be mistaken for it.\n- **Clicks.** Two kinds of click trigger a cubic bridge on both channels: a pair\n  of opposed steps above the surrounding slopes, and a sudden bend after which\n  the audio returns within half a millisecond to what linear prediction from the\n  16 ms before it expects. The second finds clicks that decay, ring or swell.\n  Lookahead is at most 1.5 ms. Long scratches, clicks buried in treble or noise,\n  decays slower than about 0.1 ms or clicks at the very ends may be missed.\n  Very short intentional impulses can also trigger a repair.\n- **A drawn place.** `take.paint_out(patch)` changes the take in place, and `take.find_tone(frame, hz)` gives the patch of a tone.\n  Measured on synthetic chords: a tone with two overtones is left at -91 dBFS or less while the music around it changes by -44 dB, and a\n  noise 4.6 dB louder than the chords ends 14 dB below them. A note that begins or ends inside the patch is not brought back.\n- **Silence.** A frame counts as sound if either absolute sample exceeds the\n  linear threshold. At least `gap` quiet frames split a take. Padding is applied\n  to both ends and touching ranges merge. The scan uses no lookahead and\n  finalises ranges after seeing the gap and allowing for padding. Isolated\n  peaks count as sound.\n\nRun `blood test repair/ --show-output` for synthetic measurements. The noise\nand hum tests report reduction in RMS error against a clean reference. Tone,\nhit and bass changes use the gain of the output projected onto that reference.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

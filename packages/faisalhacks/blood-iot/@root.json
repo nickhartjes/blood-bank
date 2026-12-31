@@ -1,0 +1,53 @@
+{
+  "key": "faisalhacks/blood-iot",
+  "owner": "faisalhacks",
+  "repo": "blood-iot",
+  "path": "",
+  "repo_id": 1518841255,
+  "first_party": false,
+  "name": "blood_iot",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Memory-safe MQTT v3.1.1 and Modbus TCP/RTU codecs (owning + zero-copy views) and verified QoS 1 state machine in Blood v0.0.28",
+  "topics": [
+    "blood-lang",
+    "formal-verification",
+    "iot",
+    "modbus",
+    "mqtt"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7b8906b53110ee445ecf55f6570e5f78af8b30ad",
+  "latest_commit": 1798687339,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-iot\n\nMemory-safe industrial IoT protocol codecs, verified QoS 1 state machine, and effect-isolated MQTT loopback simulation in pure [Blood](https://blood-lang.org/).\n\n> **Status:** Experimental (`blood 0.0.28`, early pre-alpha). Zero C dependencies.\n\n## Modules\n\n- [`mqtt.blood`](mqtt.blood) — Pure-Blood MQTT v3.1.1 variable-byte integer & packet codec (`Connect`, `ConnAck`, `Publish`, `PubAck`, `Subscribe`, `PingReq`, `PingResp`, `Disconnect`) with owning (`decode_packet`) and zero-copy (`decode_publish_view` / `PublishView`) decoders, plus `verify.property` round-trip and malformed-byte fuzz tests.\n- [`qos.blood`](qos.blood) — Formal `pkg/verify` QoS 1 delivery state machine (`Idle` -> `AwaitingPubAck` -> `Acknowledged`) with bounded retries and a `verify.breaks` mutation gate.\n- [`modbus.blood`](modbus.blood) — Pure-Blood Modbus TCP frame codec (MBAP header + Read Holding Registers `0x03`, Write Single Register `0x06`, Exception responses `fc | 0x80`) with owning (`decode_modbus_tcp`) and zero-copy (`decode_modbus_resp_view` / `ModbusFrameView` + `modbus_view_reg_u16`) decoders, Modbus RTU CRC-16 helpers (`crc16_modbus`, `append_rtu_crc`, `verify_rtu_crc`), unit tests, and `verify.property` round-trip/fuzz tests.\n- [`broker_sim.blood`](broker_sim.blood) — Effect-isolated MQTT telemetry pub/sub loopback simulation using Blood `service` / `layer` + `provide` (`MqttBroker` / `MqttBroker.Loopback`) demonstrating sensor publish -> topic-filtered broker dispatch -> QoS 1 `PubAck` flow paired with the formal `Qos1Model`.\n\n## Quick Start\n\n```sh\nexport PATH=\"/home/antigravity/.blood/bin:$PATH\"\nblood test\nblood check\nblood lint\n```\n\n## Case Study Demo: Factory Edge Telemetry Gateway\n\n[`examples/gateway_demo.blood`](examples/gateway_demo.blood) bridges 3 simulated Modbus TCP FC `0x03` holding-register responses (temperature, voltage, motor RPM) via zero-copy `decode_modbus_resp_view` into MQTT v3.1.1 QoS 1 `PUBLISH` packets, inspects them zero-copy with `decode_publish_view`, and dispatches through the effect-isolated `MqttBroker.Loopback` service with QoS 1 `PUBACK` confirmation.\n\n```sh\n./examples/run_demo.sh\n```\n\n```text\n=== Factory Edge Telemetry Gateway (blood-iot) ===\n[1] MQTT CONNECT -> CONNACK (session_present=false, rc=0)\n[2] MQTT SUBSCRIBE filter=\"factory/line1/#\" qos=1 (sub-0)\n[3] Bridging 3 Modbus TCP FC 0x03 responses -> MQTT QoS 1 PUBLISH:\n    - tx=100 reg=425 (11B) -> topic=\"factory/line1/temp_c\" payload=\"42.5C\" (31B, pid=10) -> PUBACK delivered=true\n    - tx=101 reg=231 (11B) -> topic=\"factory/line1/voltage_v\" payload=\"231V\" (33B, pid=11) -> PUBACK delivered=true\n    - tx=102 reg=1785 (11B) -> topic=\"factory/line1/motor_rpm\" payload=\"1785rpm\" (36B, pid=12) -> PUBACK delivered=true\n[4] Subscriber sub-0 drained 3 message(s)\n[5] Broker stats: published=3 pubacks=3 status=OK\n```\n\n## Verification\n\nLatest run on `blood 0.0.28`:\n\n- **Tests:** `16 passed, 0 failed, 0 skipped, 0 refused` (including zero-copy vs owning equivalence tests in `mqtt.blood` and `modbus.blood`)\n- **Type/Effect Check:** `ok: check`\n- **Lint:** `ok: 0 lint findings`\n\n## Benchmarks\n\nMeasured on this VM (`x86_64`, `INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz`, 4 cores, `blood 0.0.28 --release --opt 3`, `clang -O3 -march=native`, Python 3). All implementations decode the exact same wire bytes for **500,000 iterations** (after 10,000 warmup iterations) and print identical normalized checksums.\n\n### Command\n\n```sh\n./bench/run_bench.sh\n```\n\n`bench/run_bench.sh` builds the Blood release binary against the library sources (keeping `unloaded: [\"bench\"]` in `package.blood` so `blood lint` remains in strict library mode), compiles `bench/bench_iot.c` with `clang -O3 -march=native`, and runs all three suites sequentially.\n\n### Results (500,000 iterations)\n\n| Workload | Implementation | ns / pkt | M pkt/sec | vs C `-O3` | vs Python 3 | Checksum |\n|---|---|---:|---:|---:|---:|---:|\n| MQTT QoS 1 `PUBLISH` (37 B) | **Blood zero-copy** (`decode_publish_view`) | **4.77** | **209.78** | 1.67× slower | **209.6× faster** | `94500000` |\n| MQTT QoS 1 `PUBLISH` (37 B) | Blood owning (`decode_packet`) | 51.96 | 19.25 | 18.2× slower | 19.2× faster | `94500000` |\n| MQTT QoS 1 `PUBLISH` (37 B) | C zero-copy (`clang -O3`) | 2.86 | 349.33 | 1.00× | 349.3× faster | `94500000` |\n| MQTT QoS 1 `PUBLISH` (37 B) | Python 3 | 999.14 | 1.00 | 349.3× slower | 1.0× | `94500000` |\n| Modbus TCP `0x03` resp (17 B) | **Blood zero-copy** (`decode_modbus_resp_view`) | **3.22** | **310.17** | **1.38× faster** | **385.6× faster** | `2566000000` |\n| Modbus TCP `0x03` resp (17 B) | Blood owning (`decode_modbus_tcp`) | 31.57 | 31.68 | 7.1× slower | 39.4× faster | `2566000000` |\n| Modbus TCP `0x03` resp (17 B) | C zero-copy (`clang -O3`) | 4.44 | 225.20 | 1.00× | 280.0× faster | `2566000000` |\n| Modbus TCP `0x03` resp (17 B) | Python 3 | 1243.13 | 0.80 | 280.0× slower | 1.0× | `2566000000` |\n\n> **Methodology note:** The zero-copy Blood loops rotate across a 16-packet ring with distinct `packet_id` / `transaction_id` values so LLVM cannot hoist pure decoding out of the loop (verified by checking raw checksums include the exact `3750000` ring offset). The C baseline parses into caller-provided stack structs with `__asm__ volatile` pointer barriers so `-O3` cannot hoist decoding. Owning Blood decoders additionally validate UTF-8 (MQTT topic) and allocate owned `str` / `Vec` values per packet.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

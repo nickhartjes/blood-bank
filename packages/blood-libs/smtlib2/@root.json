@@ -1,0 +1,48 @@
+{
+  "key": "blood-libs/smtlib2",
+  "owner": "Blood-Libs",
+  "repo": "smtlib2",
+  "path": "",
+  "repo_id": 1518999837,
+  "first_party": false,
+  "name": "smtlib2",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) SMT-LIB 2.6 parser (all 30 commands), flat-arena AST with reusable CommandStream, validator & round-trip canonical formatter for Z3/CVC5/Bitwuzla",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "formal-verification",
+    "parser",
+    "smt",
+    "smt-lib",
+    "smtlib",
+    "wasm32",
+    "z3",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1ba2c37c63f728c2e03b13e305f2b81288f0dc37",
+  "latest_commit": 1798692135,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `smtlib2` — Pure Blood SMT-LIB 2.6 Parser, Arena AST, Streaming Visitor & Formatter\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/smtlib2@v0.1.0` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nA complete, zero-dependency, pure Blood (`v0.0.26`) implementation of the **SMT-LIB 2.6**\nlanguage specification (used by Z3, CVC5, Bitwuzla, Verus, Kani, Boogie, and Dafny):\n\n- **Purity:** `caps: []`, `0 unsafe`, `0 extern service`, `std` only — 100% compatible with\n  native LLVM, the BIR VM, and freestanding `wasm32-unknown-unknown` (`0` host imports).\n- **256-byte LUT Lexer (`lexer.blood`):** O(1) ASCII character classification (`CHAR_CLASS`, `HEX_LUT`),\n  zero-copy spans `(start, end, line, col)`, lazy newline-only line tracking, fast length-indexed\n  reserved-word classifier (no FST or hash map), UTF-8 validation on quoted symbols/strings.\n- **Flat Copyable Arena AST (`ast.blood`):** Every AST node (`Command`, `Term`, `Sort`,\n  `QualIdentifier`, `Identifier`, `SExpr`, `Attribute`, `Constant`, `DatatypeDec`, `FunctionDec`)\n  is `@derive(Copy, Eq, Hash, Show)` inside contiguous `AstArena` vectors — zero per-node `Box`/`Vec`/`String`\n  allocations.\n- **Scratch-Stack LL(1) Parser (`parser.blood`):** Supports all **30 official SMT-LIB 2.6 commands**,\n  all 8 term forms, simple/parameterized sorts, indexed/qualified identifiers, S-expressions,\n  algebraic datatypes (`declare-datatype`, `declare-datatypes` with `par`), recursive definitions\n  (`define-fun-rec`, `define-funs-rec`), and configurable recursion guard (`ParserConfig.max_depth`).\n- **Command-at-a-Time Streaming (`CommandStream`):** `CommandStream.next_into(mut arena)` reuses\n  a single `AstArena` across an entire script with **zero heap allocations** after warmup\n  (verified with `@budget(max_heap_allocs: 0)`).\n- **Zero-Alloc Visitor & Analyzer (`visitor.blood`):** `collect_script_stats`, `collect_command_stats`,\n  `validate_script`, and keyed SipHash `collect_declared_symbols`.\n- **Canonical Round-Trip Formatter (`format.blood`):** Emits valid SMT-LIB 2.6 with automatic `|...|`\n  quoting (including reserved words, digit-prefixed symbols, and empty symbols), `\"\"` string escaping,\n  and exact lexical preservation of numerals, decimals, `#x`, and `#b` literals.\n\n## Quick Example\n\n```blood\nnamespace example\n\npub fn demo() -> str fails { smtlib2.ParseError } {\n    let src: str = \"\"\"\n(set-logic QF_BV)\n(declare-const x (_ BitVec 32))\n(assert (= ((_ extract 7 0) (bvadd x #x00000001)) #b10101010))\n(check-sat)\n\"\"\"\n    let script: smtlib2.Script = smtlib2.parse_script(src)?\n    let stats: smtlib2.ScriptStats = smtlib2.collect_script_stats(script)\n    assert stats.commands == 4u64\n    assert stats.asserts == 1u64\n    smtlib2.format_script(script)\n}\n```\n\n### Bounded-Memory Streaming Over Large Scripts\n\n```blood\npub fn count_asserts(raw: [u8]) -> u64 fails { smtlib2.ParseError } {\n    let stream: smtlib2.CommandStream = smtlib2.CommandStream.new(raw)\n    let arena: smtlib2.AstArena = smtlib2.AstArena.with_capacity(256u64)\n    let asserts: u64 = 0u64\n    loop {\n        match stream.next_into(mut arena)? {\n            .Some(.Assert { .. }) => asserts += 1u64,\n            .Some(_) => (),\n            .None => break,\n        }\n    }\n    asserts\n}\n```\n\n## SMT-LIB 2.6 Coverage & Parity vs `smt2parser 0.6.1`\n\n| Feature | `smtlib2` v0.1.0 (Blood) | `smt2parser` 0.6.1 (Rust) |\n|---|---|---|\n| Lexical tokens (`;`, numerals, decimals, `#x`, `#b`, `\"...\"` with `\"\"`, simple & `\\|...\\|` symbols, `:keyword`) | Full SMT-LIB 2.6 §3.1 (forbids `\\` in `\\|...\\|`) | Full (accepts `\\` in `\\|...\\|`) |\n| All 30 SMT-LIB 2.6 §3.9 commands | Full standard grammar | 28 exact; `define-funs-rec` & `get-value` omit spec parens |\n| Terms (`Constant`, `QualId`, `Application`, `Let`, `Forall`, `Exists`, `Match`, `Attributes`) | Full | Full |\n| Sorts & Identifiers (`Simple`, `Indexed`, `Parameterized`, `(as id sort)`) | Full | Full |\n| Datatypes (`declare-datatype`, `declare-datatypes`, `par`) | Full | Full |\n| Decimal lexical fidelity (`0.05`, `12.0030`) | Exact lexical slice | `BigRational` (`Display` drops leading frac zeros) |\n| Canonical formatter (`define-fun-rec`, `get-option`, quoted reserved words) | Standard-compliant round-trip | Prints `define-fun` / `get-info` typos; misses reserved quotes |\n| Configurable recursion depth limit (`max_depth`) | Yes (default `256`) | No |\n| Zero-alloc streaming command reuse | Yes (`CommandStream.next_into`) | Allocates `Box`/`Vec`/`String` per node |\n| Freestanding `wasm32-unknown-unknown` (`0` host imports) | Yes | Blocked by unconditional `rand 0.8` / `getrandom 0.2` |\n\n## Limitations (Honest Scope)\n- **Syntax & AST layer only:** `smtlib2` is a parser, AST, structural visitor, and formatter; it\n  does **not** implement sort-checking, symbol scoping/alpha-renaming (`SymbolNormalizer`), or an\n  SMT solver backend (those belong in higher-level layers built on top of `AstArena`).\n- **Arbitrary-precision numeric evaluation:** Numerals and decimals are validated strictly per\n  SMT-LIB 2.6 syntax and preserved losslessly as exact zero-copy ASCII slices (`TextRef`) rather\n  than converted to heap-allocated `BigUint`/`BigRational` objects during parsing.\n- **32-bit arena offsets:** `Span`, `TextRef`, and arena node IDs use `u32` offsets/indices,\n  capping single-script input size at 4 GiB (`ErrorKind.InputTooLarge`).\n- **SMT-LIB 2.6 responses:** Only script commands (§3.9) and standalone terms/sorts are parsed;\n  solver response grammars (`get-model` / `get-value` output payloads) are not yet included in v0.1.0.\n\n## Verification\n\n```sh\nblood check\nblood lint\nblood test --engine vm\nblood test --engine native\n```\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `smt2parser` 0.6.1 using identical fixtures, identical FNV-1a 64-bit output checksums (`10296315470584269659`), ABBA interleaving, and `5×` liveness gates. Full harness and all 140 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 139-smtlib2 Benchmark Workload (SMT-LIB 2.6 Full Parse-to-AST & Recursive AST Fold)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 1.023 ms/call | 7.903 ms/call | **Blood 7.72× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 2168 KiB | 3512 KiB | -38% |\n| **Native ELF binary** (stripped release) | 216.5 KiB | 504.1 KiB | -57% |\n| **Release build time** (cold) | 2.6s | 14.1s | 5.4× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 1.172 ms/call | N/A (not freestanding) | Only Blood runs freestanding |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 105.3 KiB / **28.3 KiB** | N/A | Freestanding Blood only |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 58.7 KiB / **21.0 KiB** | N/A | Freestanding Blood only |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=29 executed=29 passed=29 failed=0 skipped=0 refused=0` (1.04s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 7.72× faster natively** (`1.023 ms` vs `7.903 ms`) and Blood runs **100% freestanding in WASM32** (`1.172 ms`, `21.0 KiB` `Oz` gz, `0` host imports), whereas `smt2parser` 0.6.1 fails freestanding `wasm32-unknown-unknown`, with `0 unsafe`, `caps: []`, -57% native ELF, and -38% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License & Credits\nLicensed under the **MIT License** (see [LICENSE](LICENSE)). Informed by studying the SMT-LIB 2.6\nspecification and `facebookincubator/smt2utils` (`smt2parser` v0.6.1, MIT OR Apache-2.0) — see\n[NOTICE.md](NOTICE.md).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

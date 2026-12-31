@@ -1,0 +1,53 @@
+{
+  "key": "faisalhacks/blood-infer",
+  "owner": "faisalhacks",
+  "repo": "blood-infer",
+  "path": "",
+  "repo_id": 1518841253,
+  "first_party": false,
+  "name": "blood_infer",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure-Blood CPU LLM inference core: Q8_0/Q4_0 std.simd kernels, RMSNorm, RoPE, SwiGLU, attention and greedy decoding",
+  "topics": [
+    "blood-lang",
+    "llm-inference",
+    "quantization",
+    "simd",
+    "systems-programming"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1bad74e60b0adead9e9b29e79c46f82ac82aa5e2",
+  "latest_commit": 1798687341,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-infer\n\nA pure-Blood LLM inference core designed for clarity, determinism, and property-tested correctness on CPU — with an optional [Modal.com](https://modal.com) CUDA reference template for GPU comparisons.\n\n## What runs in pure Blood (CPU) today\n\nAll inference kernels and tests run natively with zero Python or CUDA dependencies using Blood v0.0.28:\n\n| Module | Contents |\n|---|---|\n| `quant.blood` | GGML-style `Q8_0` (`i8` × 32 + `f32` scale) and `Q4_0` (packed 4-bit offset-binary nibbles × 32 + `f32` scale) block quantization, dequantization, integer-accumulated dot products (`dot_q8_q8`, `dot_q4_q8`), mixed dot products (`dot_q8_f32`, `dot_q4_f32`), and quantized matrix-vector kernels (`matvec_q8`, `matvec_q4`). Includes unit tests and `verify.property` tests. |\n| `ops.blood` | Core Transformer math kernels: `rms_norm`, numerically stable `softmax`, `silu`, `swiglu`, pairwise `rope` (rotary positional embedding), and single-head `causal_attention` with `1 / sqrt(head_dim)` scaling. |\n| `transformer.blood` | Multi-layer decoder-only forward pass (pre-norm RMSNorm, Q8_0 QKV/O/FFN/LM-head projections, RoPE, causal attention, SwiGLU FFN, residual connections), deterministic SplitMix64 `seeded_model`, greedy `argmax` sampler, and `generate_greedy`. |\n\n## Quickstart\n\n```bash\nexport PATH=\"$HOME/.blood/bin:$PATH\"\ncd blood-infer\nblood test\nblood check\nblood lint\n```\n\n## Case Study Demo: Edge CPU LLM Token Generation\n\n`demo/main.blood` (run via `demo/run_demo.sh`) exercises the live `blood_infer` library end-to-end: comparing `Q8_0` vs `Q4_0` quantization error and compression on a 32-element block, then running deterministic greedy decoding on a seeded 2-layer decoder-only Transformer using the SIMD `Q8_0` kernels.\n\n```bash\n./demo/run_demo.sh\n```\n\nSample output:\n\n```text\n=== blood-infer: Edge CPU LLM Token Generation Demo ===\n\n[1] Q8_0 vs Q4_0 Trade-off (32-element block, FP32 = 128 B/block)\n  FP32 dot: 0.6639998\n  Q8_0 (36 B/block, 3.6x smaller): max_elem_err=0.0044094324 dot=0.6772913 abs_dot_err=0.013291478\n  Q4_0 (20 B/block, 6.4x smaller): max_elem_err=0.08000004 dot=0.62399995 abs_dot_err=0.039999843\n\n[2] Deterministic Greedy Decoding (2 layers, dim=32, hidden=64, vocab=32, Q8_0 SIMD)\n  seed:      2026\n  prompt:    [1, 7, 13, 4]\n  generated: [1, 26, 30, 5, 26, 30, 15, 3, 20, 3, 20, 3] (12 tokens)\n  full seq:  [1, 7, 13, 4, 1, 26, 30, 5, 26, 30, 15, 3, 20, 3, 20, 3]\n  elapsed:   1.757819 ms (6826.641423263714 tok/s)\n```\n\n> `demo/run_demo.sh` stages the live library files plus `demo/main.blood` in a temporary directory so the root `blood_infer` package remains in strict library mode with 0 lint findings.\n\n## Benchmarks (pure-Blood CPU)\n\nSingle-threaded CPU benchmarks for a `512 × 512` matrix-vector product (`262,144` weight elements/op) using identical deterministic inputs and checksums to prevent dead-code elimination.\n\n**Machine:** `x86_64`, `INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz` (4 vCPUs), Ubuntu clang 18.1.3, Python 3.12.16 (NumPy not installed), Blood v0.0.28.\n\n**Reproduce:**\n\n```bash\nexport PATH=\"$HOME/.blood/bin:$PATH\"\ncd bench\nblood build --release --opt 3 -o bench_blood && ./bench_blood\nclang -O3 -o bench_c bench_matvec.c -lm && ./bench_c\npython3 bench_matvec.py\nrm -f bench_blood bench_c\n```\n\n| Implementation | Kernel | Iters | Total (ms) | ms / op | M elems / s | vs C `-O3` (time) | vs Python 3 FP32 | Checksum |\n|---|---|---:|---:|---:|---:|---:|---:|---:|\n| Blood (before, scalar) | `Q8_0` | 1000 | 217.81 | 0.218 | 1,203.55 | 1.75× | 40.4× faster | `-1025.787413` |\n| **Blood (after, `f32x8` SIMD)** | **`Q8_0`** | **1000** | **107.63** | **0.108** | **2,435.56** | **0.87× (1.15× faster)** | **81.8× faster** | `-1025.787473` |\n| C (`clang -O3`, unmodified) | `Q8_0` | 1000 | 124.30 | 0.124 | 2,108.98 | 1.00× | 70.8× faster | `-1025.787413` |\n| Blood (before, scalar) | `Q4_0` | 1000 | 469.92 | 0.470 | 557.84 | 1.28× | 18.7× faster | `-953.571677` |\n| **Blood (after, `f32x8` SIMD)** | **`Q4_0`** | **1000** | **86.10** | **0.086** | **3,044.68** | **0.23× (4.27× faster)** | **102.2× faster** | `-953.570127` |\n| C (`clang -O3`, unmodified) | `Q4_0` | 1000 | 367.64 | 0.368 | 713.04 | 1.00× | 23.9× faster | `-953.571677` |\n| Python 3 (pure, no NumPy) | `FP32` | 25 | 219.94 | 8.798 | 29.80 | — | 1.0× | `-25.750000` |\n\n> **Optimization summary:** Using portable `std.simd.f32x8` FMAs, branchless Q4 nibble unpacking, and hoisting `reduce_add` out of the per-block loop (default `x86-64-v3` target, no `BLOOD_CPU=native` required), **Blood beats unmodified `clang -O3` on both kernels**: **1.15× faster** on `Q8_0` (2.02× speedup over scalar Blood) and **4.27× faster** on `Q4_0` (5.46× speedup over scalar Blood). `dot_q8_q8` in `quant.blood` also uses hardware `std.simd.i8x32.sdot`.\n>\n> Note: Python 3 is pure-Python `FP32` (since NumPy is not installed in this VM). Blood and C execute identical `Q8_0`/`Q4_0` block layouts; minor checksum deltas (`6e-5` on `Q8_0`, `1.5e-3` on `Q4_0` over 1000 iterations) are from FP32 FMA/reassociation. These are pure-Blood CPU results.\n\n`bench/` is isolated with its own `bench/package.blood` so the benchmark binary's `main()` does not trigger `unwired_export` lint findings on the `blood_infer` library.\n\n## Optional GPU comparison (Modal.com)\n\n`modal_bench.py` is a **standalone, optional** reference script for timing a PyTorch FP16 CUDA `matvec` on a Modal.com T4 GPU. It is not required for building or testing `blood-infer`.\n\n```bash\npip install modal\nmodal setup\nmodal run modal_bench.py --rows 1024 --cols 1024 --iters 50\n```\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

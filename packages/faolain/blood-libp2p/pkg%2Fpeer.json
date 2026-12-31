@@ -1,0 +1,77 @@
+{
+  "key": "faolain/blood-libp2p/pkg/peer",
+  "owner": "Faolain",
+  "repo": "blood-libp2p",
+  "path": "pkg/peer",
+  "repo_id": 1517378521,
+  "first_party": false,
+  "name": "p2p.peer",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "p2p.multi",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "libp2p in Blood, tested against go-libp2p, rust-libp2p and js-libp2p",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "22b359f64dfbac7bf3e9743c0d4825b2507c43ac",
+  "latest_commit": 1798708191,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/peer/README.md",
+  "readme": "# p2p.peer\n\nlibp2p identity: keys, peer IDs, signed envelopes and peer records, following `specs/peer-ids`,\nRFC 0002 and RFC 0003.\n\n```blood\nlet key = p2p.peer.Keypair.ed25519(seed)\nlet id = key.peer_id()                                  // \"$id\" is 12D3KooW...\nlet sig = key.sign(message)?\nassert key.public_key().verify(message, sig)\n\nlet raw = p2p.peer.PeerRecord { peer: id, seq, addrs }.seal(key)?.to_bytes()\nlet record = p2p.peer.PeerRecord.open(raw)?             // signature, domain, type and peer all checked\n```\n\n> Unaudited, on top of `std.crypto` and `tls`, which are early pre-alpha and unaudited too.\n\n## Keys\n\n| Type | Public key read | Private key read | Signature |\n|---|---|---|---|\n| Ed25519 | 32 bytes | 64 bytes, or the old 96 | RFC 8032 |\n| secp256k1 | 33 bytes, or 65 uncompressed | 32 bytes | ECDSA, SHA-256, RFC 6979, DER, low `s` |\n| ECDSA | PKIX; P-256, P-384 or P-521 | SEC 1 `ECPrivateKey` | ECDSA, SHA-256, RFC 6979, DER |\n| RSA | PKIX, 2048 to 8192 bits, 65537 <= e < 2^33 | PKCS#1, 2048 to 8192 bits | PKCS#1 v1.5, SHA-256 |\n\n- **One encoding per key.** A key message must be deterministic, as the spec asks of encoders: both\n  fields, in order, minimal, nothing else. go, rust and js also read sloppier messages and normalise\n  them, though none writes one. An uncompressed secp256k1 key is normalised to its compressed form.\n- **High `s`.** A secp256k1 signature with a high `s` is refused, as BIP 62\n  has it. The ECDSA curves have no such rule. For ECDSA the DER must be strict.\n- **P-384 and P-521** are read by go-libp2p; rust-libp2p and js-libp2p can't connect to such a peer. Take one only for an identity that\n  exists already. The signature is over SHA-256 on every curve, as go has it. go also reads P-224, which nothing else does: refused here.\n- **Browsers** get none of what is new here: P-384, P-521, and private RSA keys over 4096 bits are left out of that build.\n- **Making an RSA key**: `Keypair.generate_rsa(bits, seed)` takes 0.2 s for 2048 bits, 1 to 2 s for 4096 and about 10 s for 8192, and blocks\n  meanwhile. For a new identity use Ed25519.\n- **RSA import** proves both primes probable, which is slow in a dev build.\n- **Two kinds of peer record.** RFC 0003 names the domain `libp2p-routing-state`, and rust-libp2p signs\n  with it in identify and rendezvous. go-libp2p and js-libp2p use `libp2p-peer-record` and the codec\n  0x0301. `PeerRecord.open` reads both; `seal` writes the second and `seal_rfc` the first. `open_rfc` reads\n  only the first, and only if every address in it parses, as rust-libp2p does.\n- **Envelopes and records** may carry unknown fields in any order, because those formats can grow. A\n  record skips addresses it cannot parse, as go-libp2p does, and is refused above 1024 addresses.\n\n## Secrets\n\n`Show` on a `Keypair` prints the peer ID and never the secret. `Keypair.zeroize` wipes one copy;\nit cannot sign afterwards. Nothing wipes a pair that is just dropped, and each clone and `to_proto` result is another copy.\n\nWhat to know about side channels:\n\n- **secp256k1, P-521 and RSA signing are this package's own code.** They are written without secret-dependent\n  branches, bounds or addresses: fixed window counts, whole-table reads, masks through\n  `std.crypto`. That is by construction only. No timing measurement or check of the generated\n  machine code has been done.\n- **Partly wiped.** Scalars, nonces, primes, exponents and RSA scratch are wiped. secp256k1 and P-521 field\n  temporaries, and copies the compiler makes in registers or on the stack, are not.\n- **No blinding.** `sign` takes no randomness, so neither scheme is blinded. Power and\n  electromagnetic attacks are out of scope. An RSA signature is checked before it is returned,\n  so a fault cannot give away a factor.\n- **RFC 6979 retries.** A nonce candidate outside 1..n is thrown away visibly. It happens once in 2^128\n  signatures and says nothing about the nonce used.\n- **Ed25519, P-256 and P-384 signing** rely on what `std.crypto` and `tls` promise.\n- **RSA key generation** isn't constant-time: the search shows how many candidates it threw away, and dividing by small numbers takes a time\n  that depends on them. Make a key where nobody can measure it.\n- **Verification** is variable-time, on public data. The dearest signature a stranger can have checked is one on P-521: 1.3 ms, against 0.4 for\n  secp256k1, 0.5 for RSA with 8192 bits and 0.07 for P-256.\n\n`p2p.secp_native` signs with libsecp256k1 instead. Use it for a secp256k1 key worth protecting.\n\n## Checked against\n\nThe vectors in `specs/peer-ids`, fixtures from go-libp2p and js-libp2p, and the keys, IDs, signatures and\nenvelopes in `interop/vectors` that go, rust and js made and judged. P-384 and P-521: RFC 6979, Wycheproof\n(`wycheproof_tests.blood`) and keys and signatures of go-libp2p. RSA over 4096 bits: OpenSSL.\n\nThe exhaustive tests in `hostile_tests.blood` are slow on a busy machine in a dev build: pass\n`--timeout 500` there.\n\n## Left out\n\n- ECDSA on P-224, which only go-libp2p reads.\n- Public RSA exponents below 65537.\n- RFC 0002 allows an empty domain; this package refuses it, as go-libp2p does.\n\n## Dependents\n\n`tls` declares `.Fs` for its system trust store, so the `Dep` here grants it. Nothing in this package\nreads a file.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "faolain/blood-libp2p/interop/webtransport",
+    "faolain/blood-libp2p/pkg/engines",
+    "faolain/blood-libp2p/pkg/examples",
+    "faolain/blood-libp2p/pkg/homepunch",
+    "faolain/blood-libp2p/pkg/httpauth",
+    "faolain/blood-libp2p/pkg/kadlab",
+    "faolain/blood-libp2p/pkg/mdns",
+    "faolain/blood-libp2p/pkg/noise",
+    "faolain/blood-libp2p/pkg/quic",
+    "faolain/blood-libp2p/pkg/swarm",
+    "faolain/blood-libp2p/pkg/web",
+    "faolain/blood-libp2p/pkg/web_smoke",
+    "faolain/blood-libp2p/pkg/webrtc",
+    "faolain/blood-libp2p/pkg/webrtc_peer",
+    "faolain/blood-libp2p/pkg/webtransport"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

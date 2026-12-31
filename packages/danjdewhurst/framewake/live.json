@@ -1,0 +1,106 @@
+{
+  "key": "danjdewhurst/framewake/live",
+  "owner": "danjdewhurst",
+  "repo": "framewake",
+  "path": "live",
+  "repo_id": 1514290992,
+  "first_party": false,
+  "name": "live",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Stdio",
+    "Fs",
+    "Scheduler"
+  ],
+  "entry": "live.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "framewake",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "flight",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs",
+        "Scheduler",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "crossing",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "wake",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A game engine in Blood. Record gameplay, rewind to any moment and try a different outcome.",
+  "topics": [
+    "blood",
+    "deterministic-simulation",
+    "game-engine",
+    "gamedev",
+    "replay",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7ca342f2741fc8f631fef1763179036c28b5e4a2",
+  "latest_commit": 1798681888,
+  "versions": [],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "live/README.md",
+  "readme": "# Control a Motion or Crossing replay offline\n\nStart a paused headless game from a verified [Motion recording](../docs/movement.md).\nA terminal or agent can keep the same process open between commands.\nThe game uses no wall clock, network service or display.\n\nUse Blood 0.0.25 and Clang at the repository root.\n\n```sh\nset -e\nexport BLOOD_OFFLINE=1\nout=$(mktemp -d)\nblood build flight.terrain.main --release -o \"$out/motion\"\nblood build live.main --release -o \"$out/live\"\n\"$out/motion\" --record \"$out/fall.fwmr\"\n\"$out/live\" \"$out/fall.fwmr\" <<'END'\nstep 12\nbranch\ngrace 1\nstep 1\ncompare\ndiscard\nstep 8\nquit\nEND\n```\n\nAt boundary 12, `state.next` shows an unsupported jump press. Adding one\ntick of grace changes support at 12. The position first changes at 13.\nOnly the trial lands at 19. The comparison covers boundaries 0 through 20.\nDiscard returns to 12 on the original. Eight more ticks take it to Y 55.\n\n## Start from Studio\n\nDownload a [problem report](../studio/EDITOR.md#report-a-missed-jump)\nat the harbour jump on boundary 29 with **Original** selected.\nUse the same live binary built above.\n\n```sh\n\"$out/live\" --studio review.json <<'END'\ninspect\nbranch\ngrace 3\nstep 1\ncompare\nsave new-trial.json\ndiscard\nquit\nEND\n```\n\nThe selected side becomes the session baseline. Here Original misses\nthe jump. The new trial jumps on tick 29. Open the new project in Studio to compare the two results at boundary 30. Discard returns to boundary\n29 on Original. To compare the two sides already in the file, run\n`wake review review.json`. To replace a live branch with either side,\nfirst extract that side with `wake extract review.json trial > trial.json`\nusing a new output name. Then send `reload trial.json` on the branch.\n\nCrossing accepts grace values through 120. A recording can end before\nits input stream does. An edit that would end play before the requested\nboundary fails without publishing the candidate. Rewind before retrying.\nThe session cannot replace the next input after arrival or a fall.\n\n## Rebuild the game code\n\nUse the [rebuild supervisor](../rebuild/README.md) in a trusted checkout\nto try new Blood code at the current boundary and return to the original\nexecutable. It uses `checkpoint FILE` to save the baseline, active trial\nand cursors to a new file. `live --resume FILE` checks the played histories\nand emits one migration record before reading commands. These temporary\ncheckpoints are for local handoff. Keep the original recordings and source\nrevision for long-term replay.\n\n## Send commands\n\nRun `\"$out/live\" \"$out/fall.fwmr\"` to type commands. Motion starts at\nboundary zero. Crossing starts at the saved selection. It stays paused between commands. Each step uses the\nrecorded buttons and checks the resulting pose against the active run.\n\n| Command | Effect |\n| --- | --- |\n| `inspect` or `pause` | Read the current pose and next tick without advancing. |\n| `step N`, `rewind N` | Replay forward or select an earlier boundary. Use a positive count within the recording. |\n| `branch` | Remember the original selection. Only one trial can be active. |\n| `grace N` | Change the trial rule and replay from spawn. Keep the selection. Motion accepts 0 through 4294967295. |\n| `input MASK` | Replace the trial input at the selection, replay its future and advance one tick. Append at the end, up to 36,000 ticks. Add left (1), right (2) and jump (4). Zero releases all buttons. |\n| `reload FILE` | Replace the whole trial with a verified FWMR recording for Motion or a Crossing scene for Studio. It must contain the selected boundary. The path may include spaces. This reloads data only. |\n| `save FILE` | Save to a new path. Motion writes the active trial as FWMR. Crossing writes the baseline and trial as a Studio project with Trial selected. The source project and note stay untouched. |\n| `compare` | Compare the entire original and trial, including any future after the selection. |\n| `discard` | Drop the trial. Restore the original selection and future. |\n| `quit` or EOF | Exit. Unsaved changes disappear on exit. |\n\nSend one UTF-8 line per command, up to 4,096 bytes before the newline.\nRead one JSON line from stdout per command. Check `ok` for each request.\nIf a write fails with `incomplete_save`, discard the partial file.\nA rejected command reports an `error` code and leaves both runs and the\nselection unchanged. `trial` indicates whether a branch is open.\n`state` is Motion's `--inspect` result. `comparison` contains its\n`--explain` result on successful comparison and is null otherwise.\nFor Crossing, `state` uses `wake observe`. Its comparison includes\n`authored`, `samples` and `jumps` for the whole pair.\nRecording diagnostics go to stderr. Exit status 1 means startup failed,\n2 means a stream error and 0 means normal shutdown, even after a rejected request.\n\nFor in-process control, use [Session](session.blood). The [host](main.blood)\nhandles files and terminal I/O. Run `blood test live --engine native` to\ncheck recovery, input limits and command framing.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "danjdewhurst/framewake/rebuild"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

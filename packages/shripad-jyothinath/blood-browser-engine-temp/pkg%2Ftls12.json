@@ -1,0 +1,56 @@
+{
+  "key": "shripad-jyothinath/blood-browser-engine-temp/pkg/tls12",
+  "owner": "shripad-jyothinath",
+  "repo": "blood-browser-engine-temp",
+  "path": "pkg/tls12",
+  "repo_id": 1518962616,
+  "first_party": false,
+  "name": "tls12",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Temporary build of a modified Blood Browser engine (MIT, from context-dot-dev/blood-browser)",
+  "topics": [],
+  "default_branch": "local-engine",
+  "latest_sha": "a922b711ca84ce86641d3ed5897f03f5181aedc3",
+  "latest_commit": 1798709350,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/tls12/README.md",
+  "readme": "# tls12\n\n**Unaudited. Not for production.** This includes the underlying Blood TLS and crypto code.\nThis is a browser client for TLS 1.2 and 1.3. Only the probe and test tools open sockets.\nThe package itself has no host-service calls. Its manifest allows `.Fs` because its\nfirst-party `tls` dependency also supplies the system trust store.\n\n## Contract with net\n\n[api.blood](api.blood) is the interface used by [net.Tls](../netio/tls.blood).\nKeep one `Client` per I/O thread and trust policy. It owns the roots and an in-memory\nticket cache. Give `Conn.new` the URL's ASCII host (no IPv6 brackets), ALPN preferences,\n32 **fresh random bytes per connection** and Unix seconds. Never clone a live connection.\n\n- Flush `wire` after construction, after every `receive` (including failure and close),\n  and after `send` or `close`. All outputs append. The caller handles short writes.\n- Pass each socket read once to `receive`, with the same client. No need to align records.\n  Only send application bytes at `Open`, after the peer's Finished. Check `alpn()` then;\n  an empty string means no protocol was selected. `send` returns false on failure.\n- A single read can bring both data and a close. On transport EOF call `eof()`;\n  a handshake cut short fails, and after the handshake `truncated()` distinguishes EOF\n  without close_notify. Check HTTP framing before accepting a body. Use `close` to\n  shut down and clear active keys. Key erasure is best effort, not a guarantee about\n  copies or an object dropped without close.\n- `error().kind.is_certificate()` maps to the network thread's Certificate error.\n  Validation uses `tls.verify_server_chain` with the supplied roots, time and DNS or IP\n  identity. No CN fallback or revocation checking. Diagnostics distinguish expiry,\n  not-yet-valid, name mismatch, self-issued leaf and unknown issuer. A missing issuer\n  with an HTTP caIssuers hint is reported as `MissingIntermediate`. Without that hint\n  a missing issuer and an unknown root can be indistinguishable. No automatic fetch:\n  the URL is untrusted. `Client.add_intermediate` takes DER or PEM as **candidates**,\n  never as roots. Retry on a new connection. `insecure` skips trust, name and time\n  checks, not key parsing, handshake signatures or Finished, and disables tickets.\n\n## Protocol decisions\n\nBlood's `tls.TlsHandshake` has private linear state. Its first step generates its own\nTLS 1.3 ClientHello and transcript; there is no entry point for an external hello.\nSo we implement both client flights here using Blood primitives. One ClientHello\noffers both versions, with an X25519 share. No retry on an unauthenticated version\nalert, extra TCP connection or fallback to an older protocol. A TLS 1.3 HelloRetryRequest\ncan change the share or supply a cookie once on the same connection.\n\n- ECDHE X25519, P-256 or P-384. TLS 1.2 ECDHE_RSA and ECDHE_ECDSA with AES-128-GCM,\n  AES-256-GCM and ChaCha20-Poly1305; TLS 1.3 has the corresponding three AEAD suites.\n  RSA PKCS#1 handshake signatures are 1.2 only. RSA-PSS, P-256/P-384 ECDSA and Ed25519\n  are supported. SNI for DNS names, ALPN and downgrade sentinels. No RSA key transport,\n  compression, TLS 1.0/1.1 or CBC. The public sample showed no need for CBC, so there\n  is no CBC padding or MAC path.\n- TLS 1.2 offers extended master secret and empty renegotiation_info, checks any response\n  and refuses renegotiation with no_renegotiation. A full handshake with a server missing\n  either extension is allowed. Only EMS sessions can resume. TLS 1.3 resumption uses\n  single-use tickets with fresh DHE. No 0-RTT or client credentials. An optional\n  certificate request gets an empty list.\n- At most 256 tickets, six per host, capped at a week and the leaf expiry. Cache keys\n  are host names, not ports or browser profiles; isolate clients or disable resumption\n  where stronger separation is required. `forget_sessions` clears the cache.\n- Limits: 16 KiB plaintext records, 128 KiB handshake bodies, 32 certificates, 64\n  consecutive idle messages. TLS 1.3 requests rotation after 2²³ incoming records\n  and rotates before sending more application data at that threshold. Hard stop at\n  2²⁴ records per key; use a new connection for TLS 1.2. The caller supplies deadlines.\n\n## Reproduce from the repository root\n\nBlood 0.0.21, OpenSSL 3.0.13, Linux x86-64, 8 vCPUs (AMD EPYC). The following are\nlocal, apart from fetching any missing locked packages.\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood pkg fetch\nblood check\nblood lint pkg/tls12\nblood test pkg/tls12\nblood test pkg/tls12 --release\nblood test pkg/tls12/fuzz_tests.blood --release --seeds 0:4096\nblood test pkg/netio\nblood build tls12.probe.main -o /tmp/bb-tls12-probe\npython3 pkg/tls12/tools/matrix.py /tmp/bb-tls12-probe\npython3 pkg/tls12/tools/bench.py /tmp/bb-tls12-probe\n```\n\n29/29 package tests, 14/14 netio tests, zero package lint findings. Four fuzz tests\n× 4,096 seeds passed without a trap: arbitrary streams, mutations and truncations of\nrecorded flights, framed messages and DER, and protected post-handshake controls.\nThis is sampled coverage, not proof for all inputs.\n\n177/177 OpenSSL cases matched expectations, including expected refusals. The matrix\nmakes a temporary CA and runs loopback `s_server` instances. It crosses all groups\nand suites with RSA-2048, RSA-4096, P-256, P-384 and Ed25519 leaves, exercises servers\noffering either or both versions, SNI selection, ALPN, resumption, split reads,\nmissing intermediates and bad certificates. It also checks refusal of obsolete\nversions and CBC-only servers. RSA key transport with AES-GCM is offered last (a large ad\nexchange speaks nothing else): the secret we send is only as safe as the server's key stays secret, and\nits encryption is not constant-time. An additional netprobe smoke run\nin a temporary workspace with the test root in `net.Config.ca_files` returned HTTP 200\non both versions for a loopback IP SAN and Certificate errors for a mismatched SAN.\n\n`tools/record.py /tmp/bb-tls12-probe` (run with Python 3) emits new replay fixtures\nfor [recorded_tests.blood](recorded_tests.blood). They contain only test server\nbytes and a test CA certificate. The probe's deterministic `--record` mode is for\nloopback tests only. Use a temporary output file and check the command succeeded\nbefore replacing fixtures. Normal connections use OS randomness.\n\n### Release measurements\n\nMedians from `bench.py`, serial loopback, RSA-2048 leaf, X25519, one warmup pair\nthen 11 full + 11 resumed connections per row. Handshake is elapsed microseconds\nfrom Conn construction through Open and flushing the final flight, excluding TCP,\nroot loading and random seed acquisition. Bulk is decimal MB/s for an 8 MiB HTTP\nresponse divided by time inside the receive loop after sending the GET (including\nrecord handling, copies and any tickets, not socket waits). Not network throughput.\n\n| TLS | AEAD | Full µs | Resumed µs | Bulk MB/s |\n|---|---|---:|---:|---:|\n| 1.2 | AES-128-GCM | 722 | 121 | 6126 |\n| 1.2 | AES-256-GCM | 781 | 167 | 5186 |\n| 1.2 | ChaCha20-Poly1305 | 749 | 145 | 3363.5 |\n| 1.3 | AES-128-GCM | 780 | 385 | 5626 |\n| 1.3 | AES-256-GCM | 827 | 340 | 4589.5 |\n| 1.3 | ChaCha20-Poly1305 | 780 | 349 | 3298.5 |\n\n### Public interoperability\n\nThe pre-handoff probe saved 80 results on this VM, before the final hardening.\nNo additional live requests were made to repeat them. 78 handshakes succeeded:\n4 TLS 1.2, 74 TLS 1.3. The remaining two were a timeout (www.gov.pl) and an\nunclassified setup error (www.aeat.es by elimination). No version was established\nfor either. These are observations, not claims about what a site will negotiate now.\nFor an **opt-in** 20-host sample, `pkg/tls12/tools/public_hosts.sh /tmp/bb-tls12-probe`\nruns one `PROBE HOST 443 --alpn http/1.1` per host, no HTTP requests or retries.\n\nTLS 1.2:\n- www.mit.edu and www.usp.br — ECDHE_RSA, AES-256-GCM, X25519.\n- www.12306.cn — ECDHE_RSA, ChaCha20-Poly1305, X25519.\n- www.craigslist.org — ECDHE_ECDSA, AES-256-GCM, P-256.\n\nTLS 1.3 (all names below):\nwww.agenziaentrate.gov.it, www.bahn.de, www.bankofamerica.com, www.bb.com.br, www.boe.es,\nwww.bundestag.de, www.caixa.gov.br, www.census.gov, www.correos.es, www.delta.com,\nwww.deutsche-bank.de, www.dhl.com, www.e-gov.go.jp, www.europa.eu, www.fedex.com,\nwww.freebsd.org, www.gnu.org, www.gob.mx, www.gov.br, www.gov.cn, www.gov.za,\nwww.gutenberg.org, www.homedepot.com, www.hsbc.com, www.icbc.com.cn, www.ietf.org,\nwww.iitb.ac.in, www.ikea.com, www.imdb.com, www.india.gov.in, www.inps.it, www.irctc.co.in,\nwww.irs.gov, www.jstor.org, www.korea.kr, www.lloydsbank.com, www.loc.gov, www.lufthansa.com,\nwww.mof.go.jp, www.nature.com, www.naver.com, www.nic.in, www.onlinesbi.sbi, www.openbsd.org,\nwww.ox.ac.uk, www.poste.it, www.qq.com, www.rakuten.co.jp, www.ryanair.com, www.santander.com,\nwww.sars.gov.za, www.sat.gob.mx, www.sciencedirect.com, www.sec.gov, www.service-public.fr,\nwww.sncf-connect.com, www.ssa.gov, www.taobao.com, www.tsinghua.edu.cn, www.tum.de,\nwww.turkiye.gov.tr, www.u-tokyo.ac.jp, www.uct.ac.za, www.un.org, www.unam.mx,\nwww.unicredit.it, www.ups.com, www.uscourts.gov, www.usps.com, www.walmart.com,\nwww.weather.gov, www.who.int, www.x.org, www.yahoo.co.jp.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "shripad-jyothinath/blood-browser-engine-temp/pkg/netio",
+    "shripad-jyothinath/blood-browser-engine-temp/pkg/tls12/probe"
+  ],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

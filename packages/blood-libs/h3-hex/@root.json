@@ -1,0 +1,47 @@
+{
+  "key": "blood-libs/h3-hex",
+  "owner": "Blood-Libs",
+  "repo": "h3-hex",
+  "path": "",
+  "repo_id": 1518920903,
+  "first_party": false,
+  "name": "h3_hex",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Uber H3 v4 hexagonal hierarchical spatial index (res 0-15, LatLng<->CellIndex, grid_disk, pentagons, boundary, edges, compaction)",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "geospatial",
+    "h3",
+    "hexgrid",
+    "spatial-index",
+    "uber-h3",
+    "wasm32",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7ad0b063859d5dfb0b5ad27e10f8bdd0d03734b8",
+  "latest_commit": 1798686572,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# h3_hex\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/h3-hex@v0.1.0 --name h3_hex` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nPure **Blood `v0.0.26`** implementation of the **Uber H3 v4** hierarchical hexagonal geospatial indexing system (`caps: []`, `0 unsafe`, zero external dependencies, freestanding `wasm32-unknown-unknown` compatible).\n\n## Highlights\n\n- **100% Bit-for-Bit Parity with Uber H3 v4 & `h3o`:** Exact 64-bit `CellIndex` (mode 1), `DirectedEdgeIndex` (mode 2), and `VertexIndex` (mode 4) bitfields across all 16 resolutions (`0..=15`), all 122 base cells, all 20 icosahedron faces, and all 12 pentagons.\n- **Zero-Allocation Hot Path (`@budget(max_heap_allocs: 0)` proved):** `LatLng.to_cell`, `LatLngIndexer.to_cell`, `CellIndex.to_latlng`, `CellIndex.from_u64`, `CellIndex.from_hex_bytes`, `CellIndex.to_hex_into`, `parent`, `center_child`, `children_into`, `child_position`, `child_at_position`, `grid_disk_into` (fast spiral **and** stack-backed pentagon-safe BFS for `k <= 4`), `grid_ring_into`, `grid_distance`, `is_neighbor_with`, `to_local_ij`, `from_local_ij`, `boundary`, `area_km2`, `icosahedron_faces`, `edges_into`, `edge_length_km`, and `VertexIndex.to_latlng` perform **0 heap allocations**.\n- **Algebraic Gnomonic Projection Optimization:** Uses 10 antipodal icosahedron face pairs and precomputed orthonormal Class II / Class III tangent bases `(U, V)` so `acos`, `tan`, `atan2`, and `sin_cos(theta)` cancel out algebraically in `LatLng.to_cell`, and `atan2`/`sin_cos` cancel out in `CellIndex.to_latlng` and `CellIndex.boundary`, paired with exact integer aperture-7 division (`div_round_7`) and `AB = BA = 7I` matrix pair cancellation.\n\n## Installation\n\nAdd `h3_hex` to your `package.blood` dependencies:\n\n```blood\nPackage {\n    name: \"my_app\"\n    src: \".\"\n    caps: []\n    deps: [\n        Dep { name: \"h3_hex\", git: \"https://github.com/Blood-Libs/h3-hex\", caps: [] }\n    ]\n}\n```\n\n## Quick Example\n\n```blood\nnamespace example\n\npub fn demo() -> bool fails { h3_hex.H3Error } {\n    let r9: h3_hex.Resolution = h3_hex.Resolution.from_u8(9u8)?\n    let sf: h3_hex.LatLng = h3_hex.LatLng.from_degrees(37.775938728915946, -122.41795063018799)?\n    let cell: h3_hex.CellIndex = sf.to_cell(r9)\n    // \"8928308280fffff\"\n    let hex_str: str = cell.to_hex()\n\n    // Hierarchy (zero-alloc)\n    let parent5: h3_hex.CellIndex = cell.parent(h3_hex.Resolution.from_u8(5u8)?) ?? cell\n    let center10: h3_hex.CellIndex = cell.center_child(h3_hex.Resolution.from_u8(10u8)?) ?? cell\n\n    // Zero-alloc k-ring disk into stack buffer\n    let disk: [h3_hex.CellIndex; 19] = [cell; 19]\n    let n: u64 = cell.grid_disk_into(2u32, mut disk)?\n\n    // Geodesic area & boundary (stack-allocated, zero-alloc)\n    let area: f64 = cell.area_km2()\n    let bnd: h3_hex.Boundary = cell.boundary()\n\n    hex_str == \"8928308280fffff\"\n        && parent5.resolution().to_u8() == 5u8\n        && center10.resolution().to_u8() == 10u8\n        && n == 19u64\n        && bnd.len() == 6u64\n        && area > 0.0\n}\n```\n\n## Parity & Coverage vs Uber H3 v4 / `h3o`\n\n| Category | Uber H3 v4 / `h3o` API | `h3_hex` API | Status |\n|---|---|---|---|\n| Indexing | `latLngToCell` / `LatLng::to_cell` | `LatLng.to_cell`, `latlng_to_cell`, `LatLngIndexer` | Complete (0-alloc) |\n| Centroid & Boundary | `cellToLatLng`, `cellToBoundary` | `CellIndex.to_latlng`, `CellIndex.boundary` | Complete (0-alloc, Class III distortion) |\n| Validation & Hex | `isValidCell`, `stringToH3`, `h3ToString`, `constructCell` | `CellIndex.from_u64`, `is_valid_cell`, `from_hex_bytes`, `to_hex_into`, `from_raw_parts` | Complete (0-alloc) |\n| Inspection | `getResolution`, `getBaseCellNumber`, `isPentagon`, `isResClassIII`, `getIcosahedronFaces`, `maxFaceCount`, `getIndexDigit` | `resolution`, `base_cell`, `is_pentagon`, `is_res_class3`, `icosahedron_faces`, `max_face_count`, `direction_at` | Complete (0-alloc) |\n| Hierarchy | `cellToParent`, `cellToCenterChild`, `cellToChildren`, `cellToChildrenSize`, `cellToChildPos`, `childPosToCell` | `parent`, `center_child`, `children_into`, `children`, `children_count`, `child_position`, `child_at_position` | Complete |\n| Compaction | `compactCells`, `uncompactCells`, `uncompactCellsSize` | `compact_cells`, `uncompact_cells`, `uncompact_size` | Complete |\n| Grid Traversal | `gridDisk`, `gridDiskDistances`, `gridRing`, `gridDistance`, `gridPathCells`, `areNeighborCells`, `cellToLocalIj`, `localIjToCell` | `grid_disk_into`, `grid_disk`, `grid_disk_distances_into`, `grid_ring_into`, `grid_ring`, `grid_distance`, `grid_path_cells`, `is_neighbor_with`, `to_local_ij`, `from_local_ij` | Complete (pentagon-safe) |\n| Directed Edges | `cellsToDirectedEdge`, `originToDirectedEdges`, `isValidDirectedEdge`, `getDirectedEdgeOrigin`, `getDirectedEdgeDestination`, `directedEdgeToBoundary`, `edgeLength*` | `CellIndex.edge_to`, `edges_into`, `edges`, `DirectedEdgeIndex.*`, `edge_length_km`, `edge_length_rads` | Complete (0-alloc) |\n| Vertices | `cellToVertex`, `cellToVertexes`, `vertexToLatLng`, `isValidVertex`, `isValidIndex` | `CellIndex.vertex`, `vertexes`, `VertexIndex.*`, `is_valid_vertex`, `is_valid_index` | Complete (0-alloc) |\n| Geodesic Metrics | `cellArea*`, `getHexagonAreaAvg*`, `getHexagonEdgeLengthAvg*`, `greatCircleDistance*`, `getNumCells`, `getRes0Cells`, `getPentagons` | `area_rads2/km2/m2`, `Resolution.area_*`, `Resolution.edge_length_*`, `LatLng.distance_*`, `Resolution.cell_count`, `base_cells`, `pentagons` | Complete (0-alloc) |\n| Polygon Rasterization | `polygonToCells` / `cellsToMultiPolygon` (`h3o` `geo` feature) | — | Deferred to phase 2 |\n\n## Known Limitations\n\n- Arbitrary GeoJSON/polygon rasterization (`polygonToCells`) and multi-polygon dissolving (`cellsToMultiPolygon`, gated behind the optional `geo` feature in `h3o`) are intentionally outside v0.1.0 scope and planned for a future release.\n- As in the Uber H3 v4 specification, `to_local_ij` and `grid_distance` fail with `H3Error.HexGrid` or `H3Error.PentagonDistortion` when cells span non-adjacent base cells or opposite sides of a pentagon distortion zone.\n\n## Verification\n\n```sh\nblood check\nblood lint\nblood test --engine vm\n```\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `h3o` 0.12.0 using identical fixtures, identical FNV-1a 64-bit output checksums (`17602281749415531011`), ABBA interleaving, and `5×` liveness gates. Full harness and all 116 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 112-h3-hex Benchmark Workload (Uber H3 v4 Hexagonal Geospatial Indexing)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.178 ms/call | 0.724 ms/call | **Blood 4.07× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 1604 KiB | 1940 KiB | -17% |\n| **Native ELF binary** (stripped release) | 190.3 KiB | 351.8 KiB | -46% |\n| **Release build time** (cold) | 2.5s | 5.4s | 2.2× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.289 ms/call | 1.005 ms/call | **Blood 3.48× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 50.9 KiB / **19.5 KiB** | 80.4 KiB / 34.0 KiB | -43% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 27.6 KiB / **15.1 KiB** | 66.9 KiB / 32.4 KiB | -53% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=21 executed=21 passed=21 failed=0 skipped=0 refused=0` (1.54s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 4.07× faster natively** (`0.178 ms` vs `0.724 ms`) and **Blood is 3.48× faster in WASM32** (-53% `Oz` gz), with `0 unsafe`, `caps: []`, -46% native ELF, and -17% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License & Attribution\n\nLicensed under the **Apache License, Version 2.0** ([LICENSE](LICENSE)). See [NOTICE.md](NOTICE.md) for upstream credits to Uber H3 (Apache-2.0) and HydroniumLabs `h3o` (BSD-3-Clause).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

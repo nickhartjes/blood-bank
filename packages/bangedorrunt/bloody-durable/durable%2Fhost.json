@@ -1,0 +1,116 @@
+{
+  "key": "bangedorrunt/bloody-durable/durable/host",
+  "owner": "bangedorrunt",
+  "repo": "bloody-durable",
+  "path": "durable/host",
+  "repo_id": 1510664520,
+  "first_party": false,
+  "name": "durable.host",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "durable.actors",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "durable.execution",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "durable.stream",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure-Blood port of elm-effect-rs: effects, durable journal, durable engine, XState machines",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "508272b00205970e4b6e2aba771cc9f461109e67",
+  "latest_commit": 1798539535,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "durable/host/README.md",
+  "readme": "# durable.host\n\nIn-process HTTP host for durable actors, webhooks, durable agent sessions,\njournaled agent turns, and Durable Streams. Built on Blood 0.0.25 with the\nfirst-party `http` package.\n\nGuides: [host services guide](../../docs/guides/host-services.md),\n[durable actors guide](../../docs/guides/durable-actors.md),\n[Golem mapping](../../docs/guides/golem-mapping.md), and\n[upstream docs parity](../../docs/guides/upstream-parity.md).\n\n## What it does\n\n- **Actor HTTP API**: `HostExchange` serves `POST /actors/{type}/{id}/call/{method}`,\n  `GET /actors/{type}/{id}`, `/history`, `/promises`, `POST /fork`,\n  `DELETE /actors/{type}/{id}`, and `POST /__host/tick`. Workflow routes start,\n  resume, inspect, signal, cancel, read history, and send queue messages.\n  Read routes load persisted state; routes call `ActorHost.tick`, which also\n  drives due workflows.\n- **Webhook listener**: `POST /webhooks/{name}/{promise_id}` completes the\n  promise, resumes the waiting actor, and returns the resumed call results.\n- **Agent sessions**: `AgentSession` actors store messages, replay request ids,\n  run an OpenAI-compatible model and tool loop through a `ToolExecutor` layer,\n  accept steering, link child sessions, mirror turns to SQLite with a file\n  root, and broadcast delta and message events. Routes:\n  `POST /agents/{agent_id}/sessions/{session_id}/prompt` (`Idempotency-Key`),\n  `/steer`, `/abort`, `/children`, and `GET .../sessions/{session_id}`.\n- **Shared stream projection**: `HostExchange` projects actor events into\n  `actors/{type}/{id}/events` and event-named streams with idempotent\n  `Stream-Seq`. Actor-scoped stream routes `/actors/{type}/{id}/streams/...`\n  require auth and an existing actor when auth is configured.\n- **Legacy agent turns**: `POST /agents/{agent_id}/runs/{run_id}/turns/{turn}`\n  calls an OpenAI-compatible chat completions endpoint and records the reply as\n  a `durable.execution.Engine` effect. Replay returns the stored reply; changed\n  input returns `409 history_diverged`.\n- **Optional bearer auth**: `ActorHost.New(..., .Some(token))` requires\n  `Authorization: Bearer <token>` on actor, session, and agent routes.\n- **LLM helpers**: `llm_chat` with retries, `llm_structured<T>` JSON-schema\n  output, `llm_tool_loop`, and `llm_journaled_tool_loop` over the same Engine\n  journal and `http.Client` service.\n\n## Files\n\n| File | Role |\n| --- | --- |\n| `types.blood` | `HostError`, `AgentDef`, `AgentTurn`, `AgentTurnRecord`, `AgentRun`, `WebhookDelivery` |\n| `host.blood` | `HostHandler`, `HostWorkflowHandler`, `ActorHost` services and layer, workflow/queue host operations, tick, fork/delete, projection cursor, event methods, model HTTP call |\n| `http.blood` | `HostExchange` layer, host and session routes, actor stream auth/existence, event projection |\n| `sessions.blood` | `ToolExecutor`, session snapshots/turns, `AgentSession` handler, steering, child spawn, SQLite turn mirror |\n| `llm.blood` | `LlmMessage`, `LlmTool`, `LlmToolCall`, `LlmReply`, `LlmRetry`, `llm_backoff_ms`, `llm_chat`, `llm_structured`, `llm_tool_loop`, `llm_journaled_tool_loop` |\n| `host_tests.blood` | Loopback tests for actor API, workflow and queue routes, webhooks, auth, tick/fork/delete, restart, stream projection, sessions, abort slots, and tools |\n| `llm_tests.blood` | Six tests for backoff, structured output, retries, direct tool loop, and journaled replay |\n\n## Quick start\n\n```blood\nlayer AppHandler: durable.host.HostHandler {\n    fn handle(mut ctx: durable.actors.ActorCtx) -> Result<str, durable.actors.ActorError> {\n        ctx.set_state(ctx.input.clone())\n        .Ok(ctx.state.clone())\n    }\n}\n\nprovide {\n    AppHandler,\n    durable.host.ToolExecutor.Empty,\n    durable.host.HostWorkflowHandler.Empty,\n    durable.host.ActorHost.New(\"\", \"http://127.0.0.1:8081\", [], .None),\n    durable.host.HostExchange,\n    durable.stream.DurableStreamsShared.New(\"\", [7u8; 32], \"http://127.0.0.1:8081\"),\n    std.tasks.Tasks = std.tasks.PoolTasks,\n    http.Client.Live,\n    std.sys.Clock.Live,\n    std.sys.Fs.Live,\n} {\n    durable.host.ActorHost.register(durable.actors.ActorDef.new(\"Counter\", \"0\"))?\n    http.serve_exchange(8081u16, http.ServeOptions { tick_ms: .Some(5u64), drain_ms: 5000u64 })?\n}\n```\n\n`ActorHost.New` needs `HostHandler, HostWorkflowHandler, ToolExecutor,\nstd.sys.Fs, std.sys.Clock, http.Client, std.tasks.Tasks`. Provide\n`HostWorkflowHandler.Empty` when no workflow actors are registered, or a layer\nwith `run(mut ctx)` that dispatches `ctx.workflow`. Provide\n`ToolExecutor.Empty` for chat-only agents or your own layer with `tools()` and\n`execute(session_id, call)`.\n`PoolTasks` (or another scheduler with `width() > 1`) lets `/abort` cancel an\nin-flight model HTTP call; single-width schedulers stop at the next check.\n\nA full runnable server is in\n[`examples/host/main.blood`](../../examples/host/main.blood).\n\n## Routes\n\n| Route | Result |\n| --- | --- |\n| `POST /actors/{type}/{id}/call/{method}` | `200` call result, `202` queued or waiting, `409` blocked or refused, `422` other actor error |\n| `GET /actors/{type}/{id}` | `200` `ActorView`, `404` missing |\n| `GET /actors/{type}/{id}/history` | `200` `ActorHistory`, `404` missing |\n| `GET /actors/{type}/{id}/promises` | `200` `Vec<PromiseRecord>` |\n| `POST /actors/{type}/{id}/fork` | `200` fork result, or error |\n| `DELETE /actors/{type}/{id}` | `200` delete result |\n| `POST /__host/tick` | `200` tick counts; also resumes due workflows |\n| `POST /actors/{type}/{id}/workflow` | `200` `ActorWorkflowHistory`; request body is workflow input |\n| `POST /actors/{type}/{id}/workflow/resume` | `200` `ActorWorkflowHistory` |\n| `GET /actors/{type}/{id}/workflow` | `200` `ActorWorkflowHistory` |\n| `GET /actors/{type}/{id}/workflow/inspect` | `200` `WorkflowInspection` |\n| `POST /actors/{type}/{id}/workflow/signals/{signal_id}` | `200` `ActorWorkflowHistory`; request body is the signal payload |\n| `POST /actors/{type}/{id}/workflow/cancel` | `200` `ActorWorkflowHistory` |\n| `POST /actors/{type}/{id}/queues/{queue}` | `202` `WorkflowQueueMessage`; wakes a workflow waiting on that queue |\n| `POST /webhooks/{name}/{promise_id}` | `200` `WebhookDelivery`, `404` unknown promise |\n| `GET /webhooks/{name}/{promise_id}` | `200` `PromiseRecord`, `404` unknown promise |\n| `POST /agents/{agent_id}/sessions/{session_id}/prompt` | `200` `AgentSessionTurn`; `400` bad input; `401` auth; `409` `history_diverged` or `session_busy`; `502` session error |\n| `POST /agents/{agent_id}/sessions/{session_id}/steer` | `200` `AgentSessionSnapshot` |\n| `POST /agents/{agent_id}/sessions/{session_id}/abort` | `200` `AgentSessionSnapshot`, status `aborted`; cancels an in-flight model call on a multi-width scheduler and stops before the next round |\n| `POST /agents/{agent_id}/sessions/{session_id}/children` | `200` child `AgentSessionTurn`, `400` bad JSON, `404` missing parent or agent |\n| `GET /agents/{agent_id}/sessions/{session_id}` | `200` `AgentSessionSnapshot`, `404` missing session or agent |\n| `POST /agents/{agent_id}/runs/{run_id}/turns/{turn}` | `200` `AgentTurn`, `400` bad turn, `401` auth, `409` turn limit/gap/divergence, `502` model error |\n| `GET /agents/{agent_id}/runs/{run_id}` | `200` `AgentRun`, `404` unknown agent |\n| Actor stream routes `/actors/{type}/{id}/streams/...` | Stream protocol response; `401` without bearer token when auth is set; `404` if the actor does not exist |\n\n## Concurrency\n\nActor calls serialize on the host state mutex. Session prompts and legacy\nagent turns lock it only for prepare and commit: model HTTP calls and session\ntool execution run outside the lock, so `/abort`, `/steer`, and other actors\nkeep running during a slow model call.\n\n## Storage\n\nWith a root, actors and sessions use the actor bundle\n(`<root>/meta.json`, `<root>/events.json`, `<root>/records/<type>/<id>.json`,\nand `<root>/actors/<type>/<id>.sqlite`). Session prompts also insert rows into\n`session_turns` in the session actor database. Legacy agent journals live in\n`<root>/agents`.\n\n## Limits\n\n- One `HostHandler` layer handles all actor types and methods. One\n  `HostWorkflowHandler` layer handles all workflow actor types. One\n  `ToolExecutor` layer handles all session tools. The host runs in one process;\n  there is no network actor mesh, hosted control plane, JWT issuer, permission\n  card system, or WASM sandbox, and actor density is not measured.\n- Workflow SQL saves a pending effect before execution. A crash between\n  execution and the result save repeats the statement, so workflow SQL is at\n  least once.\n- One optional bearer token guards actor, session, and agent routes. No JWT\n  issuance, per-actor policy, tenant isolation, or custom CORS policy.\n- Actor call input is the raw request body string. JSON fields are not\n  extracted.\n- Sessions run one prompt at a time; a second concurrent prompt returns\n  `409 session_busy`. Abort sets a shared flag and updates the snapshot. A\n  running prompt stops before its next model or tool round. When\n  `std.tasks.Tasks.width() > 1` (for example `PoolTasks`), a watcher also\n  cancels an in-flight model HTTP call through the task scope; a tool call\n  already running finishes first. Single-width schedulers stop at the next\n  check.\n- Session state is bounded: 256 messages (system message preserved), 64 queued\n  steers, 64 child links, and 64 request stamps. The abort registry holds at\n  most 1024 active prompt slots and 1024 abort flags; adding a flag evicts an\n  inactive flag first and never evicts an active prompt. The SQLite turn mirror\n  keeps the newest 256 rows per session. New entries push out the oldest; a\n  replay also repairs a missing SQLite mirror row.\n- Host routes drain queued actor events in batches of 128 until the queue is\n  empty or a projection fails.\n- Legacy agent turns call one chat completions endpoint per turn. LLM helpers\n  add retries, structured output, and tool loops, but there is no token\n  streaming, MCP client, sandbox, code generator, or hosted control plane.\n- Webhook routes use the unguessable promise id and do not require the bearer\n  token.\n- Actor-scoped stream paths require an existing actor and bearer auth when\n  configured. Stream routes keep the worker body plan for offload.\n\n## Testing\n\n```sh\nblood test durable.host\n```\n\nThe tests cover actor calls, views, history, idempotency keys, errors, workflow\nstart/resume/signal/cancel/history/inspect routes, queue wake routes, webhook\ncompletion and actor resume, bearer auth, tick/fork/delete, restart reload,\nactor-scoped stream auth and projection, session replay/divergence/steer/abort/\nchild spawn/SQLite mirror/tool loop, session caps, abort slot caps and flag\npruning, replay mirror repair, multi-batch projection drain, and the LLM\nhelpers in `llm_tests.blood`.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "bangedorrunt/bloody-durable/examples/host",
+    "bangedorrunt/bloody-durable/durable/deploy"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

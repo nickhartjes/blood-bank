@@ -1,0 +1,91 @@
+{
+  "key": "belweave/duniya/pkg/net",
+  "owner": "Belweave",
+  "repo": "duniya",
+  "path": "pkg/net",
+  "repo_id": 1514393272,
+  "first_party": false,
+  "name": "net",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "phys",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sim",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "world",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "A game engine your agent can drive. For story-led third-person action games. 100% Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "81622574584070da8b1bda5f6ad4e7c0ab318994",
+  "latest_commit": 1798678043,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/net/README.md",
+  "readme": "# net: a session that guesses\n\nOne player's side of a match of 2 to 8, each with a world of their own ([chapter 12](../../docs/design/12-simulation-and-scripts.md), D-163). Only\ninputs travel. The world is stepped at once with what is known; an input that has not come is guessed, and when the real one is another the world\ngoes back to that tick and plays again. So nobody waits for the line, and every world still ends the same.\n\n**There is no socket here, no clock and no file.** Messages are bytes that somebody else carries. Time is ticks: whoever calls says when one has come.\n\n```sh\nblood test pkg/net                                                                     # the first ticks of each match\nNET_FULL=1 blood test --release pkg/net -k \"over a bad line\" --show-output             # all 10,000, and prints what each match went through\npython3 pkg/net/tools/plant.py                                                         # planted faults\n```\n\n## A tick\n\n```blood\nlet s = net.Session.begin(net.Setup { game: match_number, me: 1, players: 4 }, mut w, game)?    // everybody with the same world and numbers\n\n// in every tick\nfor data in arrived { let _ = try s.hear(data) }                 // a message that is refused was not kept; its name says why\nmatch s.tick(mut w, game, my_input)? {\n    .Stepped { .. } => {}                                        // the world is a tick on; w.frame is what to show\n    .Waits { seat, .. } => {}                                    // nobody may be so far ahead: show that we wait for that player\n}\nfor seat in 0..4u32 { if seat != 1 { out.clear(); s.say(seat, mut out); send(seat, out) } }    // always, also when it waited\nlet (from, to) = s.settled()\nfor t in from..to { for e in s.happened(t) { sound_and_score(t, e) } }                         // what can no longer be taken back\nif s.parted() is .Some(p) { tell(\"another world than ours since tick ${p.tick}, at seat ${p.seat}\") }\n```\n\n| Name | What |\n|---|---|\n| `Setup` | `game`, a number of the match; `me`; `players`; `delay`, 2 ticks unless said otherwise; `ahead`, 8; `events`, 64 a tick. The same for all but `me` |\n| `Session.begin(setup, mut w, game)` | the players sit in seats 0 on. The world may be at any tick, the same one everywhere |\n| `Session.hear(data)` | takes a message, or refuses it whole with a `Refused`. The world is not touched |\n| `Session.tick(mut w, game, input)` | goes back if a guess was wrong, then steps once or waits. The input is played `delay` ticks later |\n| `Session.settle(mut w, game)` | the first half of that: for the end of a match |\n| `Session.say(seat, mut out)` | the message for one player: what they have not said they have. At most 1,200 bytes |\n| `Session.final_tick()`, `settled()` | the last tick that is decided; the ticks that the last call decided, each told once and in order |\n| `Session.happened(tick)`, `missed(tick)`, `keeps(tick)` | the events of a tick (`sim.Event`) |\n| `Session.given(seat, tick)` | what a seat truly did for a tick: `tape.push_all` of all seats, for each tick that `settled` tells, writes the match as a tape |\n| `Session.parted()`, `agreed()` | the first tick in which somebody's world is another; how far all are known to be one |\n| `Session.count()` | how often it went back, how far, how often it waited |\n| `begin_with`, `tick_with`, `settle_with` | the same with the game's half as one closure, told what is asked of it (`Ask`): for a half that is a value or lies behind a service |\n| `Line`, `Weather` | a pretend network, from a seed: delay, jitter, loss, doubling, changed order, in ticks |\n\n**What is shown is not what is decided.** `w.frame` is after the newest tick, and part of it is guessed: a step that was heard may turn out not to have been taken. A\nsound that would be odd to take back, a score, a death: wait for `settled`. A game that counts in its own half needs none of this, for its\nhalf goes back with the world.\n\n**`delay` and `ahead`.** Each tick of delay is one less to guess, and is felt in the hand. `ahead` is what the longest gap in the line may cost before the picture stops; and\nwhat a tick may cost at worst, for all of it is played again within one tick.\n\n**Which tick differed.** Everybody sends the hash of each final tick. The first that is not the same is named, with whose it is. That is how a fault in determinism\nis found in the field: whoever runs the session writes a tape of final ticks (`given`), and that tape, played on both kinds of machine, comes to the same tick and the same fault. Nothing\nbrings the worlds together again.\n\n**Bytes from outside are hostile.** A message is read to its end and held against all that is known before any of it is kept. `Refused` names what was wrong: too short or too\nlong, not ours, another version, damaged, another match, another's seat, no player, broken, too far ahead, a gap, something I never sent, something else than was said before. The\nsum at its end finds damage and no malice: that a message is truly from that player is for the transport to know. A player who lies about their own inputs plays\nbadly; one who tells two others different things makes their worlds part, and that is seen.\n\n## What it was put through\n\nEach player a world of `sim.testmany` with 24 crates and a game half, 10,000 ticks, `delay` 2, `ahead` 14, on an Apple M4 with Blood 0.0.25. Every world ended with the hash\nof one that was given the true inputs from the start, and every player was told the same events of final ticks. Ticks one way: 3 and up to 2 more by chance, or 6 and up\nto 4 more; some messages came twice; the chance of each message made their order change.\n\n| Players | Line | Went back, of 10,000 ticks a player | Ticks each time | At most | Waited | A message |\n|---|---|---|---|---|---|---|\n| 2 | 100 ms, 5% lost | 1,726 times | 2.2 | 5 | never | 83 bytes |\n| 2 | 200 ms, 20% lost | 1,316 | 6.2 | 12 | never | 130 |\n| 4 | 100 ms, 5% lost | 4,519 | 2.3 | 6 | never | 83 |\n| 4 | 200 ms, 20% lost | 3,590 | 6.3 | 13 | never | 130 |\n| 8 | 100 ms, 5% lost | 7,618 | 2.4 | 6 | never | 83 |\n| 8 | 200 ms, 20% lost | 6,509 | 6.7 | 13 | twice in all | 130 |\n\nA player of 8 sends 7 messages a tick: 35 KB a second on the better line, 55 on the worse, before what the transport adds. Rubbish of every kind (cut, bent, made up, also with a right sum) is refused and leaves nothing behind.\n\n**What going back costs**: eight players in the gym (`pkg/world`), no game half, one thread, a snapshot after every tick played, on a quiet Apple M4 (macOS 27.2.1, Blood 0.0.25, a\nrelease build, `tools/quiet.sh run pkg/headless/tools/back.py`): a tick is 24 µs, and one that goes back 8 ticks and plays them again 231 µs, of the 16,667 it has. With two players 11 and 117.\nA game half of your own comes on top, nine times.\n\n## What it is right for, and what it is not\n\n**2 to 8 players** whose worlds are cheap to step: every machine plays everybody, and each player sends to each other one.\n\n**Not 128.** Going back would play 128 players again on every machine whenever one of them turned; the slowest line of 128 would hold up all; and every machine would know everything. That\nwants a server that decides: it alone steps the world, takes each player's inputs, and sends each of them what is near them, and a player's own machine guesses only their own walker. It is not built.\nOf this package it would share the message of inputs (changes only, several ticks in each, sent again until they are had), the refusals, `Line`, and going back for the player's own walker; from `sim`\nthe seats, the snapshot and the tape. The hashes would stay a tool for tests.\n\n## What it does not do\n\n- **Nothing carries the messages.** There is no transport, no handshake, no meeting of players, no encryption.\n- **Nobody leaves.** When a player is gone for good all others wait, and are told for whom. To go on, everybody has to empty that seat in the same tick, and who\n  says in which is not designed.\n- Nobody joins a match that runs. A snapshot could be sent; it is not.\n- Nobody is held back to keep all clocks together: who runs ahead goes back more often than the others, until `ahead` stops them.\n- **A pointer and letters go over the line as all inputs do**, but a guess never has a press, a letter or a turn of the wheel in it twice (`sim.Input.rest`).\n- Edits do not travel. A world is changed by inputs and by the game.\n- Nobody has played with it. Whether 200 ms feels bearable is not known.\n- With a hot image as the game half it was tried for two players and 120 ticks (`pkg/play/src/net_tests.blood`), and its cost was not measured: an image packs itself as text.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

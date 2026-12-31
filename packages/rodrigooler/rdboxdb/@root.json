@@ -1,0 +1,37 @@
+{
+  "key": "rodrigooler/rdboxdb",
+  "owner": "rodrigooler",
+  "repo": "rdboxdb",
+  "path": "",
+  "repo_id": 1518017762,
+  "first_party": false,
+  "name": "rdbx",
+  "version": null,
+  "toolchain": "0.0.27",
+  "caps": null,
+  "entry": "rdbx.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Disposable Redis-compatible server for local tests, written entirely in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "18e6b669d4826301e90e32ac2cff7cba13db2947",
+  "latest_commit": 1798638635,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# rdboxdb\n\nA disposable, Redis-compatible server for local tests, written entirely in [Blood](https://github.com/anomalyco/blood), including the Lua interpreter behind `EVAL`. The Redis counterpart of `pgboxdb`.\n\nIn memory, single node, single thread, listens on `127.0.0.1` only. No persistence.\n\n## Benchmark\n\nApple M4, macOS, pipeline 16 for throughput.\n\n| | rdboxdb | redis-server | redis:7-alpine |\n|---|---|---|---|\n| Ready to answer | 7 ms | 8 ms | 29 ms |\n| Memory, idle | 2.5 MB | 7.0 MB | 3.5 MB* |\n| Memory, 10k keys | 3.1 MB | 7.8 MB | 4.5 MB* |\n| 10 servers ready (one after another) | 45 ms | 73 ms | 717 ms |\n| 10 servers, memory | 25 MB | 69 MB | 34 MB* |\n| SET, pipeline 16 (ops/s) | 2.3 M | 1.5 M | 0.23 M |\n| GET, pipeline 16 | 2.2 M | 1.8 M | 0.23 M |\n| INCR, pipeline 16 | 2.3 M | 1.8 M | 0.26 M |\n| LPUSH, pipeline 16 | 2.4 M | 1.7 M | 0.22 M |\n\n\\* container only, not the virtual machine. Without pipelining there is no clear winner. All numbers and caveats: [bench/RESULTS.md](bench/RESULTS.md).\n\n## Use\n\nDownload a binary (`linux-x86_64`, `linux-arm64` with glibc 2.38+, or `macos-arm64`):\n\n```sh\ncurl -fsSL -o rdboxdb https://github.com/rodrigooler/rdboxdb/releases/latest/download/rdboxdb-linux-x86_64\nchmod +x rdboxdb && ./rdboxdb serve --port 6399\n```\n\nOr build it from source:\n\n```sh\nblood build rdbx.main --lto thin -o bin/rdboxdb\nbin/rdboxdb serve --port 6399        # default port: 6379\nbin/rdboxdb serve --requirepass pw   # AUTH required\nTEST_REDIS_URL=redis://127.0.0.1:6399 bun run test\n```\n\n## Supported\n\n241 command names (281 of the 468 commands and subcommands of redis-server 8.12.2). [COMMANDS.md](COMMANDS.md) lists every one, and why each absent one is absent.\n\n- Strings, bitmaps, HyperLogLog, hashes (with field TTLs), lists, sets, sorted sets, geo, streams with consumer groups, including the blocking forms\n- Keys: expiry, `SCAN`, `SORT`, `COPY`, `MOVE`, `DUMP`/`RESTORE`, 16 databases with `SELECT` and `SWAPDB`\n- Transactions with `WATCH`; `AUTH` and `--requirepass`; `HELLO` with RESP2 and RESP3\n- Pub/sub, classic, pattern and sharded; `PUBLISH` also from Lua\n- Scripting: `EVAL`, `EVALSHA`, their `_RO` forms, `SCRIPT`, `FUNCTION LOAD|LIST|DELETE|FLUSH`, `FCALL`, `FCALL_RO`, with `redis.*`, `cjson`, `cmsgpack`, `bit`, metatables, `string.format` and Lua patterns\n\nAnything else returns an error naming it. It never answers with a fake success.\n\nStrings, hashes, sets and sorted sets are packed into one byte arena each, and lists into 4 KB chunks. Up to 16 items and 1 KB, a collection is a plain arena without an index. Lists are deques of chunks, sorted sets are sorted leaves of up to 256 members and streams are searched by ID, so push, pop, rank and score range lookups do not slow down as keys grow. `LINDEX` and `LRANGE` deep inside a long list step over one chunk per thousand items or so. `LSET` and `LREM` rebuild the list; `HDEL` on a hash over 128 fields does not keep field order.\n\n## Known limits\n\n- Built for small memory: one collection of 100k items takes about what Redis takes or less, a list of a million items about 1.25 times as much. Thousands of tiny collections take 1.1 to 1.4 times as much as in Redis (about 105 bytes each). On macOS `serve` restarts itself once with `MallocSpaceEfficient=1`, about 1.4 ms, so that freed memory goes back to the system; set that variable yourself, to any value, to skip the restart. Activity Monitor's memory column shows the drop, `ps` RSS only part of it.\n- One collection, and the string keys of one database, hold at most 4 GB.\n- No persistence, replication, cluster or ACL users; no modules, vector sets or Redis 8 arrays.\n- `DUMP` uses its own format: payloads move between rdboxdb instances, not to or from Redis.\n- `WATCH` also fails the transaction after some writes that changed nothing (`SREM` or `ZREM` of an absent member).\n- HyperLogLog values are always dense, so `STRLEN` and `GET` differ from Redis; `PFCOUNT` matches.\n- `GEOSEARCH` without `ASC`, `DESC` or `COUNT` returns members in score order, not Redis's cell order.\n- `OBJECT ENCODING` is computed from the current value, not from its history.\n- `XINFO` leaves out the radix-tree and idempotency fields. `SCAN` and friends return everything in one page.\n- A subscriber is disconnected past 32 MB of unread output, or 8 MB for 60 seconds, as in Redis.\n- No keyspace notifications, `CONFIG SET` only takes `requirepass`.\n- Inline (non-RESP) commands are split on spaces; quotes are not parsed.\n- Lua has no coroutines (the interpreter walks the tree and cannot switch stacks), `redis.setresp`, `loadstring`, `struct`, `os` or `math.random`; scripts always see RESP2 shapes, and runtime errors carry no line number. Expressions, calls and metatable chains nest at most 1,500 deep, so one expression with thousands of chained operators fails with `stack overflow` where Redis accepts it.\n- Lua numbers too large for an integer are converted as Redis does on ARM; Redis on x86_64 answers differently.\n- `INFO` reports `redis_version:7.4.0` so client libraries accept the server.\n\n## Check\n\n```sh\nblood test\ncheck/check.sh\n```\n\nNeeds `redis-server`, `redis-cli` and `nc`. `check/protocol.sh` compares `HELLO`, RESP3 types and pub/sub byte by byte. It replays `check/commands.txt` and `check/cases/*.txt` against a real Redis and against `bin/rdboxdb`, then diffs every reply and the keyspace. Order that Redis does not define is compared sorted, and stream IDs are masked. `check/auth.sh` compares a password-protected pair, and the list in `COMMANDS.md` must equal `COMMAND LIST`.\n\n## License\n\nMIT, see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

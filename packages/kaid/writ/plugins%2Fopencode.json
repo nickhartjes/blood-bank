@@ -1,0 +1,96 @@
+{
+  "key": "kaid/writ/plugins/opencode",
+  "owner": "kaid",
+  "repo": "writ",
+  "path": "plugins/opencode",
+  "repo_id": 1453935857,
+  "first_party": false,
+  "name": "writ.opencode",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Clock",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "writ.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "writ.openai",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs",
+        "Clock",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "writ is a minimal, replaceable harness written in Blood. It borrows the service-seam shape of DeepSeek Harness (everything is a service or plugin) and the compact context style of pi and oppi.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a64f922adf281d9e528ec39054254fcecb990d13",
+  "latest_commit": 1798706526,
+  "versions": [],
+  "license": "AGPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "plugins/opencode/README.md",
+  "readme": "# writ.opencode\n\nOpenAI-compatible model provider (OpenCode Go/Zen). Part of [writ](../../README.md).\n\n## OpenCode model provider\n\n`plugins/opencode` sends OpenAI-compatible chat-completions requests and maps the reply to\n`writ.core.ModelReply` (text + tool calls + reasoning + finish reason). `Model.stream` uses SSE\n(`http.SseParser` over `Client.open` + `read_body`) and forwards text/reasoning deltas to the\ncaller as they arrive; `complete` keeps the non-streaming buffered path for tests and simple\ncallers. Both paths share one request builder: bearer/org/session headers plus\n`x-opencode-client: writ`, `User-Agent: writ/0.1.0`, and `Accept` (`application/json` or\n`text/event-stream`). Non-stream requests time out after 180s total; streams have no whole-response\ntimeout (only connect/headers and a 120s idle timeout) so long reasoning turns aren't cut off.\nReasoning is read from `reasoning_content`, `reasoning`, or `reasoning_text` and replayed as\n`reasoning_content`; HTTP errors and SSE/API error frames are classified into structured\n`ModelErrorKind` values, and `Retry-After` / `Retry-After-Ms` headers become `retry_after_ms`\nhints for the core retry loop. `/model` discovers the live catalog from `<base_url>/models`\n(OpenAI-style `{ \"data\": [...] }`, chat models only) and merges any `WRIT_MODELS` / config\n`models` extras and the active model. A stale or legacy catalog (missing the fetch timestamp) auto-refreshes on `choices()`, and\nresolving the active model's context window probes the provider once per TTL when the cached\ncatalog carries no window for that model. The catalog is cached in memory and on disk at\n`~/.cache/writ/models.json` (`WRIT_MODELS_CACHE` overrides the path): the panel shows the cached\nlist immediately and refreshes from the provider in the background when the cache is older than\n5 minutes. If discovery fails it falls back to the built-in choices.\n\nCredential lookup order (same sources pi/opencode-console use):\n\n1. `WRIT_OPENCODE_API_KEY` or `OPENCODE_API_KEY` (plus optional `WRIT_OPENCODE_ORG_ID` / `OPENCODE_ORG_ID`).\n2. `~/.pi/agent/auth.json` entries `opencode-go`, then `opencode` (`key` or `access`).\n3. `$XDG_DATA_HOME/opencode-console/credential.json` or `~/.local/share/opencode-console/credential.json`\n   (`access` OAuth token + `orgID`).\n\nConfiguration (environment, read once at startup by `writ.opencode.load_config`):\n\n| Variable | Default | Meaning |\n|---|---|---|\n| `WRIT_MODEL` / `OPENCODE_MODEL` | `iceman-contributor-free` | model id on the OpenCode Go endpoint; free model works with tools |\n| `WRIT_EFFORT` / `OPENCODE_EFFORT` | `high` | `reasoning_effort` sent with the request (matches Pi's default thinking level) |\n| `WRIT_MODEL_BASE_URL` / `OPENCODE_BASE_URL` | `https://opencode.ai/inference/go/openai/v1` | endpoint prefix (`/chat/completions` is appended) |\n| `WRIT_SESSION_ID` | `writ-opencode-session` | `x-opencode-session` header |\n| `WRIT_MODELS` | empty | comma-separated extra model ids merged into the live `/model` catalog (also config `models`) |\n| `WRIT_MODELS_CACHE` | `~/.cache/writ/models.json` | on-disk cache of the provider model list (TTL 5 minutes) |\n| `WRIT_CONFIG` | `~/.writ/config.json` | JSON config file for model/effort/efforts/base_url/session_id/max_tokens/context_window/model_context_windows |\n| `WRIT_MAX_STEPS` | `0` (unlimited) | optional per-turn tool-step safety cap; `0` = unlimited like pi/DSH, `N` stops after N model steps |\n| `WRIT_MAX_TOKENS` | `16384` | max output tokens per model reply (also config file `max_tokens`); 4096 was too low for reasoning models and could return reasoning-only/empty replies |\n| `WRIT_COMPACT_TOKENS` | unset (model-window policy) | explicit auto-compaction threshold override in tokens; `0` disables auto-compaction; unset computes `window - reserve` from the active provider context window |\n| `WRIT_CONTEXT_WINDOW` / `WRIT_VERCEL_CONTEXT_WINDOW` | `128000` | fallback model context window used for compaction budgeting when neither `model_context_windows` nor the catalog's declared `context_window` applies to the selected model (also config file `context_window`) |\n| `WRIT_COMPACT_SUMMARIZER` | `pi` | summarization execution mode: `pi` (independent summary request) or `replay`/`prefix`/`dsh` (replay the main request prefix + append instruction for KV-cache reuse) |\n| `WRIT_CODEMODE_ALLOW` | empty (allow all) | comma-separated inner-call allowlist for `codemode` (`echo,mcp__server__*`); unlisted calls return a script error |\n| `WRIT_PROGRAM_STATUS` | `1` | terminal activity integration: OSC 7501 program status + OSC 9;4 progress + title (`0` disables) |\n| `WRIT_LANG` | `en` | UI language: `en` (default) or `zh` (Simplified Chinese); overrides profile `lang` |\n\nConfig file fields: `model`, `effort`, `base_url`, `session_id`, `max_tokens`, `context_window`,\n`models`, `efforts`, `model_context_windows` (`{ \"model-or-glob\": tokens }` per-model compaction\nwindow overrides; exact id wins, then the most specific glob, then `context_window`) (all\noptional). Precedence is environment > config file > built-in defaults. `/model <id> [effort]`\nswitches the active model at runtime (provider layer holds the config in a shared mutex;\n`ModelSwitch.current()` drives the header and `/model` output). `ModelSwitch` also exposes\n`choices()` (unique models, each tagged with its provider), `current_provider()`, `providers()`,\n`select_provider()`, `current_model()`, `select_model()`, `current_effort()`, `select_effort()` and\n`efforts()` for `/provider`, `/model` and `Ctrl-T`. Provider-qualified specs such\nas `/model vercel/deepseek/deepseek-v4.1-flash high` (or the `vercel-ai-gateway` alias) switch both\nprovider and model; a bare model id applies to the active provider. The selected provider, model\nand effort are saved per session in `<session>.jsonl.state.json` whenever they change (also copied\non branch/rewind and initialized on `/new`), and restored automatically when that session is\nresumed or when writ restarts into it. State files always carry `provider`, `model` and\n`effort`.\n\n### Reasoning effort levels and model profiles\n\nCanonical effort levels, in ascending order, are:\n`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. `high` is the default. `off` disables\nreasoning by omitting `reasoning_effort` from the provider request entirely; every other supported\nlevel is sent as `reasoning_effort` (`low`, `medium`, `high`, `max`, and `minimal`/`xhigh` where the\nmodel supports them). TUI accent colors follow the same scale: `minimal`/`low` mint, `medium` blue,\n`high` violet, `xhigh`/`max` coral, and `off`/empty uses the default palette.\n\nEach model advertises only the efforts it supports. Resolution is model-aware and case-insensitive:\n\n1. An exact model-id rule from the config `efforts` map.\n2. Otherwise the most-specific matching `*`/`?` glob rule from `efforts` (most non-wildcard\n   characters wins).\n3. Otherwise a built-in family profile:\n   - `deepseek`: `off`, `low`, `medium`, `high`, `max`\n   - `gpt-5` / `gpt5` / `codex` / `o1` / `o3` / `o4`: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`\n   - `claude`: `off`, `low`, `medium`, `high`, `max`\n   - `gemini` / `glm` / `grok`: `off`, `low`, `medium`, `high`\n   - anything else: all seven canonical levels.\n4. Rules may contain only canonical levels; unknown entries are ignored and duplicates collapse\n   into canonical order.\n\n```json\n{\n  \"model\": \"deepseek/deepseek-v4.1-flash\",\n  \"effort\": \"high\",\n  \"efforts\": {\n    \"deepseek/*\": [\"off\", \"low\", \"medium\", \"high\", \"max\"],\n    \"zai/glm-5.3\": [\"off\", \"low\", \"high\"],\n    \"*\": [\"low\", \"medium\", \"high\"]\n  }\n}\n```\n\nThe same `efforts` map is accepted in `~/.writ/vercel.json` (or `WRIT_VERCEL_CONFIG`). When the\nactive model changes, writ clamps the current effort to the closest level the target model supports\n(ties prefer the higher level); an unrecognized configured effort falls back to `high`. `/model\n<id> <effort>` and `/effort` reject an effort the target model does not support without mutating\nstate, while `/model <id>` with no effort preserves the current level clamped to the new model.\nThe `/effort` panel and `Ctrl-T` cycle through the active model's supported levels only.\n\nTested end-to-end through the TUI with tool calls:\n\n```sh\n./writ                                                    # free iceman-contributor-free, effort high\nWRIT_MODEL=deepseek-v4.1-flash WRIT_EFFORT=high ./writ    # DeepSeek V4.1 Flash 1214, high effort\n```\n\nThe TUI composes `http.Client.Reactor` with `allow_http` + `allow_private_ips` enabled because a\npersonal machine may use Clash fake-IP DNS (`198.18.0.0/15`), local proxies or loopback model\nservers; keep that in mind if you later expose writ to untrusted prompts.\n\nModel catalog snapshots are stored through `writ.core.ModelCatalogCache` when the composition\nprovides one (`writ.store.SqliteMetadataStore` in the TUI); otherwise the provider keeps its\nlegacy JSON cache file (`~/.cache/writ/...-models.json`). The provider never calls SQLite\ndirectly.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "kaid/writ/tui"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

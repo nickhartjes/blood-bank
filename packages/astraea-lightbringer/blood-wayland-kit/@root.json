@@ -1,0 +1,51 @@
+{
+  "key": "astraea-lightbringer/blood-wayland-kit",
+  "owner": "Astraea-Lightbringer",
+  "repo": "blood-wayland-kit",
+  "path": "",
+  "repo_id": 1518876296,
+  "first_party": false,
+  "name": "blood_wayland_kit",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_wayland_kit.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Small zero-dep Blood 0.0.25 modules, POSIX/D-Bus C23 shims for Wayland/Hyprland, and an honest benchmark vs Qt6/Quickshell",
+  "topics": [
+    "benchmark",
+    "blood",
+    "blood-lang",
+    "c23",
+    "dbus",
+    "desktop-shell",
+    "ffi",
+    "fuzzy-search",
+    "hyprland",
+    "ipc",
+    "linux",
+    "quickshell",
+    "wayland"
+  ],
+  "default_branch": "main",
+  "latest_sha": "72922234e24f483e9568a76567c7944b5d25298c",
+  "latest_commit": 1798682277,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-wayland-kit\n\nSmall, self-contained **Blood `0.0.25`** modules and minimal POSIX / `libdbus-1` C23 shims extracted from an experimental Hyprland Wayland desktop shell, plus an honest field-report benchmark against **Quickshell `0.3.2` (Qt6 `6.12.1`)**.\n\nEverything here is meant to be copied straight into your own Blood project with zero external Blood package dependencies.\n\n## Modules included\n\n| Module | Files | Lines | External deps | Notes |\n|---|---|---:|---|---|\n| **Fuzzy matcher** | `my_fuzzy.blood` | 170 | None (Pure Blood) | Smart-case subsequence scorer, word-boundary/consecutive bonuses, UTF-8/Thai exact byte matching, top-`limit` ranking |\n| **Damped spring solver** | `my_motion.blood` | 119 | None (Pure Blood) | Sub-stepped (`<= 4 ms`) semi-implicit Euler, NaN/Inf-safe, presets (`SPRING_INSTANT`, `SPRING_SNAP`, `SPRING_SETTLE`, `SPRING_OSD_POP`) |\n| **Hyprland UNIX socket IPC** | `my_hypr.blood` + `native/hypr_ipc.c` | 95 + 143 | None (POSIX C23) | Direct `.socket.sock` request/response + non-blocking `.socket2.sock` event stream (replaces `hyprctl` forks) |\n| **Local clock / pid / kill** | `my_sys.blood` + `native/sys_local.c` | 33 + 33 | None (POSIX C23) | `localtime_r` + `strftime`, `getpid`, `kill(pid, SIGTERM)` (replaces `date`/`kill` forks) |\n| **Notifications D-Bus daemon** | `my_notif.blood` + `native/notif_dbus.c` | 54 + 273 | `libdbus-1` | Non-blocking `org.freedesktop.Notifications` server using `DBUS_NAME_FLAG_DO_NOT_QUEUE`, 16-slot ring buffer, `0x1F`-delimited polling |\n\n## Quick usage\n\nCopy only the files you need into your Blood package, rename `namespace blood_wayland_kit`, and wire any C shims you use in `package.blood`:\n\n```blood\nPackage {\n    name: \"your_app\"\n    version: \"0.1.0\"\n    entry: \"your_app.main\"\n    deps: []\n    ffi: .Some { value: Ffi {\n        symbols: [\"bs_hypr_*\", \"bs_sys_*\", \"bs_notif_*\"]\n        linux: Link {\n            c_sources: [\"native/hypr_ipc.c\", \"native/sys_local.c\", \"native/notif_dbus.c\"]\n            include_dirs: [\"native\"]\n            c_flags: [\"-std=c23\", \"-Wall\", \"-Wextra\"]\n            libs: [\"dbus-1\"]\n        }\n    } }\n}\n```\n\nThen provide the corresponding `extern service` hosts in your `main()`:\n\n```blood\nprovide { std.sys.Host, HyprIpcHost, LocalSysHost, NotifDbusHost } {\n    // ...\n}\n```\n\n### Known limitations\n- **`my_notif.blood` / `native/notif_dbus.c`**: intentionally minimal. Implements `GetServerInformation`, `GetCapabilities` (`body`, `persistence`), `Notify`, and `CloseNotification`. Skips `actions`, `hints`, icons, and history.\n- **`my_hypr.blood` / `native/hypr_ipc.c`**: `hypr_ipc_dispatch` sends `dispatch <expr>` directly over `.socket.sock`; adapt the expression format to your Hyprland version/config (e.g. Lua `hl.dsp.*` on Hyprland 0.57+).\n- **Blood version**: tested against **Blood `0.0.25`** (`pkg` syntax and `std.*` APIs may evolve pre-1.0).\n\n---\n\n## Field Report: Experimental Blood `0.0.25` Wayland shell vs Quickshell `0.3.2` (Qt6 `6.12.1`)\n\nMeasured live on the same laptop (**Hyprland `0.57.2`**, Intel iGPU + hybrid NVIDIA dGPU, idle, compositor excluded).\n\n| Metric | Blood (`pkg/ui` + `wgpu-native`) | Blood `wl_shm` OSD (POC, KVM) | Quickshell (Qt6 QML) |\n|---|---|---|---|\n| Single-process RSS | `102.5 MiB` | `11.5 MiB` (vs `138 MiB` wgpu OSD) | `979.9–1,012.0 MiB` |\n| Stack RSS (shell + helpers) | `122.7 MiB` | — | `987.9–1,020.0 MiB` |\n| Stack PSS (excl. shared libs) | `89.2 MiB` | — | `513.7 MiB` |\n| Single-process Private RAM | `73.2 MiB` | — | `428.9 MiB` |\n| Threads / Open FDs | `3` / `42` | — | `58` / `80` |\n| Intel `i915` GPU memory | `220.0 MiB` | `0 MiB` | `193.6 MiB` |\n| Idle CPU (2s / 5s sample) | `0.0%` / `0.6%` | — | `0.0%` / `0.2%` |\n| Binary size | `2.3 MB` | `41 KB` | `11 MB` (excl. QML/plugins) |\n| GPU submit latency (p50) | `0.08–0.27 ms` | — | — |\n\n### Honest caveats & takeaways\n- **Idle CPU is basically a tie.** Once settled, Qt6/QML uses `0.0–0.2%` CPU and Blood uses `0.0–0.6%`. In day-to-day responsiveness on a machine with plenty of RAM, the difference is barely noticeable.\n- **Memory & thread footprint strongly favor Blood** (`~5.8×` lower PSS, `~5.9×` lower private RAM, `3` vs `58` threads), though scope differs hugely: the Blood shell is a minimal core (`22` files / `4,639` lines), while the Qt6 shell is a full desktop suite (`340` files / `54,432` lines) with wallpaper, drawers, dashboard, tray, and settings in one process.\n- **Biggest surprise:** `wgpu-native` pre-allocated **`220 MiB`** of `i915` unified memory — actually `26.4 MiB` *more* than Qt6 (`193.6 MiB`). Swapping just the OSD to a tiny `wl_shm` + `zwlr_layer_shell_v1` renderer dropped RSS from **`138 MiB` → `11.5 MiB` (−91.7%)** and binary size from **`2.3 MB` → `41 KB` (−98.2%)**.\n- **Risk profile differs, not strictly better:** The Qt6 shell has mature Qt foundations and `systemd` auto-restart, while Blood `0.0.25` is tiny and modular (popup crashes don't kill the bar) but pre-1.0 and only tested ~2 days live.\n\n## License\n\nMIT — see [`LICENSE`](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

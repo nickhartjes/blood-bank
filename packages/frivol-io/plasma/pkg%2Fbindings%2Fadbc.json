@@ -1,0 +1,73 @@
+{
+  "key": "frivol-io/plasma/pkg/bindings/adbc",
+  "owner": "frivol-io",
+  "repo": "plasma",
+  "path": "pkg/bindings/adbc",
+  "repo_id": 1513672342,
+  "first_party": false,
+  "name": "plasma.adbc",
+  "version": "0.0.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "plasma.capi",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "A bloody fast dataframe and SQL engine written in Blood, with a Python-native API. Pre-alpha.",
+  "topics": [
+    "arrow",
+    "blood",
+    "dataframe",
+    "delta-lake",
+    "iceberg",
+    "parquet",
+    "python",
+    "query-engine",
+    "sql"
+  ],
+  "default_branch": "main",
+  "latest_sha": "dea6bb7b7a2e7d140ae26a16430c15f8e041feb6",
+  "latest_commit": 1798685505,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/bindings/adbc/README.md",
+  "readme": "# plasma.adbc — the ADBC driver for Plasma\n\n`plasma.adbc` builds `libplasma_adbc` (`.dylib`/`.so`), a self-contained ADBC driver: it links the\nwhole engine in through `plasma.capi` and exports `AdbcDriverInit`, the entry point an\n[ADBC](https://arrow.apache.org/adbc/) driver manager looks up after loading the library. Any ADBC\nclient — dbt Fusion, `adbc_driver_manager` in Python, the Go/Java/.NET bindings — can then run SQL\nagainst Plasma.\n\nStatus: **skeleton** (issue #131). Supported today:\n\n- database/connection/statement init and release (`AdbcDatabase*`, `AdbcConnection*`, `AdbcStatement*`)\n- `AdbcStatementSetSqlQuery` + `AdbcStatementExecuteQuery` for `SELECT`, run via `plasma_sql_open`;\n  the query request carries the file tables of the connection's session, so it reads the `.parquet`\n  tables of the database's `uri` directory\n- `AdbcStatementExecuteUpdate` semantics (ExecuteQuery with `out = NULL`): DDL and DML on the\n  connection's session — `CREATE TABLE AS`, `INSERT`, `COPY` — via `plasma_adbc_session_exec`, with\n  `rows_affected`\n- parameter binding: `AdbcStatementBind`/`AdbcStatementBindStream` with `$n` and `?` placeholders\n  (rewritten into SQL literals by `plasma.capi.substitute_parameters`, one query run per bound row) and\n  `AdbcStatementGetParameterSchema` (one nullable text field per parameter), via the\n  `plasma_adbc_params_*` and `plasma_adbc_session_query` calls\n- bulk ingest: the `adbc.ingest.target_table` / `adbc.ingest.mode` options (create/append/replace/\n  create_append) with a bound batch or stream, via `plasma_adbc_session_ingest`; `NOT_FOUND` for\n  append to a missing table, `ALREADY_EXISTS` for create over an existing one\n- connection metadata over that session: `ConnectionGetInfo` (static driver info, built in C including\n  the dense-union `info_value`), `ConnectionGetObjects` (the ADBC catalog hierarchy, with depth and\n  pattern filters), `ConnectionGetTableSchema` (NOT_FOUND for a missing table) and `ConnectionGetTableTypes`,\n  answered by the `plasma_meta_*` calls of `plasma.capi`\n- `ConnectionGetStatistics` (row count always; null count, distinct count and min/max from a Parquet\n  footer for file tables; empty with the full schema when no table matches) and\n  `ConnectionGetStatisticNames`, answered by `plasma_meta_statistics` as flat rows that the driver nests\n  into the ADBC statistics schema in C (the dense-union value column again, which the engine cannot build)\n- options stored on the database/connection/statement, with all the `GetOption`/`GetOptionBytes`/\n  `GetOptionInt`/`GetOptionDouble` and typed `SetOption*` callbacks; unknown keys answer `NOT_FOUND`\n- cancel: `ConnectionCancel`/`StatementCancel` mark the connection's session cancelled\n  (`plasma_session_cancel`); a statement fails with a `cancelled` error when it starts after the\n  cancel, and a running result stream fails between its batches\n- results as an `ArrowArrayStream` (Arrow C Stream Interface), one record batch per `get_next`\n- errors as `AdbcError` messages with a SQLSTATE and vendor code (missing object `42P01`, syntax error\n  `42601`, missing column `42703`, duplicate `42P07`, cancelled `57014`, internal `XX000`);\n  ADBC API versions 1.0.0 and 1.1.0\n\nNot yet: `ReadPartition`, partitions and Substrait (all answer `NOT_IMPLEMENTED` cleanly), and the\nengine-level type gaps (TIME literals, bit strings, list literals). Autocommit is always\non; `ConnectionCommit`/`ConnectionRollback` are no-ops. Database options: `uri` is\nthe session's data directory (its `.parquet` files are the connection's tables), `username`/`password`\nare stored and readable; connection options `adbc.connection.autocommit` and `adbc.connection.readonly`\nmust be `true`/`false` (defaults `true`/`false`); statement options are the `adbc.ingest.*` keys;\nanything else returns `ADBC_STATUS_NOT_FOUND`.\n\n## Build\n\n```sh\njust build-adbc\n# or directly:\nblood build plasma.adbc --emit cdylib -o build/libplasma_adbc.dylib   # .so on Linux\n```\n\n## Use\n\nPoint a driver manager at the library; the entry point defaults to `AdbcDriverInit`:\n\n```python\nfrom adbc_driver_manager import dbapi\n\nwith dbapi.connect(driver=\"build/libplasma_adbc.dylib\") as conn:\n    with conn.cursor() as cur:\n        cur.execute(\"SELECT 1 + 1 AS two\")\n        print(cur.fetchall())            # [(2,)]\n        cur.execute(\"SELECT ...\")\n        table = cur.fetch_record_batch().read_all()   # pyarrow.Table\n```\n\n## Smoke test\n\n```sh\njust adbc-smoke          # builds, then drives AdbcDriverInit through ctypes and reads the stream\n# with the real driver manager as well:\nuv run --no-sync --with adbc-driver-manager python scripts/adbc_smoke.py\n```\n\n## Validation-suite gaps\n\n```sh\njust adbc-validation     # probes every feature area of the ADBC validation suite and prints a\n                         # supported/gap table (needs adbc-driver-manager + pyarrow via uv --with)\n```\n\nThe full [adbc-drivers/validation](https://github.com/adbc-drivers/validation) suite is not vendored\nyet; `scripts/adbc_validation.py` is the interim gap list (issue #131). The user-facing page is\n[docs/user-guide/adbc.md](../../../docs/user-guide/adbc.md).\n\n## Layout\n\n- `package.blood` — package manifest; the `Ffi` block compiles `driver.c` and exports `AdbcDriverInit`.\n- `lib.blood` — the `plasma_adbc_*` C ABI the driver shim calls: `AdbcDriverInit` (forwards to C), driver\n  and engine versions, `plasma_adbc_open` (one SQL query via `plasma.capi.open_result`, with the\n  connection's session handle for its file tables), `plasma_adbc_session_open` / `plasma_adbc_session_close`\n  (the connection's session), `plasma_adbc_session_cancel` / `plasma_adbc_session_cancelled` (cancel),\n  `plasma_adbc_meta_objects` / `plasma_adbc_meta_table_types` / `plasma_adbc_meta_table_schema` /\n  `plasma_adbc_meta_statistics` (the metadata calls, including GetStatistics), `plasma_adbc_params_open` /\n  `plasma_adbc_params_stream_open` / `plasma_adbc_params_push` / `plasma_adbc_params_close` (bound\n  parameters), `plasma_adbc_session_query` / `plasma_adbc_session_exec` / `plasma_adbc_session_ingest`\n  (session-backed statements with parameters, and bulk ingest), `plasma_adbc_params_schema`\n  (GetParameterSchema), `plasma_adbc_result_schema` /\n  `plasma_adbc_result_next` / `plasma_adbc_result_close`, and the `plasma_adbc_release_schema` /\n  `plasma_adbc_release_array` callbacks that exported Arrow structs carry.\n- `driver.c` — the ADBC driver itself: the `AdbcDriver` table, database/connection/statement state (with\n  bound-parameter handles and a key-value option store per object), the `ArrowArrayStream` over an open\n  result handle (which also polls the session's cancel flag between batches), a one-shot\n  `ArrowArrayStream` over one exported batch (metadata, parameterized queries, empty ingest results),\n  the static `GetInfo` and `GetStatisticNames` results built as Arrow C Data Interface structs, and the\n  `GetStatistics` result nested in C from the engine's flat rows (the engine has no union arrays, so the\n  driver makes the dense-union value column itself). Errors carry a SQLSTATE and a vendor code mapped\n  from the ADBC status and the engine's message.\n- `adbc.h` — vendored from\n  [apache/arrow-adbc](https://github.com/apache/arrow-adbc), tag `apache-arrow-adbc-25`, commit\n  `1f9f5540dbcb695c540dfcdafeea421c7d94adb1`, file `c/include/arrow-adbc/adbc.h` (Apache-2.0). To\n  update, replace the file from that repo at the new pin and record the pin here.\n\nQueries cross into C only as opaque `u64` handles, `[u8]` slices and out-params; all ADBC and Arrow\nstructs live in `driver.c`, and everything the engine does stays in Blood.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "key": "juanpalopez/aortix_async",
+  "owner": "juanpalopez",
+  "repo": "aortix_async",
+  "path": "",
+  "repo_id": 1518797775,
+  "first_party": false,
+  "name": "aortix_async",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "aortix",
+      "source": "git",
+      "url": "https://github.com/pichxyaponn/aortix.git",
+      "tag": "v0.5.1",
+      "branch": null,
+      "rev": null,
+      "path": "packages/aortix",
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Scheduler",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "cardio",
+      "source": "git",
+      "url": "https://github.com/juanpalopez/cardio.git",
+      "tag": "v0.1.0",
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Net",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "aortix apps whose host routes wait, as async fns on Cardio (Blood)",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "89547bccb1f6d5bf90cb1218b1def0c2de085137",
+  "latest_commit": 1798675820,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# aortix_async\n\nA server for [aortix](https://github.com/pichxyaponn/aortix) apps whose `.host_*` routes wait: for a database, another server or a timer. Such a route is an `async fn` on [Cardio](https://github.com/juanpalopez/cardio), and thousands of them can wait at once without holding up anything else.\n\nWith `aortix.serve`, a `HostHandler` runs on its worker's event loop, so one that waits holds up every other connection of that worker. If your routes never wait, use `aortix.serve`: you gain nothing here.\n\nEarly days: this needs Blood 0.0.28, aortix 0.5.1 and Cardio 0.1.0, and all of them still change often.\n\n## Install\n\nThere is no release yet, so pin a commit. In your package, with the newest commit of this repository in place of `<commit>`:\n\n```sh\ncaps=Clock,Fs,Net,Process,Scheduler,Stdio\nblood pkg add github:pichxyaponn/aortix@v0.5.1 --path packages/aortix --caps $caps\nblood pkg add github:juanpalopez/cardio@v0.1.0 --caps Clock,Net,Scheduler\nblood pkg add github:juanpalopez/aortix_async --rev <commit> --caps $caps\n```\n\nYour package names all three because your code uses all three. Add `aortix_async` last. `async fn` needs Cardio's translator, the command `cardio-await`. Install it once on each computer:\n\n```sh\nblood pkg fetch && sh \"$(blood pkg info cardio | sed -n 's/^ *cached: //p')/install-await.sh\"\n```\n\n## Use\n\nPut this in `main.ablood`, in a package whose `entry` is `hello.main`:\n\n```blood\nnamespace hello\n\nconst USER: u64 = 1\n\nasync fn user(ctx: aortix.HostCtx) -> aortix.Res needs { std.sys.Clock } fails { aortix.HttpError } {\n    let id: u64 = ctx.param_u64(\"id\") ?? fail .BadRequest { msg: \"the id is a number\" }\n    await cardio.sleep(std.time.seconds(1))\n    aortix.text(\"user $id\")\n}\n\n/// Every handler that a route may start.\npub async enum Handler { user }\n\nlayer Routes: aortix.AppFactory {\n    fn build() -> aortix.App<()> {\n        aortix.App.new()\n            .static_text(\"/\", \"hello\")\n            .host_get(\"/users/:id\", USER)\n    }\n}\n\npub fn main() fails { std.sys.IoError, std.Malformed } {\n    provide { std.sys.Host, std.tasks.PoolTasks, aortix.AccessLogger.None, aortix.HostHandler.None, Routes } {\n        aortix_async.serve<Handler>(\n            \"127.0.0.1:3000\",\n            4,\n            { tag, ctx => if tag == USER { .Some(user_handler(user(ctx.clone()))) } else { .None } },\n            { move h, mut cx => cardio.settle(try handler_step(move h, mut cx)) },\n            { move h, mut cx => handler_cancel(move h, mut cx) },\n        )?\n    }\n}\n```\n\n```sh\ncardio-await run --release hello.main\ncurl localhost:3000/users/1\n```\n\n- `serve` takes the address, the number of workers, and three functions. The first starts the handler for a route's tag; the other two pass on to what `cardio-await` writes for the `async enum`.\n- Where the first function gives `.None`, your `HostHandler` answers, as in `aortix.serve`.\n- Blocking code in an `async fn` still holds up its worker. Cardio can [run it on another thread](https://cardio.bloodpkgs.org/).\n\n[`examples/async_api`](examples/async_api/main.ablood) also shares data between handlers, and calls another server with a time limit.\n\n## What works\n\nAs in `aortix.serve`: hooks, rate limits, `422` validation, CORS, `.on_error`, compression, access logs, OpenAPI docs, pull streams, the timeouts and limits of `AppConfig`, and a graceful stop on `SIGINT` and `SIGTERM`.\n\nNot here:\n\n- Live `SseHub` subscriptions and WebSockets are answered with `503`, and `.with_sse_publish` reaches nobody.\n- The app has no state of its own (`App<()>`), as with several workers in aortix. Share data with the handlers as the example does.\n\n## How fast\n\nMeasured with aortix 0.4.2 and 4 workers on 4 CPUs, with the load from the same machine (Linux x86_64):\n\n| | `aortix.serve` | `aortix_async.serve` |\n|---|---|---|\n| Requests that each wait 1 s | 40 take 10.0 s | 4,000 take 1.7 to 2.0 s |\n| `GET /` while 40 of those run | up to 9.8 s | under 1 ms |\n| Static route, requests/s | 239,000 to 266,000 | 240,000 to 255,000 |\n| Dynamic route, requests/s | 257,000 to 277,000 | 250,000 to 265,000 |\n| `HostHandler` route that doesn't wait, requests/s | 260,000 to 268,000 | 225,000 to 251,000 |\n\nThe last three rows are three short `wrk` runs each, so take them as rough.\n\n## Working on it\n\n```sh\nblood pkg fetch\nblood check\nblood test --timeout 20\nblood lint\ncardio-await --check\nsh scripts/check_readme.sh\n```\n\n`src/conn.blood` is one connection, `src/serve.blood` the server around it. Edit `examples/async_api/main.ablood`, not the `main.blood` beside it: `cardio-await` writes that one. `scripts/check_readme.sh` builds and runs the program above in a new package that fetches the last commit, as a user would.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "juanpalopez/aortix_async/examples/async_api"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,80 @@
+{
+  "key": "danjdewhurst/redweft/redweft-images",
+  "owner": "danjdewhurst",
+  "repo": "redweft",
+  "path": "redweft-images",
+  "repo_id": 1514349722,
+  "first_party": false,
+  "name": "redweft.images",
+  "version": "0.1.0-beta.3",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "svg",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A web framework for Blood. Build websites and APIs, then test routes without starting a server.",
+  "topics": [
+    "blood",
+    "developer-tools",
+    "web-framework",
+    "server-side-rendering",
+    "mcp",
+    "openapi",
+    "static-site-generator"
+  ],
+  "default_branch": "main",
+  "latest_sha": "02a879ce2c8c10095dd07b109b2e7a5bd99bfe63",
+  "latest_commit": 1798681401,
+  "versions": [],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "redweft-images/README.md",
+  "readme": "# Responsive images, social cards and icons\n\nAdd `Dep { name: \"redweft.images\", caps: [] }` to an application in the Blood 0.0.25 workspace. The package works in memory. The application chooses which files to read and publish.\n\n## Render a responsive image\n\nPass local PNG or JPEG bytes to [`responsive`](src/responsive.blood). This fragment uses an opaque image at least 1280 pixels wide. It creates three WebP files and three JPEGs. Add `Dep { name: \"html\", source: .Blood, caps: [] }` to use the typed markup.\n\n```blood\nlet options = redweft.images.ResponsiveOptions {\n    width: 640, widths: [320, 640, 1280],\n    format: .Jpeg, preferred: .Some(.Webp), priority: true,\n}\nlet art = redweft.images.responsive(bytes, options) { _ => .None }?\nlet picture = art.render(\"Two sails off Cape Finch\")\nfor file in move art.files { site.asset(file.path, move file.bytes)? }\n```\n\nInsert `picture` in a typed HTML template. Omit `preferred` for an `img` alone. The default format is lossless WebP. PNG preserves transparency too. JPEG uses quality 82 and rejects an alpha channel. Supply the alternative text each time you call `render`, with an optional title as the second argument. Use empty text only for decoration.\n\nChoose one to eight strictly increasing candidate widths. Include the fallback `width`. Set `crop` to `.Some(Rect { x, y, w, h })` in source pixels to crop before resizing. No width may exceed the crop. The renderer rounds the height to the nearest pixel with a minimum of one. The default `sizes` assumes a full-width column capped at the fallback width. Override it to match the layout. Set `priority` on the main image for eager loading, synchronous decoding and high fetch priority. Other images load lazily and decode asynchronously.\n\nLimit reads to `MAX_SOURCE_BYTES` (8 MiB). The decoder accepts still images up to 4,194,304 pixels, 4096 pixels per side and 256 chunks. Use source pixel coordinates. The decoder does not apply EXIF orientation. An `ImageDiagnostic` gives a stable code and a correction. See the [codec and cache tests](src/responsive_tests.blood).\n\n### Reuse encoded files\n\nThe callback receives a root-relative output path. Return `.None` for a miss. On a miss, save `file.cache_record()` under that key in a private cache. Return the record on later calls. Only publish `file.bytes`. A warm call still validates and decodes the source. It skips resizing when all formats for a width are present and skips encoding on each hit. A damaged or swapped record counts as a miss. Use a trusted cache directory.\n\nThe key includes the source bytes, crop, width, format and a recipe version. Changing alternative text, title, priority or sizes leaves the files reusable. Adding a new width leaves existing widths reusable. The application controls cache lifetime and should register each public file once.\n\n## Render artwork\n\nFor [colour emoji](../redweft-shaping/README.md#paint-colour-emoji), rasterise the SVG first. Then call [`paint_bitmaps`](src/bitmap.blood) with the positioned PNGs and pixel offsets. It resizes each image, clips it to the card and composites its alpha over the destination. All images are decoded before the first write.\n\nUse this fragment inside a function that propagates `svg.Error`, `image.Error` and `std.Malformed`. To encode the card, also add `Dep { name: \"image\", source: .Blood, caps: [] }`.\n\n```blood\nlet mark = r#\"<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"navy\"/></svg>\"#\nlet app = redweft.images.icon(mark, 512, true)?\nlet ico = redweft.images.favicon(mark)?\nlet canvas = redweft.images.social_card(r#\"<svg viewBox=\"0 0 1200 630\"><rect width=\"1200\" height=\"630\" fill=\"navy\"/></svg>\"#)?\nlet png = image.png_encode(canvas)?\n```\n\n- `icon` returns PNG bytes for a white square of 1 to 2048 pixels per side. Start the source with `<svg viewBox=\"…\">` and omit root width and height. Set the third argument to `true` for maskable icon margins.\n- `favicon` returns ICO bytes containing 16, 32 and 48 pixel PNGs. It preserves transparency.\n- `social_card` returns a 1200 × 630 RGBA image. Before encoding, use `place_crop(mut canvas, dest, source, crop)?` to resize a source region into a destination rectangle. Both rectangles use `redweft.images.Rect { x, y, w, h }` in pixels. The function replaces pixels including alpha. Each image must have at most 16,777,216 pixels. Invalid rectangles fail before the canvas changes.\n\nSee the [pixel and container tests](src/images_tests.blood) for examples.\n\n## Decode a TrueType font\n\nPass the bytes of a local TrueType file to [truetype](src/font.blood) once per typeface. The application reads the file and handles `std.Malformed`. Reuse the decoded face for every card.\n\n```blood\nlet face = redweft.images.truetype(bytes)?\nlet font = redweft.images.text_font(face)\nlet rows = redweft.images.wrap_text(font, face, \"A guide to paper\", 64, 1040, 3)\nlet doc = r#\"<svg viewBox=\"0 0 1200 630\">\"#\nfor i in 0u64..rows.len() {\n    redweft.images.text_line(mut doc, font, face, rows[i], 80, 140+80*i.to_i64(), 64, 0, \"202020\", true)\n}\ndoc.push(\"</svg>\")\nlet card = redweft.images.social_card(doc)?\n```\n\nThe reader supports standalone SFNT files with TrueType outlines, Unicode cmap formats 4 and 12, short and long loca tables, and shared horizontal advances. It renders simple outlines and nested components with XY offsets and affine transforms. It uses the first supported horizontal GPOS kern pair adjustment or legacy horizontal kern pairs when no supported GPOS table is available. The layout callbacks, `font_kern` and `vertical_bounds` use thousandths of an em. `glyph_id` returns zero for missing characters.\n\nUse TTF files or first expand a TrueType WOFF2 file with [redweft.woff2](../redweft-woff2/README.md). The reader does not decode WOFF1, collections or CFF outlines. It does not apply hinting, complex shaping or automatic fallback. A point-attached component fails the whole decode. The reader limits input and total SVG path data to 32 MiB each. Per glyph it allows eight levels of nesting, 256 components including the root and 16,384 points.\n\n## Select a variable font instance\n\nPass decoded TrueType bytes to [font_axes](src/axes.blood) to discover each axis's four-character tag, minimum, initial value and maximum. A static font returns an empty list. To select a weight of 700 on a font that supports it, use this in place of the `truetype` call above.\n\n```blood\nlet axes = Map.new<str, f64>()\naxes.insert(\"wght\", 700.0)\nlet face = redweft.images.variable_truetype(bytes, axes)?\n```\n\nSet multiple tags in the same map to combine axes. Unspecified axes keep their initial values. Unknown tags and out-of-range values fail with `std.Malformed`. An empty map retains the ordinary TrueType path.\n\nThe reader applies `fvar` ranges, optional version 1 or 2 `avar` remapping and [gvar deltas](src/gvar.blood) to outlines and component positions. It interpolates unspecified contour points. Version 2 can adjust one axis based on the others. The reader evaluates all adjustments against the same intermediate location. `normalized_axes(bytes, axes)` returns coordinates in font axis order on the 2.14 grid. Use [redweft.shaping](../redweft-shaping/README.md) for CFF2 outlines or complex text layout.\n\n### Read instance metrics\n\nThe selected coordinates also control spacing. The [variation store](src/variation_store.blood) combines region contributions before rounding. The layout functions use the resulting advance and kerning automatically.\n\n- [HVAR](src/hvar.blood) supplies horizontal advance adjustments when present. Otherwise the reader uses the horizontal phantom points. Explicit left and right side-bearing maps override values derived from the varied outline.\n- [GPOS](src/kerning.blood) uses GDEF variation indices for the first glyph's horizontal advance in explicit and class pairs. The reader uses the first supported match. It does not run a full shaping engine or apply pixel-specific device corrections.\n- [MVAR](src/mvar.blood) adjusts global metrics by registered tag. Examples include typographic ascent (`hasc`), x-height (`xhgt`), cap height (`cpht`) and underline thickness (`unds`). A missing field returns `.None`. The caller chooses how to use these values for line spacing and decoration.\n\n```blood\nlet id = redweft.images.glyph_id(face, 65)\nlet spacing = redweft.images.horizontal_metrics(face, id)\nlet underline = redweft.images.font_metric(face, \"unds\")\nlet units = redweft.images.units_per_em(face)\n```\n\n`spacing` contains an optional record with `advance`, `left` and `right`. These values and the underline thickness are in original font units. Multiply by the pixel size and divide by `units` to convert them to pixels.\n\n## Supply custom font callbacks\n\nSupply a [TextFont](src/text.blood) and the data its callbacks read. Use this interface for fonts decoded by the application. Return a glyph ID for each Unicode scalar, advances and pair kerning in thousandths of an em, and trusted SVG path data with positive Y pointing up. Set `path_units` to the outline units per em. It defaults to 1000.\n\nUse `wrap_text` for a limited number of lines or `shorten_text` for a single line with an ellipsis. Append outlines to an open SVG with `text_line`. Supply a six-digit hexadecimal colour without a leading hash. Close the SVG before calling `social_card`. The [synthetic font tests](src/text_tests.blood) show the callback signatures and line breaks.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "danjdewhurst/redweft/redweft-shaping",
+    "danjdewhurst/redweft/tests"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,100 @@
+{
+  "key": "jamesthelivingplanet/marduk",
+  "owner": "jamesthelivingplanet",
+  "repo": "marduk",
+  "path": "",
+  "repo_id": 1519140894,
+  "first_party": false,
+  "name": "marduk",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "marduk.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A Commander deck tool for AI agents. UTCP and MCP on one port. Written in Blood.",
+  "topics": [
+    "agents",
+    "blood-lang",
+    "commander",
+    "magic-the-gathering",
+    "mcp",
+    "utcp"
+  ],
+  "default_branch": "main",
+  "latest_sha": "fb3cc56c75f10be650db7c08fe2ef598f9bfdddb",
+  "latest_commit": 1798700466,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Marduk\n\n**A Commander deck tool for AI agents. Save a decklist, ask questions about it, get numbers that code computed. Written in Blood.**\n\n`Blood 0.0.23` · `pre-alpha language` · `UTCP + MCP` · `one binary` · `SQLite`\n\nMarduk saves Commander decklists, caches [Scryfall](https://scryfall.com/docs/api) card data per card (shared by every deck), and answers small\nquestions about a deck as tools: mana curve, color pips and identity, lands, commander legality. **Code computes every number; the agent only\nexplains them.** It also serves a self-contained web page per deck for studying the cards.\n\nIt speaks two tool protocols on one port, with the same six tools in both: **UTCP** (`GET /utcp`, `POST /tools/<name>`) and **MCP** (`POST /mcp`).\n\n> **Honest note:** Blood is a pre-alpha language and its standard library is unaudited. Marduk listens on `127.0.0.1` only and has no login:\n> put a private network or a proxy in front of it, never the open internet.\n\n## Tools\n\n| Tool | Arguments | Answers |\n|---|---|---|\n| `save_deck` | `decklist`, optional `name`, optional `deck_id` | `deck_id`, curve, colors, lands and commander legality. With `deck_id` it replaces that deck's list (new list version, new snapshot) |\n| `get_curve` | `deck_id` | mana value counts of nonland cards, average mana value |\n| `get_colors` | `deck_id` | color pips, hybrid/Phyrexian buckets, color identity per color, commander identity, off-identity cards |\n| `get_lands` | `deck_id` | land count, modal double-faced spell-lands counted apart, basics by name, nonbasics, lands by type line |\n| `list_decks` | none | saved decks, their list version and last snapshot date (no Scryfall access) |\n| `delete_deck` | `deck_id` | **does not delete.** Returns the deck's name, commanders, card count and `view_url`; the agent tells the user to press *Delete deck* on the page |\n\nEvery deck reply carries a `view_url`. `save_deck` takes its arguments in a `body` object (the decklist is too long for a URL); the other tools\ntake flat arguments (`deck_id`). Plain query-string arguments work for all of them.\n\n## Quick start\n\n```sh\nblood test && blood check && blood lint\nblood build marduk.main -o marduk      # needs Blood 0.0.23 (see package.lock) and clang + lld\n./marduk                               # listens on 127.0.0.1:8491\nexamples/save-example.sh               # saves examples/example-deck.txt and prints the deck page link\n```\n\n`marduk.service` is a systemd user unit template (copy it to `~/.config/systemd/user/`, adjust `ExecStart`).\nSettings are environment variables:\n\n| Variable | Default | |\n|---|---|---|\n| `MARDUK_DB` | `~/.local/share/marduk/marduk.db` | SQLite file: one row per card, shared by all decks |\n| `MARDUK_TAILSCALE` | on | `off` skips all Tailscale sharing (see below) |\n| `MARDUK_TAILNET_PORT` | unset | share the whole service on this one tailnet port (see below) |\n\n## UTCP and MCP\n\n- **UTCP:** `GET /utcp` serves the manual; each tool is `POST /tools/<name>` with a JSON body.\n- **MCP:** `POST /mcp` speaks MCP over streamable HTTP (stateless: one JSON answer per POST, no session; `GET` and `DELETE` answer `405`). The\n  server name is `marduk`, with the same six tools, names, descriptions and input schemas as `/utcp`: both are built from one list (`specs()` in\n  `manual.blood`). Tool failures come back as MCP tool errors (`isError: true`).\n\nNeither endpoint has a token of its own: who can reach the port is the network's job.\n\n## Decklist format\n\n`1 Card Name` per line (also `1x`, a bare name, a trailing `(SET) 123`, `*F*`). The commander (two for partners) goes under a\n`Commander` header (ends at a blank line or the next header), or carries `*CMDR*` or `[Commander]` at the end of its line.\nSideboard, maybeboard and companion sections are counted and ignored. Lines that can't be read come back in `unparsed_lines`.\n`examples/example-deck.txt` shows the shape.\n\n## Deck page\n\nEvery reply's `view_url` (`http://127.0.0.1:8491/decks/<deck_id>`) is one self-contained HTML page (about 60 KB for 100 cards, no libraries).\nCards show as Scryfall images (lazy-loaded; offline they fall back to a text face). Hover tilts a card with a holographic shine, cards can be dragged\naround (Reset layout puts them back), and a click opens a large view with flip for double-faced cards and prev/next. A Categories / Whole deck switch\ngroups the cards (creatures, instants, sorceries, artifacts, enchantments, planeswalkers, lands) or shows one grid with the commander first. A panel\nshows the curve, pips, lands and commander checks from the same code-computed numbers, with the \"cards as of\" date. Incomplete decks show a banner,\nthe snapshot's numbers labelled with their list version, and the unknown cards as dashed placeholders.\n\nDeleting a deck is the person's action: the page's *Delete deck…* button opens a confirm dialog and then calls `POST /decks/<id>/delete` (it needs\nthe `X-Marduk: delete` header, which a cross-site form post can't send). The agent's `delete_deck` tool only describes the deck. Cards stay cached.\nAnyone who can open a deck page can delete that deck.\n\n## Sharing on Tailscale (optional)\n\nOn start the service runs `tailscale serve --bg --https=8491 --set-path=/decks http://127.0.0.1:8491/decks`, so deck pages open for everyone on the\ntailnet at `https://<machine>.<tailnet>.ts.net:8491/decks/<deck_id>` (tailnet only, never Funnel). Only `/decks/...` is proxied; the tool endpoints\n(`/tools/*`, `/mcp`, which write), the manual and `/healthz` stay on loopback. `view_url` is the tailnet URL when the share worked and the loopback URL\notherwise. `MARDUK_TAILSCALE=off` skips all of this. The serve entry stays when the service stops; remove it with\n`tailscale serve --https=8491 --set-path=/decks off`.\n\nTo let remote agents call the tools, set `MARDUK_TAILNET_PORT=<port>`: the service then runs `tailscale serve --bg --https=<port> http://127.0.0.1:8491`,\nso the **whole** service (pages, `/utcp`, `/tools/*`, `/mcp`) is on that one tailnet port, and page links and the manual's tool URLs use that address.\nThe tools write (`save_deck` replaces decks), so who may reach that port is the Tailscale ACL's job.\n\n## How it behaves\n\n- Scryfall `POST /cards/collection`, up to 75 cards per request, 100 ms between requests, `User-Agent` and `Accept` set.\n- Only cards not in the cache are fetched. A cached card older than 30 days is fetched again the next time a deck using it is asked about (best\n  effort: if Scryfall can't be reached the old copy is used, `cards_as_of` shows its age and the reply says so).\n- No queue. A card that can't be fetched is `not_fetched` and tried again on the next request. A name Scryfall doesn't know is `not_found`.\n- Scryfall down: answers come from the cache; legality is only \"as of\" the oldest cache date among the deck's cards. If some cards are unknown the\n  reply is `status: incomplete`: the last saved snapshot with its date and list version, plus `unknown_cards`. A deck with no complete snapshot gets no numbers.\n- Pips are counted from the front face (both halves of split cards). Generic, `X` and snow symbols are not pips. Commanders are listed apart and\n  excluded from the curve, pips and land counts.\n- Requests to Scryfall time out after about 12 s (3 s to connect). Double-faced and split cards are looked up by front-face name (`Fire`), because\n  Scryfall's collection endpoint does not know `Fire // Ice`.\n\n## Tests\n\n`blood test`: 30 unit tests, all in memory (a stubbed HTTP client stands in for Scryfall, SQLite runs in memory). `NOTES.md` is a friction log of\nBlood 0.0.23 surprises met while building this.\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

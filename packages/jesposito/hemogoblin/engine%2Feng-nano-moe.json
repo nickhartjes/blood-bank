@@ -1,0 +1,97 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-nano-moe",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-nano-moe",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "nanomoe",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "forward",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-forward",
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "weights",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-weights",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "quant",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-quant",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "gguf",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "A local model server written from the ground up in Blood. Runs GGUF models on CPU or NVIDIA GPU, and includes a manager that swaps other model servers on one card.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference"
+  ],
+  "default_branch": "main",
+  "latest_sha": "af2e957d07cc75cd6e00a43d633b02c557ab6344",
+  "latest_commit": 1798701023,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-nano-moe/README.md",
+  "readme": "# nanomoe\n\nNano's latent shortcut mixture-of-experts feed-forward (the Nano architecture notes, sections \"Shortcut MoE\" and\n\"Graph rules for parity\"). One token per call, `f32` slices in and out, nothing kept between\ntokens, no file I/O. CPU only.\n\nIt takes two inputs, both already read from the streams and RMSNormed by the caller:\n`x_sc` from the streams before the attention write (`hc_moe_read`, `ffn_pre_exp_norm`) and\n`x_sh` from the streams after it (`hc_ffn_read`, `ffn_norm`).\n\n1. Router: `p = sigmoid(ffn_gate_inp . x_sc)`. The `used` experts with the highest\n   `p + exp_probs_b.bias` are chosen, equal ranks going to the lower id. Each weight is the\n   expert's own `p` times `scale` over the sum of the chosen `p`. The bias ranks and never\n   weights.\n2. Routed branch: `z = ffn_latent_down . x_sc`. Each chosen expert gives\n   `down_e . act(up_e . z)`; these are summed by weight, RMSNormed with `ffn_routed_norm`\n   and projected back with `ffn_latent_up`.\n3. Shared branch: `ffn_down_shexp . act(ffn_up_shexp . x_sh)`.\n4. `out` is the sum of the two branches. `act(x)` is `max(16 * tanh(x / 16), 0)` squared.\n\n## API\n\n```blood\nlet s = nanomoe.Scratch.new()                        // buffers, sized on first use\nlet c = nanomoe.Config { used: 10, scale: 3.16, eps: 1.0e-5 }\nnanomoe.moe(m, c, x_sc, x_sh, mut s, mut out, workers)       // s.order, s.weights: the route taken\nnanomoe.moe_all(m, c, x_sc, x_sh, mut s, mut out, workers)   // several tokens, same floats\n```\n\n- `Moe<M> { router, bias, latent_down, latent_up, routed_norm, up, down, shared_up,\n  shared_down }`: every matrix is an `M: forward.Mat`. `up` and `down` are the `*_exps` banks\n  as one matrix each with the expert dimension folded into the rows, which is GGUF's byte\n  order: expert `e` is rows `[e * ff, (e + 1) * ff)` of `up` and rows\n  `[e * latent, (e + 1) * latent)` of `down`. From a file that is\n  `quant.experts(model, name)?.folded()`. Every row range stays inside one expert.\n- `s.order` holds the chosen expert ids, best ranked first, and `s.weights` their weights.\n  `moe_all` does not keep routes.\n- `route(mut probs, bias, scale, mut order, mut weights)` is the router on its own: logits in,\n  probabilities left in place.\n- `activation(x)` is the activation on its own.\n- `workers` splits a product by row, and `moe_all` splits tokens, over at most `MAX_WORKERS`\n  (4) threads. Results are the same floats on any count.\n- Shapes are `requires` contracts, as in `q4moe`: a wrong shape traps.\n\n## Checks\n\n```sh\nexport BLOOD_JOBS=4 BLOOD_THREADS=4 BLOOD_NO_VERDICT_CACHE=1\nexport NANO_REF=$PWD/../models/ref-nano\nexport NANO_QUANT_REF=$PWD/../models/ref-nano-quant\nblood check . && blood lint . && blood test . --show-output\n```\n\nWithout the variables a missing fixture folder skips its test.\n\n- `nanomoe_tests.blood`: the activation, a router case where the bias changes the ranking\n  but not the weights, and one token through a two-expert block with non-unit routed norm\n  weights, each with the arithmetic in comments.\n- `reference_tests.blood`, against the Strata CPU oracle (commit 03bfd7fa) taps in\n  `models/ref-nano`, blocks 2 and 3, twelve tokens, eight experts, two used: `x_sc` and `x_sh`\n  in; `r_prob`, `expert_ids` (identical, in order), `expert_weights`, `z_in`, `z_routed`,\n  `h_sh`, `u_shared`, `u_routed` and the sum within 1e-5; `route` alone from `r_logits`; one\n  expert's `o_e`; a twelve-row `moe_all` on four threads equal to the twelve steps; folded\n  `quant.Experts` banks equal to decoded rows.\n- Negative controls: a zero router bias changes the chosen experts on some token of each\n  block; swapped inputs, scale 1 and one used expert each miss the tolerance; a plain squared\n  ReLU and unit norm weights miss the hand-worked values.\n\n- `quant_tests.blood`, against the same oracle on `models/ref-nano-quant` (256 wide, latent\n  256, expert banks IQ2_XXS and IQ2_XS in block 2, IQ3_XXS and IQ2_S in block 3, the other\n  matrices BF16, Q4_K, Q8_0, IQ3_S and IQ4_XS, `ffn_routed_norm` alternating 0.5 and 2):\n  expert ids identical, `expert_weights`, `z_in`, `z_routed`, `z_norm` (norm weights\n  included), `u_shared` and the sum within 1e-5 through mapped views; `moe_all` equal to the\n  steps. Controls: unit routed-norm weights, and the two banks swapped.\n- `timing_tests.blood`: off unless `NANO_TIMING=1`. Real shapes (3072 wide, latent 768,\n  expert width 4096, 512 experts, 10 used) with made-up weights as mapped `quant.Matrix`\n  views: F32 everywhere, then the expert banks in each kind Nano uses for them (IQ2_XXS,\n  IQ2_XS, IQ3_XXS, IQ2_S, IQ3_S, IQ4_XS). The banks hold four distinct experts repeated, so\n  the cost of reading ten cold experts out of 30 GiB is not in the numbers. Checks finite\n  output and that steps, row-split and token-split runs give the same floats, and prints ms\n  per token. Run it with `--release`. One run on a machine at load 34 under `nice -n 15`,\n  one block: 34 to 71 ms a token on one thread depending on the bank kind, 15 to 27 ms with\n  rows on four threads, 11 to 25 ms a token for four tokens across four threads.\n\n## Not tested\n\n- Any real Nano weight, and parity at 512 experts or ten used: the fixture has eight experts,\n  two used. The timing test uses the real counts with made-up weights.\n- Strata's oracle has no routed-norm weights of its own. The quantised fixture folds them\n  into the oracle's up projection, as Strata's packer does, and this package\n  applies them in the norm; the two agree within 1e-5 there.\n- Bank kinds IQ3_S and IQ4_XS as banks (they are covered as shared matrices), the MXFP4\n  draft banks, and the FWHT128 transform some DMTP5 experts carry.\n- Strata's GPU path, including the BF16 rounding of intermediates. The oracle\n  is Strata's CPU reference, which rounds nothing here.\n- The `h_e` tap is not compared on its own; `o_e` right after it is.\n- `expert_weights_norm = false` and other gating functions: only the normalised sigmoid\n  router Nano uses exists.\n- Speed beyond the one noisy run above.\n\n## Reuse\n\n`forward.Mat`, `forward.apply` and `forward.rms_norm` do the arithmetic and `quant.Experts`\nsupplies the banks. The shape of the API (`Moe<M>`, `Scratch` with `order` and `weights`,\n`moe`, `moe_all`, `route`, `MAX_WORKERS`) follows `q4moe` in eng-q4-moe. Nothing is imported\nfrom it: its router is a softmax and its helpers are private, so `fit` and the capped `apply`\nare repeated here, three lines each.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-nano"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,150 @@
+{
+  "key": "mrzeku2000xttt/blood-kaspa/blood-port/consensus-replay-persistence",
+  "owner": "mrzeku2000XTTT",
+  "repo": "BLOOD-KASPA",
+  "path": "blood-port/consensus-replay-persistence",
+  "repo_id": 1510798615,
+  "first_party": false,
+  "name": "kaspa_consensus_replay_persistence",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "kaspa_consensus_chain_replay",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_state",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_commitment",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_utxo_persistence",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_storage_revision_replay",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_storage_journal",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_journal_state_replay",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "kaspa_consensus_replay_driver",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "kaspa_consensus_replay_orchestrator",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "be2ccc255f745d8290ef76d4ee3466a01a1ae584",
+  "latest_commit": 1798524151,
+  "versions": [],
+  "license": "ISC",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-port/consensus-replay-persistence/README.md",
+  "readme": "# Bounded consensus replay persistence\n\nThis offline Blood module combines the actual **consensus-chain-replay**\nverified accepted-past subrange with the prior **journal-state-replay**\nlogical/physical snapshot and durable WAL. A complete bounded multi-step\nchain replay either produces one private commit plan with all net UTXO and\nlocal checkpoint changes, or produces no plan. No individual accepted-past\ncheckpoint becomes durable in the middle of a single plan.\n\nThe authoritative Rusty Kaspa v2.3.0 reference remains commit\n`2607c4629fe3eddad4e957247c6955358fc96e04`:\n`consensus/src/pipeline/virtual_processor/processor.rs:918` commits\naccumulated UTXO diff, virtual state and selected-chain changes in one\nRocksDB WriteBatch; `utxo_validation.rs:188` also verifies the actual\nheader UTXO commitment, KIP-21 SMT sequence commitment, coinbase and\npruning/selected-parent rules. This Blood module is an exact bounded\n**local logical storage** composition, not a RocksDB file implementation.\nIts local checkpoint indexes model the externally accepted replay\nsubranges, not genuine selected-chain indexes, and the marker containing a\nreplay receipt is not the upstream virtual-state serialization.\n\n## Workflow\n\n- `initial_witness` / `create`: require external authority and a\n  reference checkpoint ID / independently authenticated MuHash root.\n  Materialize the full canonical UTXO witness and local index zero; verify\n  the complete actual MuHash before any durable creation. Existing\n  journal bootstrap rules (no atomic two-name initial creation) apply.\n- `prepare`: demands authenticated predecessor/path/source-order and\n  every existing replay driver authority gate; rechecks exact previous\n  canonical image, local marker and independent predecessor root. Calls\n  actual chain replay, which verifies genuine signature witnesses and\n  original source-context rules within its supported subset, cross-links\n  checkpoints, and computes the full net state and root. Derives the new\n  local checkpoint list and marker **only from the returned private chain\n  receipt**, stages one exact previous-to-next journal frame with actual\n  net diff, verifies independently rebuilt complete next state and full\n  MuHash, then returns a private Plan. No journal or snapshot changes\n  happen on failure. A chain of two steps contributes both checkpoint\n  mappings but advances the persistent revision by exactly one.\n- `commit`: actual prior journal exact-image mutation and idempotent\n  retry, followed by independent witness-root-and-marker revalidation.\n  A durable operation whose after-image cannot be verified is\n  CommitUnknown, not a false no-write assertion.\n- `inspect` / pure `classify`: validate complete recovered before/after\n  image and independently reconstruct the corresponding root and marker.\n  Ambiguous/incomplete tails remain explicit; normal commit and checkpoint\n  will not discard them. Tail discard intentionally not provided by this\n  package; caller must reconcile and use prior journal procedure.\n- `reopen`: actual clean snapshot/WAL recovery, using a caller-retained\n  exact full logical witness, expected persistent revision and independently\n  authenticated checkpoint/root. It validates contiguous reciprocal local\n  index mappings, exact marker structure, linked receipt suffix and digest,\n  canonical complete logical-to-physical witness, and recomputed MuHash.\n  Clean reopen indicates observed persisted state, not retrospective proof\n  a specific earlier external transaction or request succeeded.\n- `restore`: regenerate the plan from retained exact preimage + actual\n  original replay intent and all required authority. It re-runs validation\n  (including signatures), rather than treating a local marker hash as\n  permission to write.\n- `prepare_inverse`: require exact forward after-image and retained private\n  plan. Apply inverse of the exact prior net diff and restore the previous\n  checkpoint list and marker (including prior replay receipt if any).\n  Rebuild full original UTXO root and original logical state at a fresh,\n  increasing persistent revision. Never rolls back durable revision or\n  interprets inverse as new accepted forward transactions.\n- `checkpoint`: prior ordered stable snapshot/WAL rollover retested after\n  actual linked replay. Old completed journal is not used as authority for\n  the origin of the retained state.\n\nUses byte-identical source of the prior chain, driver, orchestrator,\ncontextual validation, UTXO-state/MuHash, storage codec, persistence,\nstorage-revision replay, storage-journal and journal-state adapter\npackages. The committed-utxo-replay package's former accepted-witness\nplanner is not re-run with synthesized transaction contexts: this module\nuses its underlying exact journal primitives after the stronger actual\nchain-driver validation.\n\n## Local marker format, not consensus data\n\n`BRCPERSIST01` (12 bytes), checkpoint (32), MuHash root (32), receipt\nlength (LE64), digest (32), exact latest `BRCCHAIN01` receipt bytes.\nAn initial marker at local index 0 is exactly 116 bytes with length 0 and\nzero digest. Nonempty marker digest is the existing keyed-by-public-domain\nBLAKE2b-256 `BloodChainReplayV1` of exact latest raw receipt. The local\nmarker checks the receipt's initial and final checkpoint path suffix,\nroots' internal continuity, ordered compact source roster, bounds,\nnondecreasing local POV DAA, totals and exact consumed bytes; the final\nroot is also rebuilt independently from full UTXO state. It retains only\nthe latest complete replay batch receipt in the marker (previous marker\nmay be recoverable from retained intent/plan, previous canonical snapshot,\nor journal history until checkpoint rollover), not a complete receipt\narchive. No claim that the public-domain hash authenticates data against a\nmalicious writer, that old roots supplied by an attacker are authoritative,\nor that receipt bytes are a full consensus proof.\n\n## Bounds, authority and limitations\n\nInherits the previous bounded replay: maximum 8 checkpoint steps, 32 total\ntransactions/source groups, 2 MiB wire, 8 MiB aggregate driver receipts;\nmarker receipt <=8 KiB; local index <=126 and physical snapshot <=256\nrows / 1 MiB, physical diff sides <=128 rows, WAL <=8 MiB /64 frames,\nall enforced by actual prior packages. Dynamic physical capacity may be\nsmaller than local index ceiling. The test harness uses the caller's\nprivate single-writer canonical paths and prior signed offline compiler/\nnative toolchain; existing filesystem/WAL requirements, no multi-process\nlocking, path race protection, automatic interrupted bootstrap repair, real\nRocksDB or production crash guarantees. Caller must durably retain its\ncomplete logical witness, exact old image and original replay intent\noutside this module to independently recover or invert after restart.\nStorage does not authenticate external headers, selected chain, source\nblock acceptance, UTXO provenance, coinbase correctness, accepted-past\ncoverage, or current KIP21 SMT sequence commitment; actual prior signed\nreplay supports only its standard single-input v0 subset. A caller cannot\nturn matching attacker-supplied claims into a fully admitted block.\nNo live peer/network, key handling, signing, funds or mainnet.\n\n## Verification\n\n`python generate.py --check` first re-runs the pinned previous source\nfixture generator in check mode and independently checks the exact receipt\nbytes/domain digests and the marker encodings. The previous fixture uses\ntwo unchanged published historical Schnorr witnesses from row 207 tx1 and\nrow 210 tx3 of the pinned Go-reference DAG corpus (see\n`../consensus-chain-replay/fixture-manifest.json`); second spends the first\noutput. Storage mass is supplemented independently for fictional later\ntransaction contexts; source IDs, checkpoint IDs, source acceptance and\ncontexts are synthetic external claims. Neither real historical source\nblock nor current testnet acceptance is implied.\n\n```sh\nexport TMPDIR=/path/to/disk-backed/workspace-scratch\nmkdir -p \"$TMPDIR\"\npython generate.py --check\n# Put pinned official Blood 0.0.22 + staged Clang 19 on PATH;\n# set BLOOD_CC and LD_LIBRARY_PATH as needed.\n./test.sh\n```\n\nSee VERIFICATION.md for measured results and the explicit unchanged VM\nallocation-cap limits.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "mrzeku2000xttt/blood-kaspa/blood-port/node-state-plan-validation",
+    "mrzeku2000xttt/blood-kaspa/blood-port/node-state-replay-service"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

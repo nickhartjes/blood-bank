@@ -1,0 +1,49 @@
+{
+  "key": "blood-libs/android-dex",
+  "owner": "Blood-Libs",
+  "repo": "android-dex",
+  "path": "",
+  "repo_id": 1519277003,
+  "first_party": false,
+  "name": "android_dex",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Android Dalvik Executable (.dex v035-v041) codec: Adler-32/SHA-1, LE/BE, ULEB128/MUTF-8, all 6 ID tables, Dalvik bytecode decoder, annotations & DexWriter",
+  "topics": [
+    "android",
+    "blood",
+    "blood-lang",
+    "bytecode",
+    "dalvik",
+    "dex",
+    "reverse-engineering",
+    "wasm32",
+    "zero-alloc",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c7dca7f345e8908116dc8f6d6f5af677f4d8467a",
+  "latest_commit": 1798709880,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `android_dex`\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/android-dex@v0.1.0 --name android_dex` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nPure Blood `v0.0.26` zero-allocation binary codec, Dalvik bytecode disassembler, annotations/encoded-value parser, and canonical `.dex` builder for the **Android Dalvik Executable Format (`.dex` v035–v041)**.\n\n- **100% Pure:** `caps: []`, `0 unsafe`, zero external dependencies (Blood `std` only), zero disk or network I/O.\n- **Portable:** compiles identically to native LLVM (`x86_64` / `arm64`), the Blood BIR VM, and freestanding `wasm32-unknown-unknown` (`0` host imports).\n- **Zero-allocation views & iterators:** `@derive(Copy)` `DexView`, `MapListIter`, `ClassDefIter`, `TypeListIter`, `ClassDataView`, `EncodedFieldIter`, `EncodedMethodIter`, `CodeItemView`, `TryItemIter`, `CatchHandlerIter`, `DalvikInsnIter`, `DebugInfoView`, `AnnotationsDirectoryView`, `decode_mutf8_into`, and binary search (`find_string_id_mutf8`, `find_class_def`) — all proven `@budget(max_heap_allocs: 0)` in the Blood BIR VM (including on real-world 555 KiB production Android `classes.dex` APKs).\n\n## Installation\n\nAdd to `package.blood`:\n\n```blood\nPackage {\n    name: \"my_app\"\n    deps: [\n        Dep {\n            name: \"android_dex\"\n            source: .Git { url: \"https://github.com/Blood-Libs/android-dex.git\", tag: \"v0.1.0\" }\n            caps: []\n        }\n    ]\n}\n```\n\n## Quick Start\n\n### Parse a `.dex` file and disassemble Dalvik bytecode (zero heap allocations)\n\n```blood\nlet dex: android_dex.DexView = android_dex.DexView.open(dex_bytes)?\nlet cls_it: android_dex.ClassDefIter = dex.class_defs()\nloop {\n    let .Some(cls) = cls_it.next() else { break }\n    let name: android_dex.StringDataView = dex.type_descriptor(cls.class_idx)?\n    if dex.class_data(cls)? is .Some(cd) {\n        let vm_it: android_dex.EncodedMethodIter = cd.virtual_methods()\n        loop {\n            let .Some(em) = vm_it.next()? else { break }\n            if dex.code_item(em.code_off)? is .Some(code) {\n                let ins_it: android_dex.DalvikInsnIter = code.instructions()\n                loop {\n                    let .Some(ins) = ins_it.next()? else { break }\n                    let _ = ins.name()\n                }\n            }\n        }\n    }\n}\n```\n\n### Build a canonical `.dex` file (with automatic SHA-1 + Adler-32)\n\n```blood\nlet w: android_dex.DexWriter = android_dex.DexWriter.new()\nw.add_class(android_dex.ClassDefSpec {\n    descriptor: \"Lcom/example/Hello;\",\n    access_flags: android_dex.ACC_PUBLIC | android_dex.ACC_FINAL,\n    superclass: .Some(\"Ljava/lang/Object;\"),\n    interfaces: [],\n    source_file: .Some(\"Hello.java\"),\n    static_fields: [],\n    instance_fields: [],\n    direct_methods: [\n        android_dex.MethodDefSpec {\n            name: \"answer\",\n            return_type: \"I\",\n            param_types: [],\n            access_flags: android_dex.ACC_PUBLIC | android_dex.ACC_STATIC,\n            code: .Some(android_dex.CodeSpec {\n                registers_size: 1u16,\n                ins_size: 0u16,\n                outs_size: 0u16,\n                insns: [0x0013u16, 42u16, 0x000Fu16], // const/16 v0, 42; return v0\n                tries: [],\n                handlers: [],\n            }),\n        },\n    ],\n    virtual_methods: [],\n    static_values: [],\n    class_annotations: [],\n})\nlet bytes: Vec<u8> = w.finish()?\nlet dex: android_dex.DexView = android_dex.DexView.open(bytes.view_of())?\nassert dex.class_def_count() == 1u32\n```\n\n## Coverage & Parity vs `dex` (`letmutx/dex-parser` `0.5.0`)\n\n| Feature | `dex` `0.5.0` | `android_dex` `0.1.0` |\n|---|---|---|\n| 112-byte DEX Header (`v035`–`v041`) | Yes | Yes (`DexVersion.V035..V041`) |\n| Little-Endian (`0x12345678`) & Big-Endian (`0x78563412`) | Yes | Yes (parser + writer) |\n| Adler-32 Checksum Verification (`data[12..]`) | Yes (`adler32`) | Yes (chunked pure-Blood RFC 1950) |\n| SHA-1 Signature Verification (`data[32..]`) | No | Yes (zero-alloc FIPS 180-4 SHA-1) |\n| Strict 32-bit `uleb128` / `sleb128` / `uleb128p1` | Read (`scroll`) | Read + Write (strict 1..=5B overflow checks) |\n| MUTF-8 (`0xC0 0x80` NUL + 6-byte CESU-8 surrogates) | Decode (`cesu8`) | Decode + Zero-alloc `decode_mutf8_into` + Encode + UTF-16 ordering |\n| All 6 ID Tables (`string`, `type`, `proto`, `field`, `method`, `class_def`) | Yes (LRU + `Rc`) | Yes (O(1) zero-alloc `DexView`) |\n| `map_list` (`0x0000..=0x2006`, `0xF000`) & `method_handles` | Yes | Yes (`MapListIter` zero-alloc) |\n| `class_data_item` Delta Decoding (`encoded_field` / `encoded_method`) | Yes (`Vec`) | Yes (zero-alloc `ClassDataView` + single-pass `ClassDataHeader`) |\n| `code_item`, `try_item`, `encoded_catch_handler_list` | Yes (`Vec`) | Yes (zero-alloc `CodeItemView`, `TryItemIter`, `CatchHandlerIter`) |\n| Full Dalvik Bytecode Disassembler (`10x`..`51l`, `45cc`/`4rcc`, payloads) | No (raw `Vec<u16>`) | Yes (zero-alloc `DalvikInsnIter`, `0x00..=0xFF` + switch/array payloads) |\n| `debug_info_item` State Machine Bytecodes | Yes (`Vec`) | Yes (zero-alloc `DebugInfoView` + `DebugOpIter`) |\n| All 18 `encoded_value` Types & `annotations_directory_item` | Yes | Yes (spec right-zero-ext float/double + `MAX_DEPTH = 32` guard) |\n| Canonical `.dex` Writer (`DexWriter`) | No | Yes (sorted/dedup pools, code/tries, annotations, SHA-1 + Adler-32) |\n| Pure / `0 unsafe` / Freestanding WASM32 | `memmap2` dep | Yes (`caps: []`, `0 unsafe`, `0` host imports, `@budget(max_heap_allocs: 0)`) |\n\n## Limitations\n\n- `android_dex` targets standard `.dex` files (`v035`–`v041`); ODEX (`dey\\n`), VDEX, CDEX, and ART OAT container wrappers are outside scope.\n- `DexWriter` currently emits class-level annotations (`annotations_directory_item`), static values, `code_item`s with `try/catch` handlers, and all 6 canonical ID/def tables; emitting per-field/per-method/per-parameter annotations and `debug_info_item` streams in `DexWriter` is left for a future release (reading all of them is fully supported).\n- `DexHeader` (108 B) and `DexView` (80 B) are `@derive(Copy)` value views slightly above the default 64-byte `large_copy_struct` lint threshold, explicitly allowed in `blood-lint.json`.\n\n## Verification\n\n```sh\nblood check\nblood lint\nblood test --engine vm\n```\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `letmutx/dex-parser`@4902c0d6 using identical fixtures, identical FNV-1a 64-bit output checksums (`5144440332741467665`), ABBA interleaving, and `5×` liveness gates. Full harness and all 212 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 211-android-dex Benchmark Workload (Android Dalvik Executable `.dex` v035)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.147 ms/call | 0.372 ms/call | **Blood 2.52× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 1888 KiB | 2412 KiB | -22% |\n| **Native ELF binary** (stripped release) | 171.1 KiB | 377.1 KiB | -55% |\n| **Release build time** (cold) | 2.2s | 14.4s | 6.5× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.168 ms/call | 0.464 ms/call | **Blood 2.76× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 30.1 KiB / **10.0 KiB** | 115.3 KiB / 40.9 KiB | -76% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 14.8 KiB / **7.0 KiB** | 95.8 KiB / 38.6 KiB | -82% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=33 executed=33 passed=33 failed=0 skipped=0 refused=0` (1.05s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 2.52× faster natively** (`0.147 ms` vs `0.372 ms`) and **Blood is 2.76× faster in WASM32** (-82% `Oz` gz), with `0 unsafe`, `caps: []`, -55% native ELF, and -22% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License & Credits\n\nLicensed under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for upstream study attribution to `letmutx/dex-parser` (MIT) and the Android DEX / Dalvik Bytecode specifications.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "key": "blood-libs/python-pickle",
+  "owner": "Blood-Libs",
+  "repo": "python-pickle",
+  "path": "",
+  "repo_id": 1519039745,
+  "first_party": false,
+  "name": "python_pickle",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) safe stack-machine Python Pickle v0-v5 decoder & v2-v5 serializer with zero-copy move materialization, anti-RCE & anti-pickle-bomb DoS guards",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "ml",
+    "pickle",
+    "python",
+    "pytorch",
+    "serialization",
+    "wasm32",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "9d3c1fc0c205c9f991e6e59fc0ec10dde44ab1e8",
+  "latest_commit": 1798696225,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `python_pickle` (`Blood-Libs/python-pickle`)\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/python-pickle@v0.1.0 --name python_pickle` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nPure Blood (`v0.0.26`) safe stack-based virtual machine and serializer for **Python Pickle Protocols v0, v1, v2, v3, v4, and v5** — inspired by [`birkenfeld/serde-pickle`](https://github.com/birkenfeld/serde-pickle) `1.2.0`.\n\n- **Zero arbitrary code execution (anti-RCE):** rejects arbitrary `GLOBAL`/`STACK_GLOBAL`/`REDUCE` and unconditionally blocks `BUILD`, `NEWOBJ`, `NEWOBJ_EX`, `INST`, and `OBJ` with `PickleError.UnsupportedGlobal`.\n- **Anti-pickle-bomb DoS defenses:** configurable `max_stack`, `max_memo`, `max_items`, `max_bytes`, `max_depth`, and cycle detection stop exponential `MEMOIZE` DAG bombs, self-referential structures, and sparse `LONG_BINPUT` memory amplification.\n- **Zero capabilities (`caps: []`), `0 unsafe`, `0 extern service`, zero external dependencies (`std` only).**\n- **Universal targets:** Native LLVM (`x86_64`), BIR VM, and freestanding `wasm32-unknown-unknown` (`0` host imports).\n\n## Modules\n\n| Module | Scope |\n|---|---|\n| `consts.blood` | Complete Python Pickle v0–v5 opcode constants (`OP_PROTO`, `OP_FRAME`, `OP_MEMOIZE`, `OP_LONG1`/`OP_LONG4`, `OP_BYTEARRAY8`, etc.) |\n| `value.blood` | `Value` (`None`, `Bool`, `I64`, `BigInt`, `F64`, `Bytes`, `String`, `List`, `Tuple`, `Set`, `FrozenSet`, `Dict`), `DictItem`, zero-alloc `@derive(Copy, Eq, Show)` `PickleError`, `DeOptions`, `SerOptions`, structural `Eq`, and ergonomic accessors |\n| `de.blood` | Stack-based Pickle VM (`from_slice`, `from_slice_with_options`, reusable `DecodeStream` with `decode_slice`, `decode_next`, `reset_memo`, `last_protocol`) over direct `[u8]` slices, flat stack + `marks: Vec<u64>`, contiguous O(1) memo table with sparse `Map` fallback, and zero-copy move materialization |\n| `ser.blood` | Binary serializer (`to_vec`, `to_vec_with_options`, `to_bytes`, `to_bytes_with_options`) for Protocols 2, 3, 4, and 5 with compact integer/string/tuple opcode selection, exact Protocol 4/5 `FRAME` length backpatching, and optional string memoization |\n\n## Feature Parity vs. `serde-pickle 1.2.0`\n\n| Capability | `serde-pickle 1.2.0` (Rust) | `python_pickle v0.1.0` (Blood) |\n|---|---|---|\n| Decode Protocols v0, v1, v2, v3, v4, v5 | Full | Full (`from_slice`, `DecodeStream`) |\n| Encode Protocols v2, v3, v4 (with `FRAME`), v5 | v2 and v3 only | v2, v3, v4 (exact `FRAME`), and v5 |\n| Arbitrary-precision integers (`LONG`, `LONG1`, `LONG4`) | `Value::I64` / `Value::Int(BigInt)` | `Value.I64` / `Value.BigInt(Vec<u8>)` (identical minimal 2's-comp LE) |\n| `MEMOIZE` / `BINPUT` / `LONG_BINPUT` / `PUT` + `GET*` | `BTreeMap<u32, ...>` | Contiguous O(1) `Vec` + automatic sparse `Map` fallback |\n| Anti-RCE guard & strict data-only mode | Allowlist + silent stand-ins | Strict allowlist (optional `strict_no_globals()`), rejects `BUILD`/`NEWOBJ*`/`INST`/`OBJ` |\n| Anti-pickle-bomb DoS bounds (`max_items`/`max_bytes`/`max_stack`/`max_memo`/`max_depth`) | None | Built-in (`DeOptions`) |\n| Optional string deduplication on encode | No | Built-in (`SerOptions.memoize_strings`) |\n| Freestanding `wasm32-unknown-unknown` (`0` host imports) | Yes | Yes (`caps: []`, `0 unsafe`) |\n\n## Quick Usage\n\n### Decode Any Protocol (v0–v5) Safely\n\n```blood\nlet wire: Vec<u8> = python_pickle.to_vec(\n    .Dict([\n        python_pickle.DictItem.new(.String(\"epoch\"), .I64(12i64)),\n        python_pickle.DictItem.new(.String(\"loss\"), .F64(0.125f64)),\n        python_pickle.DictItem.new(.String(\"ok\"), .Bool(true)),\n    ]),\n    4u8,\n)?\nlet val: python_pickle.Value = python_pickle.from_slice(wire.view_of())?\n```\n\n### Reusable `DecodeStream` & Custom Anti-DoS Limits\n\n```blood\nlet opts: python_pickle.DeOptions = python_pickle.DeOptions {\n    max_stack: 512u64,\n    max_memo: 4096u64,\n    max_items: 50_000u64,\n    max_bytes: 4_194_304u64,\n    allow_safe_builtins: false,\n}\nlet vm: python_pickle.DecodeStream = python_pickle.DecodeStream.new(opts)\nlet v: python_pickle.Value = vm.decode_slice(payload)?\n```\n\n## Verification\n\n```sh\nblood check\nblood lint\nblood test --engine vm\nblood test --engine native\n```\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `serde-pickle` 1.2.0 using identical fixtures, identical FNV-1a 64-bit output checksums (`4117007741667749668`), ABBA interleaving, and `5×` liveness gates. Full harness and all 159 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 152-python-pickle Benchmark Workload (Python Pickle Protocols v2, v3, v4 Decode + Value Tree Fold)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.768 ms/call | 1.585 ms/call | **Blood 2.06× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 1904 KiB | 2496 KiB | -24% |\n| **Native ELF binary** (stripped release) | 244.2 KiB | 488.1 KiB | -50% |\n| **Release build time** (cold) | 2.3s | 7.2s | 3.1× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 1.356 ms/call | 2.067 ms/call | **Blood 1.53× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 137.8 KiB / **49.3 KiB** | 224.8 KiB / 87.8 KiB | -44% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 99.2 KiB / **46.2 KiB** | 171.3 KiB / 75.9 KiB | -39% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=39 executed=39 passed=39 failed=0 skipped=0 refused=0` (0.82s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 2.06× faster natively** (`0.768 ms` vs `1.585 ms`) and **Blood is 1.53× faster in WASM32** (-39% `Oz` gz), with `0 unsafe`, `caps: []`, -50% native ELF, and -24% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License\n\nMIT — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

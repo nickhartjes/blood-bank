@@ -1,0 +1,48 @@
+{
+  "key": "reiyuchan/bvein",
+  "owner": "reiyuchan",
+  "repo": "bvein",
+  "path": "",
+  "repo_id": 1519253220,
+  "first_party": false,
+  "name": "bvein",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bvein.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A fast, cross-platform alternative to ls, cat, and touch written in Blood.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cat",
+    "cli",
+    "cross-platform",
+    "ls",
+    "system-programming",
+    "terminal",
+    "touch"
+  ],
+  "default_branch": "main",
+  "latest_sha": "59d3c2b4dca868a4bbfb92fd4fd990e336370890",
+  "latest_commit": 1798709283,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bvein (`bv`)\n\n`bvein` is a small, fast, cross-platform CLI written in [Blood](https://bloodlang.dev)\nthat unifies and modernizes `ls`, `cat`, and `touch` behind one zero-friction command.\n\n- **Smart defaults**: `bv <path>` figures out whether to list or read.\n- **Explicit commands**: `list`, `read`, and `touch` with short aliases.\n- **Testable design**: filesystem, terminal, and clock access go through Blood\n  algebraic-effect services, so commands can run against the real host or an\n  in-memory mock.\n- **Cross-platform**: path handling comes from `std.path`; colors disable\n  automatically when stdout is not a TTY; permissions adapt to POSIX modes or\n  Windows attributes.\n\n## Installation\n\nThis repository is a Blood package (`package.blood`; the local toolchain uses\nthat manifest filename rather than `Blood.toml`).\n\nRequires a Blood toolchain that supports `package.blood` packages (tested with\n0.0.28).\n\n```sh\n# Build a binary named `bv`\nblood build -o bv\n\n# Optional: install it on your PATH\ninstall -m 755 bv ~/.local/bin/bv\n```\n\nRun directly from source during development:\n\n```sh\nblood run -- --help\n```\n\nVerify everything:\n\n```sh\nblood check\nblood test\n```\n\n## Usage\n\n```text\nbv [path]                     Smart default: list a directory, read a file\nbv list [path]                List directory contents (alias: ls)\nbv read <file...>             Print files to stdout (alias: cat)\nbv touch <file...>            Create files or update timestamps (alias: new, mk)\n```\n\n### Smart defaults\n\n```sh\nbv              # same as: bv list .\nbv src/         # directory -> bv list src/\nbv README.md    # file      -> bv read README.md\nbv missing.txt  # NotFound, with a hint to run: bv touch missing.txt\n```\n\n### `bv list [path]` / `bv ls`\n\nLists directory entries sorted with directories first, then alphabetically by\nname.\n\n| Flag | Meaning |\n| --- | --- |\n| `-a`, `--all` | Include hidden entries (dot-prefixed names and OS hidden attributes). |\n| `-l`, `--long` | Detailed table: permissions/attributes, human-readable size, UTC modified date, name. |\n| `-t`, `--tree` | Recursive tree view. |\n| `-d`, `--depth <n>` | Maximum tree recursion depth (`0` shows only the root). |\n| `--no-color` | Force ANSI styling off. |\n\nShort boolean flags can be bundled (`-la`), and `--depth=2` / `-d2` forms are\naccepted.\n\n```sh\nbv list -la\nbv list --tree --depth 2 src\n```\n\nColor is enabled only when stdout is a TTY, `--no-color` is not present, and\nneither `NO_COLOR` nor `TERM=dumb` disables it.\n\n### `bv read <file...>` / `bv cat`\n\nReads one or more files in order. Text is emitted byte-for-byte; `-n` numbers\nlines continuously across files using right-aligned numbers.\n\n| Flag | Meaning |\n| --- | --- |\n| `-n`, `--number` | Prefix lines with right-aligned line numbers and a tab. |\n| `-h`, `--head <n>` | Print only the first `n` lines of each file. |\n| `-t`, `--tail <n>` | Print only the last `n` lines of each file. |\n| `-f`, `--force` | Print binary files instead of reporting an error. |\n| `--no-color` | Force ANSI styling off (read output is plain text). |\n\nIf `--head` and `--tail` are both given, the tail is taken from the head\nselection. Files containing NUL bytes or invalid UTF-8 are treated as binary:\nwithout `--force`, `bv` prints a warning and exits non-zero.\n\n```sh\nbv read -n src/main.blood\nbv read -h 20 README.md\nbv cat a.txt b.txt\nbv read --force image.bin > copy.bin\n```\n\n### `bv touch <file...>` / `bv new` / `bv mk`\n\nCreates empty files if missing, or updates both access and modification\ntimestamps to the current time if they exist.\n\n| Flag | Meaning |\n| --- | --- |\n| `-p`, `--parents` | Recursively create missing parent directories before creating the file. |\n| `-c`, `--no-create` | Only update timestamps on existing files; silently skip missing ones. |\n\n```sh\nbv touch notes.txt\nbv touch -p build/logs/out.log\nbv touch -c keep-only-existing.txt\n```\n\n### Global flags\n\n| Flag | Meaning |\n| --- | --- |\n| `--help` | Print the usage summary and exit 0. |\n| `--version` | Print `bv 0.1.0 (bvein)` and exit 0. |\n\nUse `--` to treat remaining arguments as paths even if they start with `-`.\n\n## Error handling and exit codes\n\nAll commands share one structured error type (`CliError`):\n\n- `NotFound`\n- `PermissionDenied`\n- `IsDirectory`\n- `BinaryFileWarning`\n- `InvalidArgs`\n- `Io` (other filesystem errors)\n\nFailures are caught at the top level, printed cleanly to stderr, and mapped to\nexit code `1`. Success prints the requested output and exits `0`.\n\n## Architecture\n\n```text\npackage.blood            Package manifest (name: bvein, entry: bvein.main)\nsrc/\n  main.blood             Entry point, effect wiring, error-to-exit mapping\n  cli.blood              Argument parser, aliases, smart-default resolution\n  effects.blood          FileSystem, Terminal, Clock effects + CliError + live layers\n  platform.blood         Path helpers, size/time formatting, POSIX/Windows attributes, ANSI\n  commands/\n    mod.blood            Command dispatcher\n    list.blood           Standard, long, and tree views\n    read.blood           Line selection/numbering and binary guard\n    touch.blood          Create, update timestamps, -p / -c handling\ntests/\n  integration.blood      End-to-end tests with MemFs, Capture, and Test clock layers\n```\n\nTests replace the live layers with in-memory standard-library layers\n(`std.sys.MemFs`, `std.sys.Stdio.Capture`, `std.sys.Clock.Test`,\n`std.sys.Env.Test`) while exercising the same command code through\n`bvein.run_with_args`.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

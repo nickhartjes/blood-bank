@@ -1,0 +1,48 @@
+{
+  "key": "blood-libs/mcap-robotics",
+  "owner": "Blood-Libs",
+  "repo": "mcap-robotics",
+  "path": "",
+  "repo_id": 1519156453,
+  "first_party": false,
+  "name": "mcap_robotics",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Foxglove MCAP v0 robotics/ROS2 sensor-log container codec: all 15 opcodes, slicing-by-4 CRC-32, pure-Blood LZ4 Frame, O(1) Summary & McapWriter",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "container",
+    "foxglove",
+    "mcap",
+    "robotics",
+    "ros2",
+    "wasm32",
+    "zero-alloc",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "064fce2bb9b55df00307311f90834c62af95088d",
+  "latest_commit": 1798703879,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# mcap_robotics\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/mcap-robotics@v0.1.0 --name mcap_robotics` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nPure Blood (`v0.0.26`) zero-allocation binary codec for **Foxglove MCAP v0** robotics, ROS2, and\nautonomous sensor-log containers (`application/vnd.mcap`).\n\n- **Pure & Portable:** `caps: []`, `0 unsafe`, `0 extern service`, zero I/O, zero external\n  dependencies — compatible with native LLVM, BIR VM, and freestanding `wasm32-unknown-unknown`.\n- **Zero-Allocation Streaming Reader (`@budget(max_heap_allocs: 0)`):** `McapView`, `RawRecordIter`,\n  `SummaryView`, `MessageIter`, `ChannelTopicCache`, `MapEntryIter`, `MessageIndexIter`,\n  `ChannelOffsetIter`, and `ChannelCountIter` are all `@derive(Copy)` and perform **0 heap\n  allocations** on both valid and error paths.\n- **All 15 Official Record Opcodes (`0x01..=0x0F`) + Private Records (`0x80..=0xFF`):**\n  `Header`, `Footer`, `Schema`, `Channel`, `Message`, `Chunk`, `MessageIndex`, `ChunkIndex`,\n  `Attachment`, `AttachmentIndex`, `Statistics`, `Metadata`, `MetadataIndex`, `SummaryOffset`,\n  and `DataEnd`.\n- **IEEE CRC-32 Slicing-by-4 (`crc.blood`):** High-throughput 4×256-table slicing-by-4 with\n  8-byte unrolled little-endian loads covering `data_section_crc`, `Chunk.uncompressed_crc`,\n  `Footer.summary_crc`, and `Attachment.crc`.\n- **Chunk Compression:** Mandatory MCAP v0 uncompressed (`\"\"`) chunks decode with **0 heap\n  allocations** directly inside `MessageIter` and `McapView.seek_message`. Pure Blood\n  **LZ4 Frame v1.6.1** (`\"lz4\"`, with XXHash32 header/block/content checksums and anti-zip-bomb\n  `max_out` bounds) is supported via `decompress_chunk_records` / `lz4_decompress_frame`.\n  `\"zstd\"` and `\"zlib\"` chunks are classified cleanly via `CompressionKind` and return\n  `McapError.UnsupportedCompression` so callers can plug in external decompressors.\n- **Canonical Writer (`McapWriter`):** Produces complete, spec-compliant MCAP v0 files (`Header`,\n  deduplicated `Schema`/`Channel` with canonically sorted metadata maps, auto-flushing or manual\n  `Chunk` + `MessageIndex`, `Attachment`, `Metadata`, `DataEnd`, grouped `Summary`,\n  `SummaryOffset`, `Footer`, and trailing magic) **100% readable by Foxglove `mcap 0.26.0`**.\n\n## Modules\n\n| File | Responsibility |\n|---|---|\n| `error.blood` | MCAP v0 framing constants, 15 opcodes, `@derive(Copy, Eq, Show)` `McapError`, RFC 3629 UTF-8 validator, checked binary readers |\n| `crc.blood` | IEEE 802.3 CRC-32 slicing-by-4 (`crc32_ieee`, `crc32_ieee_update`, streaming `Crc32Hasher`) |\n| `records.blood` | All 15 `@derive(Copy)` record structs, `Record` enum, `parse_record`, zero-alloc map/index iterators |\n| `lz4.blood` | Pure Blood XXHash32 + LZ4 Frame v1.6.1 decoder (`lz4_decompress_frame`, `decompress_chunk_records`) |\n| `reader.blood` | Zero-alloc `McapView`, `RawRecordIter`, `SummaryView`, `MessageIter`, `ChannelTopicCache`, O(1) random-access seeks |\n| `writer.blood` | Canonical chunked & unchunked `McapWriter` producing `mcap 0.26.0`-compatible containers |\n| `mcap_tests.blood` | Unit test suite covering all 15 opcodes, CRCs, UTF-8, round-trips, LZ4 frames, and corruption/overflow guards |\n| `property_tests.blood` | `@budget(max_heap_allocs: 0)` proofs, `std.Tape` round-trip properties, and zero-trap fuzzing |\n\n## Quick Example\n\n```blood\n// Write a canonical chunked ROS2 MCAP v0 recording\nlet w: mcap_robotics.McapWriter = mcap_robotics.McapWriter.new(\"ros2\", mcap_robotics.DEFAULT_LIBRARY)?\nlet sid: u16 = w.add_schema(\"sensor_msgs/msg/Imu\", \"ros2msg\", \"float64[3] gyro\\n\")?\nlet cid: u16 = w.add_channel(sid, \"/camera/imu\", \"cdr\", [\n    mcap_robotics.KvPair { key: \"frame_id\", value: \"imu_link\" },\n])?\nw.write_message(cid, 1u32, 1_700_000_000_000u64, 1_700_000_000_500u64, [1u8, 2u8, 3u8, 4u8])?\nlet raw: Vec<u8> = w.finish()?\n\n// Zero-allocation O(1) parse, CRC validation, Summary inspection, and streaming messages\nlet view: mcap_robotics.McapView = mcap_robotics.McapView.parse(raw.view_of())?\nview.verify_data_crc()?\nview.verify_summary_crc()?\nif view.summary() is .Some(sv) {\n    let cache: mcap_robotics.ChannelTopicCache = mcap_robotics.ChannelTopicCache.from_summary(sv)?\n    let mit: mcap_robotics.MessageIter = view.messages_checked()\n    loop {\n        let .Some(msg) = mit.next()? else { break }\n        let topic: Option<[u8]> = cache.topic(msg.channel_id)?\n        let _ = topic\n    }\n}\n```\n\n## Verification Gates\n\n```bash\nblood check\nblood lint\nblood test --engine vm\nblood test --engine native\n```\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `mcap` 0.26.0 + `enumset` 1.0.11 using identical fixtures, identical FNV-1a 64-bit output checksums (`2103340289359018158`), ABBA interleaving, and `5×` liveness gates. Full harness and all 189 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 181-mcap-robotics Benchmark Workload (Foxglove MCAP v0 Robotics / ROS2 Sensor-Log Container)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.273 ms/call | 0.247 ms/call | Rust 1.11× faster |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 1880 KiB | 2180 KiB | -14% |\n| **Native ELF binary** (stripped release) | 158.5 KiB | 410.2 KiB | -61% |\n| **Release build time** (cold) | 1.6s | 14.0s | 8.8× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.288 ms/call | 0.374 ms/call | **Blood 1.30× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 17.5 KiB / **9.6 KiB** | 139.3 KiB / 61.2 KiB | -84% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 14.2 KiB / **9.4 KiB** | 118.2 KiB / 58.6 KiB | -84% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=20 executed=20 passed=20 failed=0 skipped=0 refused=0` (1.00s) | — | 0 failed, 0 refused |\n\n> **Honest note:** Rust leads **1.11×** natively (`0.273 ms` vs `0.247 ms`) and **Blood is 1.30× faster in WASM32** (-84% `Oz` gz), with `0 unsafe`, `caps: []`, -61% native ELF, and -14% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License\n\nMIT — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

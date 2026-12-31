@@ -1,0 +1,120 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-q4-nextn",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-q4-nextn",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "nextn",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "slots",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "forward",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-forward",
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "q4moe",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-q4-moe",
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "attention",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-q4-attn",
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "weights",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-weights",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "quant",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-quant",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "A local model server written from the ground up in Blood. Runs GGUF models on CPU or NVIDIA GPU, and includes a manager that swaps other model servers on one card.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference"
+  ],
+  "default_branch": "main",
+  "latest_sha": "af2e957d07cc75cd6e00a43d633b02c557ab6344",
+  "latest_commit": 1798701023,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-q4-nextn/README.md",
+  "readme": "# Qwen4Exp NextN draft block\n\n`nextn` evaluates the single extra block after the target, block 40 on\nQwen4Exp and block 4 on the fabricated model. It runs on CPU with up to\nfour workers. The core borrows weights and float slices and has no file I/O.\n\n```blood\nlet draft = nextn.State.new(config, passes)?\ndraft.eval(layer, embeddings, mut hidden, mut logits, workers)?\n```\n\n- Use the draft block's `attention.Config` with RMS epsilon 1e-6.\n  `passes` is the decoder pass count. Drafting requires one pass.\n- Use one state per sequence. It owns a dedicated indexed attention cache\n  and mixer scratch. `draft.len()?` counts positions and `draft.reset()?`\n  discards that history. Keep the target cache separate.\n- For N positions and stream width D, supply N consecutive unscaled token\n  embedding rows of D floats. Supply N previous hidden rows of 4D floats,\n  stream after stream. Each input row is replaced with the corresponding\n  new draft residual. The logits buffer holds N vocabulary rows.\n- For a prefix, pair each embedding with the preceding target residual,\n  using zeros before the first token. For a draft chain, feed one token\n  at a time and reuse its output residual in the next call. The caller\n  chooses tokens and handles acceptance or rejection.\n\n`nextn.Layer<M>` uses `forward.Mat` for projections. Bind the flat\n`nextn.hnorm` and `nextn.enorm` weights, `nextn.eh_proj`, both ordinary\nblock mixers, indexed attention and the block's experts. `used` is the\nexpert count per token. For the head use the draft's `nextn.hc_head_*`\nmixer and the target's base `output.weight`. The hidden norm covers all\nfour streams together. Each projection input begins with the normalized\nembedding followed by one normalized hidden stream.\n\n## Verification\n\nFrom eng-q4-nextn, use the synthetic fixture in models/ref-qwen4. The MTP\ndumps come from stock llama.cpp 4066b9d in a separate MTP context. The\npatched loop graph reuses the draft slot. See models/ref-qwen4/README.md\nfor fixture construction. The reference test skips absent local dumps\nunless QWEN4_REF is set.\n\n```sh\nexport QWEN4_REF=\"$(cd ../models/ref-qwen4 && pwd)\"\nexport BLOOD_THREADS=4 BLOOD_JOBS=3 BLOOD_NO_VERDICT_CACHE=1\nblood check . && blood lint . && blood test . --show-output\n```\n\nThe test compares projected inputs, output residuals and logits to 1e-4,\nthen requires equal prefill and one-token results on the same inputs.\nThe dumps pair each position with a known previous target row. An additional\n16-step greedy chain starts with token 257 and zero hidden state and feeds\nback the draft's own predictions and hidden rows. Reproduce the expected\nIDs with the stock CPU library built alongside the fixture.\n\n```sh\nscratch=\"$(cd ../models/ref-build-eng-q4-ple && pwd)\"\nc++ -std=c++17 -O2 -I \"$QWEN4_REF/baseline/include\" -I \"$QWEN4_REF/baseline/ggml/include\" \\\n    ref/greedy.cpp -L\"$QWEN4_REF/build-base/bin\" -Wl,-rpath,\"$QWEN4_REF/build-base/bin\" \\\n    -lllama -lggml -lggml-base -o \"$scratch/draft-greedy\"\n\"$scratch/draft-greedy\" \"$QWEN4_REF/tiny.gguf\"\n```\n\nUse `state.catch_up(layer, embeddings, hidden, workers)?` for known prompt\nand accepted positions. Supply the same previous-target rows as for eval.\nThis appends to the attention cache without modifying the hidden rows or\nevaluating the feed-forward network and vocabulary head.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-q4-draft",
+    "jesposito/hemogoblin/engine/eng-q4-gpu"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "key": "hoarddb/hoarddb-blood",
+  "owner": "hoarddb",
+  "repo": "hoarddb-blood",
+  "path": "",
+  "repo_id": 1513755662,
+  "first_party": false,
+  "name": "hoardblood",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "hoardblood.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "bson",
+      "source": "git",
+      "url": "https://github.com/hoarddb/blood-bson.git",
+      "tag": "v0.1.0",
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Blood driver for hoardDB: connect to a ring, create buckets and read and write documents and stores.",
+  "topics": [
+    "blood",
+    "bson",
+    "database",
+    "distributed-database",
+    "nosql"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3c7f8aec91d02158c58d932cf63c0ee9c120851a",
+  "latest_commit": 1798647577,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# hoarddb-blood\n\n![status](https://img.shields.io/badge/status-prototype-orange)\n![blood](https://img.shields.io/badge/blood-0.0.25-blue)\n![license](https://img.shields.io/badge/license-Apache--2.0-green)\n\nA hoardDB driver in Blood: dial -> login -> create -> insert -> read.\n\n> **Warning:** Blood's cryptography and TLS are early pre-alpha and unaudited\n> upstream (`std.crypto`, `pkg/tls`). Upstream says: do not use them in\n> production. This driver inherits that. APIs will change.\n\n- Status: early beta prototype, `-CURRENT` line. No compatibility promises.\n- Licence: Apache-2.0 (see `LICENSE`). Driver only; no hoardDB server code is\n  imported or depended on (`package.lock` lists only Blood's `tls` and\n  `tls.io`).\n- Wire: TCP + TLS 1.3, ALPN `hoarddb/1`, 22-byte frame header, BSON payloads,\n  `scram-argon2id` login. Frame/opcode layout follows the shared driver\n  vectors (`clients/testdata/driver-vectors/v1.json` in the hoardDB clients\n  tree) and wire handbook sections 1, 2, 4, 10.2–10.4 in that tree.\n\n## Works / doesn't work / limits\n\nWorks:\n\n- TLS 1.3 dial (`pkg/tls` + `pkg/tls.io`), ALPN `hoarddb/1`, CA pinning from a\n  PEM file, SNI/server-name match.\n- `scram-argon2id` login: Argon2id from `std.crypto`, HMAC-SHA256/SHA-256,\n  client proof, `server_final` verification before the session is used.\n- `PING`/`PONG`.\n- `RING_ADMIN`: `create_database`, `create_bucket`, `describe_bucket`.\n- `RING_KEYED`: `insert` (0x01), `upsert` (0x03), `get` (0x81) on scalar\n  fields; string document ids.\n- BSON via the published [`blood-bson`](https://github.com/hoarddb/blood-bson)\n  package (`github:hoarddb/blood-bson@v0.1.0`): all scalar types plus\n  ObjectId, datetime, timestamp and Decimal128 (raw); decode-by-name with\n  unknown fields skipped.\n\nDoesn't work / limits:\n\n- No skip-verify mode exists in Blood `pkg/tls`, and its verifier requires a\n  subjectAltName match. A stock hoardDB server certificate (CN only, no SAN)\n  therefore cannot be verified by this driver. The smoke script works around\n  this by serving a generated localhost-SAN certificate pinned to a generated\n  CA (see Troubleshooting).\n- Host must be an IP literal (or `localhost`); no DNS resolution in this\n  prototype. TLS server name is a separate argument.\n- One request in flight per connection; no pool, no pipelining, no routing to\n  a slot owner (prologue epoch/state_seq 0 = \"route it for me\" on a single\n  node), no retry/resend logic.\n- IO waits by polling with 1 ms sleeps (`IO_ROUNDS` cap), not `std.sys.Poll`.\n- Request ids are a per-connection counter, not random UUIDs.\n- Keyed forms beyond insert/upsert/get (update, delete, store verbs, reads\n  with options, batch, list/count at the keyed level) are not implemented.\n- BSON: no datetime, ObjectId, decimal, or regexp; array-of-document decode\n  only where the driver needs it (`fields`, `elements`).\n\n## Prerequisites\n\n- Blood 0.0.25 (pinned by `package.lock` to `refs/tags/v0.0.25`):\n\n  ```sh\n  curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh\n  sh install.sh\n  export PATH=\"$HOME/.blood/bin:$PATH\"\n  blood --version   # -> blood 0.0.25 (...)\n  ```\n\n- Clang 16+ and `lld` for native builds (Linux: `sudo apt install clang lld`).\n  `blood test --engine vm` runs the unit tests without Clang.\n- A hoardDB server binary (ring mode) for the smoke test; its path goes in\n  `HOARDDB_SERVER_BIN`. Nothing is downloaded by the smoke script.\n- `openssl` (smoke script only, for the generated CA and certificate).\n\n## Build and test\n\n```sh\nblood check\nblood test\nblood build -o hoardblood .\n```\n\n`blood test` runs 4 tests: BSON round-trip, string-id encoding, and 2 frame\nvectors byte-for-byte from `v1.json` group `frame` (\"an empty payload\",\n\"a BSON payload\"). The full vector suite is not run by this repo; the live\nlogin exchange is exercised by the smoke test (auth vectors vary per run by\ndesign: server nonce, salt, work factors).\n\nHello-world proving the toolchain (from `blood new hello`):\n\n```blood\nnamespace hello\n\npub fn greet() -> str {\n    \"hello from hello\\n\"\n}\n\npub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n    std.sys.Stdio.write_out(greet())?\n}\n```\n\n```sh\nblood new hello && cd hello && blood run\n# -> hello from hello\n```\n\n## Smoke test\n\n```sh\nHOARDDB_SERVER_BIN=/path/to/hoarddb-server bash scripts/smoke.sh\n```\n\n`scripts/smoke.sh` creates a fresh server data directory in a temp folder,\ngenerates a CA and a `localhost` SAN certificate and installs them as the\nserver's TLS certificate/key (`keys/server.crt`, `keys/server.key` in the\ndata directory) before first start, starts the server on `<host>:7433`\n(loopback by default), builds this driver, and runs it. It kills the server\nand removes the temp folder on exit. Set `SMOKE_DB=<name>` to choose the\ndatabase name; reusing a name on a live server fails at `create_database`.\n\nExpected output (ids, position and seq vary per run):\n\n```text\nlogged in as admin (server version devel)\npong\ncreate_database: {cmd: \"create_database\", database_id: 1, rf: 1, storage: \"disk\"}\ncreate_bucket: {cmd: \"create_bucket\", bucket_id: \"0123456789abcdef\", state: \"active\", decl_version: 1, schema_version_seen: 1, fields: <binary or nested>}\ndescribe_bucket: {cmd: \"describe_bucket\", bucket_id: \"0123456789abcdef\", state: \"active\", decl_version: 1, schema_version_seen: 1, fields: <binary or nested>}\ninsert: {write_outcome: \"applied\", copies_confirmed: 1, served_by: \"<node>\", position: \"1:1\", id: \"ada\", epoch: 1, state_seq: 3}\nfound: true\ndocument: {_id_: \"ada\", Name: \"Ada\", Age: 36}\nSMOKE OK\n```\n\nExit status 0 and a final `SMOKE OK` line mean the whole path worked.\n\nRunning the smoke binary by hand (arguments: host, port, user, TLS server\nname, CA PEM path, database, bucket; password via environment):\n\n```sh\nHOARDBLOOD_PASSWORD=<password> ./hoardblood 127.0.0.1 7433 admin localhost ca.pem bloodsmoke User\n```\n\n## API\n\nNamespace `hoardblood`. All functions fail with `hoardblood.Error`\n(`IoError(str)` / `TlsError(str)` / `AuthError(str)` / `ProtocolError(str)` /\n`ServerError(str)`) unless noted.\n\n| Function | Signature | Notes |\n|---|---|---|\n| `Client.connect` | `(host: str, port: u16, server_name: str, ca_pem: Vec<u8>) -> Client` needs `{ Net, Clock, Random }` | IP-literal host (`localhost` ok); TLS 1.3 dial, ALPN `hoarddb/1`; SAN must match `server_name` |\n| `Client.login` | `(mut c, user: str, password: str) -> str` (server version) | `scram-argon2id`; verifies `server_final`; same request id for both frames |\n| `Client.ping` | `(mut c) -> ()` | post-login only |\n| `Client.create_database` | `(mut c, name: str, rf: i32) -> Vec<u8>` (reply doc) | `RING_ADMIN create_database` |\n| `Client.create_bucket` | `(mut c, database: str, name: str, fields: Vec<FieldSpec>) -> Vec<u8>` | `FieldSpec { name, typ }`; typ e.g. `string`, `int`, `hashStore` |\n| `Client.describe_bucket` | `(mut c, database: str, name: str) -> Vec<u8>` | reply parsed by the two helpers below |\n| `bucket_head` | `(describe_reply: [u8]) -> BucketHead` | `{ bucket_id: u64, decl_version: i64, schema_version_seen: i64 }` |\n| `bucket_field_id` | `(describe_reply: [u8], field_name: str) -> Option<i64>` | by declared field name |\n| `Client.insert` | `(mut c, head: BucketHead, id: str, fields: Vec<ScalarField>) -> Vec<u8>` | class 0x01; refuses an existing id |\n| `Client.upsert` | `(mut c, head: BucketHead, id: str, fields: Vec<ScalarField>) -> Vec<u8>` | class 0x03 |\n| `Client.get` | `(mut c, head: BucketHead, id: str) -> Vec<u8>` | class 0x81; reply `found` bool + `elements[0]` binary doc |\n| `Client.close` | `(move c) -> ()` | abortive TLS close |\n| `ScalarField` | `{ field_id: u16, value: Vec<u8> }` | value from `bson_value_string` / `bson_value_i64` / `bson_value_i32` / `bson_value_f64` / `bson_value_bool` |\n| `bson_get_*` | `(bytes: [u8], name: str) -> Option<...>` | `get_string`, `get_i64` (any int width), `get_bool`, `get_f64`, `get_binary`, `get_doc`, `get_binary_array`; `bson_array_docs`, `bson_doc_text` |\n\n## Troubleshooting\n\nExact strings to search for:\n\n| Output contains | Cause | Fix |\n|---|---|---|\n| `HOARDBLOOD_PASSWORD is not set` | password env var missing | `export HOARDBLOOD_PASSWORD=<password>` |\n| `cannot read CA PEM at <path>` | CA file missing/unreadable | pass a readable CA PEM as argument 4 (smoke script generates one) |\n| `host must be an IP literal or \"localhost\"` | DNS names are not resolved in this prototype | use an IP literal for argument 0 |\n| `NameMismatch` inside a `TlsError(...)` | server certificate has no SAN matching the TLS server name, or the pinned CA did not sign it | pin the CA that signed a SAN-bearing server cert; for a local smoke server use `scripts/smoke.sh`, which installs a generated `localhost` SAN cert before first start |\n| `challenge nonce does not extend the client nonce` | server-first message malformed or not for this login | treat as a protocol failure; do not retry the login in a loop |\n| `login refused (reason 1)` | wrong user/password (`AUTH_FAIL` CREDENTIALS) | check both; failures count toward the server's login rate limit |\n| `database \"<name>\" already exists` | `create_database` on a reused name | use a fresh data directory or a new `SMOKE_DB` name |\n| `could not start clang` / `clang was not found` | native link needs Clang 16+ | `sudo apt install clang lld` (Linux), or `blood test --engine vm` for tests only |\n| `timed out reading a frame` / `timed out writing a frame` | server did not answer within the poll budget | check the server is listening on `<host>:7433` with TLS ALPN `hoarddb/1` |\n\n## Blood stdlib gaps hit\n\n- TLS (`pkg/tls`, `pkg/tls.io`): present and usable for a pinned-CA dial, but\n  no skip-verify/insecure mode and SAN match is mandatory, so a stock\n  hoardDB server certificate (no SAN) cannot be connected to. Workaround in\n  the smoke script: generated CA + SAN leaf, pinned CA. A driver-side fix\n  would be a TLS option in Blood's `ClientConfig` to trust a pinned leaf by\n  fingerprint without a SAN check; absent that, the server would need to\n  serve a SAN certificate. Rough size: one config flag + verifier branch\n  upstream, or a server-side cert change; days, not hours, either way once\n  the upstream API exists.\n- TLS transport is non-blocking (`tls.io.Stream`): there is no blocking\n  socket wrapper, so this prototype polls with sleeps. Wiring `std.sys.Poll`\n  (as `pkg/redis` does) is mechanical: roughly a day.\n- Argon2id, SHA-256, HMAC-SHA256, base64 decode: present in `std.crypto` /\n  `std.enc`. No gap. (One friction: `base64_encode_into` writes into a\n  `slice_mut` view; `client.blood` carries a small own encoder instead.)\n- BSON: nothing in `std` or `pkg` (CBOR and MessagePack exist), so this\n  driver depends on [`blood-bson`](https://github.com/hoarddb/blood-bson)\n  v0.1.0 instead of carrying its own copy. Left there: building regex,\n  JavaScript and code-with-scope values, and Decimal128 as a decimal number\n  (it is raw 16 bytes here).\n- DNS: `std.sys.Dns` exists; this prototype does not use it. Wiring hostname\n  resolution + the TLS name from the same host string: hours.\n\nToolchain notes from building this prototype: Blood 0.0.25 installs via the\nupstream script and `blood pkg add tls` / `tls.io` resolved from the release\ntag. Native builds need Clang 16+ (the VM engine runs tests without it).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

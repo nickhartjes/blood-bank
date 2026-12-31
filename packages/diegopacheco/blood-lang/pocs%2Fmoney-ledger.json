@@ -1,0 +1,64 @@
+{
+  "key": "diegopacheco/blood-lang/pocs/money-ledger",
+  "owner": "diegopacheco",
+  "repo": "blood-lang",
+  "path": "pocs/money-ledger",
+  "repo_id": 1515752590,
+  "first_party": false,
+  "name": "money-ledger",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": "money_ledger.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "blood-lang: https://blood-lang.org/",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "627a388498929112ded78d6f7b6932f33b200774",
+  "latest_commit": 1798665174,
+  "versions": [],
+  "license": "Unlicense",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pocs/money-ledger/README.md",
+  "readme": "<p align=\"center\"><img src=\"assets/logo.png\" alt=\"Blood\" width=\"320\"></p>\n\n# money-ledger\n\nA ledger that moves money between accounts. Money is a small algebra, transfers read like the business rule, and the types refuse code that mixes currencies.\n\n## How it works\n\n1. An amount carries its currency in its type: `usd(100)` is an `Amount<Usd>`, in cents.\n2. `transfer(usd(100)).from(alice).to(bob)` builds a transfer. Each step gives a new type, so a transfer without a payee cannot be posted.\n3. `post(key)` writes the transfer and its two entries in one transaction. One entry takes the money and the other gives it.\n4. The same key with the same transfer moves nothing the second time. The same key with another transfer is an error.\n5. A balance is never stored. It is the sum of the entries.\n\n## Architecture\n\n![Architecture](assets/architecture.svg)\n\n## Features\n\n- Currencies cannot mix: adding USD to BRL, or paying a BRL account with USD, does not compile.\n- Amounts are never zero or negative: `usd(0)` does not compile.\n- `split` never loses a cent: 100.00 in 3 parts is 33.34, 33.33 and 33.33.\n- No overdraft, unless the account was opened with it.\n- `check` proves that both sides of every stored transfer cancel out.\n\n## Stack\n\n- Blood 0.0.26: pinned in `package.blood`, because the language has no backward compatibility before 1.0.\n- `sql` and `sql.sqlite`: Blood's own SQL interface and SQLite engine, so no C library is needed.\n- Bash: the scripts.\n\n## Commands\n\n| Command | What it does |\n|---|---|\n| `open NAME USD\\|BRL [overdraft]` | Creates an account, `overdraft` lets it go below zero |\n| `send AMOUNT USD\\|BRL FROM TO KEY` | Moves money once for each KEY |\n| `accounts` | Prints every account and its balance |\n| `history NAME` | Prints every entry of an account |\n| `check` | Counts transfers whose two sides do not cancel out, exit 1 when there are any |\n| `split AMOUNT USD\\|BRL PARTS` | Divides money without losing a cent |\n| `convert AMOUNT USD BRL RATE` | Changes USD to BRL, or BRL to USD |\n\nExit codes: 0 when it worked, 1 when it failed, 2 when the command was typed wrong.\n\n## Data structures and design decisions\n\n- `Money<C>` can be negative and has `zero`, `add`, `negate` and `subtract`. `Amount<C>` is always positive and is the only thing a transfer accepts.\n- `Rate<From, To>` has a direction, so a USD to BRL rate cannot convert BRL.\n- Limits such as `u64 where self >= 1` are proved by the compiler only for unsigned numbers, so amounts are `u64` and money is `i64`.\n- The database repeats the currency and overdraft rules, because account names come from outside the program.\n- The wrong snippets live in `src/refused` as text, so the normal build ignores them.\n\n## Output of a real run\n\n```text\n$ ./scripts/cli.sh open bank USD overdraft\nopened bank in USD\n$ ./scripts/cli.sh open alice USD\nopened alice in USD\n$ ./scripts/cli.sh send 100.00 USD bank alice pay-1\n100.00 USD from bank to alice: sent\n$ ./scripts/cli.sh send 100.00 USD bank alice pay-1\n100.00 USD from bank to alice: already sent before, nothing moved\n$ ./scripts/cli.sh send 200 USD alice bank pay-2\nerror: the balance is too low\n$ ./scripts/cli.sh accounts\nalice: 100.00 USD\nbank: -100.00 USD\n$ ./scripts/cli.sh check\ntransfers out of balance: 0\n$ ./scripts/cli.sh split 100 USD 3\n33.34 USD\n33.33 USD\n33.33 USD\n$ ./scripts/cli.sh convert 10 USD BRL 5.255\n52.55 BRL\n```\n\n## Tests\n\n| Kind | File | What it proves |\n|---|---|---|\n| unit | [src/unit_tests.blood](src/unit_tests.blood) | Printing, rounding, overflow, and refusing unclear amounts such as `1,50` |\n| property | [src/property_tests.blood](src/property_tests.blood) | The laws of the algebra, splits that add up, and random transfers that never create money |\n| integration | [src/integration_tests.blood](src/integration_tests.blood) | Balances, repeated keys, overdraft and wrong currency on SQLite |\n| chaos | [src/chaos_tests.blood](src/chaos_tests.blood) | A power cut at every disk operation never leaves half a transfer and never loses a confirmed one |\n| compile | [src/refused](src/refused) | 7 wrong snippets are refused, each for the expected reason |\n\n## Limits\n\n- Two currencies, both with 2 decimals. A new one needs a type and a branch in `src/main.blood`.\n- `convert` only calculates. It does not move money between accounts of different currencies.\n- One amount can have at most 1,000,000,000,000 cents.\n- Balances are summed on every read, so an account with millions of entries gets slow.\n\n## Scripts\n\nAll scripts live in `scripts/` and run from any directory.\n\n| Script | What it does |\n|---|---|\n| `./scripts/setup.sh` | Checks the tools, downloads the packages and type checks the code |\n| `./scripts/build-all.sh` | Builds the native binary in `bin/app` |\n| `./scripts/cli.sh` | Runs the program with your arguments, and builds it first when it is missing |\n| `./scripts/test-all.sh` | Runs every kind of test and stops at the first failure |\n| `./scripts/unit-test.sh` | Runs only the unit tests |\n| `./scripts/property-test.sh` | Runs only the property tests |\n| `./scripts/integration-test.sh` | Runs only the integration tests |\n| `./scripts/chaos-test.sh` | Runs only the chaos tests |\n| `./scripts/compile-test.sh` | Proves that the compiler refuses 7 wrong snippets |\n| `./scripts/sql-console.sh` | Opens `data/ledger.db` in `sqlite3` |\n\n```bash\n./scripts/setup.sh\n./scripts/build-all.sh\n./scripts/test-all.sh\n./scripts/cli.sh --help\n```\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

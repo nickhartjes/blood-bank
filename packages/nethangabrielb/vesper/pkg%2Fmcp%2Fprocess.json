@@ -1,0 +1,71 @@
+{
+  "key": "nethangabrielb/vesper/pkg/mcp/process",
+  "owner": "nethangabrielb",
+  "repo": "Vesper",
+  "path": "pkg/mcp/process",
+  "repo_id": 1519000239,
+  "first_party": false,
+  "name": "mcp.process",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Process"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mcp",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp.client",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native Windows 11 & WSL2 terminal workspace built in Blood — D3D12 + ClearType, 513 ms cold start, 34.9 MiB idle RAM, 2.76 MiB minimized, 77.7 MiB/s ANSI, Git/files/Echo/Pulse/AI coding harnesses.",
+  "topics": [
+    "blood",
+    "developer-tools",
+    "direct3d12",
+    "terminal",
+    "windows",
+    "wsl2"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b4401913e98f190f90ce4a528fece562a31c8c1c",
+  "latest_commit": 1798710367,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/mcp/process/README.md",
+  "readme": "# `mcp.process`\n\nLocal subprocess stdio runner for `mcp.client.Client` (`namespace mcp.process`,\n`caps: [.Clock, .Process]`), built on `std.sys.IoChild` and `mcp.LineFramer`.\n\n`Child` spawns a caller-supplied `std.sys.Command` with piped stdin, stdout, and stderr, flushes\nnewline-delimited JSON-RPC frames from `Client.take_outbound()`, feeds inbound lines to\n`Client.feed()` in strict arrival order, and captures a bounded, UTF-8-safe tail of child stderr.\n`connect` wraps spawning and protocol negotiation (including `ProtocolMode.Auto` probing and\nsingle-restart legacy fallback) under one `startup_timeout` deadline (with `close_grace` teardown\nrunning in addition to `startup_timeout` on failure or restart).\n\n## Design decisions and trade-offs\n\n- **Separate from `pkg/mcp/stdio`:** `pkg/mcp/stdio` is the server-side runner and stays at\n  `caps: [.Stdio]`. Putting the subprocess client runner in `pkg/mcp/process` avoids forcing\n  `.Process` or `.Clock` onto MCP servers and keeps the flat two-segment package layout (`mcp`,\n  `mcp.client`, `mcp.process`, `mcp.stdio`, `mcp.testing`).\n- **Caller passes `std.sys.Command` directly (no `std.sys.Env`):** `Child.spawn` and `connect` take\n  `std.sys.Command` instead of introducing a duplicate `program`/`args`/`cwd`/`env` struct, and\n  never require `std.sys.Env`. `cmd.env: .None` inherits the parent environment, `.Some([])` runs\n  with a strictly empty environment, and `.Some([...])` replaces it. `cmd.timeout_ns` must be `0`\n  (rejected with `Error.Kind.InvalidConfig`); once a `Command`-level timeout expires, `IoChild`\n  returns `TimedOut` immediately on every read, so callers use `Config.startup_timeout`,\n  `Config.read_timeout`, or `Child.next`'s `timeout` instead.\n- **Linear `Child` handle, `close_grace`, and `abort`:** `Child` wraps `std.sys.IoChild`, so it is\n  structurally linear and must be consumed by `Child.close` or `Child.abort`. `Child.close` closes\n  stdin, waits up to `close_grace` (default 2s), drains remaining stderr, and calls `IoChild.abort`\n  to terminate any lingering process group (and release pipes and the scoped `SIGPIPE` guard).\n- **`Auto` probe and restart-once-in-legacy:** `connect` caps the `server/discover` probe at\n  `min(probe_timeout, startup_timeout / 3)`. On probe timeout, it calls `Client.probe_timed_out()`\n  to fall back to legacy `initialize` on the same child. If the child exits during the `Auto` probe\n  (common for handshake-era servers that exit on an unknown `server/discover`), `connect` restarts\n  `cmd` once with `ProtocolMode.Legacy` using the remaining `startup_timeout` budget. It never\n  runs a sibling probe, never restarts on `LimitExceeded` or `VersionMismatch`, and never returns an\n  already-closed `(child, client)` when a server closes right after replying to the handshake.\n- **Single framing limit and fail-closed overflow:** `Child` reads the maximum inbound line length\n  from `client.max_message_bytes()` via `mcp.LineFramer`. On an overlong line (`.TooLong`, or\n  `LineFramer.is_discarding()` when a line exceeds the limit without a `\\n`), `Child` immediately\n  aborts the subprocess instead of continuing to read a corrupt or oversized stream, closes\n  `client`, and rewrites pending call failures to `Error.Kind.LimitExceeded` while preserving each\n  call's `Execution` (`NotStarted` or `MayHaveRun`). When no call is pending, it emits\n  `Event.InvalidMessage` with `LimitExceeded`.\n- **Bounded, UTF-8-safe `stderr_tail` and sliced polling:** `Child.next` polls stdout in slices of\n  at most `read_slice` (default 50ms) and drains stderr non-blockingly on every step (capped at 64\n  reads per step) so a chatty server cannot fill the pipe or grow `IoChild`'s internal stderr buffer\n  up to `std.sys.MAX_CAPTURE_BYTES`. Only the last `max_stderr_bytes` (default 4,096; `0` disables\n  capture) are kept in an O(1) `std.VecDeque<u8>` ring buffer, skipping up to 3 leading UTF-8\n  continuation bytes after a cut so multi-byte scalars are never split. The tail is attached to\n  `Client.close` on EOF, broken pipe, write error, or `Child.close`. `Child` never writes to the\n  host process's stdout or stderr.\n- **Outbound newline guard, partial writes, and stalled stdin:** `Child.flush` scans every drained\n  frame for embedded `\\r` or `\\n` and fails with `Error.Kind.InvalidMessage` without writing to the\n  pipe. On any `write_all` failure, `Child` closes the stream instead of replaying a potentially\n  partial frame from byte 0, and marks queued frames not yet passed to `write_all` as\n  `Execution.NotStarted`. Because `std.sys.IoChild` provides no timed write, writing a frame larger\n  than the OS pipe buffer (typically ~64 KiB) to a child that stops reading `stdin` can block;\n  `timeout` and `startup_timeout` do not bound a stalled `stdin` write.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

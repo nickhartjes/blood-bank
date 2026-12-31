@@ -1,0 +1,59 @@
+{
+  "key": "adelvillar1/plasma-imaging",
+  "owner": "adelvillar1",
+  "repo": "plasma-imaging",
+  "path": "",
+  "repo_id": 1518600690,
+  "first_party": false,
+  "name": "imaging",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "imaging.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "png",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Plasma imaging (L2 adapter (FFI/ImageIO)) \\u2014 RGBA decode: PNG via png lib, JPEG/WebP via ImageIO C shim; pkg/ui ImageId upload-handle registry",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "6d30f7f0e6ef4efe8b3f048777f1753363a164a6",
+  "latest_commit": 1798654650,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# imaging\n\nUse when a Blood program has PNG, JPEG, or WebP image **bytes** and needs straight RGBA8 pixels, or when a `pkg/ui` app needs a keyed registry of uploaded `ui.ImageId` handles it can upload, replace, look up, and release without leaking host images.\n\n**Status:** v0.1.0 (pre-1.0, API may change). PNG decode is pure; JPEG and WebP decode require macOS ImageIO.\n\n## Contract\n\n```blood\nnamespace imaging\n\n@derive(Copy, Eq, Show)\npub enum Format { Png, Jpeg, Webp }\n\n@derive(Copy, Eq, Show)\npub enum DecodeFailure { BadData, ZeroSize, TooLarge, OutOfMemory, Internal }\n\n@derive(Copy, Eq, Show)\npub enum Error {\n    Truncated\n    UnknownFormat\n    Png\n    Jpeg { reason: DecodeFailure }\n    Webp { reason: DecodeFailure }\n}\n\n@derive(Eq)\npub struct Decoded {\n    pub w: u64\n    pub h: u64\n    pub rgba: Vec<u8>\n}\n\npub const MAX_PIXELS: u64 = 67_108_864\n\npub fn sniff(bytes: [u8]) -> Option<Format>\npub fn decode_any(bytes: [u8]) -> Decoded needs { imaging.ImageIO } fails { Error }\n\npub struct ImageStore { priv entries: Map<str, Entry> } // Entry is private\npub fn ImageStore.new() -> ImageStore\npub fn ImageStore.len(store: ImageStore) -> u64\npub fn ImageStore.get(store: ImageStore, key: str) -> Option<ui.ImageId>\npub fn ImageStore.dimensions(store: ImageStore, key: str) -> Option<(u64, u64)>\npub fn ImageStore.put(mut store: ImageStore, key: str, id: ui.ImageId, w: u64, h: u64) -> Option<ui.ImageId>\npub fn ImageStore.replace(mut store: ImageStore, key: str, id: ui.ImageId, w: u64, h: u64) -> Option<ui.ImageId>\npub fn ImageStore.remove(mut store: ImageStore, key: str) -> Option<ui.ImageId>\npub fn ImageStore.upload(mut store: ImageStore, key: str, rgba: [u8], w: u64, h: u64, mut window: ui.Window) -> Option<ui.ImageId> needs { ui.WindowHost }\npub fn ImageStore.release(mut store: ImageStore, key: str, mut window: ui.Window) -> Option<ui.ImageId> needs { ui.WindowHost }\n\n/// Extern service provided at the root: `provide { imaging.ImageIO } { ... }`.\npub extern service ImageIO {\n    fn plasma_decode_begin(data: [u8]) -> u64\n    fn plasma_decode_status(handle: u64) -> u32\n    fn plasma_decode_dims(handle: u64) -> u64\n    fn plasma_decode_copy(handle: u64, mut dst: [u8]) -> i32\n    fn plasma_decode_free(handle: u64)\n}\n```\n\n### Decode semantics\n\n- **Byte inputs only.** `decode_any` and `sniff` take encoded bytes, never paths; file reading is the caller's job (see the example).\n- **Magic sniffing.** PNG = `89 50 4E 47 0D 0A 1A 0A`; JPEG = `FF D8 FF`; WebP = `RIFF....WEBP` (bytes 0..4 `RIFF`, bytes 8..12 `WEBP`). `sniff` returns `.None` for partial prefixes and unknown bytes.\n- **PNG path is pure.** Valid PNG bytes go through the `png` dependency (`png.decode`): 8-bit RGB/RGBA, non-interlaced, filters 0–4. Any PNG rejection maps to `Error.Png`. Unsupported PNG depths/colour types/interlacing/palette/tRNS also fail `Error.Png`, never silence.\n- **JPEG/WebP path is macOS ImageIO.** Bytes with JPEG or WebP magic call the C shim in `src/decode_imageio.c` through `imaging.ImageIO`: one decode per call, then an RGBA copy into a Blood-owned `Vec<u8>`; the handle is freed with `defer` on every exit path. No C allocation escapes and no slice of foreign memory is returned.\n- **Typed failures, no traps on malformed bytes.** Empty input or input ending inside a known magic prefix → `.Truncated`; unrecognised magic → `.UnknownFormat` (including valid RIFF non-WebP containers); ImageIO rejects garbage/truncated JPEG or WebP → `.Jpeg { reason: .BadData }` / `.Webp { reason: .BadData }`; zero dimensions → `.ZeroSize`; over the pixel cap → `.TooLarge`; allocation failure → `.OutOfMemory`; other ImageIO failures → `.Internal`.\n- **Output layout.** Row-major straight RGBA8, `rgba.len() == w * h * 4`, origin top-left. `Decoded` owns its buffer.\n- **Exactness and alpha.** The PNG path is bit-exact RGBA8 (opaque RGB expands with alpha 255). The ImageIO path draws into an 8-bit sRGB premultiplied context and then unpremultiplies: opaque JPEG/WebP fixtures are bit-exact against an independent lossless source only when the codec is lossless; lossy JPEG/WebP are approximate by nature. For translucent pixels, alpha is preserved exactly but RGB is rounded through premultiplication (≤ 1 LSB of the premultiplied value), so translucent ImageIO output is not promised bit-exact. No EXIF rotation is applied; animated WebP yields frame 0 only.\n\n### Registry semantics\n\nThe registry is split from the window calls so invariant tests use fake `ui.ImageId`s:\n\n- `put` is **insert-only**: absent key → stored, returns `.None`; existing key → leaves the entry untouched and returns the existing id (caller may release the unused new id).\n- `replace` is **update-only**: existing key → repoints to `id` with new dimensions, returns the displaced old id; absent key → does nothing, returns `.None` (use `put` to add).\n- `remove` is pure removal; returns the old id (or `.None`). It does not call a window.\n- `get`, `dimensions`, `len` read the registry without mutation.\n- `upload` is the window wrapper for `upload_image` / `replace_image`. `rgba` must have exactly `w * h * 4` bytes with `0 < w, h` and `w * h <= MAX_PIXELS`. New key → `Window.upload_image`, then `put`; existing key → `Window.replace_image(old_id, ...)`, key keeps pointing at the returned id, and only if the host returns a different id is `old_id` released with `Window.release_image`. If validation or the window fails (`ImageId.none`, e.g. closed window), `.None` is returned and the registry is unchanged.\n- `release` removes the key and calls `Window.release_image` for its id; returns the released id (`.None` when absent). Host image lifetimes stay with the caller/window; the store never frees twice.\n- Host upload constraints still apply: an upload that exceeds the GPU/UI host limit is rejected by the window and reported as `.None`.\n\n### Limits\n\n- `MAX_PIXELS = 67_108_864` pixels (256 MiB of RGBA8) is enforced by both `decode_any` and `ImageStore.upload`; larger JPEG/WebP images fail `.TooLarge` before allocating.\n- PNG additionally obeys the `png` package's 256 MiB raw-scanline ceiling and its 8-bit RGB/RGBA non-interlaced subset.\n- ImageIO limits apply to JPEG/WebP; another hard cap is the shim's `PLASMA_MAX_PIXELS` check, kept equal to `MAX_PIXELS`.\n- FFI is confined to the `imaging.ImageIO` extern service and `src/decode_imageio.c`; only the `macos` link stanza builds the shim, so JPEG/WebP decode is supported on macOS only (verified macOS arm64, Blood 0.0.19). The PNG path needs no C and remains pure.\n\n## Non-goals\n\n- No rendering, GPU textures, window creation, or window management (`pkg/ui` owns those; this package only stores its `ImageId`s and calls its window methods).\n- No image encoding, resizing, cropping, colour conversion beyond ImageIO's sRGB output context, EXIF orientation, animation frames, or file-system loading inside the codec.\n- No cache eviction or persistence for `ImageStore`; it is an in-memory key → handle registry.\n\n## Named second consumer\n\nAny `pkg/ui` app loading PNG/JPEG/WebP assets (for example a gallery, document preview, or icon/photo panel): decode with `imaging.decode_any(bytes)?`, then register/upload through `ImageStore.upload(mut store, key, img.rgba.view_of(), img.w, img.h, mut window)`, and draw `v.image(key, size, id)`. Replace uses the same key via `upload` (host `replace_image`), and panel teardown calls `store.release(key, mut window)`.\n\nCallers on the JPEG/WebP path provide the extern service at their root:\n\n```blood\nprovide { imaging.ImageIO } {\n    let img = decode_any(bytes)?\n}\n```\n\nWith `pkg/ui` window calls, also provide `ui.WindowHost`.\n\n## Example\n\n`examples/decode_fixture.blood` is declared as the package entry `imaging.main`:\n\n```blood\nnamespace imaging\n\nfn main() -> u8 {\n    provide { std.sys.Host, imaging.ImageIO } {\n        let bytes = std.sys.Fs.read(\"tests/fixtures/gradient-32x32.jpg\") ?? {\n            std.sys.Stdio.eprintln(\"cannot read tests/fixtures/gradient-32x32.jpg\")\n            return 1\n        }\n        let img = decode_any(bytes) ?? {\n            std.sys.Stdio.eprintln(\"decode failed\")\n            return 1\n        }\n        let line = \"decoded ${img.w}x${img.h} rgba=${img.rgba.len()}B fnv1a=${std.hash.fnv1a(img.rgba)}\\n\"\n        std.sys.Stdio.write_out(std.bytes.of_str(line)) ?? return 2\n        0\n    }\n}\n```\n\nRun from the repo root:\n\n```sh\nblood run imaging.main\n# decoded 32x32 rgba=4096B fnv1a=13537967327532721288\n```\n\nor build a binary:\n\n```sh\nblood build imaging.main -o build/decode_fixture && ./build/decode_fixture\n```\n\n## FFI manifest\n\n`package.blood` adds the local C shim (no root lock change, no `../` source paths):\n\n```blood\n    ffi: Ffi {\n        symbols: [\"plasma_decode_*\"]\n        macos: Link {\n            c_sources: [\"src/decode_imageio.c\"]\n            frameworks: [\"ImageIO\", \"CoreGraphics\", \"CoreFoundation\"]\n        }\n    }\n```\n\nThe shim exposes `plasma_decode_begin/status/dims/copy/free`; `src/image_io.blood` declares the matching `imaging.ImageIO` extern service. `package.blood` also declares `entry: \"imaging.main\"` for the example.\n\n## Testing\n\n```sh\nblood check .\n# ok: check\n\nblood test .\n# ok listed=0 picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0\n```\n\nTwelve tests cover magic sniffing; exact PNG RGB/RGBA decode against independent expected FNV-1a values and corner pixels; exact lossless WebP equality with the source PNG RGBA; structural + tolerance checks for lossy JPEG and WebP (dimensions, length, opaque alpha, mean per-channel deviation ≤ 4.0 bytes, corner pixel ≤ 12); typed errors for empty, truncated, unknown, malformed PNG, malformed JPEG, and malformed WebP bytes; and pure `ImageStore` invariants (`put`/`replace`/`remove`/`get`/`dimensions`/`len`) with fake `ui.ImageId`s. Window-calling `ImageStore.upload`/`release` are type-checked but not invoked in tests.\n\nFixtures and provenance: `tests/fixtures/NOTES.md` (PNG fixtures copied from `../png/tests/fixtures`, gradient JPEG via `sips`, WebP via `cwebp`; `expectations.json` mirrors the independent Python decoder's tables from `scripts/gen_fixtures.py`). Lossy formats are never asserted bit-exact.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

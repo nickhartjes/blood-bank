@@ -1,0 +1,48 @@
+{
+  "key": "blood-libs/radius-wire",
+  "owner": "Blood-Libs",
+  "repo": "radius-wire",
+  "path": "",
+  "repo_id": 1519078672,
+  "first_party": false,
+  "name": "radius_wire",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc RFC 2865/2866/2869/5176 RADIUS AAA wire codec: stack-streaming MD5 & HMAC-MD5, authenticators, 80+ AVPs, VSA, password crypto & SlicePacketWriter",
+  "topics": [
+    "aaa",
+    "blood",
+    "blood-lang",
+    "md5",
+    "networking",
+    "radius",
+    "rfc2865",
+    "wasm32",
+    "zero-alloc",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "128a25dfc6292082b67213ece60bc8ef8aa69343",
+  "latest_commit": 1798697397,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `radius_wire` — Pure Blood Zero-Alloc RADIUS AAA Wire Codec & Crypto\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/radius-wire@v0.1.0 --name radius_wire` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nClean-room, zero-allocation binary wire parser, cryptographic authenticator verifier, password\ncodec, and canonical packet writer for the **RADIUS AAA** protocol suite in pure **Blood `v0.0.26`**:\n**RFC 2865** (Authentication), **RFC 2866** (Accounting), **RFC 2868** (Tunnel Attributes),\n**RFC 2869** (Extensions & `Message-Authenticator`), **RFC 3162** (IPv6), and **RFC 5176**\n(Dynamic Authorization — CoA & Disconnect).\n\n- **Pure & freestanding:** `caps: []`, `0 unsafe`, `0 extern service`, zero external dependencies,\n  zero I/O — compiles identically to native LLVM, BIR VM, and freestanding `wasm32-unknown-unknown`\n  with **0 host imports**.\n- **Zero-allocation hot path:** `PacketView` (`@derive(Copy)`), `AvpIter` (`@derive(Copy)`),\n  `VsaView` / `VsaIter` (`@derive(Copy)`), `TypedAvp` (`@derive(Copy)`), `verify_response_authenticator`,\n  `verify_request_authenticator`, `verify_message_authenticator`, `decrypt_user_password_into`,\n  `decrypt_tunnel_password_into`, and `SlicePacketWriter` all execute with **0 heap allocations**\n  (proven by `@budget(max_heap_allocs: 0)` tests).\n- **Built-in pure Blood cryptography (`crypto.blood`):**\n  - Unrolled stack-only streaming **MD5** (RFC 1321) and **HMAC-MD5** (RFC 2104 / RFC 2202)\n  - Constant-time comparison (`ct_eq_16`, `ct_eq`)\n  - **Response Authenticator** (`MD5(Code + ID + Length + RequestAuth + Attrs + Secret)`)\n  - **Accounting / Disconnect / CoA Request Authenticator** (`MD5(Code + ID + Length + 16*0x00 + Attrs + Secret)`)\n  - **Message-Authenticator** (AVP 80, RFC 2869 §5.14) zero-copy `HMAC-MD5` verification & signing\n  - **User-Password** (AVP 2, RFC 2865 §5.2) multi-block MD5 chaining encrypt/decrypt (`16..=128` bytes)\n  - **Tunnel-Password** (AVP 69, RFC 2868 §3.5) salted MD5 chaining with MSB=1 salt enforcement\n- **80+ typed standard attributes (`avp.blood`):** Full coverage of RFC 2865, RFC 2866, RFC 2867,\n  RFC 2868, RFC 2869, RFC 3162 (IPv6), RFC 3576/5176 (`Error-Cause`), RFC 4372 (`Chargeable-User-Identity`),\n  plus Vendor-Specific Attribute (AVP 26) sub-TLV streaming.\n- **Canonical writers (`writer.blood`):** `SlicePacketWriter` (0-alloc caller buffer) and reusable\n  `PacketWriter` (growing `std.bytes.Bytes`) with automatic `Length` patching, `Message-Authenticator`\n  HMAC-MD5 signing, Response/Accounting Authenticator signing, and password encryption.\n\n## Installation\n\nAdd `radius_wire` to your `package.blood`:\n\n```blood\nPackage {\n    name: \"my_aaa\"\n    src: \".\"\n    deps: [\n        Dep { name: \"radius_wire\", git: \"https://github.com/Blood-Libs/radius-wire\", tag: \"v0.1.0\", caps: [] }\n    ]\n    caps: []\n}\n```\n\n## Quick Start\n\n### Parse, Verify Authenticators & Decrypt `User-Password` (Zero-Alloc)\n\n```blood\nlet req: radius_wire.PacketView = radius_wire.PacketView.parse(req_bytes)?\nreq.verify_message_authenticator(.None, secret)?\n\nlet pw_buf: [u8; 128] = [0u8; 128]\nif req.decrypt_user_password_into(secret, mut pw_buf)? is .Some(pw_len) {\n    let plaintext: [u8] = pw_buf[0u64..pw_len]\n    // verify credential...\n}\n\nlet resp: radius_wire.PacketView = radius_wire.PacketView.parse(resp_bytes)?\nresp.verify_response_authenticator(req.authenticator, secret)?\nresp.verify_message_authenticator(.Some(req.authenticator), secret)?\n\nlet it: radius_wire.AvpIter = resp.avps()\nloop {\n    let .Some(avp) = it.next() else { break }\n    match avp.decode_typed()? {\n        .FramedIpAddress(ip) => { /* Ipv4Addr */ },\n        .SessionTimeout(secs) => { /* u32 */ },\n        .VendorSpecific(vsa) => {\n            let vit: radius_wire.VsaIter = vsa.sub_attrs()\n            loop {\n                let .Some(sub) = vit.next()? else { break }\n                // sub.vendor_type, sub.value\n            }\n        },\n        _ => (),\n    }\n}\n```\n\n### Build & Sign an `Access-Accept` (Zero-Alloc `SlicePacketWriter` or `PacketWriter`)\n\n```blood\nlet buf: [u8; 512] = [0u8; 512]\nlet w: radius_wire.SlicePacketWriter = radius_wire.SlicePacketWriter.begin(\n    mut buf,\n    .AccessAccept,\n    req.identifier,\n    req.authenticator,\n)?\nw.add_u32(mut buf, radius_wire.ATTR_SERVICE_TYPE, radius_wire.SERVICE_TYPE_FRAMED_USER)?\nw.add_ipv4(mut buf, radius_wire.ATTR_FRAMED_IP_ADDRESS, radius_wire.Ipv4Addr.new(100u8, 64u8, 0u8, 10u8))?\nw.add_vsa_sub_attr(mut buf, 9u32, 1u8, \"shell:priv-lvl=15\")?\nw.reserve_message_authenticator(mut buf)?\nlet wire_len: u64 = w.finish_response(mut buf, req.authenticator, secret)?\nlet wire: [u8] = buf[0u64..wire_len]\n```\n\n## Module Overview\n\n| File | Responsibility |\n|---|---|\n| `error.blood` | Zero-alloc `@derive(Copy, Eq, Show)` `RadiusError` taxonomy |\n| `crypto.blood` | Pure Blood unrolled `Md5`, `HmacMd5`, `ct_eq_16`, RADIUS authenticators, `User-Password` & `Tunnel-Password` |\n| `avp.blood` | 80+ standard AVP constants & value codes, `AvpView`, `AvpIter`, `VsaView`, `VsaIter`, `TypedAvp`, IPv4/IPv6/tagged types |\n| `packet.blood` | `PacketCode` (RFC 2865/2866/5176/5997), `PacketView`, single-pass validator, auth verifiers & typed lookups |\n| `writer.blood` | Zero-alloc `SlicePacketWriter` and reusable `PacketWriter` with automatic length & crypto signing |\n| `rfc_vectors_tests.blood` | RFC 1321, RFC 2202, RFC 2865 §7.1–7.2, RFC 2866, RFC 2868, RFC 2869, RFC 3162, RFC 5176 & corruption tests |\n| `attributes_writer_tests.blood` | Full 80+ attribute dictionary, `PacketCode` 256-value round-trip, `reset()`, and bounds/error tests |\n| `budget_property_tests.blood` | `@budget(max_heap_allocs: 0)` proofs and `std.Tape` property & zero-trap fuzz suites |\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `radius` 0.4.0 using identical fixtures, identical FNV-1a 64-bit output checksums (`14748070749764772983`), ABBA interleaving, and `5×` liveness gates. Full harness and all 164 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 164-radius-wire Benchmark Workload (RADIUS AAA — RFC 2865 / 2866 / 2869 / 5176)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.443 ms/call | 0.983 ms/call | **Blood 2.22× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 1920 KiB | 2464 KiB | -22% |\n| **Native ELF binary** (stripped release) | 154.1 KiB | 357.7 KiB | -57% |\n| **Release build time** (cold) | 1.0s | 11.2s | 11.2× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.477 ms/call | N/A (not freestanding) | Only Blood runs freestanding |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 17.4 KiB / **7.7 KiB** | N/A | Freestanding Blood only |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 14.8 KiB / **7.1 KiB** | N/A | Freestanding Blood only |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=21 executed=21 passed=21 failed=0 skipped=0 refused=0` (0.67s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 2.22× faster natively** (`0.443 ms` vs `0.983 ms`) and Blood runs **100% freestanding in WASM32** (`0.477 ms`, `7.1 KiB` `Oz` gz, `0` host imports), whereas `radius` 0.4.0 fails freestanding `wasm32-unknown-unknown`, with `0 unsafe`, `caps: []`, -57% native ELF, and -22% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License\n\nLicensed under the MIT License (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md)).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

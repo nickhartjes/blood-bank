@@ -1,0 +1,93 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-quant",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-quant",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "quant",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "forward",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-forward",
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "weights",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-weights",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "gguf",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A local model server written from the ground up in Blood. Runs GGUF models on CPU or NVIDIA GPU, and includes a manager that swaps other model servers on one card.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference"
+  ],
+  "default_branch": "main",
+  "latest_sha": "af2e957d07cc75cd6e00a43d633b02c557ab6344",
+  "latest_commit": 1798701023,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-quant/README.md",
+  "readme": "# quant\n\n`quant` multiplies a GGUF matrix by an f32 vector on one CPU thread. It\nborrows the mapped bytes, decodes one group at a time and writes to the\ncaller’s output. The default uses f32 activations and keeps the weights packed.\n\n```blood\nlet model = weights.open(path)?\ndefer { model.close() ?? () }\nlet w = quant.matrix(model, \"blk.0.ffn_down.weight\")?\nlet y: Vec<f32> = Vec.filled(w.outputs(), 0.0)\nw.matvec(x, mut y)?\n```\n\n- `quant.matrix(model, name)?` returns a borrowed `quant.Matrix` and can fail\n  with `weights.Error` or `quant.Error`. Keep the model open while using it.\n  The tensor must have rank two in GGML order `[inputs, outputs]`.\n- `quant.Matrix.from_bytes(payload, kind, inputs, outputs)?` accepts a mapped\n  slice without padding, a GGML type ID (`u32`) and two `u64` dimensions.\n  It checks the byte length and whole-block row width before returning a view.\n- For a contiguous rank-three `[inputs, outputs, experts]` tensor use\n  `quant.expert(model, name, id)?` or bind `let bank = quant.experts(model, name)?`\n  once and select `bank.expert(id)?` on each route. The returned `Matrix`\n  borrows a single plane. Use `bank.folded()` to borrow all planes as one\n  matrix with `outputs * count` rows. Expert e starts at row `e * outputs`.\n  The bank and matrix both borrow the mapping.\n  `bank.count()` gives the exclusive upper bound on zero-based IDs.\n  `quant.Experts.from_bytes(payload, kind, inputs, outputs, count)?` validates\n  raw planes. Invalid IDs fail with `quant.Error.RowRange`.\n- `w.row(r, mut out)?` decodes one zero-based row into exactly `w.inputs()`\n  floats with no allocation. It checks the row index before the output size.\n- `w.matvec(x, mut out)?` requires `w.inputs()` floats in `x` and `w.outputs()`\n  in `out`. `w.rows(x, first, count, mut out)?` writes the half-open range\n  `[first, first + count)` to a slice of exactly `count` floats. Both calls\n  fail with `quant.Error` on an invalid shape or range, before any write.\n  Workers can share `w` and `x` and pass disjoint output slices.\n- `quant.Matrix` implements `forward.Mat`. Its trait method uses the output length\n  as the row count and asserts on an invalid input length or row range.\n- Both methods take an optional last argument of type `quant.Kernel`.\n  The default `.Fused` uses four SIMD FMA accumulators with the reduction\n  order of `forward.dot`. `.Ordered` multiplies in SIMD and adds products\n  in column order. `.Scalar` performs both steps in scalar f32.\n- Supported formats are F32, F16, BF16, Q1_0, Q2_0, Q4_0, Q4_1, Q5_0, Q5_1,\n  Q8_0, Q2_K, Q3_K, Q4_K, Q5_K,\n  Q6_K, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_NL, IQ3_S, IQ4_XS,\n  TQ1_0 and TQ2_0. For Q8_0 each 32-value block supplies one half-precision scale.\n  Two signed 16-byte loads widen to four groups of eight f32 codes. Each\n  group is scaled before the FMA to preserve the decoded-weight rounding.\n\nBlood 0.0.28 exposes no AVX2 or F16C probes in `std.cpu`. The code uses\nportable `std.simd` operations. The default x86-64-v3 release probe emitted\n`vcvtph2ps`, signed vector widening and `vfmadd231ps`. Build with\n`BLOOD_CPU=generic` for CPUs below the default target. Selecting `.Scalar`\ndoes not change the binary's minimum CPU requirement.\n\n## Correctness\n\nRun from `eng-quant`. Set `QUANT_MODELS` to require the real-model tests.\nWithout it, missing files under the project's `models/` are skipped.\n\n```sh\nexport BLOOD_JOBS=4 BLOOD_THREADS=4 BLOOD_NO_VERDICT_CACHE=1\nexport QUANT_MODELS=\"$PWD/../models\"\nblood check .\nblood lint .\nblood test .\nblood test . --release --show-output\nBLOOD_CPU=generic blood test . --release --show-output\n```\n\nOn ten SmolLM2-135M-Instruct matrices, every fused output matched\n`forward.dot` on the corresponding `weights.values` row. Ordered and scalar\noutputs matched the plain left-to-right dot exactly. The default also passed\n`abs(got - plain) <= 1e-5 * sum(abs(w[i] * x[i])) + 1e-8`. The largest\nobserved error divided by that sum was 1.73e-7. Tests enforce zero heap\nallocations during matvec, exercise every packed column with basis vectors\nand split a matrix into four disjoint chunks with a short final chunk.\n\nThe packed tests check Q2_K, Q3_K, TQ1_0, TQ2_0, Q1_0, Q2_0, Q4_1, Q5_0\nand Q5_1 against ggml. Each fixture covers eight rows of 2048 weights in two\nexpert planes. The tests compare decoded row digests, ordered dot bits and\nnative CPU dot bits. The default fused path must match `forward.dot` applied\nto the decoded row. Run `models/zoo/ref/types/run.sh` from the project root\nto regenerate the reference bytes with the loop build at 4066b9d.\n\nThe IQ and BF16 fixtures use SHA-256 digests of little-endian f32 rows\nfrom gguf-py at 4066b9d. Reproduce with\n`PYTHONPATH=../models/ref-qwen4/llama.cpp/gguf-py python3 fixtures.py`.\nThe first IQ3_S row covers all 512 grid entries and the first IQ4_XS row\nall 64 scale codes. Each format exercises both expert planes, partial\nranges, row decoding and all three matvec kernels. If the Qwen4 oracle\nexists under `models/ref-qwen4/`, tests also compare all eight mapped\ngate experts against the original F32 tensor. The ggml codebooks in\n`iq.blood` are covered by `LICENSE-ggml`.\n\n## Single-thread timings\n\nMicroseconds per matvec on an Intel Core i9-10850K, Blood 0.0.28 release,\npinned to logical CPU 4. Each entry is the median of three runs. Each run\nwarms the path once and reports the median of nine samples, five calls per\nsample for feed-forward weights and one for embeddings. File opening,\nexpansion and allocation are outside the timer. Before is the ordered SIMD\nkernel. After is the fused default. The two f32 reference columns use\nthe same tensor expanded with `weights.values` before timing.\n\n| Outputs × inputs | Stored | Before µs | After µs | Speedup | Scalar µs | Plain f32 µs | forward.dot µs |\n|---|---|---:|---:|---:|---:|---:|---:|\n| 576 × 1536 | F32 | 824.8 | 114.0 | 7.24× | 841.3 | 850.1 | 72.0 |\n| 576 × 1536 | F16 | 771.8 | 113.0 | 6.83× | 935.2 | 845.0 | 88.3 |\n| 576 × 1536 | Q8_0 | 748.1 | 123.0 | 6.08× | 885.7 | 857.2 | 79.1 |\n| 576 × 1536 | Q4_0 | 746.9 | 188.7 | 3.96× | 1,874.1 | 852.1 | 76.3 |\n| 576 × 1536 | Q4_1 | 760.9 | 210.2 | 3.62× | 1,927.0 | 907.4 | 82.6 |\n| 576 × 1536 | Q4_K | 844.6 | 215.0 | 3.93× | 1,047.2 | 835.1 | 68.1 |\n| 576 × 1536 | Q5_K | 821.8 | 285.9 | 2.87× | 1,595.7 | 833.4 | 92.3 |\n| 576 × 1536 | Q6_K | 780.3 | 296.2 | 2.63× | 1,476.2 | 872.4 | 85.1 |\n| 1536 × 576 | Q5_0 | 794.1 | 256.9 | 3.09× | 3,137.0 | 793.2 | 94.8 |\n| 1536 × 576 | Q5_1 | 835.6 | 260.2 | 3.21× | 3,193.0 | 845.7 | 88.3 |\n| 49152 × 576 | F32 | 29,901.3 | 9,452.1 | 3.16× | 28,803.5 | 29,124.3 | 7,934.3 |\n| 49152 × 576 | F16 | 26,761.2 | 6,776.2 | 3.95× | 31,502.6 | 28,611.1 | 7,769.8 |\n| 49152 × 576 | Q8_0 | 24,745.0 | 6,198.4 | 3.99× | 30,257.2 | 28,549.8 | 8,589.4 |\n\nThe 49,152 × 576 Q8_0 projection took 6.20 ms versus 8.59 ms for\npre-expanded `forward.dot`. A separate release process mapping the Q8_0\nfile and running that projection peaked at 32,960 KiB RSS. Smaller\nfeed-forward matrices ran faster with pre-expanded `forward.dot`.\nThese are warm measurements on this host, with no throughput guarantee.\n\nThe cases in `benchmark_tests.blood` use real tensor layouts. Q5_0 and\nQ5_1 occur on the gate matrix in the opposite orientation to the down\nmatrix. All quantized files tested here store the embeddings as Q8_0.\nThe K formats require a multiple of 256 inputs, so 576-wide rows cannot\nuse them.\n\n```sh\nexport QUANT_MODELS=\"$PWD/../models\"\nexport BLOOD_JOBS=1 BLOOD_THREADS=1 BLOOD_NO_VERDICT_CACHE=1 QUANT_BENCH=1\nfor run in 1 2 3; do\n    blood test . -k 'single thread matvec' --release --show-output --timeout 120\ndone\n```\n\n## GGML CPU compatibility\n\nUse `w.matvec(x, mut out, .Ggml)?` or the same last argument on rows. For\n`forward.Mat`, select `w.with_kernel(.Ggml)` locally, or pass `.Ggml` as\nthe fifth argument of `quant.Matrix.from_bytes` when returning the view from\na binder. Explicit arguments override the view default. A new view defaults\nto `.Fused`. The mode leaves row gathers and the original bytes unchanged.\n`w.kind()` is the GGML type ID and `w.bytes()` covers exactly this view.\n\nThe reference is llama.cpp 4066b9d, Linux x86-64 with AVX2, F16C and FMA.\nQ8_0 and Q8_1 use 32-value groups with half scales and ties-to-even.\nQ8_K uses the first signed peak in 256 values, a signed reciprocal scale\nand sums per 16 bytes. F16 uses float activations in this revision. BF16\nconverts the input to BF16. For widths above 8192 the integer path repacks\nbounded tiles per row, preserving the accumulator order with zero heap\nallocations. Native kernels on other architectures can group sums differently.\n\nBuild the native fixture from models/ref-qwen4 after build.sh.\n\n```sh\nc++ -O2 -std=c++17 -Illama.cpp/ggml/include vec-ref.cpp -Lbuild/bin -Wl,-rpath,'$ORIGIN/build/bin' -lggml-cpu -lggml-base -o vec-ref\n./vec-ref\n```\n\nSet QUANT_Q4 to the absolute models/ref-qwen4/quant directory. The step\ntest drives 512 projections at their recorded inputs. All had zero max\nabsolute error here. A scratch q4 run still reached 0.02012 on plain step\nlogits. In block 0 prefill, qkvz and beta_alpha matched, and ssm_out\nmatched when fed the recorded final_output. The recurrent branch as a\nwhole differed by 0.0004924. Small changes before activation quantization\ncan change codes. Native llama.cpp itself differs between batch schedules.\n\nSingle-thread microseconds on an i9-10850K, release, 512 rows of width\n2048, synthetic packed bytes, median of nine groups of five calls. Run\n`QUANT_BENCH=1 blood test . -k 'GGML versus' --release --show-output`.\nBoth modes read the same stored weights. Timing varies with host load.\n\n| Type | Fused | Ggml |\n|---|---:|---:|\n| F32 | 467 | 509 |\n| F16 | 213 | 252 |\n| Q4_0 | 266 | 197 |\n| Q4_1 | 249 | 212 |\n| Q5_0 | 310 | 261 |\n| Q5_1 | 329 | 291 |\n| Q8_0 | 182 | 183 |\n| Q4_K | 276 | 294 |\n| Q5_K | 352 | 366 |\n| Q6_K | 549 | 335 |\n| IQ4_NL | 205 | 195 |\n| IQ3_S | 435 | 384 |\n| IQ4_XS | 301 | 257 |\n| BF16 | 252 | 204 |\n\n## Nano low-bit banks\n\nThe same constructors, row, matvec, folded expert and forward.Mat paths\naccept IQ2_XXS (16), IQ2_XS (17), IQ3_XXS (18) and IQ2_S (22). They have\n256 values per block and 66, 74, 98 and 82 bytes respectively. Reproduce\nthe lookup tables with `python3 grids.py ../models/ref-qwen4/llama.cpp/ggml/src/ggml-common.h > grids.blood`.\nThe reference SHA-256 values in iq_tests.blood come from fixtures.py\nwith the pinned gguf-py. vec-ref.cpp also exercises all four native GGML dots.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-nano",
+    "jesposito/hemogoblin/engine/eng-nano-delta-gpu",
+    "jesposito/hemogoblin/engine/eng-nano-gpu",
+    "jesposito/hemogoblin/engine/eng-q35",
+    "jesposito/hemogoblin/engine/eng-q4",
+    "jesposito/hemogoblin/engine/eng-q4-draft",
+    "jesposito/hemogoblin/engine/eng-q4-gpu",
+    "jesposito/hemogoblin/engine/eng-q4-ple-gpu",
+    "jesposito/hemogoblin/engine/engine"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

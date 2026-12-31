@@ -1,0 +1,85 @@
+{
+  "key": "belweave/duniya/pkg/world",
+  "owner": "Belweave",
+  "repo": "duniya",
+  "path": "pkg/world",
+  "repo_id": 1514393272,
+  "first_party": false,
+  "name": "world",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "phys",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sim",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A game engine your agent can drive. For story-led third-person action games. 100% Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "81622574584070da8b1bda5f6ad4e7c0ab318994",
+  "latest_commit": 1798678043,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/world/README.md",
+  "readme": "# world: levels by name\n\nA STAND-IN. The design has placement as text files under `world/`, written by commands\n([chapter 10](../../docs/design/10-architecture.md), section 5), which are not built: here a level is a function in\nBlood. The rest is the shape a daemon works with: a level is asked for by name\nand comes back as a `sim.World` at tick 0 with a name for every thing in it.\n\n```blood\nlet built = world.build(\"gym\")?          // world.Built { level, world: sim.World, names }\nfor row in built.names.rows() { .. }     // by name, the same order on every machine\n```\n\n## What is here\n\n| | |\n|---|---|\n| `world.levels()` | every level's name, in the order of the names. Today: `gym` |\n| `world.build(NAME)` | the level at tick 0, or `NoLevel` with the list of those there are |\n| `world.Names` | the table of a level's names: `rows()`, `find(name)`, `of_body(body)`; each row has the thing's `shape` and `tint` |\n| `world.Built.moving()` | the bodies of the level that move, in the order of their names: what a game may act on |\n| `world.good_name`, `world.good_level` | the two grammars, held before anything is looked up |\n| `world.TapeFile` | a `sim.Tape` as a file that says which level it was recorded on, which image of the game ran from which tick, and the hash it was saved with |\n| `world.image_for(images, tick)` | the image that computes the tick after `tick` |\n\n**The gym** is a walled floor 16 m square with a ramp, five crates (three of them stacked),\na ball, and one walker, `gym/walker`, who is the player. Thirteen things, each with a name:\n`gym/ball`, `gym/crate-1` to `gym/crate-5`, `gym/floor`, `gym/ramp`, `gym/walker`, and\n`gym/wall-east`, `-north`, `-south`, `-west`. Every number of it is written out in\n`src/gym.blood`.\n\n**A name** is `level/thing`: each part of `a-z`, `0-9` and `-`, starting with a letter, at\nmost 64 bytes together. `Names.add` refuses a name that is taken or not written so, and keeps\nthe rows in the order of the names, so nothing that lists them depends on the order a level\nmade its bodies in.\n\n**`made/` is kept** for the bodies a game makes while the world runs: `made/ball-17` (`src/made.blood`, `world.made_name`,\n`world.made_row`). They are in no level's table; `Names.add` refuses the name.\n\n**What a thing looks like.** Each name carries a `world.Shape` (a box by its half sizes, a\nsphere, a capsule) and a `world.Tint` (red, green, blue, each 0 to 1), written out in\n`src/gym.blood` beside the body they belong to. The simulation does not read them: they are\nfor whoever draws the level, and `look` hands them to `pkg/sense`. A test holds that every\nthing of the gym has a shape of the size its body has.\n\n**A tape file** puts the level's name and the state hash of that level at tick 0 in front of\n`sim`'s own tape bytes. An edit on a tape names a body by its handle, and the same handle is\nanother body in another level; so a tape is played only on a level of its name that begins in\nthe state it was recorded on. `TapeFile.parse` refuses anything else: too short, not a tape\nfile, another version of the layout, a level's name not written as one, or a tape inside\nthat `sim` refuses.\n\nVersion 2 of the layout, which is what is written, also holds two things a replay cannot\nknow from inputs and edits. `saved: Option<Saved>` is the tick the world stood at when the\ntape was saved and its hash there, so that a replay can say by itself whether it came to the\nsame world. `images: Vec<ImageAt>` says which image of the game ran from which tick: the\nfirst at tick 0, each later one at the tick of its swap, the ids 16 hex digits; empty for a\nworld with no game half. A list out of order, past the tape's end or with an id that is none\nis refused (`BadImages`), and so is a saved tick past the end (`BadSaved`). Version 1 is\nstill read: it is a world with no game half, saved with no hash. The layout is written out\nbyte by byte at the top of `src/tapefile.blood`. The committed `pkg/cli/tapes/gym-10000.tape`\nis version 1 and was not written again.\n\n## The same on every machine\n\nNothing here reads a clock, a random source, a file or a thread's identity, and the compiler\nholds that: a planted read of `std.sys.Clock`, `std.sys.Fs` or `std.sys.Random` in the gym\ndoes not compile, because no function here says `needs`. The gym's chance generator starts\nat a seed written in the source.\n\nThe test \"the gym is the same world every time it is built\" holds two hashes written out in\nit: the gym's state at tick 0 (`e80b6a7f1792f095`) and after 300 ticks with the walker\nwalking for 150 of them (`a42f640d8b9ac221`). They were written on x86-64 Linux,\nso `blood test pkg/world` on another machine says by itself whether that machine builds and\nsteps the gym to the same bits. If the gym is changed on purpose, both numbers change and\nare written again; the tape of `pkg/cli/tools/same.sh` is then recorded again too.\n\n## Capabilities\n\n`caps: [.Scheduler]`, and this package does not use it. `phys` declares it, `sim` passes it\non, and a package must grant a dependency what the dependency declares; `daemon` and `cli`\npass it on in turn. Nothing else is granted.\n\n## Checks\n\n```\nBLOOD_NO_VERDICT_CACHE=1 blood test pkg/world\npython3 pkg/world/tools/plant.py        # one planted fault for each rule above\n```\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "belweave/duniya/pkg/cli",
+    "belweave/duniya/pkg/daemon",
+    "belweave/duniya/pkg/headless",
+    "belweave/duniya/pkg/phone/same",
+    "belweave/duniya/pkg/stage",
+    "belweave/duniya/pkg/stage/app",
+    "belweave/duniya/pkg/stage/app/phone"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

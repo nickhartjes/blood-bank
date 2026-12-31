@@ -1,0 +1,47 @@
+{
+  "key": "blood-libs/bzip2",
+  "owner": "Blood-Libs",
+  "repo": "bzip2",
+  "path": "",
+  "repo_id": 1518930429,
+  "first_party": false,
+  "name": "bzip2",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) BZip2 BWT/MTF/2-level Huffman decoder & levels 1-9 encoder with multi-stream, CRC-32, randomized blocks & libbz2 byte-exact interop",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "bwt",
+    "bzip2",
+    "codec",
+    "compression",
+    "huffman",
+    "wasm32",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d3acf62212899ecb9f1bc96be9432728394c92be",
+  "latest_commit": 1798686580,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `bzip2`\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/bzip2@v0.1.0` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nPure-Blood (`v0.0.26`) BZip2 (`BZh1`..`BZh9`) **decoder and encoder** — `caps: []`, `0 unsafe`, zero external dependencies, zero disk/network I/O, compatible with native LLVM targets, the Blood BIR VM, and freestanding `wasm32-unknown-unknown` (`0` host imports).\n\n## Features\n\n- **100% `libbzip2` / GNU `bzip2` / `bzip2-rs` binary interoperability** (cross-validated in both directions against genuine `libbz2`).\n- **Fast single-pass decoder:**\n  - 64-bit left-aligned MSB bitstream reader (`std.bytes.load_u32_be` fast refill).\n  - 2-level canonical Huffman tables (10-bit 2 KiB fast table per group + unsigned canonical slow path up to 20 bits) with Kraft validation.\n  - Fast-path Move-To-Front decoding (`idx == 1`, `idx == 2`, `idx < 6`, unrolled general shift).\n  - Fused Inverse BWT + Initial RLE1 + MSB-first CRC-32 emission directly into `Vec<u8>` spare capacity (`write_spare_u8`), avoiding oversized `BZh9` scratch allocations on small streams.\n  - Legacy `bzip2 0.9.0` randomized blocks (`BZ2_rNums[512]`).\n  - Concatenated multi-stream `.bz2` archives.\n  - Strict block CRC-32 & combined stream CRC-32 verification (`((combined << 1) | (combined >> 31)) ^ block_crc`).\n  - Anti-zip-bomb limits (`DecodeOptions`: `max_output_bytes`, `max_streams`, `max_blocks`, `allow_multistream`, `verify_crc`).\n- **Complete BZip2 encoder (`BZh1`..`BZh9`):**\n  - Initial RLE1 (`>= 4` runs up to `255`), O(n log n) cyclic Forward BWT (16-bit bucket sort for `n >= 4096` + 1-pass radix cyclic prefix doubling — immune to $O(n^2)$ periodic blowups), MTF + bijective base-2 `RUNA`/`RUNB`, 4-pass 2..6-group length-limited canonical Huffman coding (`<= 17` bits), delta-coded length tables, and block/combined CRC-32.\n- **Standalone MSB-first BZip2 CRC-32 (`0x04C11DB7`)** with slice-by-4 big-endian acceleration.\n\n## Installation\n\nAdd `bzip2` as a Git dependency in your `package.blood`:\n\n```blood\nPackage {\n    name: \"my_app\"\n    src: \".\"\n    caps: []\n    deps: [\n        Dep { name: \"bzip2\", caps: [] }\n    ]\n}\n```\n\n## Quick Example\n\n```blood\nnamespace example\n\npub fn roundtrip_demo() -> bool fails { bzip2.Bzip2Error } {\n    let input: [u8] = \"hello, bzip2 world! hello, bzip2 world!\"\n    let compressed: Vec<u8> = bzip2.compress_level(input, 9u8)?\n    let header: bzip2.StreamHeader = bzip2.parse_header(compressed.view_of())?\n    assert header.level == 9u8\n\n    // Bounded anti-zip-bomb decompression\n    let opts: bzip2.DecodeOptions = bzip2.DecodeOptions.with_max_output(1_048_576u64)\n    let restored: Vec<u8> = bzip2.decompress_with_options(compressed.view_of(), opts)?\n    restored.len() == input.len()\n}\n```\n\n## Public API Overview\n\n- **Decoding:**\n  - `bzip2.parse_header(src: [u8]) -> StreamHeader fails { Bzip2Error }`\n  - `bzip2.decompress(src: [u8]) -> Vec<u8> fails { Bzip2Error }`\n  - `bzip2.decompress_with_options(src: [u8], opts: DecodeOptions) -> Vec<u8> fails { Bzip2Error }`\n  - `bzip2.decompress_into(src: [u8], mut out: Vec<u8>) -> u64 fails { Bzip2Error }`\n  - `bzip2.decompress_into_with_options(src: [u8], mut out: Vec<u8>, opts: DecodeOptions) -> u64 fails { Bzip2Error }`\n- **Encoding:**\n  - `bzip2.compress(data: [u8]) -> Vec<u8>` (level 9)\n  - `bzip2.compress_level(data: [u8], level: u8) -> Vec<u8> fails { Bzip2Error }`\n  - `bzip2.compress_with_options(data: [u8], opts: CompressOptions) -> Vec<u8> fails { Bzip2Error }`\n  - `bzip2.compress_into(data: [u8], opts: CompressOptions, mut out: Vec<u8>) -> u64 fails { Bzip2Error }`\n- **CRC-32:**\n  - `bzip2.crc32(data: [u8]) -> u32`\n  - `bzip2.crc32_update(crc0: u32, data: [u8]) -> u32`\n  - `bzip2.crc32_byte(crc: u32, byte: u8) -> u32`\n  - `bzip2.crc32_finalize(crc: u32) -> u32`\n  - `bzip2.combine_crc(combined: u32, block_crc: u32) -> u32`\n\n## Parity & Coverage vs `bzip2-rs` (`0.1.2`) and `libbzip2`\n\n| Capability | `bzip2` (Blood `0.1.0`) | `bzip2-rs` (`0.1.2`) | `libbzip2` |\n|---|---|---|---|\n| `BZh1`..`BZh9` header & multi-block decoding | Yes | Yes | Yes |\n| 2-level fast canonical Huffman lookup | Yes (10-bit L1 + 20-bit slow) | Bit-by-bit tree walk | Yes (base/limit/perm) |\n| Block CRC-32 verification (`0x04C11DB7`) | Yes (slice-by-4 + fused) | Yes (`crc32fast` + bitrev) | Yes |\n| Combined stream CRC-32 verification | Yes | Partial (`TODO`) | Yes |\n| Concatenated multi-stream `.bz2` decoding | Yes (native) | No (stops at first EOF) | Yes |\n| Legacy `0.9.0` randomized blocks (`BZ2_rNums`) | Yes | No (rejected) | Yes |\n| Anti-zip-bomb output/stream/block limits | Yes (`DecodeOptions`) | No | No |\n| Full BZip2 encoder (`BZh1`..`BZh9`) | Yes | No (decoder only) | Yes |\n| Parallel multi-threaded block decoding | No (pure `caps: []`) | Yes (`rayon` feature) | No |\n| Streaming incremental chunked `Reader` API | Slice / `*_into` buffer API | Yes (`Decoder` / `DecoderReader`) | Yes |\n\n## Limitations\n\n- Operates on in-memory byte slices (`[u8]`) and growable `Vec<u8>` buffers (`caps: []`, zero I/O); incremental chunk-by-chunk pull streaming and multi-threaded parallel block scanning are intentionally out of scope for `v0.1.0`.\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `bzip2-rs` 0.1.2 using identical fixtures, identical FNV-1a 64-bit output checksums (`18364189396345804692`), ABBA interleaving, and `5×` liveness gates. Full harness and all 116 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 116-bzip2 Benchmark Workload (BZip2 Decompression)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 1.842 ms/call | 2.239 ms/call | **Blood 1.22× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 2132 KiB | 4536 KiB | -53% |\n| **Native ELF binary** (stripped release) | 161.6 KiB | 350.8 KiB | -54% |\n| **Release build time** (cold) | 1.9s | 3.6s | 1.9× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 2.240 ms/call | 2.844 ms/call | **Blood 1.27× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 26.9 KiB / **11.9 KiB** | 75.4 KiB / 41.5 KiB | -71% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 16.8 KiB / **9.8 KiB** | 66.0 KiB / 40.6 KiB | -76% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0` (1.09s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 1.22× faster natively** (`1.842 ms` vs `2.239 ms`) and **Blood is 1.27× faster in WASM32** (-76% `Oz` gz), with `0 unsafe`, `caps: []`, -54% native ELF, and -53% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## Credits & License\n\nLicensed under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for upstream attribution to `paolobarbolini/bzip2-rs` and Julian Seward's `libbzip2` specification.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

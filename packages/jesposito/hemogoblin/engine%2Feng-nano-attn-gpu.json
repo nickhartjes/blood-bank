@@ -1,0 +1,108 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-nano-attn-gpu",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-nano-attn-gpu",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "nanoattn_gpu",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "eng_gpu",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "nanoattn",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "forward",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "quant",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "weights",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "A local model server written from the ground up in Blood. Runs GGUF models on CPU or NVIDIA GPU, and includes a manager that swaps other model servers on one card.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference"
+  ],
+  "default_branch": "main",
+  "latest_sha": "af2e957d07cc75cd6e00a43d633b02c557ab6344",
+  "latest_commit": 1798701023,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-nano-attn-gpu/README.md",
+  "readme": "# eng-nano-attn-gpu\n\nPackage `nanoattn_gpu`: Nano's sparse multi-query attention on an `eng_gpu.Session`. The CPU\nreference, with the maths written out, is `eng-nano-attn` (`nanoattn`).\n\nOne key head and one value head are shared by all query heads. Each cached cell holds a key and\na value as BF16 and a small indexer key as FP8 E4M3. A token that sees at most `top_k` cells\nattends all of them; past that an indexer scores every cell and the token attends the `top_k`\nbest, equal scores going to the lower cell. The newest cell competes like any other.\n\n## API\n\n```blood\npub struct Shape { embed, heads, head_size, index_heads, index_size, top_k: u64, ln_eps: f32,\n                   tokens: u64,   // most tokens in one call\n                   cells: u64 }   // most cells a cache used with this work area may hold\npub struct Weights { q, k, v, output, index_q, index_k, index_proj: eng_gpu.Matrix,\n                     index_q_norm, index_q_bias, index_k_norm, index_k_bias: eng_gpu.DevicePtr<f32> }\npub fn Work.new(mut s, shape) -> Work              // kernels and scratch, once per session and shape\npub fn Cache.new(mut s, shape, cells) -> Cache     // one sequence of one block\npub fn Cache.len(c) -> u64\npub fn Cache.reset(mut c)                          // new prompt\npub fn Cache.truncate(mut c, len)                  // forget cells from len on\npub fn Cache.snapshot(c, mut s) -> Snapshot        // host copy of the filled cells\npub fn Cache.restore(mut c, mut s, snapshot)\npub fn eval(mut s, w, m, mut cache, x, out, tokens)\npub fn selected(mut s, w, t) -> Vec<u32>           // cells token t of the last eval attended\npub fn Cache.codes(c, mut s) -> Codes              // stored BF16 keys/values and FP8 indexer codes\npub fn Cache.flips(c, mut s, keys, values, index) -> Flips   // codes that differ from encoding these f32 rows\npub fn work_bytes(shape) -> u64                    // arena bytes of Work.new, no session needed\npub fn cache_bytes(shape, cells) -> u64            // arena bytes of Cache.new\n```\n\nEvery failure is an `eng_gpu.Error`. One call takes 1 to `Shape.tokens` tokens, in order, and\nthe cache must have room for them (`cache.len() + tokens <= cells`); more is refused, not split.\n\n`eval` is `nanoattn.Cache.eval`: `tokens` consecutive rows of `x` join the cache and `out` gets\none `attn_output` row a token. A cell costs `4 * head_size + index_size` bytes (1,152 at the\nreal shape). One call is six launches and one matrix product:\n\n1. `nattn_xnorm`: LayerNorm of `x` for the indexer's query.\n2. `nattn_project`: all six projections, one block a row. Keys and values go straight into the\n   cache as BF16.\n3. `nattn_key`: LayerNorm of the indexer key, stored as FP8.\n4. `nattn_score`: for tokens that see more than `top_k` cells, a score for each cell. Skipped\n   when no token of the call does.\n5. `nattn_select`: finds the `top_k`-th best score a bit at a time (32 counting passes), then\n   lists the chosen cells lowest first.\n6. `nattn_attend`: per token and query head, softmax over the chosen cells and the weighted sum\n   of values.\n7. `attn_output` through the session's matrix product.\n\nScratch per token of a call: `4 * cells` bytes of scores and `4 * heads * top_k` of\nprobabilities dominate, about 0.4 MB a token at 16 heads, `top_k` 2,048 and 65,536 cells. Keep\n`Shape.tokens` small for long caches, or lower `Shape.cells` to the context actually served.\n\n## Where it can differ from the CPU\n\nThe key and value rows are rounded to BF16 for the cache, so a projection that lands a hair on\nthe other side of a rounding boundary stores the neighbouring code, and one such code moves\n`u_mix` by about 5e-5 at the real widths. The oracle adds a row's products left to right; the\nkernels therefore do the same for the K and V rows (products in parallel, one thread adding),\nand keep the faster regrouped sum for the query and the indexer. `quant.Matrix` on the CPU\nneeds `.with_kernel(.Ordered)` to agree to the same level. `Shape.ordered: true` asks for\nthis; the default is the faster regrouped sum, under which a stored code can land one step\naway. Measured on an RTX 3090 (31 December 2026, one block at the real widths, one token a\ncall, two runs each): 341 and 382 microseconds a token ordered, 324 and 336 regrouped.\n\nThe indexer key is not covered by that: its LayerNorm sums in parallel, so a key that lands\nexactly on an FP8 rounding boundary can round the other way, and two cells whose indexer scores\nare equal to the last bit can swap places at the `top_k` cut. That changes which cells are\nchosen, never a stored value. The fixtures do not show it (selected cells are identical on all\nfour); real weights over a long context may, rarely.\n\n## Tests\n\n`nanoattn_gpu_tests.blood`, both gated on `HEMO_GPU_TEST=1`:\n\n- Block 2 of `models/ref-nano` (F32) and `models/ref-nano-quant` (Q4_K, Q8_0, IQ4_XS, IQ3_S and\n  BF16 matrices, varying LayerNorm weights and biases): prefill against the CPU package on the\n  same mapped weights and the oracle's `u_mix`, tolerance 1e-4; selected cells equal to the\n  oracle's for every token; one token at a time equals prefill bit for bit; a snapshot after 7\n  tokens restored into another cache, a truncate to 7 and a reset all replay bit for bit; a\n  full cache refuses another token; `top_k` one smaller misses the oracle (negative control).\n- The selector at the real width: 2,060 tokens at `top_k` 2,048 on the boundary fixture\n  (`models/ref-build-eng-nano-sparse/boundary`), 64 tokens a call, the last 24 tokens' `u_mix`\n  and selected cells against the oracle.\n\nEvery scratch, output and cache buffer sits between guards (NaN floats, 0xa5 bytes) that are\nchecked afterwards.\n\n- With `HEMO_GPU_GEOM=1` as well, block 1 of `models/ref-nano/geom`: Nano's real widths on\n  synthetic weights (16 heads of 256, a 4 x 128 indexer, `top_k` 2,048) over 12 tokens. Observed,\n  one run: 1.8e-6 from the oracle, selected cells identical; 354 MiB peak for the process. The\n  CPU package under its default fused row sum is 5.4e-5 from both: see below.\n\nObserved on an RTX 3090, one run, 31 December 2026: all pass; largest difference 2.3e-9 from the\nCPU package and 9.3e-9 from the oracle on the two fixtures, 1.6e-9 on the boundary fixture;\nselected cells identical everywhere; guards intact; 266 MiB peak for the process.\n\nRegenerate the embedded PTX with `make ptx` (needs `nvcc`; compile only).\n\n## Not tested\n\n- Real Nano weights, more than 2,060 cells, and speed of any kind.\n- `nattn_select` lists the chosen cells on one thread and `nattn_attend` walks the cells once\n  per value channel; both are plain on purpose and are the first places to look in a profile.\n- Several sequences or blocks sharing one work area (it should work: the cache is a parameter).\n\n## Int8 mode\n\n`Shape.fast` (default false) sends the query and output projections through `eng_gpu`'s int8\nrows where they take the matrix's kind. Keys, values and the indexer stay exact, because their\nresults are stored as rounded codes. Not yet run on a card.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-nano-gpu"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

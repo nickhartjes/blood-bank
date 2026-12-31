@@ -1,0 +1,55 @@
+{
+  "key": "mkecasewire/bloodline-daw/convert",
+  "owner": "mkecasewire",
+  "repo": "bloodline-daw",
+  "path": "convert",
+  "repo_id": 1518337546,
+  "first_party": false,
+  "name": "convert",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "audio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A free, open source digital audio workstation that runs in the browser, written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "5c1ee8cbb8bd7d2b60ec5db8aec4b6283fc93783",
+  "latest_commit": 1798707619,
+  "versions": [],
+  "license": "MIT",
+  "stars": 8,
+  "archived": false,
+  "fork": false,
+  "readme_path": "convert/README.md",
+  "readme": "# Sample rate and integer output\n\nUse one converter per recording or stem, and one dither state per output file. The order\nis **rate → level → dither**. Keep floating-point samples for playback or further editing.\nOnly quantise once, immediately before the encoder.\n\n## Streaming\n\n1. Make `convert.Settings { input_rate: 44100, output_rate: 48000, frames: n, channels: 2 }`.\n   Rates are whole Hz from 8000 through 192000. Supply 1 to 2^48 source frames. Set\n   `quality: .Preview` for a quicker preview, or leave it at `.Export`.\n   `settings.out_frames()` checks these values without building a filter. It returns\n   `.Some(max(1, round(n × output_rate / input_rate)))` or `.None` for invalid settings.\n2. Unwrap `convert.Resampler.new(settings)` once. Until `s.is_finished()`, if\n   `s.next_frame()` gives an index, call `s.feed(left, right)` with samples starting there.\n   It consumes a prefix, possibly zero when full. Then call\n   `s.read(mut out_l, mut out_r)` and use only the returned count. A short read is normal.\n   Keep reading when there is no more input. No separate flush or delay trim is needed.\n3. For a loop, set `wrap: true` and honour the requested indices. The filter needs the\n   tail before frame zero and the beginning again at the end. Very short loops may wrap\n   several times. The clock spans exactly one source cycle in the rounded output length.\n   Ordinary files read forward from zero and have silence beyond both ends.\n4. Adjust level on the **converted** signal. For peak normalisation, measure that signal\n   first, then replay it with a fixed gain. Filtering can create new peaks.\n5. Unwrap `convert.Dither.new(output_rate, 16, .Shaped, seed)`. Pass each level-adjusted\n   block to `d.process(left, right, mut words_l, mut words_r)`. Each output slice must\n   match its input length. Sum the returned counts of over-scale frames, counting a\n   stereo frame only once. For FLAC, interleave the two signed `i32` slices in\n   left-right order and use the encoder's integer `write` method.\n\nBoth stages take separate channels. For mono use empty right slices. For stereo supply\nequal lengths. Bad lengths leave the state untouched and return zero from feed/read or\n`.None` from process. Use nonempty buffers so the stream can progress. See\n[the chunk tests](convert_tests.blood) for a complete loop.\n\n## Filter measurements\n\nThe existing `audio.MonoResampler` missed the −120 dB target on every pair. We use\n`audio.resampled_frames` for length and a separate Kaiser-windowed sinc for the samples.\nEach row of filter weights sums to one. The clock advances by an exact integer\nfraction. Long phase periods use linear interpolation between adjacent filter rows. Memory depends on the\nrates and quality, never the song length. Equal rates bypass the filter bit for bit.\nDuring filtering non-finite input becomes silence.\n\nExport uses a radius of 112 lower-rate frames and a Kaiser beta of 16. Preview uses\n32 and 8. For the pairs below, the passband ends at 20 kHz or 90% of the lower Nyquist\nfrequency for export, 80% for preview, whichever is lower. Both modes target less\nthan 0.01 dB ripple. The residual limits are −120 dB for export and −80 dB for preview.\n\nRun `blood test convert/ --show-output` to repeat the measurements. All columns after\nthe rate pair are in dB. Level is the change at 1 kHz. Ripple is peak to peak.\nResidual is the worst RMS error relative to a full-scale sine across the steady tones\nand stopband sweeps. It includes aliases, images and numerical noise. The final column\nmeasures the in-band sweep separately.\n\n| Filter | kHz | Level | Ripple | Residual | Passband sweep |\n| --- | --- | ---: | ---: | ---: | ---: |\n| MonoResampler | 44.1 → 48 | −1.10e−5 | 0.001713 | −6.57 | −76.86 |\n| MonoResampler | 48 → 44.1 | 6.39e−7 | 1.396009 | −75.06 | −32.38 |\n| MonoResampler | 96 → 48 | −8.27e−8 | 0.001739 | −75.44 | −84.76 |\n| MonoResampler | 48 → 96 | −1.43e−5 | 0.000821 | −6.52 | −84.94 |\n| MonoResampler | 192 → 44.1 | −5.04e−8 | 1.432487 | −75.40 | −32.15 |\n| Export | 44.1 → 48 | 3.15e−8 | 1.34e−7 | −149.79 | −150.29 |\n| Export | 48 → 44.1 | −6.66e−8 | 2.39e−7 | −150.82 | −150.11 |\n| Export | 96 → 48 | −8.27e−8 | 1.80e−7 | −153.13 | −153.13 |\n| Export | 48 → 96 | −4.83e−8 | 2.62e−7 | −151.22 | −151.68 |\n| Export | 192 → 44.1 | −4.87e−8 | 2.12e−7 | −152.38 | −151.79 |\n| Preview | 44.1 → 48 | −8.33e−5 | 0.001043 | −82.47 | −87.39 |\n| Preview | 48 → 44.1 | −1.32e−4 | 0.001004 | −82.54 | −88.35 |\n| Preview | 96 → 48 | −7.23e−5 | 0.000894 | −82.88 | −88.66 |\n| Preview | 48 → 96 | −7.23e−5 | 0.000894 | −82.88 | −87.29 |\n| Preview | 192 → 44.1 | −1.32e−4 | 0.000999 | −82.58 | −88.51 |\n\n[The probes](quality_tests.blood) include 100 Hz, 1 kHz steps, the passband edge and\na 200 ms sweep. For upsampling we also probe 50 Hz below input Nyquist, where the\noriginal converter produces its largest image. For downsampling we probe and sweep\nabove output Nyquist. We discard 10 ms at both ends and fit only the amplitude of\nthe expected sine in each 10 ms window. The expected stopband output is zero.\n\n## Dither\n\n`.Round` matches the WAV writer's rounding, including negative half steps. Full scale\nis ±32767 or ±8388607. `.Triangular` subtracts two uniform draws per channel per frame.\n`.Shaped` uses first-order error feedback at 16 bits and 44.1 or 48 kHz, and triangular\ndither elsewhere. See Udo Zölzer, [Digital Audio Signal Processing, second edition](https://doi.org/10.1002/9780470680018),\nfigure 2.31. The power multiplier is `4 sin²(π f / rate)`. The feedback uses the error\nbefore clipping, bounded by 1.5 integer steps. Zero and non-finite inputs give zero\nand reset feedback for that channel. Random streams still advance through silence.\n\nFor a −100 dBFS sine in 16 bits at 48 kHz (65,536 frames, bin 1361, seed 0), rounding\nalone gave silence with mean error effectively zero and standard deviation 0.23170\nsteps. Triangular dither gave −99.96 dBFS with mean error −0.000015 steps, standard\ndeviation 0.49955 and channel correlation 0.00376. The largest harmonic through the\n24th was −133.65 dBFS. For a half-scale constant at 44.1 kHz, seed 42, measured\nshaped noise power divided by prediction in eight equal bands from low to high was\n0.963, 1.004, 0.992, 0.995, 0.986, 0.981, 0.992, 0.981.\n\n## WebAssembly timing\n\nFive minutes of stereo from 44.1 to 48 kHz took 9.15 s for export and 4.01 s for\npreview, including shaped 16-bit output. A repeat during concurrent builds and tests\nafter a loop-only change took 19.06 s and 6.78 s respectively. Both runs produced the\nsame PCM checksums for each setting. These are offline timings on a shared\nmachine.\n\nWe timed a temporary Blood wrapper compiled with Blood 0.0.24 and Clang/LLD 19.1.7\nfor wasm32-unknown-unknown in Node 24.22.3 on an AMD EPYC 9V74. Each call used two\nrepeating 4096-frame buffers of half-scale sines (93 and 133 cycles), unity gain,\nseed 42, and buffers of up to 4096 frames. Each mode had a five-second audio warm-up\nand three timed calls, alternating order. Medians include setup and a checksum over\n14,400,000 output frames. They exclude file I/O and copying across the JS boundary.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "mkecasewire/bloodline-daw/engine"
+  ],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

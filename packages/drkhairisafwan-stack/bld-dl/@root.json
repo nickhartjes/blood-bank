@@ -1,0 +1,96 @@
+{
+  "key": "drkhairisafwan-stack/bld-dl",
+  "owner": "drkhairisafwan-stack",
+  "repo": "bld-dl",
+  "path": "",
+  "repo_id": 1519013907,
+  "first_party": false,
+  "name": "blood_dl",
+  "version": "0.0.4",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_dl.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http.tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "bld-dl: fast downloader for direct files and HLS, written in Blood. A companion to yt-dlp, not a replacement.",
+  "topics": [
+    "blood-lang",
+    "downloader",
+    "hls",
+    "yt-dlp"
+  ],
+  "default_branch": "main",
+  "latest_sha": "10aa491b26d07d925f34a13693c696818fee0efb",
+  "latest_commit": 1798707254,
+  "versions": [
+    "v0.0.4",
+    "v0.0.3",
+    "v0.0.2",
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bld-dl\n\nA fast, small downloader written in [Blood](https://github.com/anomalyco/blood). It is a **companion to yt-dlp, not a replacement**: it does the cases it supports (direct files, open HLS streams) faster and with less memory, and tells you to use yt-dlp for everything else.\n\nStatus: **0.0.4, pre-alpha**. Blood itself is pre-alpha and its TLS is unaudited (see [SECURITY.md](SECURITY.md)).\n\n## Install\n\nNeeds Blood 0.0.28+ and Clang 16+.\n\n```sh\nblood build -o bld-dl      # ~2 MB static-ish binary\nsudo install bld-dl /usr/local/bin/\n```\n\n## Use\n\n```sh\nbld-dl https://host/video.mp4 -o video.mp4      # direct file\nbld-dl https://host/stream.m3u8 -o video.ts     # HLS: best variant, parallel segments\nbld-dl https://host/stream.m3u8 -j 4 -o v.ts    # choose parallelism (1-64, default 8)\nbld-dl https://host/page --list                 # print media URLs found in the page source\nbld-dl https://host/x.webm --no-page -o x.webm  # never scan an HTML page; exit 3 instead\n```\n\nExit codes: `0` ok, `1` network/HTTP/write error, `2` bad usage (https only), `3` no media found, `4` encrypted HLS, `5` size cap hit.\n\nHLS output is MPEG-TS written in playlist order. Remux if you want MP4: `ffmpeg -i video.ts -c copy video.mp4`.\n\n## What it does not do (use yt-dlp)\n\n| Not supported | Why |\n|---|---|\n| Site extractors (YouTube, TikTok, Facebook, Instagram, ...) | Out of scope; yt-dlp has thousands |\n| Encrypted HLS (AES-128, DRM), DASH | Not implemented (exit 4) |\n| Merging separate video and audio | Not in bld-dl; the `dl` wrapper does it with ffmpeg |\n| Cookies, logins, private links | Deliberately excluded because of unaudited TLS |\n| `http://` | Refused on purpose |\n| Resume, rate limit, subtitles, metadata | Not implemented |\n\nCaps: 1 GiB per file, 8 GiB per HLS stream.\n\n## Measured results\n\nMachine: HP Pavilion 14, i5-1155G7 (8 threads), Linux 7.0, home broadband. Median of 3 runs unless noted. Network timings vary between runs; full method and raw numbers in [docs/FINDINGS.md](docs/FINDINGS.md). Reproduce with `./bench.sh`.\n\n| Test | bld-dl | yt-dlp | Note |\n|---|---|---|---|\n| Direct MP4, 4.4 MB: time | 0.97 s | 4.44 s | curl: 0.96 s |\n| Direct MP4: peak RSS | 8 MB | 78 MB | |\n| HLS, 181 segments, 52 MB: time | 7-13 s (8 jobs), noisy | 16.1 s default, 10.8-12.6 s with `-N 8` | bld-dl serial (`-j 1`): 126 s |\n| HLS: peak RSS | 25-35 MB | 96-107 MB | |\n| Direct 275 MB file: time / peak RSS | 36.8-41.2 s / 332-356 MB | not measured | curl 43.3 s / 14 MB (one run); gain is within noise |\n\nClaims are limited to what [docs/FINDINGS.md](docs/FINDINGS.md) supports. Output was byte-identical to curl on both direct and HLS (ordered concat) tests.\n\n## One command for any link: `dl`\n\n`dl` (shell script in this repo, needs bld-dl, yt-dlp and ffmpeg) picks the path for you:\n\n| Link | Path |\n|---|---|\n| Direct `.mp4/.webm/.m4a/.mp3/.mkv`, open `.m3u8` | bld-dl alone |\n| Site page (YouTube etc.), single video | yt-dlp extracts the media URLs, bld-dl downloads video and audio in parallel, ffmpeg merges (no re-encode) |\n| Playlist, live, DASH manifest, any failure, or no progress for 45 s (`DL_STALL`) | plain yt-dlp |\n\n```sh\ndl \"https://www.youtube.com/watch?v=...\"     # hybrid\ndl https://host/video.mp4 -o v.mp4           # bld-dl\nDL_HYBRID=0 dl \"https://...\"                 # always plain yt-dlp for site links\n```\n\n## Compare with yt-dlp on your own links\n\n```sh\n./compare.py urls.txt --runs 3        # one URL per line; writes docs/COMPARISON.md\n```\n\nLatest results: [docs/COMPARISON.md](docs/COMPARISON.md).\n\nReal-world test, top 10 AI videos on YouTube this week (yt-dlp extracts, bld-dl downloads): [docs/YOUTUBE_TOP10.md](docs/YOUTUBE_TOP10.md). Best quality: 1.34x faster in total over 5 videos; 360p: 1.19x over 10, all byte-identical.\n\n## Develop\n\n```sh\nblood check && blood lint && blood test      # 5 unit tests, lint clean\n./smoke.sh ./bld-dl                             # 13 network checks (needs curl, ffprobe)\n./bench.sh 3                                 # benchmark vs yt-dlp\n```\n\nSee [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), [docs/FINDINGS.md](docs/FINDINGS.md).\n\n## License\n\nMIT, see [LICENSE](LICENSE).\n\n## CI\n\n`docs/ci.yml.example` is an untested GitHub Actions workflow. Copy it to `.github/workflows/ci.yml` to enable it (pushing workflows needs the `workflow` token scope).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

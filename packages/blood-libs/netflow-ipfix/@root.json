@@ -1,0 +1,47 @@
+{
+  "key": "blood-libs/netflow-ipfix",
+  "owner": "Blood-Libs",
+  "repo": "netflow-ipfix",
+  "path": "",
+  "repo_id": 1518994139,
+  "first_party": false,
+  "name": "netflow_ipfix",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) Cisco NetFlow v5/v7/v9 (RFC 3954) & IPFIX (RFC 7011) binary wire codec with zero-alloc iterators, 86 IANA IEs, Enterprise/varlen fields & O(1) template cache",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "ipfix",
+    "netflow",
+    "networking",
+    "telemetry",
+    "wasm32",
+    "zero-alloc",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "70d78aa030b7a3c9c112c58b1bf1c78625d81e0d",
+  "latest_commit": 1798692127,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# netflow_ipfix\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/netflow-ipfix@v0.1.0 --name netflow_ipfix` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nPure Blood (`v0.0.26`) binary parser, stateful template cache, zero-allocation streaming iterator, and encoder for **Cisco NetFlow v5**, **NetFlow v7**, **NetFlow v9 (RFC 3954)**, and **IPFIX (RFC 7011)**.\n\n- **Pure & sandboxed:** `caps: []`, `0 unsafe`, `0 extern service`, zero external dependencies (`std` only).\n- **Portable:** compiles cleanly across native LLVM, BIR VM, and freestanding `wasm32-unknown-unknown` (`0` host imports).\n- **Zero-allocation hot paths:** `V5FlowIter`, `V7FlowIter`, `V9FlowSetIter`, `IpfixSetIter`, and `FieldValueView` are `@derive(Copy)` over `[u8]` with `@budget(max_heap_allocs: 0)` proven in tests.\n- **Anti-DoS by default:** `V9TemplateCache` (keyed by `(source_id, template_id)`) and `IpfixTemplateCache` (keyed by `(observation_domain_id, template_id)`) use HashDoS-resistant `std.SecureMap` with O(1) bounded eviction, 1-slot hot lookup caching, and configurable `ParserLimits`.\n\n## Installation\n\nAdd `netflow_ipfix` to your `package.blood` dependencies:\n\n```blood\nPackage {\n    name: \"my_collector\"\n    src: \".\"\n    deps: [\n        Dep {\n            name: \"netflow_ipfix\"\n            git: \"https://github.com/Blood-Libs/netflow-ipfix\"\n            tag: \"v0.1.0\"\n            caps: []\n        }\n    ]\n}\n```\n\n## Quick Start\n\n### Unified stateful parsing (v5 / v7 / v9 / IPFIX)\n\n```blood\nnamespace example\n\npub fn inspect_stream(packets: [Vec<u8>]) -> u64 fails { netflow_ipfix.NetflowError } {\n    let parser: netflow_ipfix.NetflowParser = netflow_ipfix.NetflowParser.new()\n    let total_flows: u64 = 0u64\n    let i: u64 = 0u64\n    while i < packets.len() {\n        match parser.parse_bytes(packets[i].view_of())? {\n            .V5(pkt) => total_flows += pkt.flows.len(),\n            .V7(pkt) => total_flows += pkt.flows.len(),\n            .V9(pkt) => {\n                let s: u64 = 0u64\n                while s < pkt.flowsets.len() {\n                    if pkt.flowsets[s] is .Data { records, .. } {\n                        total_flows += records.len()\n                    }\n                    s += 1u64\n                }\n            },\n            .Ipfix(pkt) => {\n                let s: u64 = 0u64\n                while s < pkt.sets.len() {\n                    if pkt.sets[s] is .Data { records, .. } {\n                        total_flows += records.len()\n                    }\n                    s += 1u64\n                }\n            },\n        }\n        i += 1u64\n    }\n    total_flows\n}\n```\n\n### Zero-allocation NetFlow v5 / v7 iteration\n\n```blood\nnamespace example\n\npub fn sum_v5_octets(packet: [u8]) -> u64 fails { netflow_ipfix.NetflowError } {\n    let it: netflow_ipfix.V5FlowIter = netflow_ipfix.V5FlowIter.new(packet)?\n    let octets: u64 = 0u64\n    while true {\n        let .Some(flow) = it.next() else { break }\n        octets += flow.d_octets.to_u64()\n    }\n    octets\n}\n```\n\n## Protocol & Feature Coverage\n\n| Feature | Status | Notes |\n|---|---|---|\n| NetFlow v5 (24B header + 48B flows) | Full | `V5FlowIter` (`@budget(max_heap_allocs: 0)`), `parse_v5`, `encode_v5`, sampling mode/rate helpers |\n| NetFlow v7 (24B header + 52B flows) | Full | `V7FlowIter` (`@budget(max_heap_allocs: 0)`), `parse_v7`, `encode_v7` (`flags_1`, `flags_2`, `router_sc`) |\n| NetFlow v9 (RFC 3954) | Full | Template (`id=0`), Options Template (`id=1`), Data / Options Data (`id>=256`), 32-bit padding alignment, `NoTemplate`, `Reserved` |\n| `V9TemplateCache` | Full | Keyed by `(source_id, template_id)`, `std.SecureMap`, O(1) bounded anti-DoS eviction, 1-slot hot cache, disjoint Data/Options slots |\n| IPFIX (RFC 7011) | Full | 16B header, Template Set (`id=2`), Options Template Set (`id=3`), Data / Options Data (`id>=256`), padding alignment |\n| IPFIX Enterprise IEs (`0x8000`) | Full | 32-bit Private Enterprise Number decode & round-trip encode |\n| IPFIX Variable-Length IEs (`0xFFFF`) | Full | RFC 7011 Section 7 1-byte (`<255`) and 3-byte (`0xFF` + `u16_be`) length prefixes, decode & round-trip encode |\n| IPFIX Template Withdrawal (RFC 7011 §8.1) | Full | Single template withdrawal and domain-scoped all-template withdrawal (`id=2`/`3`, `field_count=0`) |\n| Typed Information Elements & `FieldValue` | Full | 85+ IANA/Cisco IEs + `Enterprise` + `Unknown`; `U8`/`U16`/`U32`/`U64`/`Ipv4`/`Ipv6`/`Mac`/`Bytes` + zero-copy `FieldValueView` |\n| Unified `NetflowParser` | Full | Auto-detects v5/v7/v9/IPFIX (`parse_bytes`, `parse_all`), stateful caches, streaming ingest helpers |\n| Encoders (v5, v7, v9, IPFIX) | Full | Lossless round-trip wire encoding with optional 32-bit padding |\n\n## Known Limitations\n\n- Template TTL expiration (wall-clock based) and out-of-order pending-flow buffering are intentionally omitted from the pure `caps: []` core to preserve deterministic freestanding `wasm32-unknown-unknown` execution; callers may manage expiration or call `clear_caches()` explicitly.\n- Vendor-specific Enterprise IE payload schemas default to `.Bytes(raw)`; callers inspect `enterprise_number` and `field_id` to apply vendor-specific decoding.\n- IPFIX structured data types (RFC 6313 `basicList` / `subTemplateList` / `subTemplateMultiList`) are exposed as raw `.Bytes`.\n\n## Verification\n\n```sh\nblood check\nblood lint\nblood test --engine vm\n```\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `netflow_parser` 1.0.6 using identical fixtures, identical FNV-1a 64-bit output checksums (`10211950754393877786`), ABBA interleaving, and `5×` liveness gates. Full harness and all 140 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 138-netflow-ipfix Benchmark Workload (NetFlow v5, NetFlow v9 & IPFIX Stateful Decode)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.084 ms/call | 0.402 ms/call | **Blood 4.77× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 1900 KiB | 2276 KiB | -17% |\n| **Native ELF binary** (stripped release) | 189.7 KiB | 464.9 KiB | -59% |\n| **Release build time** (cold) | 1.9s | 12.9s | 6.8× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.090 ms/call | 0.542 ms/call | **Blood 6.01× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 50.6 KiB / **17.8 KiB** | 194.0 KiB / 63.8 KiB | -72% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 28.3 KiB / **13.1 KiB** | 141.3 KiB / 55.0 KiB | -76% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=31 executed=31 passed=31 failed=0 skipped=0 refused=0` (1.22s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 4.77× faster natively** (`0.084 ms` vs `0.402 ms`) and **Blood is 6.01× faster in WASM32** (-76% `Oz` gz), with `0 unsafe`, `caps: []`, -59% native ELF, and -17% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## Credits & License\n\nLicensed under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for upstream references (`mikemiles-dev/netflow_parser`, RFC 3954, RFC 7011).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

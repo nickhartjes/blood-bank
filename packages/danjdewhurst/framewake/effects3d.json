@@ -1,0 +1,59 @@
+{
+  "key": "danjdewhurst/framewake/effects3d",
+  "owner": "danjdewhurst",
+  "repo": "framewake",
+  "path": "effects3d",
+  "repo_id": 1514290992,
+  "first_party": false,
+  "name": "effects3d",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "geometry3d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A game engine in Blood. Record gameplay, rewind to any moment and try a different outcome.",
+  "topics": [
+    "blood",
+    "deterministic-simulation",
+    "game-engine",
+    "gamedev",
+    "replay",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7ca342f2741fc8f631fef1763179036c28b5e4a2",
+  "latest_commit": 1798681888,
+  "versions": [],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "effects3d/README.md",
+  "readme": "# Game shaders and render targets\n\n`effects3d` is an experimental Blood 0.0.25 package. A game describes\nits shaders, inputs, images and pass order in Blood. A small device layer\nexecutes the same draws on Linux OpenGL and WebGL 2. No display is\nneeded to check a description or run the game simulation.\n\nTry [Signal](../experiments/signal/README.md) to change a shader while\nGantry or Skyhook is paused. The [Gantry](../experiments/signal/gantry.blood)\nand [Skyhook](../experiments/signal/skyhook.blood) adapters choose different\ncameras, palettes and depth rules. The shared [monitor](../experiments/signal/scope.blood)\nuses the public API below. The hosts have no lighting or shader choices\nfor either game.\n\n## Start with one draw\n\nAdd `effects3d`, [geometry3d](../geometry3d/README.md) and\n[camera3d](../camera3d/README.md) to the workspace. Give the drawing\npackage `Dep { name: \"effects3d\", allow_ffi: true }` and a direct\ndependency on each other package it uses. Keep the GL capability and\nlive renderer outside the simulation and its saved data.\n\nThis draw expects a mesh in clip space with RGB vertex colours. The game\nchooses both GLSL names. A call can change the gain without relinking.\n\n```blood\nnamespace swatch\n\npub fn effect() -> effects3d.Effect {\n    let draw = effects3d.Draw {\n        name: \"Swatch\", layout: .Mesh\n        vertex: r#\"in vec3 point;\n            in vec3 paint;\n            out vec3 rgb;\n            void main() { gl_Position = vec4(point, 1.0); rgb = paint; }\"#\n        fragment: r#\"in vec3 rgb;\n            uniform float gain;\n            out vec4 pixel;\n            void main() { pixel = vec4(rgb * gain, 1.0); }\"#\n        attributes: [\n            effects3d.Attribute { name: \"point\", field: .Position },\n            effects3d.Attribute { name: \"paint\", field: .Colour }\n        ]\n        uniforms: [effects3d.Uniform { name: \"gain\", binding: .Float }]\n    }\n    effects3d.Effect {\n        passes: [effects3d.Pass { output: .Screen, draws: [move draw] }]\n    }\n}\n\npub fn present(r: effects3d.Renderer, mesh: geometry3d.MeshView, gain: f32)\n        -> u64 needs { effects3d.GL } fails { effects3d.Error } {\n    let args = [effects3d.Argument { name: \"gain\", value: .Float(gain) }]\n    r.draw([effects3d.Batch { geometry: .Mesh(mesh), arguments: args }])?\n}\n```\n\nCall `effects3d.Renderer.open(swatch.effect(),size)?` once with the\ndrawable size in pixels. Call `swatch.present(r,mesh,gain)?` for each\nframe. The result counts submitted vertex and index bytes. Keep the\nmesh view alive only for the draw. Call `r.close()` before destroying\nthe context. Use `try` to catch an `.Err(problem)` and show\n`problem.message` to the developer.\n\n## Bind the inputs\n\nSupply GLSL bodies without a version directive. Use the common subset\nof GLSL 330 core and GLSL ES 300. The device prepends the version, ES\nhigh precision defaults and `#line 1`. Use a single `out vec4 pixel;`\nwith premultiplied alpha. Both devices check that the linker assigns\n`pixel` to location zero. The renderer appends an unused function\nto check the output type at compile time. Reserve `fwfxCheckOutput`\nfor this check. If a diagnostic mentions that name, check the\ndeclaration of `pixel`. The renderer cannot\nguarantee a write on every path. Compile only trusted local code. This API\ncannot sandbox a driver or stop an expensive shader.\n\nDeclare every active shader input exactly once. Names are ASCII GLSL\nidentifiers up to 63 bytes. Avoid the reserved `gl_` prefix. At link\ntime the renderer queries the actual locations, types and array sizes.\nA missing, extra or optimised-out input rejects the candidate. The\nportable limits here are 16 attributes, 64 uniform declarations and\n16 samplers per draw. Drivers may impose tighter resource limits.\n\n| Attribute field | Shader type | Source |\n| --- | --- | --- |\n| `.Position`, `.Normal`, `.Colour` | `vec3` | Either layout |\n| `.Custom` | `float` | Mesh custom float or stream material |\n| `.UV` | `vec2` | Mesh UVs |\n| `.Tag` | `uint` | Mesh custom integer, kept at full 32-bit precision |\n\nFor `.Mesh` use a current `geometry3d.MeshView`. Indices are optional.\nFor `.Stream` pass exactly the 32-float camera header and the complete\ntriangle list from [renderer3d.render](../renderer3d/README.md) or a\ncompatible writer. Slice to `geometry3d.HEADER + count*geometry3d.STRIDE`.\nA header alone is a valid empty draw. Discard failed writer output.\n\n| Uniform binding | Shader type | Value |\n| --- | --- | --- |\n| `.Float`, `.Int` | `float`, `int` | Named `.Float(f32)` or `.Int(i32)` argument |\n| `.Vector`, `.Matrix` | `vec4`, `mat4` | Named array of 4 or 16 floats, column-major for matrices |\n| `.Projection`, `.Data` | `mat4`, `vec4[4]` | Stream header words 0–15 and 16–31 |\n| `.Sample(.Image(i))` | `sampler2D` | Image at zero-based index `i` in the effect |\n| `.Sample(.Colour(p))`, `.Sample(.Depth(p))` | `sampler2D` | RGBA8 colour or normalised depth24 from earlier pass `p` |\n\n`effects3d.scene(name,vertex,fragment)` builds a stream draw with\n`position`, `normal`, `colour`, `material`, `uVP` and `uData`. Use\n`Draw` directly to change names or omit unused inputs. For `.Data`\ngive the base name only and use all four vectors. Other arrays, uniform\nblocks, instancing and other sampler types are outside this interface.\n\n## Draw another view\n\n1. Put the second camera in pass 0 with output `.Offscreen(2)`. It owns\n   a distinct pair of textures at half the drawable width and height.\n   Use `output.extent(size)` to get the exact size for its projection.\n   Each dimension rounds down to at least one pixel.\n2. In the final `.Screen` pass, draw the main camera, then the monitor\n   mesh with `depth: false`. Bind its samplers to `.Colour(0)`, `.Depth(0)`\n   and an optional game image. Depth is the stored window depth in 0…1.\n   For the ordinary perspective projection, axial metres are\n   `near * far / (far - z * (far - near))`. Use the second camera's\n   near and far planes.\n3. Pass three batches to `r.draw` in that order. Arguments within each\n   batch can be in any order. Invalid types, missing or duplicate\n   arguments, nonfinite values and incomplete streams fail before the\n   first clear. Keep simulation ticks and seeks separate from drawing.\n\nEvery pass has at least one draw. Only the last pass writes to the\nscreen. A sampler can read any **earlier** pass. Self-reads and forward\nreferences fail during `effect.validate()`, including every possible\ncycle. Validation makes no GL calls. Open and replacement validate\nautomatically. Each pass clears to opaque black and far depth. Depth\ntesting defaults to on. All textures clamp to the edge and use nearest\nsampling. Images have tightly packed RGBA8 bytes, bottom row first.\nDrawable and image dimensions must be in 1…16384 and fit the device.\n\n## Replace, resize and recover\n\n- `r.replace(move candidate)` prepares the whole candidate before\n  releasing old resources. On a shader, binding or allocation error,\n  draw the previous descriptor with its previous batches. Keep an old\n  descriptor in the game if a successful edit must be undoable.\n- `r.resize(size)` prepares all new targets before retiring old ones.\n  Commit the new projection and canvas size only on success. Replacing\n  or resizing temporarily needs storage for both sets. A driver error\n  during submission can leave a partial frame. Redraw the full frame\n  after recovery.\n- After a context loss call `r.lost()` on each affected renderer and\n  forget the device's old object mappings. Never delete those names\n  in a new context. With the replacement current, call\n  `r.restore(size)` to rebuild the last accepted sources and images.\n  A failed restore keeps the descriptor and accepts another attempt.\n- `r.texture_bytes()` counts nominal image and target bytes. It excludes\n  the window, geometry, driver padding and internal copies.\n  `r.close()` releases a live or lost renderer once. Copies share its\n  lifetime. Closed handles and concurrent use are refused.\n\n## Connect a host\n\nUse one current context on the creating thread. The renderer owns GL\nstate for its draws. Start with default GL state, a single-sample\ndrawable with RGB8 and depth24, and no outstanding GL errors. A caller\nthat also draws with raw GL must restore the defaults before returning\ncontrol. No GL state is saved for other renderers.\n\nOn Linux x86-64, link the Blood static library with [gl.c](gl.c) and\nlibGL. Use `-isystem experiments/gantry` from the repository root for\nthe existing Linux ABI declarations. The application supplies the GL\n3.3 core context. On the web, use [webGL](gl.mjs) with a WebGL 2\ncontext and a callback returning the current Wasm memory. Pass\n`{env: device.env}` to WebAssembly instantiation. Call `device.lost()`\non context loss. Build the importing Wasm package with\n`common: Link { ld_flags: [\"--allow-undefined\"] }` in its FFI declaration.\nSee [the verified builds](../experiments/signal/build.sh) and\n[Wasm bridge](../experiments/signal/player.mjs). Neither device layer\nis needed by the 2D release.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "danjdewhurst/framewake/experiments/glasshouse",
+    "danjdewhurst/framewake/experiments/lighting",
+    "danjdewhurst/framewake/experiments/signal",
+    "danjdewhurst/framewake/lighting3d"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

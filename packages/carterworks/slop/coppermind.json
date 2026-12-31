@@ -1,0 +1,89 @@
+{
+  "key": "carterworks/slop/coppermind",
+  "owner": "carterworks",
+  "repo": "slop",
+  "path": "coppermind",
+  "repo_id": 1506895702,
+  "first_party": false,
+  "name": "coppermind",
+  "version": null,
+  "toolchain": "0.0.28",
+  "caps": null,
+  "entry": "coppermind.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "md",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Quick, vibe-coded projects, one per folder",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "4fdb9baa63ae3abb3d83a651a85fd56971db0f6b",
+  "latest_commit": 1798675908,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "coppermind/README.md",
+  "readme": "# Coppermind\n\nA drive for files kept on your own machine, for you and your agents. An agent runs\n`coppermind add report.pdf` and gets back a link; you open it, on a laptop or a phone, and see the\nfile, where it came from, and everything else that is kept there.\n\nIt is written in [Blood](https://blood-lang.org): one program that is the server, the command and\nevery page.\n\n![Files as tiles](docs/files.webp)\n\nFiles without a picture are plates of copper. They turn green as they age.\n\n![A file and what is known about it](docs/file.webp)\n![On a phone](docs/phone.webp)\n\n## Run it\n\n```sh\nnix run . -- serve                      # keeps files in ~/Coppermind, on http://127.0.0.1:4810\nnix run . -- sign-in                    # prints a link that signs one browser in\n```\n\nThere is no password. Whoever can write to the storage folder can make a sign-in link, which works\nonce and for 10 minutes.\n\n| Option of `serve` | Variable | Default |\n| --- | --- | --- |\n| `--dir` | `COPPERMIND_DIR` | `~/Coppermind` |\n| `--listen` | `COPPERMIND_LISTEN` | `127.0.0.1:4810` |\n| `--url`, the address used in links | `COPPERMIND_PUBLIC_URL` | the address of the request |\n\n## For agents and scripts\n\nMake a token under *Tokens*, then on the machine that will use it:\n\n```sh\ncoppermind connect https://coppermind.example.ts.net    # asks for the token\ncoppermind add report.pdf -d \"Third quarter\" -t report  # prints a link\nmake 2>&1 | coppermind add - --name build.log\ncoppermind search quarter '#report'\ncoppermind get https://coppermind.example.ts.net/f/abc234\n```\n\n`COPPERMIND_URL` and `COPPERMIND_TOKEN` work in place of `connect`. The command needs `curl` 8.3 or\nnewer, which the Nix package brings. [`skill/coppermind`](skill/coppermind/SKILL.md) explains all this\nto an agent.\n\nA token can add, list, search and fetch files. Changing and deleting them, and making tokens, is\nonly for signed-in browsers.\n\n| Request | |\n| --- | --- |\n| `POST /api/files?name=…&description=…&tag=…&tag=…` | Adds the body as a file. The header `X-Coppermind-Machine` says where it came from |\n| `GET /api/files?q=…&group=…&trash=1&limit=…&after=…` | Newest first. `group` is `images`, `media`, `documents` or `other` |\n| `GET /api/files/ID` | One file |\n| `GET /api/files/ID/content` | Its bytes. Ranges work; `?download=1` makes a browser save it |\n| `GET /api/files/ID/thumbnail` | A JPEG, for images, videos and PDFs |\n| `GET /api/status` | How much is kept |\n\nAll of them want `Authorization: Bearer cm_…`. Errors are `{\"error\": \"…\"}`.\n\n## Where files are\n\n```\n~/Coppermind/\n  Files/            your files, under their own names\n  Trash/ID/NAME     deleted ones, until you delete them for good\n  .coppermind/      a JSON record for each file, hashes of tokens, thumbnails\n```\n\nNothing is locked in: without Coppermind, `Files/` is a folder of files. What you put there yourself\nshows up on the next look. Folders inside it, hidden files and symbolic links are left out.\n\n## Keep it running\n\nCoppermind speaks plain HTTP and listens on this machine only. Leave HTTPS and the network to\nsomething made for it. With Tailscale:\n\n```sh\ntailscale serve --bg --https=8810 http://127.0.0.1:4810\n```\n\nand as a systemd user service, here in NixOS:\n\n```nix\nsystemd.user.services.coppermind = {\n  wantedBy = [ \"default.target\" ];\n  serviceConfig = {\n    ExecStart = \"${coppermind}/bin/coppermind serve --url https://MACHINE.TAILNET.ts.net:8810\";\n    Restart = \"on-failure\";\n  };\n};\n```\n\n`loginctl enable-linger` keeps it running while you are logged out.\nBack up the storage folder like any other.\n\n## Security\n\n- Tokens and browser sessions are 256 random bits from the operating system, stored only as\n  SHA-256 hashes.\n- An uploaded HTML file is shown as text. SVG and rendered Markdown are sent with\n  `Content-Security-Policy: sandbox`, so they have no scripts and no access to the site. Types that\n  aren't known to be harmless are only downloaded.\n- Thumbnails are made in a process of their own, with a time limit.\n- Blood's cryptography is unaudited. Coppermind uses its SHA-256 and nothing else of it: no TLS,\n  no encryption. The command leaves TLS to `curl`.\n- Cookies don't tell ports apart. On `127.0.0.1` another program of yours on another port gets the\n  cookie too, so give Coppermind a host name of its own if you run things you don't trust.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

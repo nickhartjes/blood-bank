@@ -1,0 +1,47 @@
+{
+  "key": "blood-libs/imap-smtp-wire",
+  "owner": "Blood-Libs",
+  "repo": "imap-smtp-wire",
+  "path": "",
+  "repo_id": 1518919789,
+  "first_party": false,
+  "name": "imap_smtp_wire",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) sans-I/O RFC 3501/9051 IMAP4rev1/rev2 command & response wire codec (FETCH, ENVELOPE, BODYSTRUCTURE, literals, SequenceSet) and RFC 5321/3463 SMTP codec",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "email",
+    "imap",
+    "sans-io",
+    "smtp",
+    "wasm32",
+    "wire-protocol",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d8df12b48709c964450cc06795c38e49d23063f6",
+  "latest_commit": 1798686574,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `imap_smtp_wire`\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/imap-smtp-wire@v0.1.0 --name imap_smtp_wire` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/imap-smtp-wire@v0.1.0 --name imap_smtp_wire` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n\nPure Blood `v0.0.26` sans-I/O line-protocol wire codec for **RFC 3501 / RFC 9051 IMAP4rev1 & IMAP4rev2** and **RFC 5321 / RFC 3463 SMTP**.\n\n- **Zero capabilities (`caps: []`)**, **0 `unsafe`**, **0 `extern service`**, **0 external dependencies** (Blood `std` only).\n- **Freestanding `wasm32-unknown-unknown`, BIR VM, and native LLVM compatible** — 100% pure in-memory `[u8]` / `str` codecs with zero disk, socket, clock, or OS I/O.\n- **High-throughput LL(1) scanner** — single-pass byte dispatch with a 256-byte `const` RFC 3501 character-class LUT (`CHAR_CLASS_LUT`), SIMD `std.bytes.find_byte*` / `std.bytes.find` scanning, zero-allocation ASCII case-insensitive keyword matching (`std.bytes.eq_ignore_ascii_case`), direct integer calendar validation for `INTERNALDATE`, and recursion bounded by `MAX_DEPTH = 64`.\n\n## Quick Examples\n\n### 1. IMAP4rev1 / rev2 Command & Response Streaming\n\n```blood\n// Parse a server FETCH response containing UID, FLAGS, INTERNALDATE, ENVELOPE, BODYSTRUCTURE, and a literal\nlet (resp, consumed): (imap_smtp_wire.ImapResponse, u64) = imap_smtp_wire.parse_imap_response_stream(\n    \"* 1 FETCH (UID 42 FLAGS (\\\\Seen) RFC822.SIZE 128 BODY[HEADER] {14}\\r\\nSubject: Hi\\r\\n\\r\\n)\\r\\n\"\n)?\n\n// Round-trip encode back to wire bytes\nlet wire: Vec<u8> = imap_smtp_wire.encode_imap_response(resp)?\nassert imap_smtp_wire.parse_imap_response(wire.view_of())? == resp\n\n// Parse and normalize RFC 3501 sequence sets\nlet set: imap_smtp_wire.SequenceSet = imap_smtp_wire.parse_sequence_set(\"*:4,5:7\")?\nassert set.contains(6u32, 10u32)\nassert set.normalize(10u32).to_wire_str()? == \"4:10\"\n```\n\n### 2. RFC 5321 / RFC 3463 SMTP Commands, Multi-Line Replies & Dot-Stuffing\n\n```blood\nlet reply: imap_smtp_wire.SmtpReply = imap_smtp_wire.parse_smtp_reply(\n    \"250-smtp.example.com\\r\\n250-PIPELINING\\r\\n250-STARTTLS\\r\\n250 SIZE 52428800\\r\\n\"\n)?\nlet caps: imap_smtp_wire.SmtpCapabilities = imap_smtp_wire.parse_ehlo_capabilities(reply)?\nassert caps.starttls && caps.pipelining && caps.max_size == .Some(52428800u64)\n\nlet status: imap_smtp_wire.SmtpReply = imap_smtp_wire.parse_smtp_reply(\"250 2.1.0 Sender OK\\r\\n\")?\nassert status.enhanced == .Some(imap_smtp_wire.EnhancedStatusCode { class: 2u8, subject: 1u16, detail: 0u16 })\n\nlet stuffed: Vec<u8> = imap_smtp_wire.smtp_dot_stuff(\".hello\\r\\n.\\r\\n\")\nassert imap_smtp_wire.smtp_dot_unstuff(stuffed.view_of()).view_of() == b\".hello\\r\\n.\\r\\n\"\n```\n\n## Protocol Coverage & Parity\n\n| Domain | Implemented Coverage | Reference RFCs |\n|---|---|---|\n| **IMAP Primitives & Framing** | `Tag`, `Atom`, `Quoted` (`\\\"`, `\\\\`), `Literal` (`{N}\\r\\n` & LITERAL+ `{N+}\\r\\n`, SIMD NUL check), `NString`, `AString`, `Mailbox` (`INBOX` normalization), `ListMailbox`, `Flag` (`\\Seen`, `\\Answered`, `\\Flagged`, `\\Deleted`, `\\Draft`, `\\Recent`, `\\*`, extensions, keywords), `SequenceSet` (`contains`, `normalize`, `expand`, `to_wire_str`), `ImapDate` & `ImapDateTime` | RFC 3501, RFC 7888, RFC 9051 |\n| **IMAP Client Commands** | `CAPABILITY`, `NOOP`, `LOGOUT`, `STARTTLS`, `AUTHENTICATE` (w/ SASL-IR), `LOGIN`, `ENABLE`, `SELECT`, `EXAMINE`, `CREATE`, `DELETE`, `RENAME`, `SUBSCRIBE`, `UNSUBSCRIBE`, `LIST`, `LSUB`, `NAMESPACE`, `STATUS`, `APPEND`, `CHECK`, `CLOSE`, `UNSELECT`, `EXPUNGE`, `UID EXPUNGE`, `SEARCH` (recursive criteria + `CHARSET`), `FETCH` (`ALL`/`FAST`/`FULL` + all item names/sections/partial ranges), `STORE` (`FLAGS`/`+FLAGS`/`-FLAGS` + `.SILENT`), `COPY`, `MOVE`, `UID <cmd>`, `IDLE` + `DONE`, `ID` | RFC 3501, RFC 2177, RFC 2342, RFC 2971, RFC 3516, RFC 3691, RFC 4315, RFC 5161, RFC 6851, RFC 9051 |\n| **IMAP Server Responses** | Greetings (`* OK`/`PREAUTH`/`BYE`), Tagged (`OK`/`NO`/`BAD`) & Untagged Status (`OK`/`NO`/`BAD`/`PREAUTH`/`BYE`), all standard response codes (`ALERT`, `BADCHARSET`, `CAPABILITY`, `PARSE`, `PERMANENTFLAGS`, `READ-ONLY`, `READ-WRITE`, `TRYCREATE`, `UIDNEXT`, `UIDVALIDITY`, `UNSEEN`, `APPENDUID`, `COPYUID`, `UIDNOTSTICKY`, `CLOSED`, `HIGHESTMODSEQ`, `NOMODSEQ`, `MODIFIED`, `OVERQUOTA`, `TOOBIG`, `COMPRESSIONACTIVE`, `UNKNOWN-CTE`, fallback `Other`), `CAPABILITY`, `LIST`, `LSUB`, `STATUS`, `SEARCH`, `FLAGS`, `EXISTS`, `RECENT`, `EXPUNGE`, `FETCH` (`FLAGS`, `UID`, `RFC822*`, `INTERNALDATE`, `ENVELOPE`, `BODY`, `BODYSTRUCTURE`, `BODY[...]<...>`, `BINARY*`, `MODSEQ`), `ENABLED`, `ID`, `NAMESPACE`, Continuations (`+ text` & `+ base64`) | RFC 3501, RFC 4315, RFC 4551, RFC 5161, RFC 9051 |\n| **SMTP Commands & Replies** | `EHLO`, `HELO`, `MAIL FROM` (with ESMTP params & null `<>`), `RCPT TO` (with ESMTP params), `DATA`, `RSET`, `VRFY`, `EXPN`, `HELP`, `NOOP`, `QUIT`, `STARTTLS`, `AUTH`, `BDAT [LAST]`; single-line & multi-line replies with code-consistency checks; RFC 3463 `EnhancedStatusCode` extraction; `parse_ehlo_capabilities`; RFC 5321 §4.5.2 dot-stuffing/unstuffing (`smtp_needs_dot_stuff`, `smtp_dot_stuff`, `smtp_dot_unstuff`, `parse_smtp_data_block_stream`) | RFC 5321, RFC 3463, RFC 3030, RFC 3207, RFC 4954 |\n\n## Known Limitations\n\n- Optional IMAP extensions outside the core rev1/rev2 set (`QUOTA`, `METADATA`, `SORT`/`THREAD`, `QRESYNC` `VANISHED`, `RFC 9755` `QuotedUtf8`, and `LITERAL8` `~{n}\\r\\n` with NULs) are not yet included in `v0.1.0`.\n- `STATUS` / `LIST` extended return options (`LIST-EXTENDED` RFC 5258 return-opts) are reserved for a future minor release.\n- SMTP codec is strictly sans-I/O (no TLS handshake, DNS MX resolution, or socket state machine).\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `chrono` 0.4 + `imap-codec` 2.0.0-alpha.10 using identical fixtures, identical FNV-1a 64-bit output checksums (`16419933638352502259`), ABBA interleaving, and `5×` liveness gates. Full harness and all 116 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 113-imap-smtp-wire Benchmark Workload (RFC 3501 IMAP4rev1 Wire Stream Decoding)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.343 ms/call | 0.530 ms/call | **Blood 1.55× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 2172 KiB | 2508 KiB | -13% |\n| **Native ELF binary** (stripped release) | 269.0 KiB | 506.6 KiB | -47% |\n| **Release build time** (cold) | 2.1s | 10.7s | 5.1× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.554 ms/call | 0.780 ms/call | **Blood 1.41× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 149.4 KiB / **45.6 KiB** | 226.5 KiB / 75.0 KiB | -39% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 94.8 KiB / **35.7 KiB** | 187.8 KiB / 73.6 KiB | -52% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=20 executed=20 passed=20 failed=0 skipped=0 refused=0` (1.42s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 1.55× faster natively** (`0.343 ms` vs `0.530 ms`) and **Blood is 1.41× faster in WASM32** (-52% `Oz` gz), with `0 unsafe`, `caps: []`, -47% native ELF, and -13% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License & Credits\n\nLicensed under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for upstream reference credits (`duesee/imap-codec`) and IETF RFC attributions.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

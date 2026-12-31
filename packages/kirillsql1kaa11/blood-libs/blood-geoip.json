@@ -1,0 +1,56 @@
+{
+  "key": "kirillsql1kaa11/blood-libs/blood-geoip",
+  "owner": "kirillsql1kaa11",
+  "repo": "blood-libs",
+  "path": "blood-geoip",
+  "repo_id": 1517830320,
+  "first_party": false,
+  "name": "geoip",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Libraries for the Blood programming language: create and edit DOCX files, send Windows notifications, and build animated desktop UIs.",
+  "topics": [
+    "animations",
+    "blood",
+    "blood-lang",
+    "blood-libraries",
+    "desktop-app",
+    "docx",
+    "gui",
+    "library",
+    "notifications",
+    "office-open-xml",
+    "system-tray",
+    "toolkit",
+    "ui-components",
+    "windows",
+    "word"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e8ef32f554784f8080dd9e8e03a27377396e7fa8",
+  "latest_commit": 1798658659,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-geoip/README.md",
+  "readme": "# Blood GeoIP 0.1.0\n\n<img src=\"../docs/assets/packages/geoip.svg\" width=\"48\" height=\"48\" alt=\"\">\n\n**RU** · Офлайн-библиотека для поиска примерного географического региона по IPv4/IPv6 в базе формата MaxMind DB (`.mmdb`). Библиотека написана на Blood и принимает уже загруженный пользователем массив байтов. Она не читает сетевые настройки, не определяет IP устройства, не делает запросов в интернет и не передаёт адреса третьим лицам.\n\n**EN** · Offline IPv4/IPv6 lookup of approximate geographical information from a caller-owned MaxMind DB (`.mmdb`) file. Pure Blood, no FFI or capabilities; the caller handles the file, licensing and authenticity. No external API, automatic IP discovery, network requests or tracking.\n\n## Пример / Example\n\n```blood\n// Supply bytes from your own verified, appropriately licensed local MMDB database.\nfn find_location(move bytes:Vec<u8>, ip:str)->Option<geoip.Location> fails { geoip.Error } {\n    let db=geoip.Database.open(move bytes)?\n    db.lookup(ip)?\n}\n```\n\nСохраняйте `Database` для повторных запросов; вызовы не изменяют её. Никакая база не поставляется с библиотекой. / Reuse the immutable database for multiple lookups. No database or geographical dataset is bundled.\n\n| API | Поведение / Behaviour |\n| --- | --- |\n| `Database.open(move bytes:Vec<u8>)` | Проверяет метаданные и границы, принимает файл во владение / Validates metadata, separator and boundaries, owns supplied bytes. |\n| `db.metadata()` | `database_type`, `major`, `minor`, `ip_version`, `record_size`, `node_count`, `build_epoch`. |\n| `db.lookup(ip)` | Поиск с английскими названиями / English-language lookup. |\n| `db.lookup_in(ip, locale)` | Названия по коду локали, при отсутствии выбранного языка используется `en`, если и его нет — `.None` / Exact locale then English fallback; no invented translation. |\n\nРезультат / Result:\n\n```blood\nmatch db.lookup_in(ip,\"ru\")? {\n .Some(loc) => {\n    let country = loc.country_code  // Option<str>\n    let name = loc.country_name     // Option<str>\n    let city = loc.city             // Option<str>\n    let regions = loc.subdivisions  // Vec<geoip.Subdivision>: optional code and name\n    let lat = loc.latitude          // Option<f64>\n    let lon = loc.longitude         // Option<f64>\n },\n .None => {},\n}\n```\n\n`.None` indicates no matching network in the file. `.Some(location)` can contain just some fields or no geography if the matched record has none. Names, ISO codes, and coordinates are optional; the reader does not guess values from unrelated fields. Coordinates are accepted only as finite floating-point values in the valid latitude/longitude ranges. IP geolocation is approximate, often reflects an ISP/VPN gateway, and cannot locate a specific person, address, household or device.\n\n`.None` означает отсутствие соответствующей сети. При наличии записи отдельные поля могут быть пустыми, в том числе в базе без географических данных. Данные не позволяют установить местоположение конкретного человека, его домашний адрес или точные координаты устройства.\n\n## Формат и границы / Format and boundaries\n\n- MMDB binary format major version 2; 24-, 28-, 32-bit search trees; IPv4 and IPv6; direct records and all four relative data-pointer widths; UTF-8 data, numbers, arrays, maps, doubles/floats and booleans. Deprecated or unknown value/record types are refused. Standard IPv4 in an IPv6 database follows the 96-bit zero prefix. IPv4-mapped IPv6 (`::ffff:…`) is normalized to IPv4 first. No country database heuristics (e.g. registered country), DNS lookups, network access or alias substitution for Teredo or 6to4.\n- Адреса только в числовой форме, без портов, зоны интерфейса, пути и CIDR. Частные, loopback, link-local, multicast, документационные и ряд иных специальных диапазонов отклоняются до поиска. / Accepts literal IP strings only. Rejects common non-global/special-use IPv4/IPv6 blocks before inspecting the search tree. This is a conservative filter, not an up-to-date IANA registry classifier.\n- Ограничения / Limits: file ≤256 MiB, metadata marker within the final 128 KiB, at most 16,777,216 nodes, tree traversal ≤128 bits with cycle rejection, nested decode depth ≤40, ≤8,192 decoded occurrences/work units, ≤512 entries per array/map, ≤2 MiB scalar payload per lookup. Text fields ≤64 KiB, map keys ≤256 bytes, projected strings ≤1,024 bytes. These limits can reject oversized but otherwise legitimate records.\n- Checking a selected path/record does not imply a full-file integrity audit. Verify the source and integrity of your local file separately. Malformed bounds/records, duplicate map keys, invalid UTF-8, dangling and nested pointers, recursive graphs and excessive work are rejected. A country/city map's content is whatever the database creator supplied.\n- Errors: `InvalidDatabase`, `UnsupportedFormat`, `CorruptRecord`, `Limit`, `InvalidAddress`, `NonPublicAddress`, `InvalidLocale`. `.None` is not an error. Verify license and authenticity before using data. Do not redistribute proprietary databases without authorization.\n\nFormat reference: [MaxMind DB binary specification](https://maxmind.github.io/MaxMind-DB/). Independent library test uses MaxMind's Python reader; Blood GeoIP does not depend on it at runtime and doesn't include its database files.\n\n## Проверка / Verification\n\n- `blood test --engine native` runs the deterministic native tests (record widths, compressed/mapped IPv6, localization, float/double coordinates, missing fields, prefix sentinels, private addresses, invalid inputs, malformed records, pointer cycles and expansion budget).\n- `python blood-geoip/qa/interop.py` generates artificial MMDB fixtures and builds a separate Blood consumer for twelve searches, including all four pointer widths. The optional `maxminddb` Python package enables independent cross-checking; when absent the integration test still runs all Blood assertions. All geography in the test fixtures is fictional and intentionally does not assert real-world locations of the sample addresses.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "kirillsql1kaa11/blood-libs/mini-apps/workbench"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

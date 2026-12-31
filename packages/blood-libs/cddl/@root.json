@@ -1,0 +1,60 @@
+{
+  "key": "blood-libs/cddl",
+  "owner": "Blood-Libs",
+  "repo": "cddl",
+  "path": "",
+  "repo_id": 1518586909,
+  "first_party": false,
+  "name": "cddl",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) RFC 8610 CDDL (Concise Data Definition Language) parser, AST, and JSON/CBOR schema validator",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cbor",
+    "cddl",
+    "json-schema",
+    "rfc8610",
+    "validator",
+    "wasm32",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "5e648e37235b5f1b015034b71325428e0bf98c23",
+  "latest_commit": 1798682816,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# cddl (`Blood-Libs/cddl`)\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/cddl@v0.1.0` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nPure Blood (`v0.0.26`) implementation of **RFC 8610** (Concise Data Definition Language) and **RFC 9165** (Additional Control Operators for CDDL) — lexer, recursive-descent parser, AST, canonical formatter, embedded RFC 8949 CBOR decoder/encoder, and unified JSON/CBOR validator.\n\n- **Pure & Portable:** `caps: []`, **0 `unsafe`**, compatible with native LLVM, the Blood BIR VM, and freestanding `wasm32-unknown-unknown`.\n- **Minimal Dependencies:** Only Blood's first-party pure `regex` package (`Dep { name: \"regex\", source: .Blood }`, `caps: []`, `0 unsafe`) for `.regexp`, `.pcre`, and `.iregexp`; RFC 8949 CBOR decoding/encoding is embedded directly.\n- **Security Hardened:** HashDoS-resistant `std.SecureMap` rule index, `MAX_DEPTH = 128` recursion guard across lexing/parsing/decoding/validation, and bounded array backtracking (`MAX_BACKTRACK_STEPS = 100_000`) to prevent ReDoS/exponential blowup.\n\n## Installation\n\n```sh\nblood pkg add github:Blood-Libs/cddl@v0.1.0\n```\n\nOr in `package.blood`:\n\n```blood\nPackage {\n    name: \"my_app\"\n    caps: []\n    deps: [\n        Dep {\n            name: \"cddl\"\n            source: .Git { url: \"https://github.com/Blood-Libs/cddl.git\", tag: \"v0.1.0\" }\n        }\n    ]\n}\n```\n\n## Quick Start\n\n### 1. One-shot JSON & CBOR Validation\n\n```blood\n// Validate JSON text against a CDDL schema (RFC 8610)\ncddl.validate_json_from_str(\n    r#\"person = {\n        name: tstr,\n        age: 0..150,\n        ? email: tstr .regexp \"^[^@]+@[^@]+\\\\.[^@]+$\",\n        roles: [ + (\"admin\" / \"editor\" / \"viewer\") ]\n    }\"#,\n    \"{\\\"name\\\": \\\"Ada\\\", \\\"age\\\": 36, \\\"roles\\\": [\\\"admin\\\"]}\",\n)?\n\n// Validate raw RFC 8949 CBOR bytes against a CDDL schema with CBOR tags\nlet cbor_bytes: [u8] = [0xd8u8, 0x20u8, 0x64u8, 'h', 't', 't', 'p'] // #6.32(\"http\")\ncddl.validate_cbor_from_slice(\"root = #6.32(tstr)\", cbor_bytes)?\n```\n\n### 2. Compile Once, Validate Many (`CompiledCddl`)\n\n```blood\nlet schema = cddl.compile(r#\"\nnode = {\n    id: uint,\n    ? children: [ * node ]\n}\n\"#)?\n\nlet doc = std.json.Value.parse(\"{\\\"id\\\": 1, \\\"children\\\": [{\\\"id\\\": 2}]}\")?\nschema.validate_json(doc)?\n\n// On failure, ValidationError carries the exact JSON/CBOR path and active rule:\n// e.g. `$.children[0].id (rule 'node'): expected type uint, got \"oops\"`\n```\n\n### 3. Parse AST & Canonical Formatter (`format_cddl`)\n\n```blood\nlet ast = cddl.parse(\"m = h'AA 00 FF'\\n$ext /= uint\")?\nlet formatted: str = cddl.format_cddl(ast)\n// \"m = h'aa00ff'\\n$ext /= uint\"\n```\n\n## Public API Summary\n\n| Symbol | Purpose |\n|---|---|\n| `cddl.parse(src)` / `cddl.parse_bytes(bytes)` | Parse CDDL text/bytes into `Cddl` AST (`fails { CddlError }`) |\n| `cddl.tokenize(src)` / `cddl.tokenize_bytes(bytes)` | Zero-copy `[u8]` lexer producing `Vec<Token>` with `Span`s |\n| `cddl.format_cddl(doc)` / `cddl.format_literal(lit)` | Canonical, round-trippable CDDL formatter |\n| `cddl.compile(src)` / `CompiledCddl.compile(src)` / `CompiledCddl.from_ast(doc)` | Compile AST into `CompiledCddl` (merges `/=` and `//=` in source order) |\n| `cddl.validate_json_from_str(cddl_src, json_src)` | One-shot CDDL + RFC 8259 JSON validation |\n| `cddl.validate_cbor_from_slice(cddl_src, cbor_bytes)` | One-shot CDDL + RFC 8949 CBOR validation |\n| `CompiledCddl.validate_json(val)` / `validate_json_str(s)` / `validate_json_rule(name, val)` | Repeated JSON validation against entry or named rule |\n| `CompiledCddl.validate_cbor(bytes)` / `validate_cbor_value(val)` / `validate_cbor_rule(name, bytes)` | Repeated CBOR validation against entry or named rule |\n| `cddl.decode_cbor(bytes)` / `cddl.decode_cbor_sequence(bytes)` / `cddl.encode_cbor(val)` | Embedded RFC 8949 CBOR & RFC 8742 CBOR sequence codec |\n| `CddlError` / `CborDecodeError` / `ValidationError` | Structured diagnostics with line/col/offset or `$.path` + `.format()` |\n\n## Parity & Standards Coverage vs `anweiss/cddl`\n\n| Area | Status | Details |\n|---|---|---|\n| **RFC 8610 Lexer & Parser** | Full | Comments `;`, identifiers (`[A-Za-z@_$]`), decimal/`0x`/`0b`/negative ints (`-2^64..2^64-1`), floats & hexfloats (`0x1.8p+1`), `\"...\"` JSON + `\\u{hex}` escapes, `'...'`/`h'...'`/`b64'...'`/`h\"...\"` (with inline comments), type/group rules, `/=` & `//=` sockets/plugs, generics `<T, U>`, ranges `..`/`...`, cuts `^` & `:`, occurrences (`?`/`*`/`+`/`n*m`/`n*`/`*m`), `#` major types & `#6.N`/`#6.<T>` tags, unwrap `~`, group-to-choice `&`, duplicate/conflicting rule checks, `MAX_DEPTH = 128` |\n| **RFC 8610 Standard Prelude (Appendix D)** | Full | All 39 prelude names: `any`, `uint`, `nint`, `int`, `bstr`/`bytes`, `tstr`/`text`, `tdate` (RFC 3339), `time`, `number`, `biguint`, `bignint`, `bigint`, `integer`, `unsigned`, `decfrac`, `bigfloat`, `eb64url`, `eb64legacy`, `eb16`, `encoded-cbor`, `uri` (RFC 3986), `b64url` (strict unpadded), `b64legacy`, `regexp`, `mime-message`, `cbor-any`, `float16`, `float32`, `float64`, `float16-32`, `float32-64`, `float`, `false`, `true`, `bool`, `nil`/`null`, `undefined` |\n| **Control Operators (RFC 8610 + 9165 + 9485 + 9741)** | Full Core | Parsed & validated: `.size` (`tstr`/`bstr`/`uint`), `.bits` (`uint`/`bstr`), `.regexp`, `.pcre`, `.iregexp`, `.cbor`, `.cborseq`, `.within`, `.and`, `.lt`, `.le`, `.gt`, `.ge`, `.eq`, `.ne`, `.default`, `.plus`, `.cat`, `.det`, `.hex`/`.hexlc`/`.hexuc`, `.b64u`/`.b64c`, `.base10`, `.json`, `.feature`. Parsed cleanly (phase 2 runtime execution): `.abnf`/`.abnfb`, `.b32`/`.h32`/`.b45`, `.printf`, `.join`, `.bitfield` |\n| **JSON & CBOR Validation** | Full | Unified validator over `CborValue` + `ValidationMode.{Json, Cbor}`: cuts vs non-cut fallthrough, greedy wildcards, order-independent disjoint wildcards, range & array member keys, bounded array backtracking (`MAX_BACKTRACK_STEPS`), lexical generic instantiation, sockets/plugs, `~unwrap`, `&enum`, tags `#6.N`/`#6.<T>`, IEEE 754 `float16`/`float32`/`float64` value representability, precise `$.items[2].id` error paths |\n| **Embedded RFC 8949 CBOR Codec** | Full | Major types `0..7`, definite & indefinite-length strings/arrays/maps, tags `#6.N`, IEEE 754 binary16/32/64 decoding, RFC 8742 CBOR sequences |\n| **Out of Scope (Phase 2)** | Documented | CSV validator (`csv_validator`), multi-file `include`/`import` module loader, CLI binary / LSP formatting comments, runtime ABNF grammar execution (`.abnf`/`.abnfb`) |\n\n## Verification\n\n```sh\nblood check\nblood test --engine vm\nblood lint\n```\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `serde_json` 1.0 using identical fixtures, identical FNV-1a 64-bit output checksums (`7983423209974635399`), ABBA interleaving, and `5×` liveness gates. Full harness and all 100 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 57-cddl Benchmark Workload (RFC 8610 CDDL Schema Compile + 60-Instance JSON Validation)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.367 ms/call | 6.785 ms/call | **Blood 18.50× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 2740 KiB | 4024 KiB | -32% |\n| **Native ELF binary** (stripped release) | 1304.3 KiB | 2367.0 KiB | -45% |\n| **Release build time** (cold) | 8.5s | 25.6s | 3.0× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.895 ms/call | N/A (not freestanding) | Only Blood runs freestanding |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 1120.7 KiB / **419.9 KiB** | N/A | Freestanding Blood only |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 743.9 KiB / **322.2 KiB** | N/A | Freestanding Blood only |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=36 executed=36 passed=36 failed=0 skipped=0 refused=0` (3.56s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 18.50× faster natively** (`0.367 ms` vs `6.785 ms`) and Blood runs **100% freestanding in WASM32** (`0.895 ms`, `322.2 KiB` `Oz` gz, `0` host imports), whereas `serde_json` 1.0 fails freestanding `wasm32-unknown-unknown`, with `0 unsafe`, `caps: []`, -45% native ELF, and -32% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License & Attribution\n\nLicensed under the **MIT License** (see [LICENSE](LICENSE)).\nIndependent clean-room Blood port inspired by and tested against fixtures from [`anweiss/cddl`](https://github.com/anweiss/cddl) (`b221bda8105536c1e30a022b6988b9f90a8e3302`, MIT). See [NOTICE.md](NOTICE.md) for complete third-party notices and RFC attributions.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

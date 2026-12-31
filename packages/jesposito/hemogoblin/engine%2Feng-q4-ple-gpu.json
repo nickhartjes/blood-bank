@@ -1,0 +1,99 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-q4-ple-gpu",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-q4-ple-gpu",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "q4_ple_gpu",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "eng_gpu",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "q4_ple",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "quant",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "weights",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "A local model server written from the ground up in Blood. Runs GGUF models on CPU or NVIDIA GPU, and includes a manager that swaps other model servers on one card.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference"
+  ],
+  "default_branch": "main",
+  "latest_sha": "af2e957d07cc75cd6e00a43d633b02c557ab6344",
+  "latest_commit": 1798701023,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-q4-ple-gpu/README.md",
+  "readme": "# Qwen4Exp PLE on a GPU session\n\nAllocate `q4_ple_gpu.Work.new(mut s, d, max_tokens, heads)?` once. Pass\n16 heads for the real model, 8 for the packed fixture. Allocate\n`State.new(mut s, d)?` per sequence. Reuse it across calls and EOS. Call\n`state.reset()` before starting a different sequence. Device pointers alias\nthe session arena, so cloning the struct does not snapshot its contents.\n\nBuild `Layer` from the CPU hash config, `eng_gpu.Matrix` projections and\nresident f32 buffers for the three norms and the four taps per channel.\nCall `q4_ple_gpu.apply(mut s, work, layer, mut state, ids, x, mask)?` before\nblock 1 attention. The optional image mask defaults to empty. The first\n`ids.len() * 4 * d` floats of x are modified in place. Keep x disjoint from\nall weights. One session owns all device allocations and must be closed\nafter use. Normal builds use embedded PTX. Run `make ptx` after kernel edits.\n\n## Table placement\n\n- `Table.Host { matrix }` borrows a mapped `quant.Matrix`. Keep the mapping\n  open. For the 128-wide IQ4_NL table the 16 gathers decode 16 × 72 = 1,152\n  bytes of payload per token. Scattered cold reads can fault whole pages.\n  Only the 2,048 floats are uploaded, 8,192 bytes per token in one transfer\n  per chunk. Host staging grows by 8 KiB per token plus the IDs.\n- `Table.Resident { matrix }` takes an `eng_gpu.Matrix` in GGUF encoding.\n  The host uploads 16 u32 IDs, 64 bytes per token, then lookup_rows decodes\n  the selected rows on device. The full real bank would cost 11,520,258,048\n  bytes. Use Host on the shared card.\n\nBoth paths reuse the CPU token window and hashes. Projections, stream gates,\nnormalization and convolution run on device. The nine-row ring uses 294,912\nbytes per sequence at D=2,048. These sizes describe payloads, not timings.\n\n## Tests\n\nHardware checks need a free card. Check free memory first, then set `QWEN4_REF` to the absolute models/ref-qwen4 path and run\n`HEMO_GPU_TEST=1 BLOOD_JOBS=1 BLOOD_NO_VERDICT_CACHE=1 blood test . --release --engine native --show-output`.\nBoth table modes compare every gathered value and added residual for\nplain, loop2 and loop3, prefill and decode. Tests use the small F32 fixture\nand the synthetic IQ4_NL/BF16 fixture with the exact float-activation dumps.\n\n## Draft rollback and timings\n\nCall `state.begin_verify(mut s, n)?` before a single n-position apply, then\n`state.keep(mut s, kept)?` even when accepting the full batch. The first call\nallocates space for one overwritten ring row per candidate on device. Later\ncalls reuse the journal, growing it if needed. Each retained hash context\nstays on the host. `state.snapshot_bytes()` gives the active payload.\n\nFor timing, obtain an exclusive slot and set `PLE_TIMING=1` as well as\n`HEMO_GPU_TEST=1`. Select the test with `-k \"synthetic warm\"`. It uses\na 64 MiB session and 4,096 synthetic IQ4_NL rows, D=2,048, BF16 projections\nand 16 heads. It measures 31 warm iterations after 5 warm-ups. The phase\nmedians have synchronization boundaries. The separate full measurement\nincludes hashing and a single final sync. Phase medians need not sum to it.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-q4-gpu"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

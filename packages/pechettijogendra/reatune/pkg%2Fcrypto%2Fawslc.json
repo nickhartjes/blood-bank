@@ -1,0 +1,50 @@
+{
+  "key": "pechettijogendra/reatune/pkg/crypto/awslc",
+  "owner": "pechettijogendra",
+  "repo": "ReaTune",
+  "path": "pkg/crypto/awslc",
+  "repo_id": 1518291092,
+  "first_party": false,
+  "name": "crypto.awslc",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "crypto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Personal music player, build with Rust ",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "99bb8624c76bf0a45cff10bb2f79280dc6e155ed",
+  "latest_commit": 1798708437,
+  "versions": [],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/crypto/awslc/README.md",
+  "readme": "# crypto.awslc\n\n> [!WARNING]\n> **EARLY PRE-ALPHA and UNAUDITED bindings.** APIs will change. Upstream AWS-LC and reference\n> Argon2 are maintained separately; these Blood bindings and `crypto_shim.c` are unaudited. This\n> package makes **no FIPS validation claim**.\n\nAWS-LC + reference Argon2 backend for [`crypto.Crypto`](../) (`pkg/crypto`), exposing\n`crypto.awslc.Sys` and `crypto.awslc.Live` over pinned, symbol-prefixed static archives from\n[`anomalyco/awslc`](https://github.com/anomalyco/awslc) (`v5.19.0-1`: AWS-LC `v5.19.0` prefixed\nwith `anomaly_awslc_`, `phc-winner-argon2` `20190702` prefixed with `anomaly_argon2_`).\n\n## Platforms and native dependency\n\n- **Pinned prebuilt archives (`Ffi.archives`):** `linux-x64`, `linux-arm64`, `macos-arm64`,\n  `macos-x64`, `windows-x64`, `ios-arm64`, `ios-sim-arm64`, and `android-arm64`. Blood downloads\n  only the archive for the target being built into `<pkg_cache>/native/<sha256>/` and verifies its\n  SHA-256 before unpacking. No system OpenSSL, CMake, NASM, Perl, or Go is required, and the\n  resulting binary does not dynamically link `libssl` or `libcrypto`.\n- **Shared archive with `tls.awslc`:** `crypto.awslc` and `tls.awslc` pin the exact same\n  `awslc-5.19.0-1` archive SHA-256s, so they share one cache entry and link cleanly in the same\n  binary.\n- **Capabilities and trust boundary:** `crypto.awslc` declares `caps: []` (all 10 `crypto.Crypto`\n  operations are deterministic; `test_caps: [.Scheduler]` is used only by its own concurrency test),\n  uses zero `std.Unsafe`, and restricts `ffi.symbols` to the 8 `blood_crypto_*` functions. All raw\n  operations on `Sys` are `priv fn`. Linking this package executes trusted native C code from\n  `crypto_shim.c`, `libanomaly_awslc_crypto`, and `libanomaly_argon2` with host process privileges;\n  Blood does not sandbox foreign code.\n\n## Wiring\n\nThere is no `default` layer and no silent fallback to `crypto.Unaudited`. Opt in with\n`allow_ffi: true` on the dependency edge (or a root `Grant` for transitive use):\n\n```blood\nPackage {\n    name: \"my_app\"\n    caps: []\n    deps: [\n        Dep { name: \"crypto\" },\n        Dep { name: \"crypto.awslc\", allow_ffi: true },\n    ]\n}\n```\n\nWire both `crypto.awslc.Sys` and `crypto.awslc.Live` at an authorized root (`main` or `test`):\n\n```blood\nprovide { crypto.awslc.Sys, crypto.awslc.Live } {\n    let tag = crypto.hmac.sha256(b\"key\", b\"message\")?\n}\n```\n\n## Operations and limits\n\n| Operation | Native API | Notes |\n| --- | --- | --- |\n| `hmac_sha{256,384,512}` | `HMAC` | Empty key and data supported; `size_t` lengths |\n| `pbkdf2_sha256_into` | `PKCS5_PBKDF2_HMAC` | `iterations` in `1..=2_147_483_647` (`INT_MAX`) |\n| `argon2_hash_into` | `argon2_ctx` (`libanomaly_argon2`) | Argon2d/i/id, v`0x13`, `lanes = parallelism`, `threads = 1` |\n| `ed25519_{public_key,sign,verify}` | `ED25519_keypair_from_seed`, `ED25519_sign`, `ED25519_verify` | Stack-only; see strictness note below |\n| `aes_gcm_{seal,open}_into` | `EVP_AEAD_CTX_seal`, `EVP_AEAD_CTX_open_gather` | 12 B nonce, 16 B tag, `size_t` lengths |\n\n- **Stateless and thread-safe:** unlike OpenSSL 3, AWS-LC needs no `OSSL_LIB_CTX`, provider\n  fetching, or `OPENSSL_CONF` suppression. Every C call clears `ERR_clear_error()` on entry and exit\n  and zeroizes temporary secret buffers (such as the 64-byte expanded Ed25519 private key) and\n  failed outputs with `OPENSSL_cleanse`.\n- **Argon2:** runs all `parallelism` lanes sequentially on the calling thread (`threads = 1`) so\n  output matches RFC 9106 identically without spawning hidden OS threads inside a `caps: []`\n  package.\n- **PBKDF2 iterations:** AWS-LC's `PKCS5_PBKDF2_HMAC` rejects `iterations > INT_MAX`\n  (`2_147_483_647`); `live.blood` fails `crypto.Error.InvalidParams` before calling `Sys`.\n- **AES-GCM error hygiene:** `live.blood` enforces 16/32-byte keys, `sealed.len() >= 16`, NIST\n  SP 800-38D plaintext/ciphertext/AAD limits, and output-length overflow before touching `out`.\n  Failures (`crypto.Error.AuthFailed` or `crypto.Error.Backend`) leave `out`'s length, contents, and\n  capacity unchanged with zero unauthenticated plaintext exposed.\n\n## Ed25519 strictness vs `crypto.Unaudited`\n\n`ed25519_verify` delegates directly to AWS-LC's `ED25519_verify` (cofactorless `S * B - k * A == R`\ncheck, returning `true` strictly when AWS-LC returns `1`). It rejects `S >= L`, non-canonical `R`,\nand cofactored-only signatures; callers that require rejecting identity, small-order, mixed-order,\nor non-canonical public keys `A` identically to `crypto.Unaudited` should validate public keys\nbefore calling `verify`.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 25,
+  "missing": [
+    "license",
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

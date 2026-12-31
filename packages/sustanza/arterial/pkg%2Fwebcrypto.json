@@ -1,0 +1,61 @@
+{
+  "key": "sustanza/arterial/pkg/webcrypto",
+  "owner": "sustanza",
+  "repo": "arterial",
+  "path": "pkg/webcrypto",
+  "repo_id": 1514271074,
+  "first_party": false,
+  "name": "webcrypto",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Experimental peer-to-peer browser workspace written in Blood. Not for real data.",
+  "topics": [
+    "blood",
+    "browser",
+    "local-first",
+    "p2p",
+    "post-quantum",
+    "tor",
+    "webassembly",
+    "webrtc"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e05e5c3a4d8d0394b6641eabb8bffbd9f025e4b2",
+  "latest_commit": 1798695876,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/webcrypto/README.md",
+  "readme": "# webcrypto\n\nThe browser's own cryptography for Blood. Keys stay in the browser, and Blood has only their numbers.\n\nIt covers SHA-256, AES-GCM, HKDF (to a key and to bits), PBKDF2, RSA-OAEP with SHA-256, Ed25519 signatures (checking\nonly) and random bytes. `example/` is a small app that locks a note with a password.\n\n## Use it\n\nIn `package.blood`, with the address and tag of this repository:\n\n```\nDep { name: \"webcrypto\", source: .Git { url: \"...\", tag: \"...\", path: \"pkg/webcrypto\" }, allow_ffi: true }\n```\n\nThe Wasm package of your app also needs `ffi: Ffi { symbols: [...], common: Link { ld_flags: [\"--allow-undefined\"] } }`.\nBlood does not deliver JavaScript. Copy `webcrypto.js` from the same tag into your page. The two belong together.\n\nThe page connects them:\n\n```js\nconst crypt = webcrypto(() => wasm.memory, (ticket, what, bytes) => call(\"app_heard\", ticket, what, bytes));\n// Give {...crypt.imports} to WebAssembly.instantiate as part of `env`.\n```\n\n`app_heard` is an export of your app that hands all three to `Crypto.hear`. In Blood:\n\n```\nlet ticket = crypto.password_key(.Bytes(password), salt, 600_000)?\n// later, in app_heard\nmatch crypto.hear(ticket, what, data) {\n    .Key { key, .. } => { let _ = crypto.seal(key, .Bytes(note), \"my app, notes v1\", .Blood)? }\n    .Sealed { nonce, out: .Bytes(bytes), .. } => save(nonce, bytes)\n    .Done { out: .Bytes(bytes), .. } => show(bytes)\n    .Unreadable { .. } => tell(\"Another password, or the data was changed.\")\n    ...\n}\n```\n\nWrap the calls in `provide { webcrypto.Browser.Real }`. Your tests provide a layer of their own there, as\n`webcrypto_tests.blood` does.\n\n## What you can rely on\n\n- Each order gets one answer. A repeated one, or one to somebody else, is `Nothing`. Numbers are never used again.\n- What does not open is `Unreadable`, and a wrong signature is `Forged`. Neither carries data.\n- `seal` chooses the nonce: a random start for each key, then one more each time. So a key never has one twice, even if\n  the browser drew the same bytes again. After 2^32 - 1 seals the key is refused.\n- `check` names the algorithms that this browser lacks. Ask before somebody relies on one.\n- Three things have a limit, and what is above it is refused by `Refusal` with nothing started: `MOST_WAITING`, 256, orders\n  that wait. `MOST_BYTES`, 64 MiB, from your module in one order, with its nonce, salt and label. `MOST_KEYS`, 1024, keys that sealed\n  something and were not forgotten.\n- Nothing limits how many keys the page keeps or how large held bytes are. `forget` each key that you no longer need, and\n  bound the bytes that you lend.\n- `Crypto` can be saved with `bind.Pack`. A new copy of your Wasm module goes on with the same keys while the page stays.\n\n## Secrets that Blood should not see\n\nA key that was not made exportable cannot leave the browser. `export_key` is refused.\n\nBytes can stay out of the Wasm memory as well. `crypt.lend(bytes)` in the page gives a number for `Data.Held`, which one\norder uses up. With `To.Page` a result stays on the page, and `crypt.take(number)` gives it to the page's own code.\n`crypt.adopt(secret)` turns a secret, such as that of a passkey, into a key for `derive_key` and clears it.\n\n`webcrypto.js` clears every copy it made once the order is over, also after a failure. You clear what is yours: the bytes\nyou lent, those you took, and those in your Blood values. A page that lends a password to Wasm should overwrite that\nmemory afterwards, as `call` in the example does.\n\n`forget` lets go of a key or of bytes that nobody took.\n\n## What it does not protect against\n\n- Other code in the same page. It can use every key, and read what is typed. Keep foreign scripts out.\n- Extensions, a changed browser, or somebody who can read the memory of the computer. JavaScript cannot promise that a\n  cleared buffer had no other copy, and the browser decides when it gives up a key.\n- A weak password. PBKDF2 only makes each guess slower.\n- The same AES key under two numbers or in two `Crypto`s. Each starts at a random nonce of 96 bits, so they are very\n  unlikely to meet, but that is chance and no rule.\n- An old text put in place of a newer one. `about` ties a text to its place, not to its time.\n\n## Checks\n\n`blood test pkg/webcrypto` runs the model, the package against it, and copies with one rule taken away.\n`example/check` runs the example and `webcrypto_test.js` in Chrome and in Firefox, with published examples for SHA-256,\nAES-GCM, HKDF, PBKDF2 and Ed25519. RSA-OAEP has none, as the private key cannot be put in. It is checked against the\nbrowser itself, in both directions. `example/check --faults` needs only Node and Python 3.\n\nSafari was not tested.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "sustanza/arterial/pkg/passkey/example",
+    "sustanza/arterial/web/native/wasm",
+    "sustanza/arterial/web/wasm",
+    "sustanza/arterial/web"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

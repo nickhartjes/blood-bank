@@ -1,0 +1,61 @@
+{
+  "key": "sustanza/arterial/pkg/indexeddb",
+  "owner": "sustanza",
+  "repo": "arterial",
+  "path": "pkg/indexeddb",
+  "repo_id": 1514271074,
+  "first_party": false,
+  "name": "indexeddb",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Experimental peer-to-peer browser workspace written in Blood. Not for real data.",
+  "topics": [
+    "blood",
+    "browser",
+    "local-first",
+    "p2p",
+    "post-quantum",
+    "tor",
+    "webassembly",
+    "webrtc"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e05e5c3a4d8d0394b6641eabb8bffbd9f025e4b2",
+  "latest_commit": 1798695876,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/indexeddb/README.md",
+  "readme": "# indexeddb\n\nThe browser's database for [Blood](https://github.com/anomalyco/blood) apps. Your Blood code decides everything, and tests run without a browser.\n\n- `indexeddb.blood` has `Database`. It saves, reads, lists, counts and deletes records in named stores, and says what came of it as an `Event`.\n- `indexeddb.js` has the browser's half. It carries numbered orders and answers and decides nothing.\n- `page.blood` joins the two.\n\nIt works in Chrome and Firefox. **Safari is untested.**\n\n## Take the package\n\n```blood\nPackage {\n    name: \"app\"\n    version: \"0.1.0\"\n    deps: [Dep {\n        name: \"indexeddb\"\n        source: .Git { url: \"https://github.com/sustanza/arterial.git\", rev: \"COMMIT\", path: \"pkg/indexeddb\" }\n        allow_ffi: true\n    }]\n    ffi: Ffi { symbols: [\"app_*\", \"host_*\"], common: Link { ld_flags: [\"--allow-undefined\"] } }\n}\n```\n\n`blood pkg lock` writes the commit and hash into `package.lock`. `blood pkg info indexeddb` then prints a folder after `cached:`. Copy `indexeddb.js` from there into your page, so that both halves have the same version.\n\n## Use it\n\nIn an export of your Wasm module, `provide` the real browser around the calls:\n\n```blood\n@export(\"app_start\")\npub fn app_start() -> u64 needs { indexeddb.Page } {\n    provide { indexeddb.Browser.Real } {\n        std.hot.box_new<indexeddb.Database>(indexeddb.Database.open(\"notes\", 1, [\"notes\", \"drafts\"]))\n    }\n}\n```\n\nIn the page, give the module the imports and pass on what is heard:\n\n```js\nconst disk = indexeddb(() => wasm.memory,(db,ticket,what,bytes,number) => heard(db,ticket,what,bytes,number));\nconst env = {...disk.imports};                   // for WebAssembly.instantiate\n```\n\n`heard` calls an export that gives all five to `Database.hear`. [`example/`](example) is a complete app:\n\n```sh\npkg/indexeddb/example/build build/notes    # then serve build/notes and open it in two tabs\n```\n\n1. `Database.open` names the stores. Missing ones are made. Raise the version, which starts at 1, to add a store later. `Opened` or `Closed` follows.\n2. `save` takes changes: `Put` writes, `Add` writes only if the key is new, and `Delete` takes one record, a range or all.\n3. `get`, `list` and `count` read. `Keys` picks `All`, `One`, everything `Under` the start of a text or list, or a range `Between` two keys.\n4. Each order returns a ticket, and one event with that ticket ends it: `Saved`, `Found`, `Listed`, `Counted` or `Failed`.\n\nKeys are texts, numbers up to 32 bits, or lists of them. A value is `Bytes`, or `Held`: something else that the page has, such as a `CryptoKey`. `disk.hold(value)` gives its number, and `disk.take(number)` returns one that `Found` names, only while that event is reported. A held promise is written once it is fulfilled. If it fails, or the database closes first, nothing changes and `Failed` comes.\n\n## What it promises\n\n- **All or nothing.** The changes of one `save` are one transaction. If a tab closes or the browser ends in the middle, the last complete state stays.\n- **`Saved` means committed.** It comes after the browser has committed the transaction, which asks for `durability: \"strict\"`. How well that survives a loss of power is up to the browser and the disk.\n- **Every order is answered once**, also when the database closes first. Tickets and databases have numbers that are never used again, so an old or repeated answer is `Nothing`.\n- **Each failure has a name.** `Failed` and `Closed` say why:\n\n| `Fault` | |\n|---|---|\n| `Full` | There is no room |\n| `Taken` | `Add` found a record with this key |\n| `Newer` | A newer version of the app made this database |\n| `Closed` | The database closed first |\n| `Interrupted` | The browser ended the transaction and gave no reason |\n| `Refused` | The browser does not allow it here, or cannot do it |\n\n- **Everything is bounded.** `save` and the reads return `Refused.Busy` if `MOST_WAITING`, 4096, transactions wait, and `Refused.TooLarge` above `MOST_CHANGES`, 1024, `MOST_BYTES`, 64 MiB, or `MOST_KEY`, 4096 bytes for one key or one end of a range as JSON. `list` gives at most as many keys as it is asked for, none for 0, and never more than `MOST_LISTED`, 65536. The package cannot see how large a held value is, so the app limits those.\n- **Events never come during an order.**\n- **Keys of others are not sorted out.** `Under` is exact for the keys that this package writes. If other code saves dates, bytes or fractions as keys in the same store, a prefix may include some of them.\n- **A database survives a new Wasm module.** `Database` has `bind.Pack` and holds no browser object. Save it, load it in the new module, and let `memory()` give the new memory. `indexeddb.js` has to stay.\n\n## Several tabs\n\nTransactions of two tabs never mix, but the later `Put` wins. Use `Add` when a record must not replace another tab's. To read and then write without another tab in between, take a [Web Lock](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) first, as Arterial does for each profile.\n\nA tab with a higher version, or one that deletes the database, needs the others to close. Theirs get `Closed`, and its own gets `Opened`. `Blocked` comes meanwhile if one does not close.\n\n## Test it\n\n```sh\nblood test pkg/indexeddb          # a model, the package against it, and broken copies\npkg/indexeddb/example/check       # Chrome and Firefox: the example, indexeddb.js alone, tabs and browsers that end in the\n                                  # middle of a save, and eight broken copies of indexeddb.js\n```\n\nFor your own tests, write a `layer` for `indexeddb.Browser` that records the orders, and call `Database.hear` with the numbers at the top of `indexeddb.js`. The start of `indexeddb_tests.blood` has one.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "sustanza/arterial/pkg/indexeddb/example",
+    "sustanza/arterial/web/native/wasm",
+    "sustanza/arterial/web/wasm",
+    "sustanza/arterial/web"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

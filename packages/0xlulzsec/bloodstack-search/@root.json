@@ -1,0 +1,44 @@
+{
+  "key": "0xlulzsec/bloodstack-search",
+  "owner": "0xLulzSec",
+  "repo": "bloodstack-search",
+  "path": "",
+  "repo_id": 1519116937,
+  "first_party": false,
+  "name": "bloodstack_search",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "🩸 Search for Blood Lang — BM25 full-text search with ranking and indexing.",
+  "topics": [
+    "blood-lang",
+    "bloodstack",
+    "bm25",
+    "full-text-search",
+    "indexing",
+    "search"
+  ],
+  "default_branch": "main",
+  "latest_sha": "00b82e117e15248b55ba5f1a7b633484e55ac68a",
+  "latest_commit": 1798702660,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bloodstack-search\n\nFull-text search in pure **Blood Lang**: an inverted index with BM25\nranking, prefix and fuzzy term expansion, exact-match filters, facet\ncounts, and JSON persistence. No dependencies and no FFI — the index\nlives in memory, and a saved file rebuilds it exactly.\n\n## Quick start\n\n```blood\nlet idx = Index.new()\nlet _ = idx.add(doc(\"d1\", \"Search ranking notes\",\n        \"BM25 ranking over an inverted index.\")\n    .with_field(\"kind\", \"notes\").with_field(\"lang\", \"en\"))\nlet _ = idx.add(doc(\"d2\", \"Cooking rice\",\n        \"Rinse the rice and rest it after cooking.\")\n    .with_field(\"kind\", \"notes\").with_field(\"lang\", \"en\"))\n\nlet result = idx.search(query(\"ranking\").facet(\"kind\"))\n// result.total == 1\n// result.hits[0].id == \"d1\", with .score and .matched terms\n// result.facets == [kind=notes count=1]\n```\n\nRun the bundled example and the test suite from the package root:\n\n```bash\ncd examples && blood run\nblood test\n```\n\nTo use the package from another Blood program, vendor this directory\nand add it as a path dependency in `package.blood`, granting the\ncapabilities your program uses (`.Fs` for `save`/`load`, `.Stdio` and\n`.Clock` only for the example entry point).\n\n## Documents and fields\n\nA `Document` has an `id`, a `title`, a `body`, and any number of\n`Field` name/value pairs. Title tokens weigh 3, body and field-value\ntokens weigh 1, and document length uses the same weights, so BM25\nlength normalization matches the frequencies it normalizes.\n\nField names may repeat to carry several values (tags, categories).\nField values are searchable text and also the values filters and\nfacets work on. Adding a document whose id already exists replaces\nit; `remove(id)` rebuilds the postings from the remaining documents,\nwhich keeps every statistic exact. An empty id is an error and leaves\nthe index unchanged.\n\n## Tokenizer\n\n`tokenize` lowercases ASCII letters and splits on anything that is not\na letter, digit, or non-ASCII byte. Non-ASCII text stays in tokens\nbyte for byte, so UTF-8 words index and search as whole tokens; case\nfolding is ASCII-only. A small English stopword list (`the`, `and`,\n`of`, …) is dropped from documents and queries by default;\n`Index.with_params(k1, b, false)` keeps every token. No stemming is\napplied: `rank` and `ranking` are different terms until prefix\nexpansion connects them.\n\n## Ranking\n\nScoring is BM25 with the non-negative idf variant:\n\n```text\nidf   = ln(1 + (N - df + 0.5) / (df + 0.5))\nscore = Σ weight · idf · tf · (k1 + 1) / (tf + k1 · (1 - b + b · dl / avgdl))\n```\n\nDefaults are `k1 = 1.2` and `b = 0.75`; both are settable per index\nthrough `Index.with_params`. Hits order by score descending, then id\nascending, so equal scores page deterministically. Each hit reports\nthe index terms that matched it.\n\n## Queries\n\n`query(text)` builds a query; builder calls chain:\n\n| Call | Effect |\n| --- | --- |\n| `.limit(n)` / `.offset(n)` | Page through hits (default limit 10; limit 0 returns counts and facets only). `total` always reports the full match count. |\n| `.require_all(true)` | Every query term must match; otherwise any term ranks a document. |\n| `.prefix(true)` | Terms of 2+ characters also match vocabulary terms they prefix, at weight 0.75, capped at 32 expansions per term. |\n| `.fuzzy(n)` | Terms also match vocabulary within edit distance `n`, at weight `1 / (1 + distance)`, capped at 32 expansions per term. |\n| `.filter(name, value)` | Exact field/value match; several filters combine with AND. Names and values compare case-insensitively for ASCII. |\n| `.facet(name)` | Count values of `name` over the full matched set, before limit and offset. |\n\nAn empty query (or one made only of stopwords) browses: every\ndocument passing the filters, score 0, in id order — the natural way\nto drive facet-only navigation.\n\n`idx.suggest(prefix, limit)` returns vocabulary terms with that\nprefix, most frequent first, for search-as-you-type completion.\n`idx.document_frequency(term)`, `doc_count()`, `term_count()`, and\n`avg_doc_len()` expose the index statistics.\n\n## Persistence\n\n`idx.to_json()` / `Index.from_json(text)` and the file forms\n`idx.save(path)` / `Index.load(path)` store the documents plus the\nranking parameters (`k1`, `b`, stopwords) under a format version.\nLoading rebuilds the postings from the documents, so a stored file\ncan never disagree with the index built from it, and scores after a\nround trip are identical. Malformed JSON, an unknown format version,\nout-of-range parameters, empty ids, and duplicate ids are errors,\nnever silent defaults.\n\n## Benchmark\n\n`naive_search(docs, text, limit)` ships as the baseline: it scans and\nre-tokenizes every document on each call, counts only the query\nterms, and scores with the identical BM25 formula and weights. The\nbenchmark builds a deterministic corpus (fixed 41-word vocabulary,\nseeded generator, 64 tokens per document) and runs the same 8\ntwo-to-three-term queries through both paths, then checks that their\ntop-10 hits agree.\n\n```bash\nblood run --release -- bench\n```\n\nMeasured on this development machine (shared, so timings move between\nruns; two consecutive release runs):\n\n| Run | Index build | Indexed, 200 queries | Naive scan, 200 queries | Ratio |\n| --- | ---: | ---: | ---: | ---: |\n| 1 | 96 ms | 89 ms | 13,905 ms | 156× |\n| 2 | 107 ms | 210 ms | 15,805 ms | 75× |\n\nRead the numbers with their context:\n\n- The corpus has 1,000 documents and only 41 distinct terms, so\n  almost every document matches every query. That is close to the\n  worst case for an inverted index — postings are as long as they\n  get — and the naive scan pays the same re-tokenization cost\n  regardless of how many documents match. With rarer query terms the\n  indexed side gets faster while the naive side does not.\n- The naive baseline is deliberately a fair one: same tokenizer,\n  same scoring, counting only query terms. It is not a strawman\n  substring scan, and its top hits are verified equal to the\n  index's on every benchmark query.\n- Index build time is reported separately and is not included in\n  the query timings; at roughly 100 ms for 1,000 documents it is\n  recovered after the first few queries at these sizes.\n- Absolute milliseconds will differ on other hardware; the shape —\n  query cost following postings length instead of corpus size — is\n  the point.\n\n## Scope\n\nThe index is an in-memory structure for one process: documents are\nheld whole, removal rebuilds postings in time linear in the corpus,\nand persistence is a single JSON document rather than an incremental\non-disk format. That fits catalogs, documentation sets, and embedded\nsearch up to the size where holding the corpus in memory stops being\nreasonable.\n\n## License\n\nMIT. See `LICENSE`.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "0xlulzsec/bloodstack-search/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

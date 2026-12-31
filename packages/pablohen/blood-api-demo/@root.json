@@ -1,0 +1,76 @@
+{
+  "key": "pablohen/blood-api-demo",
+  "owner": "pablohen",
+  "repo": "blood-api-demo",
+  "path": "",
+  "repo_id": 1517989487,
+  "first_party": false,
+  "name": "blood_api_demo",
+  "version": "0.1.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": "blood_api_demo.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "kv",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Demo tasks API in Blood: saved tasks, live updates, a web page, a command-line client and offline Swagger UI docs",
+  "topics": [
+    "blood",
+    "cli",
+    "demo",
+    "openapi",
+    "rest-api",
+    "server-sent-events",
+    "swagger-ui"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1dece910ce3ca0006e71712f5512a65c307e3d19",
+  "latest_commit": 1798632195,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-api-demo\n\nA small JSON tasks API in [Blood](https://github.com/anomalyco/blood), built on its first-party `http` and `kv` packages. One `service` definition generates the router and a typed client, and Swagger UI shows the docs.\n\nTasks are kept on disk and survive restarts. The server listens on `127.0.0.1` only.\n\n## Requirements\n\n- Blood 0.0.26 (`blood --version`)\n\n## Quick start\n\n```bash\nblood run\n```\n\nThen open the tasks at [http://localhost:8080/app](http://localhost:8080/app), or the docs at [http://localhost:8080/docs](http://localhost:8080/docs), where you can also send requests. Both work offline.\n\nThe API is on `http://localhost:8080`. Set `PORT` to use another port:\n\n```bash\nPORT=3000 blood run\n```\n\nPress Ctrl-C to stop it.\n\nIn the Claude desktop app, start and stop the `blood-api-demo` server from the preview; [`.claude/launch.json`](.claude/launch.json) configures it.\n\n### Data\n\nTasks are kept in the `data` folder, created where you start the server. Set `DATA_DIR` to use another one:\n\n```bash\nDATA_DIR=/tmp/tasks blood run\n```\n\nRequest bodies can be up to 1 MiB. A change is on disk before the server answers. Only one server can use a folder at a time. To start over, stop the server and delete the folder.\n\n## Routes\n\n| Route | Answers | Errors |\n| ----- | ------- | ------ |\n| `GET /health` | `200` | |\n| `GET /` | `302` to `/docs` | |\n| `GET /docs` | `200`, Swagger UI | |\n| `GET /docs/assets/5.36.0/...` | `200`, the files of Swagger UI | |\n| `GET /app` | `200`, the [web page](#web-page) | |\n| `GET /openapi.json` | `200`, the OpenAPI document | |\n| `GET /tasks` | `200`, the tasks the [query](#listing-tasks) asks for | `400` bad query |\n| `GET /tasks/events` | `200`, a stream of [live updates](#live-updates) | `503` if 100 streams are open |\n| `GET /tasks/{id}` | `200` | `404` |\n| `POST /tasks` | `201` | `422` invalid JSON or a bad [field](#task-fields) |\n| `PATCH /tasks/{id}` | `200`; fields left out or null keep their value | `404`, `422` |\n| `DELETE /tasks/{id}` | `204` | `404` |\n\n```bash\ncurl -X POST localhost:8080/tasks -H 'content-type: application/json' -d '{\"title\":\"buy milk\",\"priority\":\"high\",\"due\":\"2027-01-15\",\"tags\":[\"home\"]}'\n```\n\n```bash\ncurl -X PATCH localhost:8080/tasks/1 -H 'content-type: application/json' -d '{\"done\":true}'\n```\n\n```bash\ncurl -i 'localhost:8080/tasks?done=false&sort=due&limit=20'\n```\n\nEvery `/tasks` route except `/tasks/events` also answers `500` if the data folder cannot be read or written; the server logs why. After a failed write it refuses further changes until you restart it.\n\n### Task fields\n\n```json\n{\"id\":1,\"title\":\"buy milk\",\"done\":false,\"priority\":\"high\",\"due\":\"2027-01-15\",\"tags\":[\"home\"],\"created\":\"2026-12-30T11:20:21Z\",\"updated\":\"2026-12-30T11:20:21Z\"}\n```\n\n| Field | Rules |\n| ----- | ----- |\n| `title` | Required. Trimmed of ASCII whitespace, and must not be blank |\n| `done` | `false` for a new task; change it with `PATCH` |\n| `priority` | `low`, `normal` (default) or `high` |\n| `due` | A calendar date, `YYYY-MM-DD`, or `null` (default). In a `PATCH`, `\"\"` clears it |\n| `tags` | Trimmed and lowercased (ASCII only). Blank and repeated tags are dropped; at most 10 may remain, of at most 30 characters each. A `PATCH` replaces them all |\n| `id`, `created`, `updated` | Set by the server. Times are UTC in whole seconds. Every successful `PATCH` sets `updated`, even one that changes nothing else |\n\n### Listing tasks\n\n| Parameter | Meaning |\n| --------- | ------- |\n| `done`, `priority`, `tag` | Only tasks with this value. `tag` is trimmed and lowercased first |\n| `q` | Only tasks with this text in the title, ignoring ASCII case |\n| `sort` | `id` (default), `title`, `priority`, `due`, `created` or `updated` |\n| `order` | `asc` (default) or `desc` |\n| `limit` | 1 to 100. No limit by default |\n| `offset` | How many tasks to skip. 0 by default |\n\nA task must match every filter. Ties are in id order, whichever way `order` goes. `priority` sorts low, normal, high. `title` sorts by character code, so capitals come before small letters. With `sort=due`, tasks without a due date always come last.\n\nThe body is a JSON array. The `X-Total-Count` header says how many tasks matched before `limit` and `offset`.\n\n### Live updates\n\n`GET /tasks/events` stays open and sends an event after each task is added, changed or removed ([server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events)):\n\n```bash\ncurl -N localhost:8080/tasks/events\n```\n\n```\nevent: change\ndata: {\"kind\":\"added\",\"id\":1}\n```\n\n`kind` is `added`, `changed` or `removed`. In a browser, use `new EventSource(\"/tasks/events\")` and listen for `change`.\n\nChanges made while a client is not connected are not sent again, so fetch `/tasks` each time the stream opens. After 15 seconds without an event the server sends a comment to keep the connection open. A client that falls more than 64 KiB behind, or stops reading for 30 seconds while data waits, is disconnected.\n\n### Web page\n\n`/app` lists, adds, ticks off, renames and deletes tasks, with search, a done filter and sorting. It refreshes when `/tasks/events` reports a change. If that stream is missing or drops, it checks every 10 seconds instead. A hidden tab does neither, and catches up when you return to it.\n\nIf the server needs an API key, the page asks for it on the first change. The key is kept in the browser's `sessionStorage`, so it is gone when you close the tab.\n\n### Other websites\n\nA web browser lets any page send requests to `localhost`. So the server answers `403` to changes sent by another website's page, and to every request for a host name other than `localhost`, `127.0.0.1` or `[::1]`. Other websites cannot show `/app` or `/docs` in a frame either. This also means it does not work behind a proxy or tunnel that uses another name.\n\n### API key\n\nAnyone who can reach the server can change tasks, unless you start it with a key:\n\n```bash\nAPI_KEY=change-me blood run\n```\n\n`POST`, `PATCH` and `DELETE` under `/tasks` then need the key, and answer `401` without it. All `GET` routes stay open.\n\n```bash\ncurl -X POST localhost:8080/tasks -H 'authorization: Bearer change-me' -H 'content-type: application/json' -d '{\"title\":\"buy milk\"}'\n```\n\nIn Swagger UI, enter the key under **Authorize**. The key must be visible ASCII characters without spaces; the server does not start with any other value. An empty `API_KEY` is the same as none.\n\n### Request log\n\nThe server writes one line to stderr for each request: method, path, status, and the time it took to make the answer.\n\n```text\nGET /tasks 200 0.012ms\nPATCH /tasks/1 401 0.003ms\n```\n\nThe query string and headers are never logged. Characters in the path other than visible ASCII are percent-encoded, and paths are cut off after 200 bytes. Requests that the `http` package refuses before they reach the API are not logged, such as malformed ones (`400`), bodies that are too large (`413`) and unknown methods (`501`).\n\n## Command line\n\n`cli.blood` is a client for a running server:\n\n```bash\nblood run blood_api_demo.client.main -- list\n```\n\nOr build it as a program called `tasks`:\n\n```bash\nblood build blood_api_demo.client.main -o tasks\n```\n\n```bash\n./tasks add \"buy milk\" --priority high --due 2027-01-15 --tag home --tag shop\n./tasks list --no-done --sort due --limit 20\n./tasks done 1\n```\n\n| Command | Options |\n| ------- | ------- |\n| `list` | `--done` or `--no-done`, `--priority`, `--tag`, `--q`, `--sort`, `--order`, `--limit`, as in [Listing tasks](#listing-tasks) |\n| `add TITLE` | `--priority`, `--due`, `--tag` (repeat it for several tags) |\n| `done ID` | |\n| `edit ID` | `--title`, `--priority`, `--due` (`\"\"` clears it), `--tag` (replaces all tags; `\"\"` clears them) |\n| `rm ID` | |\n| `help` | `tasks COMMAND --help` shows the options of one command |\n\nPut `--` before a title that starts with a dash: `./tasks add -- \"-5 degrees\"`.\n\n| Variable | Meaning |\n| -------- | ------- |\n| `TASKS_URL` | The server, `http://localhost:8080` by default |\n| `API_KEY` | If set, sent to that server as a bearer token. Over `http://` it is not encrypted |\n\nIt exits with `1` if the server refuses the request or cannot be reached, and with `2` if the command line or one of these variables is wrong. Errors go to stderr.\n\n## Development\n\n| Command | Description |\n| ------- | ----------- |\n| `blood check` | Typecheck |\n| `blood test` | Run the tests (in memory, no socket) |\n| `blood lint` | Lint |\n| `blood build` | Compile a binary |\n\nGitHub Actions runs `blood check`, `blood lint` and `blood test` on every pull request and every push to `main` ([`ci.yml`](.github/workflows/ci.yml)). `toolchain` in [`package.blood`](package.blood) sets the Blood version, both there and on your machine. To move to another version, change it, the `setup-blood` commit in `ci.yml`, and run `blood pkg update`.\n\n- [`tasks.blood`](tasks.blood): JSON types, routes, and the rules in front of the store\n- [`listing.blood`](listing.blood): filtering, sorting and paging, shared by both stores\n- [`store.blood`](store.blood): the store, on disk for the server and in memory for tests\n- [`docs.blood`](docs.blood): the OpenAPI document and the Swagger UI page. Update the document when you change a route; tests fail if it disagrees with the code on paths, methods, success statuses, query parameters or field names\n- [`docs_assets.blood`](docs_assets.blood): serves the Swagger UI files\n- [`vendor/swagger-ui`](vendor/swagger-ui): Swagger UI 5.36.0 as Blood constants, with its licences. [`embed.sh`](vendor/swagger-ui/embed.sh) writes them and says how to change the version\n- [`page.blood`](page.blood): the web page, one HTML document with its CSS and JavaScript inline. `blood test` cannot run its script, so check changes in a browser\n- [`events.blood`](events.blood): live updates, announced by a layer around the store\n- [`local_only.blood`](local_only.blood): keeps other websites out, checked before anything else\n- [`auth.blood`](auth.blood): the API key check, a wrapper around the router\n- [`request_log.blood`](request_log.blood): the request log, the outermost wrapper\n- [`cli.blood`](cli.blood): the command-line client. It has its own namespace, so its `main` stays apart from the server's\n- [`main.blood`](main.blood): settings and server start\n- `*_tests.blood`: tests\n\n## Third-party code\n\n[`vendor/swagger-ui`](vendor/swagger-ui) contains Swagger UI, copyright SmartBear Software Inc., under the [Apache License 2.0](vendor/swagger-ui/LICENSE) ([notice](vendor/swagger-ui/NOTICE), [licences of the code inside the bundle](vendor/swagger-ui/swagger-ui-bundle.js.LICENSE.txt)). A built binary contains it too, so pass these files on with the binary.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

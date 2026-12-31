@@ -1,0 +1,88 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-q4-moe",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-q4-moe",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "q4moe",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "forward",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-forward",
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "weights",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-weights",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "quant",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../eng-quant",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "A local model server written from the ground up in Blood. Runs GGUF models on CPU or NVIDIA GPU, and includes a manager that swaps other model servers on one card.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference"
+  ],
+  "default_branch": "main",
+  "latest_sha": "af2e957d07cc75cd6e00a43d633b02c557ab6344",
+  "latest_commit": 1798701023,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-q4-moe/README.md",
+  "readme": "# q4moe\n\nThe parts of a Qwen4Exp block that keep nothing between tokens: the four-stream\nhyper-connection mixer with injection, the output head, and the mixture-of-experts\nfeed-forward (eng-arch/SPEC.md, \"Hyper-connections and the output\" and \"Mixture of experts\nand NextN\"). One token per call, `f32` slices in and out, no file I/O.\n\n```blood\nlet s = q4moe.Scratch.new()                      // buffers, sized on first use\nlet mixed: Vec<f32> = Vec.filled(d, 0.0f32)\nlet logits: Vec<f32> = Vec.filled(streams, 0.0f32)\nq4moe.mix(attn, x, mut s, mut mixed, mut logits, workers)   // x: streams * d, stream after stream\n// ... run the attention branch on `mixed`, giving `branch` ...\nq4moe.inject(mut x, branch, logits)\nq4moe.mix(ffn, x, mut s, mut mixed, mut logits, workers)\nq4moe.moe(experts, 8, mixed, mut s, mut branch, workers)    // s.order, s.weights: the route taken\nq4moe.inject(mut x, branch, logits)\nq4moe.head(top, output, x, mut s, mut vocab_logits, workers)\n```\n\n- Every matrix comes in as an `M: forward.Mat` (`inputs()`, `outputs()`,\n  `rows(x, first, mut out)`). `forward.Dense { w, inputs }` is the row-major `f32` one;\n  eng-quant supplies the mapped, possibly quantised one.\n- `Mixer<M> { norm, down, up }`: `hc_attn_*`, `hc_ffn_*` or `output_hc_*`. `down` is\n  `*_down_inject` (rank rows, then one injection row a stream); for the head it is `*_down`\n  and `mix` takes an empty `logits`.\n- `Moe<M> { router, gate, up, down, shared_router, shared_gate, shared_up, shared_down }`.\n  The `*_exps` tensors come in as one matrix each with the expert dimension folded into the\n  rows, which is GGUF's byte order: expert `e` is rows `[e * ff, (e + 1) * ff)` of `gate` and\n  `up`, rows `[e * d, (e + 1) * d)` of `down`. Every `rows` call stays inside one expert.\n  From a file that is `quant.experts(model, name)?.folded()`.\n- `mix_all`, `inject_all`, `moe_all`, `head_all` take several tokens, one after another in\n  each slice, and split the tokens over the threads. They return the one-token floats.\n- `route(mut probs, mut order, mut weights)` is the router on its own: softmax in place, the\n  `order.len()` likeliest experts, likeliest first, and their shares.\n- `workers` splits a product by row over at most `MAX_WORKERS` (4) threads once it is big\n  enough; results are the same floats on any count.\n\n## Checks\n\n```sh\nexport BLOOD_JOBS=4 BLOOD_THREADS=4 BLOOD_NO_VERDICT_CACHE=1\nblood check . && blood lint . && blood test . --show-output\n```\n\n- `q4moe_tests.blood`: a hand-worked case for each equation, with the arithmetic in comments.\n- `numpy_tests.blood`: three tokens through attention mixer, injection, FFN mixer, experts,\n  injection and head against `ref/numpy_ref.py`, a float64 implementation written from the SPEC\n  alone. Tolerance 1e-5.\n- `topk_tests.blood`: tie-heavy router rows against real `std::sort` (`ref/topk.cpp`).\n- `parity_tests.blood`: llama.cpp 4066b9d plus the loop patch on the fabricated `tiny.gguf`,\n  from the taps in `models/ref-qwen4` (plain, loop2 and loop3 prefill, 16 tokens). Each piece\n  starts from the tap before it and is compared with the tap after it, including the expert\n  ids in order, for the 16-token prefill and the sixteen one-token steps. Skips when the\n  folder is absent unless `Q4MOE_REF` is set.\n- `mapped_tests.blood`: the same weights as mapped `quant.Matrix` views (expert banks as\n  `quant.experts(..)?.folded()`), batched on 4 threads, must give the floats of the decoded\n  rows.\n\nNot covered: matrices in a quantised type (the tiny model is all F32; eng-quant tests the\ndecoders), the real 256-expert model, and llama.cpp's order among exactly tied probabilities past 16 experts (see `route`).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-q4",
+    "jesposito/hemogoblin/engine/eng-q4-draft",
+    "jesposito/hemogoblin/engine/eng-q4-nextn"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

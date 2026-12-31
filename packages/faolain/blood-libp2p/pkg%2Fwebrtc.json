@@ -1,0 +1,107 @@
+{
+  "key": "faolain/blood-libp2p/pkg/webrtc",
+  "owner": "Faolain",
+  "repo": "blood-libp2p",
+  "path": "pkg/webrtc",
+  "repo_id": 1517378521,
+  "first_party": false,
+  "name": "p2p.webrtc",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "p2p.ice",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.multi",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.noise",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.peer",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.sctp",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "libp2p in Blood, tested against go-libp2p, rust-libp2p and js-libp2p",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "22b359f64dfbac7bf3e9743c0d4825b2507c43ac",
+  "latest_commit": 1798708191,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/webrtc/README.md",
+  "readme": "# p2p.webrtc\n\nlibp2p's two WebRTC transports as a sans-I/O engine: `/webrtc-direct` to a server with a public address\n(specs/webrtc/webrtc-direct.md), and `/webrtc` between two peers behind NATs (specs/webrtc/webrtc.md).\nICE comes from `p2p.ice`, DTLS 1.3 and 1.2 from OpenSSL, SCTP from `p2p.sctp`. One `Endpoint` stands behind one UDP\nsocket and both listens and dials on it.\n\n```blood\nlet certificate = Certificate.generate(unix_s)?\nlet e = Endpoint.new(keypair, certificate, Config {}, seed, now_ns)?\nlet target = dial_target(address)          // .None: no address of ours\nlet conn = e.dial(Path { local, remote: target.remote }, target.certhashes, .Some(peer_id), now_ns)?\n// Whatever happened, then:\nwhile e.poll() is .Some(event) { ... }\nwhile e.transmit(mut out) is .Some(path) { /* send `out` to path.remote */ }\n// Sleep until e.deadline(), then e.tick(now_ns), or until a datagram, then:\ne.receive(datagram, Path { local, remote }, now_ns)\n```\n\nA `/webrtc` connection begins as a call. The peers are connected over a relay, and one opens a stream of\n`SIGNALING_PROTOCOL` to the other:\n\n```blood\nlet t = call_target(address)                         // RELAY/p2p-circuit/webrtc/p2p/ID: t.relayed, t.peer\nlet conn = e.call(t.peer, [Base { socket: local, addr: own }], now_ns)?   // who opened the stream\nlet conn = e.answer(peer, [Base { socket: local, addr: own }], now_ns)?   // who got it. On failure reset it\ne.signal(conn, mut rx, now_ns)?                      // what the stream brought\ne.signals(conn, mut tx)                              // after Event.Signal: write this to the stream\ne.signal_ended(conn, now_ns)                         // the peer closed or reset the stream\n```\n\nOn `Connected` close the stream, on `Closed` reset it. Everything after that is as for any connection.\n\n## When the path of a call dies\n\nBoth sides look for another pair of the addresses that they know, without the program's help. If there is none, or if one has got\nnew addresses, an ICE restart gives the call new names, passwords and candidates, while DTLS, SCTP and all streams go on:\n\n```blood\n// Config.restarts: true. After Event.Quiet, or whenever you know better, with a new signaling stream to the same peer:\ne.restart(conn, here, now_ns)?                       // who opened that stream\ne.take_restart(conn, peer, here, now_ns)?            // who got it. On failure reset it\n```\n\n`signal`, `signals` and `signal_ended` move the bytes as for a call, until `Restarted` or `RestartFailed`.\n\n- **libp2p has no signaling for it**: its stream ends with the call, and js-libp2p takes the next one for a new call. The program\n  needs a peer that it knows to take part. Browsers do. `names` tells which of several calls is meant.\n- **`Quiet` comes** when no pair answers any more, 3 to 4 seconds after the path has died if data flows and up to 9 if not, and also when checks get through but nothing is\n  confirmed for 5 seconds. Firefox 162 keeps to its first path, so when we move alone it goes on sending there. Chrome follows us.\n- **The old path stays in use** until the new one works, and stays after a restart that fails. After one that works, nothing\n  signed with the old passwords is answered or moves the call.\n- **A restart keeps certificate, `mid` and the parts in DTLS.** Whatever says otherwise is refused. Only in an answer the part isn't\n  looked at, because Firefox 162 names the wrong one and goes on in the right one.\n- **Two restarts at once**: that of the greater peer ID goes on, as with two calls.\n- **A peer may begin** five in a row and then one every 30 seconds.\n- **Without `Config.restarts`** a call ends 30 seconds after its path has died, or 3 after its stream to a TURN server has broken, if no other\n  pair works. With it, it lasts for `idle_timeout_ns` of silence, so that there is time for a restart.\n\n## Rules for the caller\n\n- **A call trusts the relayed connection.** `peer` must be the one whom that connection's own handshake\n  has proven, not merely the one an address names. There is no Noise handshake afterwards: the peer's\n  certificate must be the one named on the signaling stream, which no relay can change.\n- **Private addresses are checked only with `Config.private_addrs`.** A stranger behind a relay could\n  otherwise look for hosts in our network. Without it, two peers on one network may not find each other.\n- **`here` is told to the peer**, so leave out what a stranger shouldn't know.\n- **Over `/webrtc-direct`, `Connected` comes only after Noise.** The prologue ties it to both DTLS certificates, and the peer\n  is the one dialed. Streams that come sooner are held back.\n- **Streams work as in `p2p.quic`**, but without codes, and every call takes the time. A peer isn't told\n  how many streams it may open: those above `max_streams` are closed.\n- **Between two peers of this package, streams have credit** (`Config.credit`, 0 turns it off): one that\n  isn't read stops its own sender after 256 KiB to 1 MiB, and nothing else. All others:\n- **Read every stream at once, or reset it.** WebRTC has one window for the whole connection. When unread\n  data has filled it, nothing arrives on any other stream, not even the answers to our own requests. We\n  can still send. So take data out as `Readable` comes, limit it per stream in the application, and reset\n  a stream that goes over. Don't stop reading a stream to wait for something on another one of the same\n  connection, nor for a peer to read what we write (as an echo might). As a last resort, streams that\n  nobody has read for `stall_timeout_ns` (10 s) are reset, the fullest first, while they hold half of the\n  window. Other connections are never affected.\n- **Keep the certificate** (`to_der`, `from_der`) for an address that outlives a restart: its hash is\n  part of the address. The key is as secret as any TLS key. The certificate is valid for ten years.\n- **`InboundFailed`** says a stranger's handshake failed. It is for logs and counters.\n- **`Closed` is the last thing told of a connection.** What it had received can be read for one second more,\n  since a peer's last data and its goodbye often come together. Nothing else works on it any more.\n- **A socket shared with QUIC** works by `is_ours(datagram)`. With TURN servers ask `e.is_from_relay(path)` too, as\n  what they pass on may begin like QUIC.\n\n## Choices for calls\n\n- **No STUN server unless configured.** js-libp2p asks four public ones by default. Without one, a peer\n  behind a NAT gets through only to a peer that can be reached, unless the program knows how the NAT shows this very\n  socket and says so with `Base.outside`. `p2p.swarm` does if the relay is reached over QUIC from the same socket.\n- **A TURN server is a last resort**, and only if `Config.turn_servers` names one. Each call then has an address\n  there from the start, as an agent would otherwise lose time, and uses it only if nothing direct works. All\n  calls of a socket share one address, which is given back when the last call has ended or found another path. A\n  server that fails is left alone for one to ten minutes. The server learns who talks to whom, but not what is said.\n- **TURN over TCP and TLS** is for networks that let no UDP out. Such servers are asked only if none over UDP has\n  answered within 500 ms, or at once if there are no others. Then all get a stream, and an address over TCP comes\n  before one over TLS. When a stream breaks, the call that used it has three seconds to find another pair or be restarted, and the\n  server may be asked again after two seconds.\n- **Nothing but calls comes in over a TURN server.** `/webrtc-direct` isn't served there.\n- **Checks have a price**, since a peer chooses where they go: 16 addresses for each call, in all 200 a\n  second, and to one host 64 and then 5 a second. An answer pays its check back. Questions to STUN servers count too.\n- **Strangers have few places**: two unfinished calls for each peer, and a quarter of `max_pending` in all.\n- **Two peers calling each other at once** keep the call of the one with the greater ID, in byte order.\n  The spec says nothing about this. The other call ends as `Busy`, or `answer` fails with `Calling`.\n- **We offer `actpass` and answer `active`**, as browsers do, so whoever answers is the DTLS client.\n- **The channel `init`** is opened and closed by the caller, as the spec says, and never shown.\n- A peer's candidates count only when they hold an IP address and UDP. Browsers hide theirs behind\n  `.local` names, but they check ours, and that is enough.\n\n## Choices for `/webrtc-direct`, and for both\n\n- **Both versions are served** on one port, told apart by the server's ufrag. We dial version 2, as the\n  spec asks. Our name as a client is then the server's name again, so that a server which knows only\n  version 1 (rust-libp2p 0.57) ends up with the right names too. `Config.version` can force 1.\n- **DTLS 1.3 with X25519MLKEM768** with everybody who has it, 1.2 with the others, and nothing to configure.\n  `Endpoint.dtls` tells what a connection uses. As a client we send a key for the hybrid only: a server that\n  can choose, as Firefox does, may prefer plain X25519. One without the hybrid asks again, which takes another\n  round trip. Certificates are still P-256, so this protects what is recorded today, not against forgery.\n- **The server asks back**, although the spec wants an ICE Lite agent that sends no checks. DTLS 1.3's cookie needs the\n  whole hello, and hybrid ones come in two datagrams, so a cookie would mean keeping something for anybody (RFC 9147 §5.1\n  lets ICE do its work). With the answer to a stranger's check goes one of ours, whose number\n  is an HMAC of the address and a secret. Whoever repeats it is there, for 15 s and one handshake. Until then\n  nothing is kept, nothing is computed but HMACs, and at most three times as much is sent as came. A hello for 1.3 from\n  anybody else is answered with another such check only, one for 1.2 with DTLS's own cookie as before.\n- **Only a signed answer counts.** The client's password signs it, and a plain STUN server, which repeats the number of any request, has none.\n- **The proof is of an address, not of a hello.** Until the client's own arrives, one round trip or so, somebody who knows its port and the\n  moment can send a forged one in its place, and that dial fails.\n- **Our check says that we are controlled** (RFC 8445 §7.1.1), as a server is, and a server doesn't answer a check that says so. A\n  client never does, so another libp2p server, whose address somebody forged, doesn't prove it by accident.\n- **A dialer's second check comes after 50 ms**, the usual time between checks. go-libp2p doesn't answer the first\n  one from a socket whose last connection has just been closed.\n- **A ClientHello may come in fragments**, as from all that offer post-quantum keys. Collecting starts only with a\n  first fragment that has the cookie, or from an address that is proven: up\n  to 8 KiB, for 5 s, one for each address, and counted as an unfinished handshake.\n- **Frames are at most 4 KiB**, where the spec allows 16. go-libp2p 0.55 and rust-libp2p 0.57 can't read\n  longer ones that arrive as one message.\n- **A server waits up to 10 ms after the handshake** before it opens streams, unless the client opens one first. rust-libp2p 0.57\n  otherwise loses a stream that comes just after the handshake, with webrtc-rs 0.17.5 too.\n- **FIN_ACK waits** until we have finished writing too, or one second. rust-libp2p 0.57 doesn't know the\n  flag and gives up the stream that brings it.\n- **STOP_SENDING is answered with a FIN**, if ours hasn't gone yet. js-libp2p says it as soon as it has read\n  enough, and keeps its stream until a FIN comes.\n- Defaults: 1024 inbound connections, 256 unfinished ones and 16 for each IPv4 address or IPv6 /64 (not\n  loopback), 256 streams, 1 MiB of unread data (with credit, 1 MiB a stream and 16 MiB a connection), idle timeout 30 s, a check every 5 s from the dialer.\n- STUN answers don't keep a connection alive, because a server may answer checks for a connection it\n  has forgotten, as ours does after a restart. After a quarter of the idle timeout without a word over\n  DTLS, either side asks for one with an SCTP heartbeat.\n- **An address belongs to whoever proves to be there.** A client's checks may come from several addresses, and\n  the peer of a call may name some. Anybody can forge a source, so these are only claims: the owner of\n  such an address can connect to us and we can dial it.\n- A client keeps its connection when its address changes. DTLS proves the data from there, but not the address, or a\n  client could have us send to somebody else. So we ask there for a number, in an SCTP heartbeat, and move\n  once it has come back.\n- Cookies, and the numbers of our checks, are good for one to two minutes: the secret changes every minute, and the one before still counts.\n- Until Noise has proven the peer, it may fill 64 KiB, and then the whole window. SCTP's first message names the\n  whole window all the same, because pion and usrsctp start their congestion control from that.\n- A new handshake from the address of a live connection replaces it only after 8 s of silence.\n\n## Driving it from p2p.swarm\n\nFor calls, the swarm has to:\n\n- handle `SIGNALING_PROTOCOL` on relayed connections, open it there for a `/webrtc` address, and move\n  bytes as shown above. `call_target` splits the address;\n- give `answer` and `call` the authenticated peer of that connection;\n- give them its own addresses as `Base`s. `0.0.0.0` is none, so a socket bound to it needs one for each\n  interface, and `outside` for an address that is known by other means;\n- advertise `call_address(relayed)` for each relay on which it has a slot;\n- prefer the new connection to the relayed one for new streams, and need no DCUtR for that peer;\n- take `private_addrs` from the same setting as its own dial policy, and STUN and TURN servers from its user;\n- with TURN servers over TCP or TLS, open and close the streams that `poll_line` asks for, after every call that isn't\n  a question. `line_receive` takes what comes, `line_transmit` gives what should go, best only when the stream has\n  room, and `line_lost` tells that one couldn't be opened or broke. TLS and its certificates are the program's part;\n- limit streams of the signaling protocol for each peer, and count calls among the dials.\n\n`pkg/webrtc_peer/relay.blood` does most of this in small. For the engine itself:\n\n`p2p.swarm` needs a service like its `Quic`, with a `NoWebRtc` layer that starts no engine. The layer\nwith this package belongs in the program, as `p2p.peerd` does it for QUIC. Then only programs that want\nWebRTC link OpenSSL's DTLS. The calls map one to one, with these differences:\n\n- `start` also takes the certificate, and there is a call for its hash: `listen_address` needs it, and\n  the listening address is known only once the socket has a port.\n- `dial` also takes the certificate hashes of the address.\n- `open`, `write`, `read`, `close_write` and `reset` take `now`.\n- There is no `punch`, no `room` and no fault code. `Reason` maps to the faults of QUIC: `Noise` with\n  `PeerMismatch` is the peer mismatch.\n- After any call that isn't a question, drain `poll` and `transmit` and ask for `deadline` again.\n- Security and muxer are the transport's own, as for QUIC: nothing is negotiated.\n- A listener may share the socket of `/quic-v1`: ask `is_ours` and `is_from_relay` first, and give the rest to QUIC.\n- Advertise the address with `/certhash`. An observed address without one is of no use to others.\n\n## Native code\n\n`p2p_webrtc_shim.c` is ours. It gives OpenSSL one datagram at a time from memory, and holds no sockets.\nIt needs OpenSSL 3.0 or later: `openssl@4` from Homebrew on macOS, `/usr/local` on Linux. DTLS 1.3 came with 4.1;\nbuilt against an older one, everything goes on with 1.2.\n\n## Known gaps\n\n- Calls: without a TURN server, two NATs that take a new port for every destination can't be\n  passed. No TCP, and no `.local` names.\n- RESET ends both directions of a stream, though the spec's framing speaks only of the sender's. go, js and rust\n  do the same, and send it only when they give up the whole stream.\n- No path MTU discovery: datagrams have up to 1200 bytes.\n- One connection for each pair of addresses, as DTLS packets carry no other name.\n- rust-libp2p 0.57 goes on answering, heartbeats too, after it has closed a connection without a word.\n  Only the application notices: a ping there gets no answer.\n- OpenSSL's handshake timer runs on the real clock, and its randomness is its own.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "faolain/blood-libp2p/pkg/engines",
+    "faolain/blood-libp2p/pkg/examples",
+    "faolain/blood-libp2p/pkg/homepunch",
+    "faolain/blood-libp2p/pkg/kadlab",
+    "faolain/blood-libp2p/pkg/web",
+    "faolain/blood-libp2p/pkg/webrtc_peer"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

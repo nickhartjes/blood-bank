@@ -1,0 +1,42 @@
+{
+  "key": "xsa-dev/blood-ta",
+  "owner": "xsa-dev",
+  "repo": "blood-ta",
+  "path": "",
+  "repo_id": 1518726398,
+  "first_party": false,
+  "name": "bloodta",
+  "version": "0.3.0",
+  "toolchain": "0.0.26",
+  "caps": null,
+  "entry": "demo.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native technical analysis for Blood: 52 fields, streaming and batch APIs, selective computation and numerical tests.",
+  "topics": [
+    "blood-lang",
+    "indicators",
+    "technical-analysis",
+    "time-series"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b17dab44f2e21d171745f5ff0996abb057a5f54a",
+  "latest_commit": 1798670975,
+  "versions": [
+    "v0.3.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Blood TA\n\n[![Tests](https://github.com/xsa-dev/blood-ta/actions/workflows/test.yml/badge.svg)](https://github.com/xsa-dev/blood-ta/actions/workflows/test.yml) · [MIT](LICENSE)\n\nStreaming and batch technical analysis in **one Blood source file**. Select just the indicators you use, or compute all 52 fields from 35 groups. No Python, Rust, TA-Lib, exchange connection or external data files required at runtime.\n\n## Quick start\n\nCopy [`ta.blood`](ta.blood) next to your package's `main.blood`. Keep the stream alive across updates, one instance per instrument, timeframe and period. Tested with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) on Linux x86-64.\n\n```blood\nlet state = ta.Stream.select(14, ta.EMA | ta.RSI | ta.ATR)\nlet v = state.update(ta.Bar { high, low, close, volume, peer })\nif std.f64.is_finite(v.rsi) && v.rsi > 60.0 && close > v.ema {\n    // Use this closed bar's result.\n}\n```\n\nSee the complete [selective](examples/selected.blood.txt) and [classic](examples/momentum.blood.txt) consumers. To run either as your own program, use it as `main.blood` with `entry: \"example.main\"` instead of the demo entry. For a `Vec<ta.Bar>` use `ta.selected(bars, 14, ta.ALL)` or `ta.batch(bars, 14)` for the classic subset. `ta.Stream.new(14)` uses that same classic subset (bits 0–19).\n\n### Input contract\n\n- Pass closed bars once, in chronological order. Each field is `f64`; use `0 < low ≤ close ≤ high ≤ 1e30`, `0 ≤ volume ≤ 1e30` and a synchronized second price series (`peer`, absolute value ≤ 1e30). Use `close` as peer if unused.\n- Period: 2–4096. Unselected and warming-up fields are `NaN`. An invalid bar resets the stream. There is no timestamp field: start a new stream on gaps, period or mask changes.\n- EMA seeds from SMA. ATR and RSI use Wilder smoothing. MACD uses 12/26/9. Donchian includes the current bar; compare to the **previous** channel for breakouts. Ichimoku spans are not shifted. Beta uses price levels, not returns. Hurst is a single-window R/S approximation.\n- Streaming storage is O(period); the full set may scan the window. EMA + RSI + ATR are O(1) per update after warm-up. Batch also stores all results.\n\n## Output fields\n\n| Bit | `ta` flag | Fields in wire order |\n|---:|---|---|\n|0|`SUM`|sum|\n|1|`MIN`|min|\n|2|`MAX`|max|\n|3|`SMA`|sma|\n|4|`EMA`|ema|\n|5|`WMA`|wma|\n|6|`STDDEV`|stddev|\n|7|`VAR`|variance|\n|8|`TRANGE`|trange|\n|9|`ATR`|atr|\n|10|`RSI`|rsi|\n|11|`ROC`|roc|\n|12|`MOM`|mom|\n|13|`MACD`|macd,macd_signal,macd_hist|\n|14|`BBANDS`|bb_upper,bb_middle,bb_lower|\n|15|`DONCHIAN`|dc_upper,dc_middle,dc_lower|\n|16|`VWAP`|vwap|\n|17|`OBV`|obv|\n|18|`CORREL`|correl|\n|19|`ZSCORE`|zscore|\n|20|`ADX`|adx|\n|21|`PLUS_DI`|plus_di|\n|22|`MINUS_DI`|minus_di|\n|23|`SUPERTREND`|supertrend,trend_dir|\n|24|`STOCH`|stoch_k,stoch_d|\n|25|`CCI`|cci|\n|26|`WILLR`|willr|\n|27|`KELTNER`|kc_upper,kc_middle,kc_lower|\n|28|`ICHIMOKU`|tenkan,kijun,span_a,span_b|\n|29|`HMA`|hma|\n|30|`KAMA`|kama|\n|31|`REGRESSION`|regression,slope|\n|32|`HURST`|hurst|\n|33|`BETA`|beta|\n|34|`SPREAD`|spread,spread_mean,spread_std,spread_z|\n\n### Warm-up and calculation details\n\nCount valid bars from 1 after each reset. `n` is the period. Use a nonzero mask containing only known flags. Unselected fields stay `NaN` even when another indicator uses them internally.\n\n| Indicator | First bar | Calculation |\n|---|---:|---|\n| Sum, min, max, SMA, EMA, WMA | `n` | Closing prices. WMA weights run from 1 (oldest) to `n` (newest). |\n| Variance, standard deviation | `n` | Centered deviations with divisor `n`. |\n| True range | 2 | Includes the previous close. |\n| ATR, RSI | `n+1` | Wilder smoothing. RSI is zero for a flat series. |\n| ROC, momentum | `n+1` | Percentage change and absolute change, respectively. |\n| MACD, signal, histogram | 34 | Fixed 12/26/9 periods with TA-Lib initialization. |\n| Bollinger Bands | `n` | SMA ± 2 standard deviations. |\n| Donchian channel | `n` | Highest high, midpoint and lowest low. |\n| VWAP | First positive volume | Cumulative volume-weighted average of `(high + low + close) / 3`. |\n| OBV | 1 | Starts at the first bar's volume. |\n| Correlation, z-score | `n` | Zero variance gives zero. |\n\n**Trend and momentum**\n\n- Both directional indicators start at `n+1`, and ADX starts at `2n`. SuperTrend starts at `n+1` with direction +1 and bands at `(high + low) / 2 ± 3 × ATR`. Direction changes only on a strict band crossing.\n- Stochastic %K starts at `n`. Its three-bar SMA (%D) starts at `n+2`. CCI uses the typical price and a factor of 0.015. Keltner bands start at `n+1` at `EMA(close) ± 2 × ATR`.\n- Ichimoku uses 9/26/52 periods. To reconstruct the cloud visible at the current bar, read the spans from 26 bars earlier. There is no Chikou output.\n- HMA applies a `floor(sqrt(n))`-period WMA to `2 × WMA(close, floor(n/2)) − WMA(close, n)`. KAMA starts at `n+1` from the previous close, with an `n`-bar efficiency ratio and fast/slow periods of 2/30.\n\n**Statistics**\n\n- Regression fits indices `0` through `n−1` and returns the fitted endpoint and slope per bar. Hurst uses `log(R/S) / log(n)` on closing prices for `n ≥ 8`, not a multiscale estimate.\n- Beta is `cov(close, peer) / var(peer)` and returns `NaN` for a constant peer. Spread is `close − peer`. Its mean, standard deviation and z-score use `n` observations. A constant spread gives a zero z-score.\n\n### Standalone helpers\n\n- `ta.imbalance(bid_qty, ask_qty)` returns `(bid_qty − ask_qty) / (bid_qty + ask_qty)`. Use the same depth and units for both sides. Zero total depth gives `NaN`.\n- `ta.funding_bps(short_rate, short_hours, long_rate, long_hours, horizon)` estimates funding in basis points. Use fractional rates per funding interval and specify all durations in hours. Invalid intervals give `NaN`. The estimate assumes constant rates and linear accrual, not an actual payment schedule.\n\n## Verification\n\nOn Linux x86-64 install Clang and unpack the official Blood archive. Set `BLOOD_HOME` to the directory containing `blood` and its bundled resources. The build verifies the compiler digest and targets a generic CPU. On CPUs without AVX2, place `qemu-x86_64` in that directory for compilation only.\n\n```sh\nbash build.sh                    # demo executable: build/ta\n# For validation and benchmarks only: Rust, cc, taskset and Python 3.12\npython3 -m venv .venv\n.venv/bin/python -m pip install -r requirements-test.txt\nPYTHON=\"$PWD/.venv/bin/python\" bash test.sh\n```\n\nTests use seeded synthetic data, Rust references for the classic set, TA-Lib where applicable, independent formulas, and high-precision Decimal checks for numerically sensitive comparisons. They also compile two external programs with only `ta.blood`. Do not use Python `-O` (assertions are part of the tests). Benchmarks write `build/bench.json` and `build/select.json`. Timings include process startup and I/O; repeated synthetic bars measure load, not trading performance.\n\n### Demo protocol\n\n`build/ta` reads little-endian binary stdin, not CSV. Classic: `<QQ` period and mode (0 batch, 1 streaming), then up to 100,000 `<5d` bars in high/low/close/volume/peer order. Output: `<26d` per bar. Extended: `<QQQ` period, mode (10 batch, 11 streaming), mask; output `<52d`. Mode 12: `<QQ` (0,12), then `<7d` with the two imbalance and five funding inputs; returns `<2d` per record. The demo reads stdin to EOF; embed the stream for continuous updates.\n\n[MIT license](LICENSE). Numerical tools only; no trading or investment recommendations.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

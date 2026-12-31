@@ -1,0 +1,47 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-load",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-load",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "load",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "A local model server written from the ground up in Blood. Runs GGUF models on CPU or NVIDIA GPU, and includes a manager that swaps other model servers on one card.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference"
+  ],
+  "default_branch": "main",
+  "latest_sha": "af2e957d07cc75cd6e00a43d633b02c557ab6344",
+  "latest_commit": 1798701023,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-load/README.md",
+  "readme": "# eng-load\n\nThe host side of the ring loader: reader tasks pull byte ranges of a file straight from disk\ninto buffers the caller owns, and hand each filled buffer over as a linear `Chunk`. Package\nname `load`. Pure Blood plus three libc calls (`open`, `pread`, `close`). It never touches the\nGPU and allocates no buffers of its own.\n\n## How it fits together\n\n1. The caller lists what it wants as `Span { file_offset, len, dst_offset }`: these bytes of\n   the file belong at this offset in the destination (for eng-gpu, the device arena).\n2. `load.plan(spans, slot_bytes)` turns the spans into `Read`s. Each read starts and ends on a\n   4096-byte boundary, fits one slot, and lists the `Piece { src_offset, dst_offset, len }`s of\n   it that are wanted. Neighbouring spans share a read; a long span is split across reads.\n3. `load.with_loader(path, reads, slots, slot_bytes, config) { l => ... }` starts the readers.\n   `slots` are the addresses of the caller's buffers (eng-gpu's `staging_address(i)`), each\n   `slot_bytes` long and 4096-aligned.\n4. Inside the body, `l.next()?` returns the next filled `Chunk`, or `.None` when every read has\n   been delivered. The caller copies the pieces out, then calls `l.recycle(move chunk)`.\n\n```blood\nlet reads = load.plan(spans, slot_bytes)?\nload.with_loader(path, move reads, slots, slot_bytes, load.Config { readers: 8 }) { l =>\n    while true {\n        let .Some(c) = l.next()? else { break }\n        for p in c.pieces { /* copy p.len bytes from c.address + p.src_offset to p.dst_offset */ }\n        l.recycle(move c)\n    }\n}?\n```\n\n## Rules the caller relies on\n\n- **Back-pressure.** A reader needs a free slot before it claims a read. A slot is free at the\n  start and again after `recycle`. Hold every chunk and the readers wait.\n- **Ownership.** `Chunk` is linear: the compiler refuses code that drops one. `recycle` says\n  \"nothing reads this slot any more\". `Chunk.discard` consumes a chunk without freeing its\n  slot, for an error path where a copy out of the slot may still be running.\n- **Order.** Reads are claimed in plan order and delivered in completion order. `chunk.index`\n  is the read's position in the plan.\n- **No page cache.** `Mode.Direct` (the default) opens with `O_DIRECT`. `Mode.Buffered` reads\n  through the page cache, which is faster for a file that is already cached.\n- **Errors.** A failed `open`, a read error and a read that ends before its wanted bytes all\n  surface as `load.Error` from `with_loader` or `next`. A read may run past the end of the file\n  as long as its pieces are covered; `chunk.len` is the number of valid bytes.\n- **Shutdown.** `with_loader` returns only after every reader has stopped, whether the body\n  finished, failed or left reads unclaimed. The slots must stay valid until then.\n- **Checksum.** With `Config { checksum: true }` each chunk carries `load.checksum(address,\n  len)` computed by its reader, so a consumer can check its own copy of the bytes.\n\n`with_loader` is `@inline` so the body can use non-shareable services such as `std.Unsafe` and\na GPU driver, and can fail with its own error type.\n\nUse at least one more slot than readers; twice the readers keeps them busy while the consumer\ncopies.\n\n## Tests\n\n`ENG_LOAD_TEST_DIR=<dir on the disk to test> blood test .` (the default directory is `/tmp`).\nThey write small synthetic files, load them and compare every destination byte.\n\n| Behaviour | Test |\n|---|---|\n| Alignment, merging, splitting, ordering, bad input in the planner | six `plan ...` tests |\n| A whole file with an unaligned tail, 2 direct readers, 3 slots | `direct readers deliver a whole file with an unaligned tail` |\n| Scattered and backward spans, buffered and direct, checksums | `buffered single reader delivers scattered spans with checksums` |\n| A span past the end of the file | `a span past the end of the file is a short read error` |\n| Missing file, misaligned slot, read larger than a slot | `missing file and unusable slots are refused` |\n| A kernel read error (EIO, from `/proc/self/mem` page 0) reaches the caller by name | `a read error from the kernel names the errno and stops the load` |\n| Readers wait while all slots are held; a failing body stops them | `readers wait while every slot is held, and a failing body stops them` |\n\nThroughput: `ENG_LOAD_BENCH_FILE=<file> ENG_LOAD_BENCH_READERS=8 blood test . -k throughput\n--release --show-output`. Also `ENG_LOAD_BENCH_SLOT_MIB` (default 4) and\n`ENG_LOAD_BENCH_MODE=buffered`. Without the file variable the test does nothing.\n\n## Measured so far\n\nAll on 31 Dec 2026, one run each, direct mode, 4 MiB slots, twice as many slots as readers,\nrelease build, a consumer that recycles at once, files of random bytes written just before.\n\n| File | Load average | Readers | MiB/s |\n|---|---|---|---|\n| 1 GiB | about 20 | 1 | 2,446 |\n| 1 GiB | about 20 | 2 | 2,401 |\n| 8 GiB | about 41 | 1 | 2,385 |\n| 8 GiB | about 41 | 2 | 3,125 |\n| 8 GiB | about 41 | 4 | 2,663 |\n| 8 GiB | about 41 | 8 | 2,406 |\n\nThe best run, 3,125 MiB/s (3.05 GiB/s), meets the 3 GiB/s target. More readers did not help\nin these runs. The machine was busy with other work and each count ran once, so the ordering\nbetween reader counts is not established.\n\n## Not done\n\n- No repeated runs and none on a quiet machine, so the best reader count is not known.\n- No run against a file that was not recently written, and no run feeding real GPU copies.\n- The `O_DIRECT` constant is the Linux x86-64 value.\n- No delivery in strict plan order and no first-use ordering; the caller orders the spans.\n\n## Gathering scattered ranges into one buffer\n\n`load.gather(banks, moves, workers)` copies ranges out of byte slices already in memory (the\nmapped expert banks) to raw addresses, shared over `workers` tasks, and returns when all are\ndone. A `Move { bank, from, to, len }` takes `len` bytes at offset `from` of `banks[bank]` to\naddress `to`. It is the host half of sending all of a layer's missing experts to the card as\none copy: the caller lays the experts out one after another in a pinned staging buffer.\n\n```blood\nfor k in 0..missing.len() {\n    moves.push(load.Move { bank: 0, from: missing[k] * up_stride, to: staging + k * pair, len: up_stride })\n    moves.push(load.Move { bank: 1, from: missing[k] * down_stride, to: staging + k * pair + up_stride, len: down_stride })\n}\nload.gather([up, down], moves, 2)\n```\n\nA source range outside its bank traps. The destination is a raw address, so the caller must\nown `len` writable bytes there. Tested on the CPU for 1, 2, 3 and 64 workers; not timed.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-stage"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

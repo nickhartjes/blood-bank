@@ -1,0 +1,95 @@
+{
+  "key": "ahmadraza-8/sequential-thinking-mcp-blood",
+  "owner": "Ahmadraza-8",
+  "repo": "sequential-thinking-mcp-blood",
+  "path": "",
+  "repo_id": 1518600692,
+  "first_party": false,
+  "name": "seqthink_blood",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "seqthink_blood.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mcp.http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "jsonrpc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "d6a045887ad9ccb2d8187c215d7b2c88d3a88756",
+  "latest_commit": 1798661124,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# seqthink-mcp — Sequential Thinking MCP Server in Blood\n\nA Blood-native clone of the official MCP **Sequential Thinking** reference\nserver. It exposes exactly one tool, `sequentialthinking`, over MCP stdio\ntransport (default) or Streamable HTTP (`--transport http`, v0.2) for many\nconcurrent or remote clients, so any MCP host configured for the upstream\nserver works with this binary by changing only the command. No Node.js,\nno npm, no network downloads — one compiled native binary.\n\nBehavior follows the upstream implementation\n(`modelcontextprotocol/servers` → `src/sequentialthinking/`):\nargument coercion rules, total adjustment, revision/branch tracking,\nthe 1000-thought history cap with eviction, stderr thought logging, and\nthe same environment variables. See [`PLAN.md`](PLAN.md) for the full\nimplementation plan and design rationale.\n[`PLAN_V2_CONCURRENCY_AND_HOSTING.md`](PLAN_V2_CONCURRENCY_AND_HOSTING.md)\ncovers the HTTP/concurrency/cloud work; the deployable Cloudflare\npackage is in [`deploy/cloudflare/`](deploy/cloudflare/README.md).\n\n## How it works\n\n```\nHost (Claude Desktop / VS Code / Codex…)          seqthink-mcp (this binary)\n─────────────────────────────                     ─────────────────────────\nspawn process ──────────────────────────────────► prints startup line to stderr\n{\"method\":\"initialize\",…}        ── one JSON line ► validates, negotiates version\n                                 ◄── one JSON line  {\"protocolVersion\":…}\n{\"method\":\"tools/call\", …}       ── thought #1 ───► appends to in-memory history,\n                                 ◄── counters       logs box to stderr,\n                                                    replies thoughtHistoryLength\n{\"method\":\"tools/call\", …}       ── thought #2 ───► … (branch/revision as marked)\n        …model keeps calling…\n{\"method\":\"tools/call\", …}       ── nextThoughtNeeded:false ► final thought recorded\nmodel now answers user in chat using its own reasoning; the server never\nanswers the question itself — it is a structured notebook for the model.\n```\n\nStdout carries **only** JSON-RPC response lines (one per line). Thought\nlog boxes and diagnostics go to stderr, exactly like upstream.\n\n## Build\n\nRequires the Blood toolchain (0.0.28 used here) and Clang 16+:\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\ncd seqthink-blood\nexport BLOOD_CC=/path/to/clang        # only if `clang` is not on PATH\nblood check && blood test && blood lint\nblood build -o seqthink-mcp           # release binary (add --dev for dev)\n```\n\n## Use with an MCP host\n\nPoint your host at the binary instead of `npx`. Examples (see\n[`examples/mcp_configs.json`](examples/mcp_configs.json)):\n\n**Claude Desktop** (`claude_desktop_config.json`):\n\n```json\n{\n  \"mcpServers\": {\n    \"sequential-thinking\": {\n      \"command\": \"/absolute/path/to/seqthink-mcp\",\n      \"args\": []\n    }\n  }\n}\n```\n\n**VS Code** (`.vscode/mcp.json`): same shape under the `\"servers\"` key.\n\n**Codex:**\n\n```sh\ncodex mcp add sequential-thinking /absolute/path/to/seqthink-mcp\n```\n\nThen ask the model to solve a non-trivial problem step by step — you\nshould see repeated `sequentialthinking` calls with `thought`,\n`thoughtNumber`, `totalThoughts`, and `nextThoughtNeeded` fields.\n\n## Configuration\n\n| Variable | Default | Meaning |\n|---|---|---|\n| `DISABLE_THOUGHT_LOGGING` | logging on | Set to `true` (case-insensitive) to silence per-thought stderr boxes |\n| `MAX_THOUGHT_HISTORY` | `1000` | Max retained thoughts per connection; oldest are evicted (and removed from their branches). Invalid values fall back to 1000 with a stderr warning |\n\nCommand line: no arguments is the normal host-launched mode (stdio).\n`--transport stdio` / `--transport=stdio` select stdio explicitly.\n`--transport http` (or upstream's `streamable-http`) plus optional\n`--listen host:port` selects the HTTP server (next section). Unknown\nflags are ignored; a known flag with a missing or invalid value exits\n`2` with a usage line on stderr.\n\n### Exit codes\n\n| Code | Meaning |\n|---|---|\n| `0` | Clean EOF on stdin (stdio) / clean shutdown (HTTP) |\n| `1` | I/O error or invalid UTF-8 on stdin (stdio); HTTP bind/serve failure |\n| `2` | Usage error (bad/missing `--transport`/`--listen` value) or HTTP initialisation failure |\n\nMalformed JSON lines do **not** exit: they receive a `-32700` Parse\nerror response and serving continues.\n\n## HTTP transport (concurrent & remote clients)\n\n```sh\nseqthink-mcp --transport http --listen 127.0.0.1:3001   # local, loopback only\nseqthink-mcp --transport http                            # 127.0.0.1:3001, or 0.0.0.0:$PORT when PORT is set\n```\n\nEndpoints: `POST/GET/DELETE /mcp` (Streamable HTTP, dual-era via Blood's\n`mcp.http`: 2025 `Mcp-Session-Id` sessions *and* stateless 2026-07-28\nincl. `server/discover`), `GET /` (deployment info JSON), `GET\n/healthz` (`{\"status\":\"ok\"}`, readiness probes). Many clients can use\none process at once; each legacy session gets an isolated history\n(minted 128-bit session id at `initialize`, 30-minute idle TTL,\n`DELETE` ends it). Calls within one session are serialised (gap-free\n`thoughtHistoryLength` per client) while different clients proceed in\nparallel. Requests without a session header (modern stateless calls)\nshare history only when the client sends a stable\n`X-Seqthink-Session` header. Verified locally: 10 concurrent sessions ×\n20 calls completed in 0.08 s (loopback) with exact per-session\ncounters, and a 20-way same-session burst returned the exact\npermutation 1–20.\n\nRemote/hosted use (browser clients, `type: \"http\"` host configs pointing\nat `https://…/mcp`) works out of the box with CORS enabled, but: on\nlocalhost the server enforces a loopback-only Origin/Host policy\n(DNS-rebinding defence). Set `SEQTHINK_PUBLIC_MODE=true` **only** behind\na TLS-terminating front (the Cloudflare deployment below does this) —\nBlood's own TLS stack is pre-alpha and unaudited, so never terminate\nTLS in this binary or expose plain HTTP beyond your own network.\n\n| Variable | Default | Meaning |\n|---|---|---|\n| `SEQTHINK_AUTH_TOKEN` | *(unset = open)* | When set, `/mcp` requires `Authorization: Bearer <token>` (`401` otherwise) |\n| `SEQTHINK_PUBLIC_MODE` | off | `true` = allow any Origin/Host (for proxied/cloud deployments) |\n| `SEQTHINK_SERVER_NAME` / `SEQTHINK_SERVER_VERSION` | `sequential-thinking-server` / `0.2.0` | Presented `serverInfo` in HTTP mode |\n| `SEQTHINK_MAX_SESSIONS` | `1024` | Concurrent legacy sessions before `503` |\n| `SEQTHINK_SESSION_TTL_SECS` | `1800` | Idle session TTL |\n| `SEQTHINK_MAX_MESSAGE_BYTES` | `1048576` | Max MCP request body (`413` beyond) |\n| `PORT` | — | Cloud convention: binds `0.0.0.0:$PORT` when no `--listen` is given |\n\n## Cloudflare hosting (Containers)\n\n[`deploy/cloudflare/`](deploy/cloudflare/README.md) deploys this binary\n**on Cloudflare's cloud** (no tunnel, no home machine): a Worker +\nDurable Object routes to one singleton Container running `seqthink-mcp`\non port 8080, sleeping when idle. The runbook covers test-then-production\ndeploys to `https://sequential-thinking-mcp.<account>.workers.dev/mcp`\n(same URL/identity as the previous JS deployment), optional bearer auth,\nand the behaviour differences to expect (real history counters and\nsessions instead of stateless echo).\n\n## The `sequentialthinking` tool\n\n| Parameter | Type | Required | Notes |\n|---|---|---|---|\n| `thought` | string | ✅ | Current thinking step |\n| `thoughtNumber` | int ≥ 1 | ✅ | Position in the sequence (numeric strings coerced) |\n| `totalThoughts` | int ≥ 1 | ✅ | Estimate; auto-raised to `thoughtNumber` when exceeded |\n| `nextThoughtNeeded` | bool | ✅ | `\"true\"`/`\"false\"` strings coerced |\n| `isRevision` | bool | optional | Marks a revision of earlier thinking |\n| `revisesThought` | int ≥ 1 | optional | Which thought is reconsidered |\n| `branchFromThought` | int ≥ 1 | optional | Branching point (needs `branchId` too) |\n| `branchId` | string | optional | Branch identifier |\n| `needsMoreThoughts` | bool | optional | Estimate was too low |\n\nResult `structuredContent`:\n`{thoughtNumber, totalThoughts, nextThoughtNeeded, branches[], thoughtHistoryLength}`.\n\n## Performance (measured in the build sandbox, x86-64 Linux)\n\n| Metric | `seqthink-mcp` (Blood) | Upstream via direct `node` | Upstream via `npx` (warm cache) |\n|---|---|---|---|\n| Startup to ready | **~1.5 ms** (median, incl. process spawn) | ~266 ms | ~880 ms |\n| 20,000 `tools/call` (logging off) | **0.18 s (~112k calls/s)** | 1.10 s (~18k/s) | — |\n| First-run install | — (single binary: 287 KB stdio v1, ~1.8 MB with HTTP stack) | — | ~7 s incl. npm download |\n\nUpstream pinned to `2025.12.18` for this comparison because the sandbox\nhas Node 20 (current upstream releases require Node 24). Interactive\nround-trip latency measured through a Python pipe: 0.07–0.73 ms per\nrequest. *Caveat:* in real host use the model's own generation time\n(seconds) dominates per-call latency — the wins are startup time,\nsustained throughput over long sessions, no interpreter/GC overhead,\nand no runtime download.\n\n## Protocol scope & known deviations\n\n- **MCP over stdio and Streamable HTTP**: stdio speaks the 2025 era\n  (`initialize` negotiation for `2024-11-05`…`2025-11-25`, `tools/list`,\n  `tools/call`, `ping`, silent notifications). HTTP is dual-era\n  (2025 sessions + stateless 2026-07-28 with `server/discover`) via\n  Blood's `mcp.http` package.\n- **Not in v2:** persistence across restarts/container sleep (histories\n  are in-memory), resources/prompts, sampling/elicitation, resumable\n  streams. See Future Work in [`PLAN_V2_CONCURRENCY_AND_HOSTING.md`](PLAN_V2_CONCURRENCY_AND_HOSTING.md).\n- **Deviations from upstream (all protocol-invisible):** log boxes are\n  plain text (no emoji/color; upstream colors only on TTYs), box width\n  is measured in characters rather than UTF-16 code units, the compact\n  `structuredContent` is single-line JSON (required for NDJSON framing;\n  the human-readable pretty form is still in `content[0].text`), and\n  `serverInfo.version` is `0.2.0` on stdio (env-configurable over HTTP).\n- Empty-string `thought` is accepted, mirroring upstream.\n\n## Tests\n\n```sh\nblood check   # ok\nblood test    # 16 passed: 11 stdio (engine semantics, cap eviction, config\n              # parsing, formatter caps, initialize negotiation, tools/list\n              # shape, branch/revision calls, coercions, error mapping,\n              # notifications/ping) + 5 HTTP (root/healthz, legacy session\n              # lifecycle, session isolation, protocol/validation errors,\n              # bearer auth)\nblood lint    # ok: 0 lint findings\n```\n\nPlus end-to-end smoke tests of the binary: interactive stdio sessions\nanswered before EOF, branch eviction under `MAX_THOUGHT_HISTORY=2`,\ngarbage-line recovery, invalid UTF-8/bad-flag exits, and full HTTP\nsessions over curl (initialize → calls → DELETE → 404, foreign-Origin\n403, CORS preflight, parallel-session load) — see `PLAN.md` Phase 6.\n\n## License\n\nMIT. Behavioral specification and tool schema adapted from the MCP\nreference servers (MIT / Apache-2.0); implementation written from\nscratch in Blood.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "key": "umxr/rewound",
+  "owner": "umxr",
+  "repo": "rewound",
+  "path": "",
+  "repo_id": 1518280114,
+  "first_party": false,
+  "name": "rewound",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "bless",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "vendor/bless/pkg/bless",
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "postgres",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "postgres",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "crypto",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "vendor/bless/pkg/crypto",
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A time machine for servers, written in Blood. Crash a real webhook handler in a simulated world, and share the crash as a link.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "7ddb23790ded23b3d8f428ba5db3cfb61d5431d0",
+  "latest_commit": 1798709020,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Rewound\n\nA time machine for servers. [Watch an order ship twice](https://rewound-blood.vercel.app). It runs a webhook handler in a simulated world, breaks that world in many ways, and keeps the shortest way to the bug as a link.\n\n```\n$ rewound find demo/world.json\nBroken: order 1 shipped twice\nWorld 16 broke, 7 ms. Faults: 1, and 1 after 2 smaller tries.\n...\n0.011s    warehouse  answer   200 [shop]\n0.016s    shop       got      200 [warehouse]\n0.016s    shop       crash    the process dies\n0.021s    payments   failed   the connection was reset [shop]\n1.016s    shop       boot     starts again\n2.021s    payments   send     POST /webhook [shop]\n...\n2.032s    warehouse  broken   order 1 shipped twice\n\nAgain: rewound replay demo/world.json 'crash:shop.3=1'\n```\n\n`crash:shop.3=1` is the whole bug: the third time that the shop is about to do something outside of its process, the process dies. The page in `dist/` takes the same text from its address, and shows the same run.\n\n## How it works\n\n- Every program runs in a fork of one JavaScript engine, [Bless](https://github.com/ryuzcorp/bless), which is written in [Blood](https://github.com/anomalyco/blood). The clock, random bytes, timers, `fetch`, `node:http` and `node:fs/promises` all come from the simulated world.\n- A world has one queue of events and one clock. A run depends on the programs and the list of faults, and on nothing else. The WebAssembly build has no imports, so it has no way to find out the time or anything else.\n- Faults: a process dies, a machine loses power (writes that nobody flushed may be lost, kept or cut in half), a message gets lost, a message is late.\n- `find` tries worlds with up to three faults by chance. Then it takes faults away for as long as the world still breaks in the same way.\n- `node:http`, `node:https`, `node:net` and `node:tls` are Bless's own. Below them, `js/net.ts` answers the system calls with a network in memory. Whole HTTP messages cross the simulated network, so a fault loses or delays a message, and not a packet.\n- A world can have PostgreSQL servers. That server is in `postgres/`, is written in Blood too, and opens no files and no sockets: bytes of the protocol go in, bytes come out, and the time comes from outside. The real `pg` package cannot tell.\n- An error or a rejected promise that nobody handles ends the process, as in Node. A process that failed starts again after a second, without its memory.\n- Packages come from `node_modules`, or on the page from the npm registry. Bless's own copy of Node's module loader finds them. A program loads once, and each world gets a copy of it, unless it looked at the clock or at a random number while it loaded.\n- To go back in time and change something, it runs the world again from the start with another list. It does not store snapshots: a run of the demo takes less than a millisecond, one with `stripe` and `zod` takes about 2, and one with Express or with `pg` takes about 3.\n\n## Build\n\nYou need Blood 0.0.28, `wasm-ld` (LLVM), and Node 22 or later for the tests.\n\n```\n./scripts/build.sh\nnpm install --prefix examples/postgres\nnode --test test/*.test.mjs\n./build/rewound find demo/world.json\npython3 -m http.server -d dist\n```\n\n## Your own world\n\nA world is a JSON file with programs, as `demo/world.json` is. A program is a server that listens with `node:http`, a module with `export default { fetch(request) {} }`, or one that only asks others. The name of a program is its host name. A program can say what must never happen:\n\n```js\nimport { always, atEnd } from 'rewound';\nalways(shipped.length <= 1, 'shipped twice');\natEnd(() => always(shipped.length > 0, 'never shipped'));\n```\n\nA program can import other files, TypeScript, and what `npm install` put into `node_modules`. `\"env\"` in the world file sets its environment. `examples/stripe` charges a card with the real `stripe` package, against a small stand-in for Stripe's servers:\n\n```\n$ npm install --prefix examples/stripe\n$ rewound find examples/stripe/world.json\nBroken: customer charged 2 times\nWorld 5 broke, 12 ms. Faults: 3, and 1 after 3 smaller tries.\n...\n0.006s    shop       lost     POST /v1/payment_intents gets lost [api.stripe.com]\n30.000s   queue      leave    stops waiting [shop]\n32.000s   queue      send     POST /orders [shop]\n...\n80.006s   shop       leave    stops waiting [api.stripe.com]\n80.506s   shop       send     POST /v1/payment_intents [api.stripe.com]\n80.511s   api.stripe.com broken   customer charged 2 times\n```\n\n`stripe` waits 80 seconds before it tries again, and by then the queue has sent the order a second time. `shop-key.js` has the repair.\n\n`examples/express` sends one welcome email to a new customer:\n\n```\n$ npm install --prefix examples/express\n$ rewound find examples/express/world.json\nBroken: customer welcomed 2 times\n...\n0.020s    mail       lost     the answer 200 gets lost [shop]\n5.015s    shop       leave    stops waiting [mail]\n5.015s    shop       exit     nobody handled the rejection TimeoutError: The operation was aborted due to timeout\n5.020s    website    failed   the connection was reset [shop]\n6.015s    shop       boot     starts again\n7.020s    website    send     POST /signup [shop]\n...\n7.030s    mail       broken   customer welcomed 2 times\n\nAgain: rewound replay examples/express/world.json 'lose:mail>shop.2=1'\n```\n\nExpress 4 does not look at the promise of an async handler. One lost answer rejects it, that kills the server, and the server forgets whom it has welcomed. Express 5 answers 500 instead. After `npm install --prefix examples/express express@5`, the same code survives 10,000 worlds. [Watch it on the page](https://rewound-blood.vercel.app/#v=express-4&faults=lose:mail%3Eshop.2=1).\n\n`examples/postgres` adds a payment to an account, in one transaction, with the real `pg` package:\n\n```js\nawait db.query('begin');\nconst seen = await db.query('select 1 from payments where event = $1', [event.id]);\nif (seen.rowCount === 0) {\n  await db.query('insert into payments values ($1, $2, $3)', [event.id, event.account, event.amount]);\n  await db.query('update accounts set balance = balance + $1 where id = $2', [event.amount, event.account]);\n}\nawait db.query('commit');\n```\n\n```\n$ npm install --prefix examples/postgres\n$ rewound replay examples/postgres/world.json 'slow:db>shop.3=3'\n...\n0.030s    db         answer   SELECT 0, on a slow line [shop 1]\n5.000s    payments   leave    stops waiting [shop]\n6.000s    payments   send     POST /webhook [shop]\n...\n6.030s    db         answer   SELECT 0 [shop 2]\n...\n6.050s    db         answer   UPDATE 1 [shop 1]\n6.050s    db         wait     lets it wait for a lock [shop 2]\n6.060s    db         answer   COMMIT [shop 1]\n6.060s    db         answer   UPDATE 1 [shop 2]\n...\n16.100s   payments   broken   one payment of 100 was added 2 times\n```\n\nTwo transactions look for the payment before either has written it. The second one even waits for the first, and then adds the money again. `shop-lock.js` locks the account before it looks, and `shop-serializable.js` begins with `begin isolation level serializable`. Each repair is one line, and each survives 10,000 worlds. [Watch it on the page](https://rewound-blood.vercel.app/#v=postgres&faults=slow:db%3Eshop.3=3).\n\n## PostgreSQL\n\nA node with `\"postgres\": true` is a server, and its `\"file\"` is the SQL that makes its tables. Any user and password can connect, and `ssl` works. If `\"crashes\"` is true, it can die before any answer. Then all connections break, open transactions are gone, and what was committed stays. A lost message breaks its connection, so after a lost answer to `commit` nobody knows whether it happened. `atEnd` can ask the database what came of it all.\n\nIt has transactions with all isolation levels, savepoints, row, table and advisory locks, deadlocks and timeouts, constraints and foreign keys, joins, CTEs, window functions, `on conflict`, `returning`, `jsonb`, arrays, enums, views, and the parts of the catalogs that clients read.\n\n`test/postgres/real.json` has what PostgreSQL 19.0 said to 343 statements and to 36 schedules of several connections, such as lost updates, write skew and `skip locked`. The values, error codes and messages are the same. What differs is in `test/postgres.test.mjs`: the place of an error in the SQL, some hints, and three details. `pg`, `postgres`, Drizzle, Knex and Kysely gave the same results on both in a small comparison.\n\nIt has no functions or triggers of your own, no `COPY`, no extensions, no roles, no full-text search and no replication, and it says so if you ask. Text sorts by its bytes, and the only time zone is UTC. It keeps everything in memory and looks at every row, so it is made for small tables.\n\n## What it cannot do\n\n- This is a first demo. A connection to another machine speaks HTTP or the protocol of PostgreSQL, so there are no other databases and no WebSockets. Bodies are text, and arrive whole.\n- Of `node:fs` it has seven functions of the promises. `node:zlib` and `Intl` are not there. `got` does not start for that reason.\n- Express 4 and 5, Fastify, Koa, Hono, axios and node-fetch answer as in Node in a small comparison. Packages that need processes, threads or native code fail when they use them. The command finds what a package declares in its `package.json`, and nothing else.\n- If a server dies while it answers a `fetch`, the error has the code `ECONNRESET`. Node often says `UND_ERR_SOCKET`.\n- The page has four worlds, and only their shop can be changed. It installs the latest version of a package, and the link keeps that version. It leaves out optional dependencies.\n- 10,000 worlds in which nothing broke are not a proof. The faults are chosen by chance.\n- The engine is Bless and not V8. Code that depends on how V8 orders or times things can act in another way.\n- A program that never stops blocks the command. The page ends it after ten seconds.\n\n`test/node.test.mjs` runs the demo handler in real Node, with a real server and a real `kill -9`. It ships twice there as well. `test/http.test.mjs` compares how a process ends with real Node.\n\nMIT. See [THIRD-PARTY.md](THIRD-PARTY.md) for Bless.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "umxr/rewound/cli"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

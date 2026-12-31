@@ -1,0 +1,45 @@
+{
+  "key": "0xlulzsec/bloodstack-sso",
+  "owner": "0xLulzSec",
+  "repo": "bloodstack-sso",
+  "path": "",
+  "repo_id": 1519109243,
+  "first_party": false,
+  "name": "bloodstack_sso",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "🩸 SSO for Blood Lang — SAML and SCIM provisioning for enterprise identity.",
+  "topics": [
+    "authentication",
+    "blood-lang",
+    "bloodstack",
+    "identity",
+    "saml",
+    "scim",
+    "sso"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3905809c25e4caf1b0a67cf5678d4b15dcd87ede",
+  "latest_commit": 1798702567,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bloodstack-sso\n\nEnterprise single sign-on and provisioning for Blood\napplications: SCIM 2.0 user and group resources with the RFC\n7644 filter language, and SAML 2.0 Web Browser SSO\nservice-provider messages. Pure Blood, no dependencies beyond\nthe standard library, and no network I/O of its own: the\npackage builds and validates every message, and the caller\nmoves bytes over HTTPS, authenticates the provisioning client,\nstores state, and supplies the clock.\n\n## What it covers\n\n- **SCIM 2.0 resources (RFC 7643).** `ScimUser` and `ScimGroup`\n  encode/decode with the core schema attributes: name,\n  multi-valued emails, phone numbers, addresses, and groups,\n  group members, and `meta`. Decoding refuses duplicate keys,\n  wrong types, absent required attributes (`userName`,\n  `displayName`), more than one primary value, malformed\n  emails, and a `meta.resourceType` that disagrees with the\n  resource. Encoding omits empty optional attributes and\n  refuses anything the decoder would refuse, so resources\n  round-trip byte for byte. The write-only `password`\n  attribute is stripped by `scim_user_encode_public`.\n- **SCIM protocol messages (RFC 7644).** `ListResponse` with\n  pagination validation, `Error` with the registered `scimType`\n  values, and `PatchOp` with add/remove/replace operations\n  whose values are validated as JSON and carried verbatim, so\n  extension attributes patch without a schema here.\n- **SCIM filter language (RFC 7644 section 3.4.2.2).** A\n  strict parser for attribute expressions (`eq`, `ne`, `co`,\n  `sw`, `ew`, `gt`, `lt`, `ge`, `le`, `pr`), `and` / `or` /\n  `not` with the RFC precedence, parentheses, value paths such\n  as `emails[type eq \"work\" and value co \"@example.com\"]`,\n  URN-qualified attribute paths, and string, number, boolean,\n  and null comparison values. Filters re-encode to a canonical\n  text form and evaluate over decoded users and groups with\n  case-insensitive string comparison, any-value matching on\n  multi-valued attributes, and `eq null` for absent\n  attributes.\n- **SAML 2.0 AuthnRequest (HTTP-POST binding).** Request\n  generation with a 256-bit request ID, `ForceAuthn` /\n  `IsPassive`, NameID policy, an auto-submit POST form with an\n  80-byte-capped opaque RelayState, and a pending-request\n  record to store server-side bound to the browser session.\n- **SAML 2.0 response parsing, fail-closed.** A strict XML\n  parser with no DTD, comments, CDATA, processing instructions,\n  or entity expansion; structural response parsing; and the\n  Web Browser SSO profile checks that do not need a signature:\n  issuer pinning, Destination, InResponseTo against the\n  pending request, bearer SubjectConfirmationData recipient\n  and expiry, Conditions window, AudienceRestriction, status,\n  and encrypted-assertion refusal.\n- **XML Signature presence and shape checks.** A response\n  carrying no signature is refused. Every present `Signature`\n  must be structurally complete (SignedInfo, one Reference,\n  DigestValue, SignatureValue), name allowlisted\n  canonicalization, signature, and digest algorithms (SHA-1\n  and HMAC methods are refused), reference the element that\n  carries it, use only enveloped-signature and\n  exclusive-canonicalization transforms, and carry base64\n  digest and signature values. `saml_signature_presence`\n  reports which scopes are signed.\n\n## Limits, stated plainly\n\n- **XML Signature verification is not implemented in this\n  stage.** Canonicalization and cryptographic verification\n  (XML-DSig) do not happen here, and the standard library\n  crypto module offers no RSA or ECDSA verification for the\n  signature algorithms IdPs use. Presence and shape checks are\n  not verification: `verify_saml_response` runs every profile\n  and presence check and then always returns `Err`, and\n  `parse_saml_response_unverified` returns data that must\n  never be trusted for sign-in. Do not build a login on this\n  stage yet; it exists so request generation, response shape\n  handling, and signature presence policy can be reviewed and\n  tested before verification lands.\n- The SAML HTTP-Redirect binding is not generated; it needs\n  raw DEFLATE. The POST binding carries the same AuthnRequest\n  without compression. Encrypted assertions are refused.\n- SCIM covers the core User and Group schemas. Extension\n  schema attributes are tolerated on decode and carried\n  through PatchOp values, but they are not modelled as typed\n  fields. The caller owns transport, client authentication,\n  uniqueness checks, and storage semantics.\n- Unaudited; review before use.\n\n## Install\n\nVendor the package and add it as a path dependency in\n`package.blood`, granting the `Random` capability, which SAML\nrequest IDs draw from:\n\n```blood\nPackage {\n    name: \"my_app\"\n    version: \"0.1.0\"\n    caps: [.Stdio, .Random, .Net, .Clock]\n    deps: [\n        Dep { name: \"bloodstack_sso\", source: .Path { path: \"../bloodstack-sso\" }, caps: [.Random] }\n    ]\n}\n```\n\n## Quick start\n\nProvisioning: decode a create-user request, store the user,\nand answer with the public encoding. Serve SCIM over HTTPS\nwith the `application/scim+json` content type\n(`bloodstack_sso.SCIM_CONTENT_TYPE`) and authenticate the\nprovisioning client before trusting any of it.\n\n```blood\n// Each call returns Result<_, str>; match on it and answer the\n// client with scim_error_encode on Err. The ? below is\n// shorthand for that handling.\nlet user = bloodstack_sso.scim_user_decode(request_body)?\nlet filter = bloodstack_sso.scim_filter_parse(\n    \"emails[type eq \\\"work\\\"] and active eq true\")?\nif bloodstack_sso.scim_filter_matches_user(filter, user) {\n    let body = bloodstack_sso.scim_user_encode_public(user)?\n}\n```\n\nSAML: begin SP-initiated SSO, store the pending request\nserver-side bound to the browser session, serve the POST form,\nand match the response against the pending record exactly\nonce.\n\n```blood\nlet sp = bloodstack_sso.SamlSpConfig {\n    entity_id: \"https://app.example.com/saml\",\n    acs_url: \"https://app.example.com/saml/acs\",\n    name_id_format: \"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\",\n}\nlet idp = bloodstack_sso.SamlIdpConfig {\n    entity_id: \"https://idp.example.com/entity\",\n    sso_url: \"https://idp.example.com/sso\",\n}\nlet request = bloodstack_sso.saml_begin_authn_request_random(\n    sp, idp, now, 600, relay_state, false, false)??\nlet pending = bloodstack_sso.saml_pending_from_request(request)\n// Serve request.post_form_html; on the ACS POST, verify once\n// and discard pending. Verification fails closed in this\n// stage (see Limits), so this refuses every response today.\nlet response = bloodstack_sso.verify_saml_response(\n    response_xml, sp, idp, pending, now, 60)?\n```\n\n`now` is Unix seconds from the caller's clock. Functions that\ndraw randomness declare `needs { std.sys.Random }` and can fail\nwith `std.os.Errno`; everything else returns `Result<_, str>`\nand performs no I/O, which keeps the whole flow deterministic\nunder test.\n\nA complete runnable walkthrough lives in `main.blood`\n(`blood run`) and is explained in `examples/README.md`.\n\n## Layout\n\n- `core.blood` — encoding primitives, URL validation, strict\n  JSON object access.\n- `scim.blood` — User/Group resources, ListResponse, Error,\n  PatchOp.\n- `filter.blood` — filter parser, canonical form, evaluator.\n- `saml.blood` — ISO 8601 timestamps, strict XML parser,\n  AuthnRequest generation, response parsing, signature\n  presence policy, fail-closed verification.\n- `main.blood` — runnable example. `tests.blood` — the suite.\n\n## License\n\nMIT. See `LICENSE`.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "0xlulzsec/bloodstack-sso/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "key": "nethangabrielb/vesper/pkg/tls/openssl",
+  "owner": "nethangabrielb",
+  "repo": "Vesper",
+  "path": "pkg/tls/openssl",
+  "repo_id": 1519000239,
+  "first_party": false,
+  "name": "tls.openssl",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "tls",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native Windows 11 & WSL2 terminal workspace built in Blood — D3D12 + ClearType, 513 ms cold start, 34.9 MiB idle RAM, 2.76 MiB minimized, 77.7 MiB/s ANSI, Git/files/Echo/Pulse/AI coding harnesses.",
+  "topics": [
+    "blood",
+    "developer-tools",
+    "direct3d12",
+    "terminal",
+    "windows",
+    "wsl2"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b4401913e98f190f90ce4a528fece562a31c8c1c",
+  "latest_commit": 1798710367,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/tls/openssl/README.md",
+  "readme": "# tls.openssl\n\nLinux-only OpenSSL 3.0+ client backend (`namespace tls.openssl`) implementing\n[`tls.Tls`](../service.blood) via `tls.openssl.Sys` and `tls.openssl.Live` over a minimal C11\nmemory-BIO shim (`tls_shim.c`).\n\n## Platform and native dependency\n\n- **Linux:** compiles `tls_shim.c` (`-std=c11 -Wall -Wextra -O2`) and dynamically links `libssl`\n  and `libcrypto` (OpenSSL 3.0+, for example `libssl-dev` on Debian/Ubuntu). OpenSSL must be built\n  with `OPENSSL_THREADS`, enforced at compile time in `tls_shim.c`.\n- **Other targets:** `package.blood` defines only a `linux` `Link` entry; macOS, Windows, and\n  WebAssembly are not wired yet.\n\n## Usage\n\nOpt into native FFI explicitly on the dependency edge and provide both `tls.openssl.Sys` and\n`tls.openssl.Live` at an authorized root. `tls.Tls` has no default layer, and `tls.openssl` never\nsilently falls back to `tls.Unaudited` or plaintext.\n\n```blood\nPackage {\n    name: \"my_app\"\n    caps: [.Fs, .Random]\n    deps: [\n        Dep { name: \"tls\", caps: [.Fs] },\n        Dep { name: \"tls.openssl\", allow_ffi: true, caps: [.Fs, .Random] },\n    ]\n}\n```\n\n```blood\nprovide { tls.openssl.Sys, tls.openssl.Live } {\n    // Call tls.Tls operations with an explicit tls.TrustStore and timestamp.\n}\n```\n\n## Trust boundary and capabilities\n\n- **`allow_ffi: true`:** `tls_shim.c`, `libssl`, and `libcrypto` run as trusted native code with\n  full host process privileges. Blood does not sandbox foreign libraries. Blood code in this\n  package uses zero `std.Unsafe`, keeps every `Sys` operation `priv fn`, lists the exact 12\n  `blood_tls_*` symbols with no wildcards, and holds opaque `@repr(transparent)` native handles\n  solely inside `Live`'s mutex-guarded `std.SlotMap` (which owns slot generations, lease exclusion,\n  deferred close, and context teardown).\n- **`caps: [.Fs, .Random]`:** `.Fs` is forwarded solely to satisfy\n  `Dep { name: \"tls\", caps: [.Fs] }` (used by `TrustStore.system()`); `tls.openssl` never requests\n  `std.sys.Fs` and never reads `openssl.cnf` or default CA files. `.Random` declares OpenSSL's\n  OS-seeded DRBG.\n\n## Behavior and limits\n\n- **Client-only, TLS 1.3 only, sans-I/O:** sets both minimum and maximum protocol version to TLS\n  1.3 over memory BIOs, disables session caching (`SSL_SESS_CACHE_OFF`) and `SSL_OP_NO_TICKET`\n  (any TLS 1.3 `NewSessionTicket` sent by a server is absorbed and discarded without caching or\n  resumption), and restricts cipher suites, groups, and handshake signature schemes to variants\n  representable in `tls.CipherSuite`, `tls.Group`, and `tls.SigScheme`. Offered\n  `signature_algorithms` also append `tls.SIG_CERT_ONLY` (`rsa_pkcs1_sha256`, `rsa_pkcs1_sha384`,\n  `rsa_pkcs1_sha512`) for certificate chains, never accepted in TLS 1.3 `CertificateVerify`.\n- **No automatic AEAD key rotation:** unlike `tls.Unaudited`, `tls.openssl.Live` does not\n  automatically rotate AEAD traffic keys at `2^23` records. Callers on very long connections must\n  call `Tls.update_keys`.\n- **Idle records and queued `KeyUpdate` records:** like `tls.Unaudited`, `Live` rejects more than\n  32 consecutive inbound records or post-handshake messages delivering no application data\n  (`Rule.UnexpectedMessage` at `Phase.Connected`, reset on non-empty inbound data or non-empty\n  `seal_pair`; shim-enforced rejections send no fatal alert). As tested on OpenSSL 3.0.13, OpenSSL\n  also enforces stricter caps of 4 consecutive warning alerts and 32 consecutive empty inbound\n  records (neither reset by `seal_pair`). Because OpenSSL 3.0.13 provides no public API to clear a\n  pending `KeyUpdate` and flushes it before reading another post-handshake handshake record, `Live`\n  flushes each `KeyUpdate(update_not_requested)` reply immediately and bounds the undrained\n  `KeyUpdate` tail of `tx` to 32 records (864 B) rather than coalescing replies to 1 like\n  `tls.Unaudited`, retiring the connection with `Rule.UnexpectedMessage` when a peer-requested reply\n  would exceed that bound. Explicit `Tls.update_keys` calls (`.NotRequested` and `.Requested`) share\n  the same 864 B tail bound: a pre-check before rotating the write key fails with\n  `Rule.InternalError` and leaves the connection alive when `tx` cannot fit another 27 B record\n  (drain `tx` before retrying), while unexpected oversized output after rotation skips draining,\n  retires the connection, and fails with `Rule.InternalError`.\n- **`seed` is ignored:** `open_client` ignores its `seed` parameter because OpenSSL uses its own\n  OS-seeded DRBG. It does not obey a mocked `std.sys.Random`.\n- **Isolated context, no config, no default roots:** each `provide { tls.openssl.Live }` scope\n  creates its own `OSSL_LIB_CTX` and loads only the `default` provider. Before creating the first\n  context, the shim calls `OPENSSL_init_crypto(OPENSSL_INIT_NO_LOAD_CONFIG, NULL)` so OpenSSL 3.0's\n  `SSL_CTX_new_ex` does not implicitly open `OPENSSL_CONF` or the system `openssl.cnf` (that\n  one-shot suppression applies process-wide when `tls.openssl` initializes OpenSSL first). Every\n  shim exit path touching that context calls `OPENSSL_thread_stop_ex` so persistent worker threads\n  can outlive the scope. It never calls `OSSL_LIB_CTX_load_config` or default verify-path loaders;\n  anchors come strictly from `TrustStore.anchors()`, and an empty store fails closed with\n  `CertError.UnknownIssuer`.\n- **SAN-only verification and explicit time:** checks `dNSName` and `iPAddress` SAN entries only\n  (`X509_CHECK_FLAG_NEVER_CHECK_SUBJECT | X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS`, no CN fallback),\n  omits SNI for IPv4 and IPv6 literals, enables `X509_V_FLAG_PARTIAL_CHAIN` for pinned non-CA leaves\n  and trusted intermediates, always rejects a `CA:TRUE` leaf at depth 0 (`CertError.CaAsLeaf` with\n  unsent bytes discarded and no fatal alert, or `CertError.ExtendedKeyUsage` when its `keyUsage`\n  lacks `digitalSignature`), and validates against `open_client`'s `now` timestamp (floored to whole\n  Unix seconds).\n- **`TrustStore` deny-set check:** when `roots.has_denied()` is true, `step` checks every\n  certificate in `SSL_get0_verified_chain` (leaf through anchor) with `TrustStore.is_denied` before\n  draining the outbound BIO. On a match, unsent bytes (including the client `Finished` flight) are\n  discarded with no fatal alert sent, the connection is marked failed, and `step` fails with\n  `Error.Cert { fault: .UnknownIssuer, depth }`. OpenSSL does not backtrack to an alternate chain\n  when the selected verified chain contains a denied certificate; it fails closed instead.\n- **Peer certificate framing:** every received TLS 1.3 `Certificate` entry (including unused extras)\n  is checked for strict DER outer framing, `signatureAlgorithm` TLVs, and `BIT STRING` unused bits\n  (not full `TBSCertificate` DER). RFC 8879 receive certificate compression is disabled when\n  `SSL_OP_NO_RX_CERTIFICATE_COMPRESSION` is available.\n\n## Verification\n\n```sh\nblood check pkg/tls/openssl/\nblood lint pkg/tls/openssl/\nblood test pkg/tls/openssl/openssl_tests.blood\n```\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

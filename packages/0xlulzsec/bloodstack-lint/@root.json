@@ -1,0 +1,44 @@
+{
+  "key": "0xlulzsec/bloodstack-lint",
+  "owner": "0xLulzSec",
+  "repo": "bloodstack-lint",
+  "path": "",
+  "repo_id": 1519124407,
+  "first_party": false,
+  "name": "bloodstack_lint",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "🩸 Linting for Blood Lang — static checks, formatting and style rules for clean code.",
+  "topics": [
+    "blood-lang",
+    "bloodstack",
+    "code-quality",
+    "lint",
+    "linter",
+    "static-analysis"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1247c094596775e28dfe80cb46cdb1a324127165",
+  "latest_commit": 1798702927,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bloodstack-lint\n\nA linter and formatter for Blood source, written in **pure Blood Lang**.\nNo FFI, no dependencies: one Blood package that works as a command line\ntool and as a library.\n\nIt tokenizes Blood source (strings with interpolation, raw strings,\ncomments, numbers, operators), reports style and naming diagnostics\nwith exact positions, and formats with a safe whitespace subset that\npreserves the token stream exactly.\n\n## Install\n\n```bash\nblood pkg add github:0xLulzSec/bloodstack-lint@v0.1.0 --name bloodstack_lint\n```\n\nOr vendor the package and add it as a path dependency in `package.blood`.\n\n## Command line\n\nRun it from the package root, or build a standalone binary:\n\n```bash\nblood run -- path/to/file.blood          # lint\nblood build -o bloodstack-lint           # standalone binary\n./bloodstack-lint src/*.blood            # lint several files\n./bloodstack-lint --check src/*.blood    # fail when unformatted\n./bloodstack-lint --write src/*.blood    # format in place\n./bloodstack-lint --format file.blood    # print formatted source\ncat file.blood | ./bloodstack-lint       # lint stdin\ncat file.blood | ./bloodstack-lint --format\n```\n\nDiagnostics print one per line:\n\n```text\napp.blood:3:14: warning [brace-spacing] put a space before `{`\napp.blood:5:5: warning [unused-variable] variable `unused_thing` is never used\napp.blood:6:4: warning [todo-comment] TODO comment left in source\n```\n\nExit status is `0` when clean, `1` when diagnostics are reported or\n`--check` finds unformatted input, and `2` for usage or input/output\nerrors, so it drops straight into CI and editor save hooks.\n\nOptions:\n\n| Option | Effect |\n|---|---|\n| `--format` | print formatted source (one file or stdin) |\n| `--write`, `-w` | format files in place |\n| `--check` | exit 1 when a file is not formatted |\n| `--max-line-length N` | line length limit (default 100) |\n| `--indent N` | spaces per indent level (default 4) |\n| `--allow-todo` | do not report TODO-style comments |\n| `--no-unused` | do not report unused variables |\n| `--unused-functions` | also report unreferenced private functions |\n| `--version`, `--help` | print version or usage |\n\n## Library\n\n```blood\nnamespace app\n\npub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n    let source = \"fn main(){\\nlet total=1+2\\n}\\n\"\n\n    let diags = bloodstack_lint.lint(source)\n    let i: u64 = 0\n    loop {\n        if i >= diags.len() { break }\n        let line = bloodstack_lint.format_diagnostic(\"app.blood\", diags[i])\n        std.sys.Stdio.write_out(\"${line}\\n\")?\n        i = i + 1\n    }\n\n    std.sys.Stdio.write_out(bloodstack_lint.format(source))?\n}\n```\n\nThe public surface:\n\n| Function | Returns |\n|---|---|\n| `tokenize(source)` | `Vec<Token>` with kind, text, line, column, offset |\n| `token_texts(source)` | token texts in order, whitespace excluded |\n| `lint(source)` | `Vec<Diagnostic>` with default rules |\n| `lint_with(source, config)` | `Vec<Diagnostic>` with a `LintConfig` |\n| `is_clean(source)` | true when no diagnostics |\n| `format(source)` | formatted source |\n| `format_with(source, config)` | formatted source with a `LintConfig` |\n| `is_formatted(source)` | true when formatting changes nothing |\n| `format_diagnostic(path, diag)` | one `path:line:col: severity [rule] message` line |\n| `is_snake_case`, `is_pascal_case`, `is_upper_snake_case` | naming predicates |\n\n`LintConfig.default()` gives `max_line_length: 100`, `indent_width: 4`,\n`max_blank_lines: 2`, `allow_todo: false`, `check_unused: true`, and\n`check_unused_functions: false`. Set fields on the value and pass it to\n`lint_with` or `format_with`.\n\n## Rules\n\n| Rule | Severity | What it reports |\n|---|---|---|\n| `naming` | warning | functions, methods, variables, and namespace segments in snake_case; types in PascalCase; constants in UPPER_SNAKE_CASE |\n| `unused-variable` | warning | a `let` or `for` binding whose name occurs only once in the source; names starting with `_` are exempt, and names used inside string interpolation count as used |\n| `unused-function` | warning | a private function never referenced in the source (opt-in, see below) |\n| `line-too-long` | warning | lines longer than `max_line_length` characters |\n| `trailing-whitespace` | warning | spaces or tabs at the end of a line |\n| `tab-indentation` | warning | tabs in leading indentation |\n| `todo-comment` | warning | `TODO`, `FIXME`, `XXX`, or `HACK` in a comment |\n| `brace-spacing` | warning | `{` glued to the previous token, or a word glued to `}` |\n| `unneeded-semicolon` | warning | semicolons, which Blood does not need |\n| `blank-lines` | warning | more than `max_blank_lines` blank lines in a row |\n| `final-newline` | warning | a file that does not end with a newline |\n| `line-ending` | warning | CRLF line endings |\n| `unterminated-string` | error | a string literal with no closing quote |\n\nRules run on the token stream, so markers inside strings and comments\nnever trigger code rules: a `TODO` inside a string literal is fine, and\nbraces inside a comment do not affect brace spacing or indentation.\n\nThe unused checks are heuristics over one source text at a time. A\nbinding is reported when its name occurs exactly once in that text.\nThat makes `unused-function` opt-in: a private helper called from\nanother file of the same package looks unreferenced in its own file.\nParameters are not checked.\n\n## Formatter\n\nThe formatter applies a safe whitespace subset. It never joins or\nsplits lines, never adds, removes, or reorders tokens, and never\ntouches the inside of a string or comment. It only:\n\n- normalizes line endings to LF,\n- strips trailing whitespace and collapses blank-line runs to one,\n- re-indents each line from brace, paren, and bracket depth, with one\n  extra level for continuation lines after an operator,\n- normalizes spacing between tokens on a line: around operators,\n  assignment, arrows, and match arms; after commas and colons; before\n  `{`; tight dots, ranges, labels, and call parentheses,\n- ends the output with exactly one newline.\n\nLines touched by a multi-line raw string are emitted verbatim, since\ntheir whitespace is string content. Angle brackets keep their original\nadjacency, which preserves both generics (`Vec<str>`) and comparisons\n(`a < b`) without guessing which one a `<` is.\n\nTwo guarantees are covered by tests: formatting is idempotent\n(`format(format(x)) == format(x)`), and the token stream is preserved\n(`token_texts(format(x)) == token_texts(x)`).\n\n## Example\n\n`examples/messy.txt` is a small unformatted source file. From the\npackage root:\n\n```bash\nblood run -- examples/messy.txt\nblood run -- --format examples/messy.txt\n```\n\nSee `examples/README.md` for the expected output.\n\n## Development\n\n```bash\nblood check\nblood test\n```\n\nThe package lints and formats its own source cleanly:\n\n```bash\nblood build -o /tmp/bloodstack-lint\n/tmp/bloodstack-lint *.blood\n/tmp/bloodstack-lint --check *.blood\n```\n\nTested with Blood toolchain 0.0.28.\n\n## License\n\nMIT. See `LICENSE`.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "0xlulzsec/bloodstack-lint/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

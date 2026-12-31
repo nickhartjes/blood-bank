@@ -1,0 +1,144 @@
+{
+  "key": "0xlulzsec/vena/vena-http2",
+  "owner": "0xLulzSec",
+  "repo": "vena",
+  "path": "vena-http2",
+  "repo_id": 1517954111,
+  "first_party": false,
+  "name": "vena_http2",
+  "version": "0.4.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "vena",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "vena_http",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Random",
+        "Scheduler",
+        "Stdio"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.awslc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Full-stack web framework in pure Blood — file routing, SSR, SQLite/Postgres actors, channels/LiveView, HTTPS. One native binary.",
+  "topics": [
+    "blood-lang",
+    "full-stack",
+    "native",
+    "sqlite",
+    "ssr",
+    "web-framework",
+    "websocket",
+    "liveview",
+    "postgres",
+    "tls"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4fd405dd946dfb5619c6c60f22251edc1760fcbc",
+  "latest_commit": 1798709816,
+  "versions": [
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "vena-http2/README.md",
+  "readme": "# vena-http2\n\nHTTP/2 server adapter for Vena, on Blood's official `pkg/http`\n`H2Socket` in **streaming mode** (`H2Config.streaming()`):\nrequests assemble from Headers/Data events, ordinary responses go\nout whole, and long-lived SSE streams stay open. Worker pool like\n`vena_http`: each worker builds its own App via `vena.AppFactory`;\nmultiplexing and HPACK are handled by `pkg/http`.\n\n## h2c (cleartext prior knowledge)\n\n```blood\nprovide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, tls.Disabled, MyApp(...) } {\n    vena_http2.serve_h2c(vena_http2.H2Config2 { port: 3000, workers: 8 })?\n}\n```\n\n```sh\ncurl --http2-prior-knowledge http://127.0.0.1:3000/api/health\nblood run vena_http2.demo.main   # demo, PORT env, default 18096\n```\n\n## HTTPS with ALPN h2\n\n```blood\nprovide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks,\n          tls.awslc.Sys, tls.awslc.Live, MyApp(...) } {\n    vena_http2.serve_h2_tls(vena_http2.H2Config2 {\n        port: 3443, workers: 8,\n        cert_path: \"cert.pem\", key_path: \"key.pem\",\n        server_names: [\"example.com\"],\n    })?\n}\n```\n\nALPN offers `[\"h2\", \"http/1.1\"]`; h2 streams are served here,\nhttp/1.1 peers are closed — run `vena-tls` for HTTP/1.1 HTTPS.\nCert must be a real leaf+chain (a lone self-signed cert is rejected,\nsame as vena-tls). Demo: `blood run vena_http2.demo_tls.main`\n(env PORT/CERT_PATH/KEY_PATH).\n\n## Streaming SSE over HTTP/2\n\nSame topic resolution as `vena_http`: registered\n`app.sse(\"/events/{topic}\", \"{topic}\")` routes, the reserved\n`/__vena/sse?topic=<t>`, or any GET with `?topic=<t>` +\n`Accept: text/event-stream`. The adapter subscribes the stream to\nthe channels topic before dispatch (an optional GET handler's\n`Response.sse([...])` batch becomes the initial events), sends\nheaders with `send_headers(..., end_stream=false)`, then pushes\neach `channels.publish` envelope and periodic `: heartbeat`\ncomments (`sse_heartbeat_ms`, default 15 s) with `send_data`.\nStreams are ticked between `poll_stream` calls, so other streams\non the same connection keep flowing while an SSE stream is open.\nSlow consumers whose queued output passes 1 MiB get their stream\nreset; client resets unsubscribe cleanly.\n\n```sh\ncurl --http2-prior-knowledge -N http://127.0.0.1:3000/events/notes\ncurl --http2-prior-knowledge -X POST \"http://127.0.0.1:3000/api/publish?topic=notes&msg=hi\"\n```\n\n## Limits\n\n- No HTTP/1.1 Upgrade to h2c, no server push, no WebSocket over h2.\n- Request bodies assemble in memory (1 MiB cap per stream here;\n  pkg/http defaults 256 streams/connection). Ordinary responses\n  are whole-message; only SSE responses stream.\n- A connection with open SSE streams is polled every 10 ms by its\n  worker; idle connections without SSE block until `deadline_ms`.\n  One worker serves one connection at a time (streams on it are\n  multiplexed), so size `workers` above your concurrent-connection\n  count, not just request rate.\n- Static assets + HEAD supported; `ctx.now` stamped per request.\n- Blood TLS/crypto is pre-alpha and unaudited upstream.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

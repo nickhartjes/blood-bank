@@ -1,0 +1,44 @@
+{
+  "key": "0xlulzsec/bloodstack-storage",
+  "owner": "0xLulzSec",
+  "repo": "bloodstack-storage",
+  "path": "",
+  "repo_id": 1519118959,
+  "first_party": false,
+  "name": "bloodstack_storage",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "🩸 Storage for Blood Lang — S3-compatible object storage with SigV4 signing.",
+  "topics": [
+    "blood-lang",
+    "bloodstack",
+    "object-storage",
+    "s3",
+    "sigv4",
+    "storage"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b7087296f58de37f99a2616045962357402fffbc",
+  "latest_commit": 1798702696,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bloodstack-storage\n\nObject storage in **pure Blood Lang**, built around the generic\nS3-compatible API: SigV4 signing, presigned URLs, and signed request\nbuilders for put / get / head / delete / list, plus a local filesystem\ndriver with the same shape for development and single-node use.\n\nThe S3 side returns ready-to-send `Request` values (method, URL,\nheaders, body). Your program owns the HTTP transport, so this package\nneeds no socket or TLS capability and works with any endpoint that\nspeaks the S3 API, in path style or virtual-host style.\n\n## Install\n\n```bash\nblood pkg add github:0xLulzSec/bloodstack-storage@v0.1.0 --name bloodstack_storage\n```\n\nOr vendor the package and add it as a path dependency in\n`package.blood`.\n\n## Quick start\n\n```blood\nnamespace app\n\npub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n    let config = bloodstack_storage.Config {\n        endpoint: \"https://s3.example.com\",\n        region_name: \"us-east-1\",\n        bucket: \"photos\",\n        access_key: \"your-access-key\",\n        secret_key: \"your-secret-key\",\n        // path_style: true,        // endpoint/bucket/key addressing\n        // prefix: \"tenant-7\",      // prepended to every key\n        // session_token: \"...\",    // temporary credentials\n    }\n    let now: u64 = 1767225600  // epoch seconds, UTC; pass your clock\n\n    let put = bloodstack_storage.build_put(\n        config, \"cats/miso.jpg\", bloodstack_storage.bytes_of(\"...jpeg...\"),\n        bloodstack_storage.PutOptions {\n            content_type: \"image/jpeg\",\n            metadata: [(\"owner\", \"ana\")],\n        },\n        now,\n    )\n    match put {\n        .Ok(req) => std.sys.Stdio.write_out(\"${req.method} ${req.url}\\n\")?,\n        .Err(m) => std.sys.Stdio.write_out(\"error: ${m}\\n\")?,\n    }\n\n    // Send req.method / req.url / req.headers / req.body with your\n    // HTTP client. A 200/204 means success; an XML error body parses\n    // with parse_error_xml, a list body with parse_list_xml.\n\n    match bloodstack_storage.presign_get(config, \"cats/miso.jpg\", 3600, now) {\n        .Ok(url) => std.sys.Stdio.write_out(\"share for an hour: ${url}\\n\")?,\n        .Err(m) => std.sys.Stdio.write_out(\"error: ${m}\\n\")?,\n    }\n}\n```\n\nSigning time is explicit (`now_epoch`, seconds since the Unix epoch)\nso signatures are deterministic and testable; wire in your clock at\nthe call site.\n\n## S3-compatible API\n\n| Function | Builds |\n|---|---|\n| `build_put(config, key, body, options, now)` | signed PUT; `PutOptions` carries content type, cache control, storage class, `x-amz-meta-*` metadata |\n| `build_get(config, key, now)` | signed GET |\n| `build_get_range(config, key, start, end, now)` | ranged GET (`end < 0` is open-ended) |\n| `build_head(config, key, now)` | signed HEAD |\n| `build_delete(config, key, now)` | signed DELETE |\n| `build_list(config, prefix, delimiter, token, max_keys, now)` | ListObjects V2 |\n| `presign_get` / `presign_put` / `presign(config, method, key, expires, now)` | presigned URL, 1 second to 7 days |\n| `parse_list_xml(xml)` | `ListResult` with objects, common prefixes, truncation, next token |\n| `parse_error_xml(xml)` | `\"Code: Message\"` from an error body |\n\nEvery request is signed with the payload's SHA-256 in\n`x-amz-content-sha256`; presigned URLs use `UNSIGNED-PAYLOAD` with\n`host` as the signed header. `Request` also exposes\n`canonical_request`, `string_to_sign`, and `signature` so a failing\nsignature can be diffed against a server's error response.\n\nConfiguration fields: `endpoint` (scheme, host, optional port and\nbase path), `region_name`, `bucket`, `access_key`, `secret_key`,\n`session_token`, `path_style`, and `prefix`. Note the field is\n`region_name` because `region` is a Blood keyword.\n\n## SigV4 primitives\n\nThe signing core is public for other S3-compatible operations:\n`uri_encode`, `canonical_key_uri`, `canonical_query`,\n`canonical_headers`, `canonical_request`, `credential_scope`,\n`string_to_sign`, `signing_key`, `sigv4_signature`, plus `amz_date`,\n`date_stamp`, `sha256_hex`, and `hmac_sha256`. The test suite pins\nthe implementation to published SigV4 vectors, including a ranged\nGET and a presigned URL.\n\n## Local filesystem driver\n\nSame operations, backed by a directory. Keys and the store prefix\nmap to paths under the root; `.` / `..` / empty segments, leading\nslashes, backslashes, and control characters are rejected in both,\nso neither a key nor a tenant-derived prefix can escape the root.\nSymlinks below the root are rejected, not followed: every existing\ncomponent of prefix + key is lstat-checked before an operation, a\nsymlink anywhere in that path (intermediate directory, final file,\nor dangling) fails it, listing never recurses into or reports a\nsymlink, and `get` opens with `O_NOFOLLOW` semantics. The root\nitself is operator-chosen and may be a symlink. Delete is\nidempotent, list is sorted by key and honors prefix plus delimiter\nthe way S3 does, and etags are the quoted SHA-256 of the content.\n\nThe S3 builders apply the same segment rules to keys and to\n`Config.prefix` (a single trailing slash stays legal on keys, for\nfolder markers, and on list prefixes), and the 1024-byte key limit\nis checked after the prefix is joined. Dot segments are rejected\neven though S3 keys are opaque, because browsers and proxies\nnormalize them — which could move a presigned URL outside the\nprefix it was signed for.\n\n```blood\nlet store = bloodstack_storage.local_store(\"data\")\nlet _ = store.put(\"cats/miso.jpg\", bytes, bloodstack_storage.PutOptions {})\nlet listing = store.list_objects(\"cats/\", \"/\")\nlet body = store.get(\"cats/miso.jpg\")\nlet was_there = store.delete(\"cats/miso.jpg\")\n```\n\nLocal calls need the `std.sys.Fs` capability; the S3 builders are\npure functions. `LocalStore` also takes a `prefix`, mirroring the S3\nconfig.\n\n## Limits\n\n- Single-part uploads only; there is no multipart builder yet.\n- Builders stop at the request: no transport, retries, or redirect\n  handling. Feed `Request` to your HTTP client and parse responses\n  with the helpers above.\n- Presigned URLs sign `host` only, so extra signed headers (for\n  example a content type on presigned PUT) are not enforced.\n- The local driver stores no metadata sidecar: content type is\n  guessed from the key on head/list, and etags are SHA-256 based\n  rather than MD5 based.\n- Local symlink checks are check-then-use for intermediate\n  directories: an attacker who can rename a directory inside the\n  root between the check and the operation could still redirect\n  it (the `Fs` capability has no descriptor-relative mutation).\n  Keep the root writable only by the service account. Hard links\n  to files outside the root are indistinguishable from regular\n  files and are not detected.\n\n## Development\n\n```bash\nblood check\nblood test    # 23 tests, including published SigV4 vectors\ncd examples && blood run     # example: signed requests, presigned URL, local driver\n```\n\nRequires Blood 0.0.28+. Blood is pre-alpha; APIs may change with the\nlanguage.\n\n## License\n\nMIT.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "0xlulzsec/bloodstack-storage/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

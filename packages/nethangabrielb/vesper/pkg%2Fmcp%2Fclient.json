@@ -1,0 +1,75 @@
+{
+  "key": "nethangabrielb/vesper/pkg/mcp/client",
+  "owner": "nethangabrielb",
+  "repo": "Vesper",
+  "path": "pkg/mcp/client",
+  "repo_id": 1519000239,
+  "first_party": false,
+  "name": "mcp.client",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mcp",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "jsonrpc",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Native Windows 11 & WSL2 terminal workspace built in Blood — D3D12 + ClearType, 513 ms cold start, 34.9 MiB idle RAM, 2.76 MiB minimized, 77.7 MiB/s ANSI, Git/files/Echo/Pulse/AI coding harnesses.",
+  "topics": [
+    "blood",
+    "developer-tools",
+    "direct3d12",
+    "terminal",
+    "windows",
+    "wsl2"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b4401913e98f190f90ce4a528fece562a31c8c1c",
+  "latest_commit": 1798710367,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/mcp/client/README.md",
+  "readme": "# `mcp.client`\n\nPure-Blood, zero-unsafe, sans-I/O dual-era Model Context Protocol (MCP) client core\n(`namespace mcp.client`, `caps: []`), layered directly on `pkg/mcp` and `pkg/jsonrpc`.\n\n`Client` mirrors `mcp.Session`: callers queue requests, drain encoded `Outbound` frames with\n`take_outbound()`, write them over a transport (stdio, Streamable HTTP, or `mcp.testing.Pair`), and\npass each inbound JSON-RPC message to `feed()` in arrival order to receive typed `Event` values.\n\n## Supported protocol revisions\n\n- **Modern (`2026-07-28`):** stamps `_meta[\"io.modelcontextprotocol/protocolVersion\"]`,\n  `io.modelcontextprotocol/clientCapabilities` (with per-request override via\n  `RequestOptions.capabilities`), and optional `io.modelcontextprotocol/clientInfo`. Supports\n  `server/discover`, `CacheHint` (`ttlMs`, `cacheScope`), open `resultType` (`complete`,\n  `input_required`, and `Other`), and optional `Prior` hints.\n- **Legacy handshake (`2025-11-25` offered):** accepts `2024-11-05`, `2025-03-26`, `2025-06-18`,\n  and `2025-11-25` in `initialize` replies, stores the negotiated wire version string, and emits\n  `notifications/initialized`.\n- **Auto (default):** probes with `server/discover` first, falling back to legacy `initialize` on\n  JSON-RPC `-32601`, `-32602`, or `-32600`, or when the caller calls `Client.probe_timed_out()`.\n  Use `classify_http_probe(status, body)` for HTTP-level probe responses.\n\n## Design decisions and trade-offs\n\n- **Sans-I/O core (`caps: []`):** `Client` owns no sockets, child processes, clocks, or timers.\n  `CallTimeout` and `RetryPolicy` are plain data structs consumed by transport runners. This keeps\n  the state machine deterministic and directly testable against `mcp.Session` via\n  `mcp.testing.Pair`.\n- **Dual-era without JSON-RPC batching or HTTP+SSE:** supports both handshake-era (`2024-11-05`\n  through `2025-11-25`) and `2026-07-28` servers. Never sends JSON-RPC batches and rejects inbound\n  batches with `Event.InvalidMessage`.\n- **No `sampling`, `roots`, or client-side `logging`:** all three are deprecated in MCP\n  `2026-07-28` (SEP-2577). On handshake-era sessions, `Client` answers server-initiated `ping` with\n  `{}` and rejects other server-initiated requests (such as `sampling/createMessage`) with\n  `-32601`. On `2026-07-28`, inbound server-initiated requests are dropped without replying, per\n  the spec.\n- **Strict receive-order dispatch:** `feed()` processes exactly one JSON-RPC message per call. A\n  `notifications/progress` arriving immediately before the final response in the same read batch is\n  always yielded before the response settles.\n- **Pre-send `CallId` and open routing metadata:** every request method returns its `CallId`\n  (exposing a monotonic `i64` wire ID starting at `1`) synchronously before `take_outbound()`.\n  `SendContext` carries `mcp_name` (caller-overridable for any method, not a closed table) and\n  `headers`. `validate_mcp_headers` and `extract_mcp_headers` validate RFC 9110 `1*tchar`\n  `x-mcp-header` annotations and project `Mcp-Param-*` headers without forcing a schema scan on\n  stdio transports.\n- **`Execution { NotStarted, MayHaveRun }` and no hidden retries:** `take_outbound()` marks drained\n  requests as sent. `close()` marks drained calls `MayHaveRun` and unsent calls `NotStarted`,\n  failing each pending call once. `stream_ended()` immediately fails a call with `ReplyLost` and\n  `MayHaveRun`. `Error.is_transient()` classifies retryable errors (`408`, `429`, `5xx` except\n  `501`, and `Transport` when `NotStarted`), leaving retry policy to the runner.\n- **`401`/`403` and `408`/`429` are never legacy:** `classify_http_probe` returns `.Auth` for\n  `401`/`403` and `.Transient { allow_legacy_fallback: false }` for `408`/`429` so auth failures,\n  timeouts, and rate limits are never misclassified as handshake-era servers. For `5xx`, it sets\n  `allow_legacy_fallback: true` so a runner may try legacy on a fresh transport without caching it.\n- **No hidden cache or relist:** `Client` surfaces `Option<CacheHint>` and `Event.ListChanged`\n  directly and never caches responses or issues a hidden `tools/list` before `tools/call`. Requests\n  for unadvertised capabilities are still sent; callers may inspect `Client.capabilities()`.\n- **Tolerant, lossless decoding and no client-side JSON Schema validation:** `tools/list` decodes\n  each tool independently, recording malformed entries in `ToolPage.skipped` instead of failing the\n  page. `output_schema` is a loose `Option<mcp.JsonObject>` and `structuredContent` accepts any\n  `mcp.JsonValue` (SEP-2106). `tools/call` forwards `arguments` verbatim without validation or\n  coercion, and `Content.Unknown` / `CallOutcome.Other` preserve unknown wire extensions.\n- **Cancellation:** `Client.cancel(id, reason)` removes `id` from the pending table, drops its\n  frame if still unsent, and otherwise queues `notifications/cancelled` (never for `initialize`).\n- **Direct `pkg/jsonrpc` framing:** `Client` calls `pkg/jsonrpc` parse/encode helpers directly and\n  tracks pending calls in `std.BTreeMap<i64, PendingRequest>` rather than wrapping\n  `jsonrpc.Client`.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "nethangabrielb/vesper/pkg/mcp/events",
+    "nethangabrielb/vesper/pkg/mcp/http",
+    "nethangabrielb/vesper/pkg/mcp/process",
+    "nethangabrielb/vesper/pkg/mcp/skills",
+    "nethangabrielb/vesper/pkg/mcp/tasks",
+    "nethangabrielb/vesper/pkg/mcp/testing"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

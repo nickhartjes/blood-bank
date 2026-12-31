@@ -1,0 +1,104 @@
+{
+  "key": "faolain/blood-libp2p/pkg/webtransport",
+  "owner": "Faolain",
+  "repo": "blood-libp2p",
+  "path": "pkg/webtransport",
+  "repo_id": 1517378521,
+  "first_party": false,
+  "name": "p2p.webtransport",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "p2p.multi",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.peer",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.noise",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.h3",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "libp2p in Blood, tested against go-libp2p, rust-libp2p and js-libp2p",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "22b359f64dfbac7bf3e9743c0d4825b2507c43ac",
+  "latest_commit": 1798708191,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/webtransport/README.md",
+  "readme": "# p2p.webtransport\n\nlibp2p over [WebTransport](https://github.com/libp2p/specs/blob/master/webtransport/README.md), as a listener\nand as a dialer: the certificates, the addresses, and a `Session` that brings up HTTP/3 (`p2p.h3`) and proves\nwith Noise (`p2p.noise`) who both sides are. Sans-I/O. The QUIC connection is the caller's.\n\n- `Certificates` follow from a secret and the time, so addresses outlive a restart. Each is valid for 14\n  days, and in use from an hour after its start to an hour before its end.\n- `listen_address` and `dial_target` make and read `/quic-v1/webtransport/certhash/...`. An address without any\n  certhash needs a server with a certificate from an authority: see below. One with certhashes but none of SHA-256 isn't dialed.\n- `Session` names the streams it `owns`. Once `Opened` announces a stream, it is an ordinary libp2p stream,\n  and its bytes don't pass through here.\n- Datagrams do pass through, in whole QUIC frames: `receive_datagram` takes one, `datagram_head` says what comes first\n  in one of ours. 16 of them, 16 KiB in all, may wait until Noise has proven who sent them.\n\n## With or without a certhash\n\nThe address decides how the server's certificate is checked, and neither way ever stands in for the other:\n\n- **With `/certhash`** it must be one of those named, alone, valid now and for 14 days at most. A good certificate from an authority\n  doesn't help if its hash is another one.\n- **Without** it must lead to an authority in `Config.web_roots` of `p2p.swarm`, be valid now, and be for the name in `/sni` or `/dns`, or, if the\n  address has only an IP address, for that. This is what a browser does without `serverCertificateHashes`. `Endpoint.web_dial_trusted` of\n  `p2p.quic` checks it with Anomaly's `tls`, as `/wss` does, before we send anything of ours.\n\nEither way Noise proves the peer ID, and there the server has to name the hashes of its certificates, as the spec demands. Without a certhash in the\naddress, the hash of the certificate that we saw has to be among them. Otherwise somebody with another good certificate for the name could\nsit in between. So a proxy that ends TLS in front of the node can't be used, and a server that names none is refused.\n\n## Where the spec and today's peers differ\n\n- **Path of an address.** The spec writes `/quic/webtransport`, everybody uses `/quic-v1/webtransport`. So do we.\n- **Addresses without a certhash** are in the spec, but go-libp2p 0.55 neither dials nor serves them, and js-libp2p 3.6\n  drops them before it dials. With both changed to do it they work with ours (`interop/webtransport/authority`). The code for it that go has\n  but doesn't use names no hash in the Noise handshake, so there the change adds that.\n- **Draft.** The spec names draft 2. go and Chrome have moved on, and old clients haven't. We announce\n  drafts 2, 7, 13 and 15 at once.\n- **Client settings.** Draft 2 wants WebTransport announced by both sides. go-libp2p v0.43 leaves it out as a\n  client, so a listener goes by the request alone.\n- **Certificate.** Chrome 151 refuses one without X.509 extensions, which RFC 5280 allows. Ours has keyUsage.\n  Firefox 162 takes it too. Safari is untested.\n- **Reset codes.** We send the application's code. go always sends 0 and drops ours.\n- **What the server announces.** Draft 15 wants HTTP/3 datagrams and reset_stream_at from both sides. libp2p sends\n  no datagrams and loses nothing without the other, so a dialer doesn't insist. go does, and refuses such servers.\n- **Datagrams are announced even when they are off.** go's client and server turn away whoever doesn't, so with\n  `Config.datagrams` at 0 we announce them all the same, and drop what comes. That is allowed, because a datagram may\n  always get lost, but a peer can't tell that nobody listens. `/quic-v1` announces them only when they are on.\n- **DATAGRAM capsules** on the session's stream (RFC 9297) are skipped. They are for connections without QUIC's own\n  datagrams, which draft 15 doesn't allow.\n- **Origin.** A listener ignores it. Noise says who dials, no cookies are involved, and every page may dial.\n- **Noise before the answer.** The spec says a client should not wait for the CONNECT response. We don't; go does.\n\n## Driving it beside /quic-v1\n\nOne UDP port and one `p2p.quic` endpoint serve both, told apart by ALPN (`libp2p` or `h3`), as in go.\n`Hub` in `pkg/engines/hub.blood` does all the rest. `pkg/engines/quic.blood` drives it, by these rules:\n\n1. Listening on `/webtransport` calls `Hub.listen` on the endpoint of that port, new or there already.\n   The secret must be derived from the host key and used for nothing else. The address is `listen_address`\n   with `Hub.certhashes`. Listening on `/quic-v1` alone must not call it. `Hub.serve` is the same with a certificate\n   from an authority, and then there are no certhashes. Call it again to renew the certificate.\n2. Dialing: `dial_target`, then `Hub.dial`. For a target without certhashes, first give the endpoint its authorities with `web_trust`. The numbers of connections are the endpoint's, so they don't clash.\n3. `Hub.poll` replaces the endpoint's `poll`. `Connected`, `Stream` and `Closed` mean the same as those of\n   QUIC, and `Other` is QUIC's own. A connection reports `Connected` only after Noise, and nothing before it.\n4. For web connections `open`, `reset` and `close` go through the hub. `read`, `write`, `close_write` and\n   `streams_left` stay with the endpoint. Streams need no other security or muxer, only multistream-select.\n   `Hub.send_datagram` and `Hub.datagram_room` serve both kinds of connection, as does the event `Datagram`.\n5. Wake up for the earlier of both deadlines and call `Hub.tick` at least every few minutes. When it says true,\n   the certificates changed: announce the new addresses. Open connections go on.\n6. `Hub.close` first tells the peer in the session. The hub says nothing more about the connection, but it\n   takes until the peer's acknowledgement to go, or half a second. What is queued on other streams may be lost.\n   A node that stops should keep serving the endpoint while `Hub.is_closing`.\n\nThe endpoint counts a web connection as an unfinished handshake until Noise is done, so its limits per host\napply, and the peer can send 64 KiB in all. The hub ends a connection that takes over 10 seconds, also if only the\nserver's answer to the request is missing by then. The dialer is `Connected` without it, as the spec says.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "faolain/blood-libp2p/interop/webtransport",
+    "faolain/blood-libp2p/pkg/engines",
+    "faolain/blood-libp2p/pkg/web"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "key": "blood-libs/ihex-srec",
+  "owner": "Blood-Libs",
+  "repo": "ihex-srec",
+  "path": "",
+  "repo_id": 1518977043,
+  "first_party": false,
+  "name": "ihex_srec",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-alloc Intel HEX (I8/I16/I32HEX), Motorola S-Record (S0-S9) & Microsoft UF2 embedded firmware codecs, memory image loader & 6 cross-transcoders",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "embedded",
+    "firmware",
+    "ihex",
+    "intel-hex",
+    "srec",
+    "uf2",
+    "wasm32",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f1aac64110535766050d76b3ba6aaa82d339b6bc",
+  "latest_commit": 1798690887,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `ihex_srec` — Pure Blood Intel HEX, Motorola S-Record & Microsoft UF2 Codec\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/ihex-srec@v0.1.0 --name ihex_srec` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nUltra-fast, clean-room embedded firmware image codec implementing all three industry-standard\nflashing and ROM formats in pure **Blood `v0.0.26`**:\n\n1. **Intel HEX (I8HEX / I16HEX / I32HEX)** — Intel Hexadecimal Object File Format Rev A (`00`–`05`)\n2. **Motorola S-Record (`S0`–`S9`)** — 16/24/32-bit addresses, header, counts, and terminators\n3. **Microsoft UF2 (USB Flashing Format)** — Fixed 512-byte blocks, flags, MCU family IDs, and\n   cross-format transcoding (`IHEX <-> SREC <-> UF2`)\n\n## Highlights\n\n- **Pure & freestanding:** `caps: []`, `0 unsafe`, `0 extern service`, zero external dependencies\n  (`std` only), zero I/O — works identically on native LLVM, BIR VM, and freestanding\n  `wasm32-unknown-unknown` (`0` host imports).\n- **Zero-allocation streaming readers:** `IhexReader`, `SrecReader`, and `Uf2Iter` are `@derive(Copy)`\n  cursors over `[u8]` decoding into stack buffers (`[u8; 255]` / `[u8; 476]`) with **0 heap\n  allocations** — proven statically via `@budget(max_heap_allocs: 0)` tests.\n- **Branchless 256-byte LUT + SIMD line scanning:** Single-pass hexadecimal decoding, character\n  validation, and checksum accumulation using `HEX_LUT: [u8; 256]` and `std.bytes.find_byte2`\n  SIMD newline scanning (Unix LF, Windows CRLF, and standalone CR).\n- **Memory Image Builder & Transcoding:** Resolves 32-bit `ELA` and 20-bit `ESA` (with 16-bit\n  segment wraparound), coalesces contiguous segments, detects or overwrites address overlaps, and\n  transcodes losslessly between Intel HEX, Motorola S-Record, and Microsoft UF2.\n\n## Installation\n\nAdd `ihex_srec` to your `package.blood`:\n\n```blood\nPackage {\n    name: \"my_flasher\"\n    src: \".\"\n    deps: [\n        Dep { name: \"ihex_srec\", git: \"https://github.com/Blood-Libs/ihex-srec\", tag: \"v0.1.0\", caps: [] }\n    ]\n    caps: []\n}\n```\n\n## Quick Start\n\n### Zero-Allocation Intel HEX Streaming\n\n```blood\nlet r: ihex_srec.IhexReader = ihex_srec.IhexReader.new(hex_bytes)\nlet rec: ihex_srec.IhexRecordStack = ihex_srec.IhexRecordStack.empty()\nloop {\n    let .Some(kind) = r.next_into(mut rec)? else { break }\n    match kind {\n        .ExtendedLinearAddress => {\n            let upper16: u16 = rec.seg_or_ela\n        },\n        .Data => {\n            let offset: u16 = rec.offset\n            let payload: [u8] = rec.data_slice()\n        },\n        .EndOfFile => break,\n        _ => (),\n    }\n}\n```\n\n### Memory Image Loading & Cross-Format Transcoding\n\n```blood\n// Load Intel HEX into sorted, non-overlapping contiguous memory segments\nlet img: ihex_srec.MemoryImage = ihex_srec.load_ihex_image(hex_bytes, .Error)?\n\n// Transcode Intel HEX -> Microsoft UF2 (RP2040 / STM32F4, 256B page payload)\nlet uf2: Vec<u8> = ihex_srec.ihex_to_uf2(hex_bytes, .Some(ihex_srec.UF2_FAMILY_RP2040), 256u32)?\n\n// Transcode Motorola S-Record -> Intel HEX (32-byte records)\nlet ihex_txt: str = ihex_srec.srec_to_ihex(srec_bytes, 32u8)?\n```\n\n### Motorola S-Record Streaming (`S0`–`S9`)\n\n```blood\nlet sr: ihex_srec.SrecReader = ihex_srec.SrecReader.new(srec_bytes)\nlet rec: ihex_srec.SrecRecordStack = ihex_srec.SrecRecordStack.empty()\nloop {\n    let .Some(kind) = sr.next_into(mut rec)? else { break }\n    // Handles S0, S1, S2, S3, S5, S6, S7, S8, S9 (rejects reserved S4)\n}\n```\n\n### Microsoft UF2 Zero-Copy Block Iteration\n\n```blood\nlet it: ihex_srec.Uf2Iter = ihex_srec.Uf2Iter.new(uf2_bytes)?\nloop {\n    let .Some(hdr) = it.next_header()? else { break }\n    let payload: [u8] = uf2_bytes[hdr.data_offset..hdr.data_offset + hdr.payload_size.to_u64()]\n}\n```\n\n## Module Overview\n\n| File | Responsibility |\n|---|---|\n| `error.blood` | Zero-alloc `@derive(Copy, Eq, Show)` `IhexError`, `SrecError`, `Uf2Error`, `FirmwareError` |\n| `hex.blood` | `HEX_LUT` (256B), `HEX_UPPER`, branchless `decode_hex_pair`, SIMD `scan_next_line`, `MemorySegment`, `MemoryImage`, `SegmentBuilder` |\n| `ihex.blood` | Intel HEX (`00`–`05`) zero-alloc `IhexReader`, `IhexRecordStack`, `IhexRecord`, `IhexWriter`, `create_object_file_representation`, `load_ihex_image` |\n| `srec.blood` | Motorola S-Record (`S0`–`S9`, rejecting `S4`) zero-alloc `SrecReader`, `SrecRecordStack`, `SrecRecord`, `SrecWriter`, `load_srec_image` |\n| `uf2.blood` | Microsoft UF2 512-byte `Uf2Block`, `Uf2BlockHeader`, zero-alloc `Uf2Iter`, `encode_uf2_image`, `load_uf2_image`, and 6 cross-format transcoders |\n\n## Feature Parity vs Upstream (`martinmroz/ihex` `3.0.0`) & Firmware Specs\n\n| Feature | `ihex_srec` (Blood) | `martinmroz/ihex 3.0.0` (Rust) |\n|---|---|---|\n| Intel HEX all 6 record types (`00`–`05`) | Full | Full |\n| Exact error precedence & checksum validation | Full (all upstream test vectors ported) | Full |\n| `stop_after_first_error` / `stop_after_eof` | Full | Full |\n| LF / CRLF / standalone CR newlines | Full (SIMD `find_byte2`) | LF / CRLF (`str::lines`) |\n| Zero-alloc streaming reader (`0` heap allocs) | Full (`@budget(max_heap_allocs: 0)` proven) | Allocates `Vec<u8>` per record |\n| Zero-alloc stack encoder (`[u8; 521]`) | Full (`encode_ihex_stack_buf`) | Allocates `Vec<u8>` + `String` |\n| `create_object_file_representation` | Full | Full |\n| Intel HEX 32-bit ELA / 20-bit ESA Memory Image Loader | Full (coalesce + overlap policy) | Not included |\n| Motorola S-Record (`S0`–`S9`, `S4` rejected) | Full (zero-alloc reader + writer + loader) | Not included |\n| Microsoft UF2 (512B blocks, flags, family IDs) | Full (zero-alloc iterator + encoder + loader) | Not included |\n| Cross-format transcoders (`IHEX <-> SREC <-> UF2`) | Full (all 6 directions) | Not included |\n\n## Known Limitations\n\n- UF2 extension tags (`UF2_FLAG_EXTENSION_TAGS_PRESENT`) and embedded MD5 payload tails\n  (`UF2_FLAG_MD5_CHECKSUM_PRESENT`) preserve their flag bits and raw data bytes verbatim; structured\n  extension-tag TLV decoding and MD5 verification are left for a future minor release.\n- Motorola S-Record `S5`/`S6` count records are parsed and emitted accurately; automatic strict\n  mismatch failure against the preceding data-record count can be checked by callers during streaming.\n\n## Verification\n\n```sh\nblood check\nblood test --engine vm\nblood lint\n```\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `ihex` 3.0.0 using identical fixtures, identical FNV-1a 64-bit output checksums (`2530531008925929683`), ABBA interleaving, and `5×` liveness gates. Full harness and all 134 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 133-ihex-srec Benchmark Workload (Intel HEX Decode + Canonical Re-Serialization)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.192 ms/call | 1.010 ms/call | **Blood 5.26× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 2088 KiB | 2268 KiB | -8% |\n| **Native ELF binary** (stripped release) | 155.1 KiB | 311.6 KiB | -50% |\n| **Release build time** (cold) | 1.7s | 2.7s | 1.6× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.228 ms/call | 1.566 ms/call | **Blood 6.86× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 10.7 KiB / **4.3 KiB** | 39.3 KiB / 16.2 KiB | -73% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 8.0 KiB / **3.8 KiB** | 33.5 KiB / 15.5 KiB | -75% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=32 executed=32 passed=32 failed=0 skipped=0 refused=0` (1.39s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 5.26× faster natively** (`0.192 ms` vs `1.010 ms`) and **Blood is 6.86× faster in WASM32** (-75% `Oz` gz), with `0 unsafe`, `caps: []`, -50% native ELF, and -8% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License & Credits\n\nLicensed under the **MIT License** (see [`LICENSE`](LICENSE)).\nSee [`NOTICE.md`](NOTICE.md) for upstream reference credits (`martinmroz/ihex`, `MIT OR Apache-2.0`)\nand firmware format specifications.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

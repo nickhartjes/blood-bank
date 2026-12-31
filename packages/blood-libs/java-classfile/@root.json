@@ -1,0 +1,48 @@
+{
+  "key": "blood-libs/java-classfile",
+  "owner": "Blood-Libs",
+  "repo": "java-classfile",
+  "path": "",
+  "repo_id": 1518929634,
+  "first_party": false,
+  "name": "java_classfile",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) JVM .class bytecode parser, 162-opcode disassembler, 30 JVMS SE 21 attributes, MUTF-8, generic signatures & round-trip ClassWriter",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "bytecode",
+    "classfile",
+    "disassembler",
+    "java",
+    "jvm",
+    "wasm32",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b30cf87011377b00b47e2e37200c971e4efb3160",
+  "latest_commit": 1798686578,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `java_classfile`\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/java-classfile@v0.1.0 --name java_classfile` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nPure Blood `v0.0.26` parser, bytecode disassembler, descriptor/generic signature parser, and round-trip writer for JVM `.class` files (**JVMS Java SE 21**, classfile versions `45..=69`).\n\n- **100% Pure:** `caps: []`, `0 unsafe`, zero external dependencies (Blood `std` only), zero disk or network I/O.\n- **Portable:** compiles identically to native LLVM (`x86_64` / `arm64`), the Blood BIR VM, and freestanding `wasm32-unknown-unknown` (`0` host imports).\n- **Fast by design:** `@derive(Copy)` flat Constant Pool and instruction tables, zero-copy `ByteRange` slices, ASCII/BMP fast-path Modified UTF-8 scanner, length-first attribute name dispatch, and 0-alloc duplicate member checking (`O(n log n)` HashDoS-free fallback above 32 members).\n\n## Installation\n\nAdd to `package.blood`:\n\n```blood\nPackage {\n    name: \"my_app\"\n    deps: [\n        Dep {\n            name: \"java_classfile\"\n            source: .Git { url: \"https://github.com/Blood-Libs/java-classfile.git\", tag: \"v0.1.0\" }\n            caps: []\n        }\n    ]\n}\n```\n\n## Quick Start\n\n### Parse a `.class` file and inspect bytecode\n\n```blood\nlet cf: java_classfile.ClassFile = java_classfile.parse_class(class_bytes)?\nlet name: str = cf.this_class_name(class_bytes)?\n\nfor m in cf.methods {\n    let mname: str = cf.method_name(m, class_bytes)?\n    let mdesc: str = cf.method_descriptor(m, class_bytes)?\n    for attr in m.attributes {\n        match attr.data {\n            .Code(c) => {\n                if c.bytecode is .Some(bc) {\n                    for ins in bc.instructions {\n                        let _ = ins.opcode.mnemonic()\n                    }\n                }\n            },\n            _ => (),\n        }\n    }\n}\n```\n\n### Build and round-trip a `.class` file\n\n```blood\nlet w: java_classfile.ClassWriter = java_classfile.ClassWriter.new(65u16, 0u16)\nw.set_header(java_classfile.ACC_PUBLIC | java_classfile.ACC_SUPER, \"demo/Hello\", \"java/lang/Object\")?\n\nlet attrs: Vec<java_classfile.RawAttribute> = Vec.new()\nattrs.push(w.make_code(1u16, 1u16, [0x10u8, 42u8, 0xACu8], [], [])?) // bipush 42; ireturn\nw.add_method(java_classfile.ACC_PUBLIC | java_classfile.ACC_STATIC, \"answer\", \"()I\", move attrs)?\nw.add_source_file(\"Hello.java\")?\n\nlet bytes: Vec<u8> = w.to_bytes()?\nlet parsed: java_classfile.ClassFile = java_classfile.parse_class(bytes.view_of())?\nlet roundtrip: Vec<u8> = java_classfile.write_class(parsed, bytes.view_of())\nassert std.bytes.eq(roundtrip.view_of(), bytes.view_of())\n```\n\n### Parse descriptors and generic signatures\n\n```blood\nlet md: java_classfile.MethodDescriptor = java_classfile.parse_method_descriptor(\"(I[Ljava/lang/String;D)Z\")?\nassert md.parameters.len() == 3u64\nassert md.to_descriptor_str() == \"(I[Ljava/lang/String;D)Z\"\n\nlet cs: java_classfile.ClassSignature = java_classfile.parse_class_signature(\n    \"<T:Ljava/lang/Comparable<TT;>;>Ljava/lang/Object;\"\n)?\nassert cs.type_parameters[0u64].identifier == \"T\"\n```\n\n## Coverage & Parity vs `cafebabe` `0.9.0`\n\n| Feature | `cafebabe` `0.9.0` | `java_classfile` `0.1.0` |\n|---|---|---|\n| Classfile header & versions (45..=69) | Yes | Yes (`ParseOptions.check_version`) |\n| Constant Pool — all 17 tags (`1, 3..12, 15..20`) | Yes | Yes (flat `@derive(Copy)` table) |\n| `Long`/`Double` 2-slot layout & overflow check | Yes | Yes |\n| Modified UTF-8 (`0xC0 0x80` + CESU-8 surrogates) | Decode (`cesu8`) | Decode + Encode (ASCII/BMP zero-copy fast path) |\n| Unpaired surrogate `Utf8Bytes` in `String` literals | Yes | Yes |\n| Fields & Methods + duplicate checks + `<init>`/`<clinit>` | Yes (`HashSet`) | Yes (0-alloc `<= 32`, `O(n log n)` sort `> 32`) |\n| All 30 JVMS SE 21 Attributes + `Unknown` | Yes | Yes (depth-bounded `MAX_DEPTH = 64`) |\n| `StackMapTable` (all 7 frame types + 9 verification types) | 5 merged variants | All 7 exact JVMS frame types |\n| Full JVM bytecode disassembler (`0x00..=0xCA`, `0xFE`, `0xFF`) | Yes | Yes (flat switch pools, `@derive(Copy)` ops) |\n| `wide` (format 1 & 2 `iinc`), `tableswitch`, `lookupswitch` | Yes | Yes |\n| Branch & switch jump target boundary validation | Yes | Yes |\n| Field & Method descriptor parsers (`§4.3`) | Yes | Yes |\n| Generic Signature parsers (`§4.7.9.1` Class/Method/Field) | No (raw string) | Yes (full AST + `MAX_DEPTH = 64`) |\n| `.class` Builder & Round-trip Serializer (`ClassWriter`) | No | Yes (`ClassWriter` + `write_class`) |\n| Pure / `0 unsafe` / Freestanding WASM32 | Yes | Yes (`caps: []`, `0 unsafe`, 0 imports) |\n\n## Limitations\n\n- `java_classfile` performs JVMS format checking, constant pool reference/type checking, and bytecode jump-boundary verification; full JVMS Chapter 4.10 bytecode stack-frame type verification is out of scope.\n- `ClassFile` stores constant pool indices and zero-copy `ByteRange` spans referencing the original `[u8]` slice; callers pass the slice to accessors like `cf.this_class_name(raw)` or `cp.utf8_bytes(idx, raw)`.\n\n## Verification\n\n```sh\nblood check\nblood lint\nblood test --engine vm\n```\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `cafebabe` 0.9.0 using identical fixtures, identical FNV-1a 64-bit output checksums (`6196389301267667292`), ABBA interleaving, and `5×` liveness gates. Full harness and all 116 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 115-java-classfile Benchmark Workload (JVM `.class` Parsing & Bytecode Disassembly)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.286 ms/call | 0.723 ms/call | **Blood 2.53× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 1952 KiB | 2540 KiB | -23% |\n| **Native ELF binary** (stripped release) | 291.2 KiB | 495.7 KiB | -41% |\n| **Release build time** (cold) | 3.1s | 6.1s | 2.0× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.533 ms/call | 0.732 ms/call | **Blood 1.37× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 169.1 KiB / **49.4 KiB** | 198.8 KiB / 60.4 KiB | -18% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 105.9 KiB / **34.6 KiB** | 128.2 KiB / 45.8 KiB | -24% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0` (1.56s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 2.53× faster natively** (`0.286 ms` vs `0.723 ms`) and **Blood is 1.37× faster in WASM32** (-24% `Oz` gz), with `0 unsafe`, `caps: []`, -41% native ELF, and -23% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License & Credits\n\nLicensed under the [MIT License](LICENSE). See [NOTICE.md](NOTICE.md) for upstream study attribution to `staktrace/cafebabe` (`0BSD`) and the JVM Specification SE 21.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

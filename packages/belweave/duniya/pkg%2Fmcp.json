@@ -1,0 +1,77 @@
+{
+  "key": "belweave/duniya/pkg/mcp",
+  "owner": "Belweave",
+  "repo": "duniya",
+  "path": "pkg/mcp",
+  "repo_id": 1514393272,
+  "first_party": false,
+  "name": "mcpd",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "cmd",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp.stdio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A game engine your agent can drive. For story-led third-person action games. 100% Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "81622574584070da8b1bda5f6ad4e7c0ab318994",
+  "latest_commit": 1798678043,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/mcp/README.md",
+  "readme": "# mcpd: the same commands over MCP\n\n`duniya mcp` speaks MCP over standard input and output ([chapter 11](../../docs/design/11-agent-interface.md), section 7). This\npackage is its loop. The folder is `pkg/mcp`; the package is named `mcpd`, because Blood's own\npackage is named `mcp` and this one is built on it.\n\n`caps: [.Stdio]`. The one capability is passed on to `mcp.stdio`, which reads and writes the\nlines. `mcp` itself gets none. This package opens no socket and reads no file: it is handed a\nfunction that answers one call, and `pkg/cli` is what makes that function reach the daemon.\n\n## What a client is offered\n\nThe program names the tools, and this package holds the four every program has:\n`mcpd.curated()` is `guide`, `describe`, `status` and `call`. `duniya` adds the commands its\nguide's first page says to run first (`load`, `list`, `show`, `move`, `push`, `step`, `look`,\n`rewind`; `duniya.tools()` in `pkg/cli` reads them from that page's definition) and two that\nare tools for later (`session-new`, `swap`), so a client sees fifteen. Every other\ncommand is reached through `call`, and the guide says the rule in one line and lists both\ngroups. A cold agent finds `load`, `step` and `look` in its tool list and not behind a second\ncall; the price is the size of the list, to look at again when there are more commands.\n\n`call` takes `args` as a JSON object or as the text of one: its schema says\n`\"type\":[\"object\",\"string\"]`. It runs any command but the two ways of starting the program:\n`call` with `daemon` or `mcp` is refused with `mode_only` and nothing is started.\n\nEach entry is the one `cmd` generates from the command's definition: `mcpd.offered` takes the\nnames it is given out of `Registry.tools_json`, name, description, input schema and hints,\nin the order asked, and writes nothing of its own. A name with no command behind it is\nrefused, not skipped. The hints follow from the command's `needs` row and the program's\ntable of services.\n\nEvery tool's schema carries `session` (and `host`), because the program's registry puts the\noptions every command takes on each command (`cmd`'s `with_everywhere`). So one server works\nin any session: `{\"name\":\"step\",\"arguments\":{\"n\":600,\"session\":\"a\"}}`. Through `call` the\nsession may stand beside `name` or among `args`; the one among `args` wins.\n\nAn answer is the receipt: its JSON as `structuredContent`, its text form as the text content,\nand `isError` set when the command was refused. The server's instructions are the guide's\nfirst page as an MCP client needs it (`guide start-mcp`): every example is a tool call with\nits arguments as JSON, generated from the same example the command line's page shows, and\ncommands that are no tool are shown as `call {\"name\":...,\"args\":{...}}`.\n\n**Nothing has to be translated.** Every text an answer holds (the receipt, a refusal's `next`,\na description in a schema, a page of the guide) names a command as this client sends it:\n`step {\"n\":600}`, not `step 600`, and an argument as `replace`, not `--replace`. No text is\nwritten twice: the definitions hold the command line's form between backticks, and the\nregistry this server is given (`cmd`'s `Registry.for_tools`) says each through the command's\nown argument table. `duniya lint` refuses a text it could not say (`said-over-mcp`).\n\n**A picture comes back as image content.** The function that answers a call may hand back\npictures beside the receipt (`mcpd.Picture.png(bytes)`, which refuses bytes that do not begin\nas a PNG), and the server sends each as an `image` content block, base64, after the text. `pkg/cli` hands back the file a receipt names\nas its proof `picture`, and only when it is a PNG directly inside the project's\n`.duniya/looks/`: so `look` over MCP shows the marked picture, and no other path a receipt\nmight name is ever read and sent. This package still reads no file.\n\nA call that names no session is answered in the server's own: `duniya mcp --session NAME`,\n`main` without it.\n\n## No `outputSchema`, for now\n\n`cmd` can generate one for each tool (`Registry.tools_json_with_output`): the schema of the\nwhole receipt, done or refused. The server does not offer it. What was found, on x86-64 Linux with\nBlood 0.0.24:\n\n- One schema does hold both. Real receipts from the built program, three done and four\n  refused (`wrong_type`, `no_session`, `host_not_built`, and one sent over MCP with `isError`),\n  were each accepted by python `jsonschema` 4.19.2 against the schema generated for their\n  command. Tried once by hand; it is not a standing check.\n- No MCP client was tried with it, so whether a real one accepts it is open.\n- It costs context. When this was measured the server offered four tools in 2,618 bytes, and\n  an `outputSchema` on each would have made that 6,574. With twelve tools, most of them with\n  a typed result, it would be a good deal more; it has not been measured again. The server's\n  instructions already show a receipt done and refused.\n\nThe structured content the server sends is already `receipt.to_json()`, for refusals too, so\noffering the schema later is a change in `mcpd.generated` and `mcpd.catalog` and nothing else.\nA typed result's schema is reached today with `describe NAME --full`, under `\"result\"`.\n\n## Built on Blood's own packages\n\n`mcp` (the session and the catalog, no input or output of its own), `mcp.stdio` (the line\nloop) and `jsonrpc`, from Blood itself. They hold up: the handshake, `tools/list`,\n`tools/call`, a line that is not JSON and a call to a tool that is not offered are each shown\nby a test here and by `pkg/cli/tools/drive.sh` against the built program. Nothing had to be\nworked around.\n\n## Checks\n\n```\nBLOOD_NO_VERDICT_CACHE=1 blood test pkg/mcp\npython3 pkg/mcp/tools/plant.py\n```\n\nThe tests use test boxes that carry the curated tools' names; the real commands are tested in\n`pkg/cli`, and `pkg/cli/tools/drive.sh` makes a session, loads the gym, moves a crate and\nsteps 600 ticks through the built server, and holds the state hash against the same done on\nthe command line; then looks, and holds the image content against the file the receipt names.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "belweave/duniya/pkg/cli"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

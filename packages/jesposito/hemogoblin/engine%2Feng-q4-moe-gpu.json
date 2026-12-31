@@ -1,0 +1,97 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-q4-moe-gpu",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-q4-moe-gpu",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "q4moe_gpu",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "eng_gpu",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "q4moe",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "quant",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "weights",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "A local model server written from the ground up in Blood. Runs GGUF models on CPU or NVIDIA GPU, and includes a manager that swaps other model servers on one card.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference"
+  ],
+  "default_branch": "main",
+  "latest_sha": "af2e957d07cc75cd6e00a43d633b02c557ab6344",
+  "latest_commit": 1798701023,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-q4-moe-gpu/README.md",
+  "readme": "# q4moe_gpu\n\nThe Qwen4Exp hyper-connection mixer, output head and mixture-of-experts feed-forward on an\n`eng_gpu.Session`. It mirrors the batch forms of the CPU package `q4moe`\n([../eng-q4-moe](../eng-q4-moe/README.md)): every buffer is a slice of the session arena\nholding one token after another.\n\n```blood\nlet s = eng_gpu.new_session(bytes)?\nlet w = q4moe_gpu.Work.new(mut s, q4moe_gpu.Shape { d, streams, rank, experts, used, ff, shared_ff, tokens })?\nlet gate = q4moe_gpu.matrix(mut s, tensor_bytes, kind, ff * experts, d)?   // an expert bank, whole\nq4moe_gpu.mix(mut s, w, attn, x, mixed, logits, tokens)?\n// ... attention on `mixed`, giving `branch` ...\nq4moe_gpu.inject(mut s, w, x, branch, logits, tokens)?\nq4moe_gpu.mix(mut s, w, ffn, x, mixed, logits, tokens)?\nq4moe_gpu.moe(mut s, w, experts, mixed, branch, tokens)?    // w.ids, w.weights: the routes\nq4moe_gpu.inject(mut s, w, x, branch, logits, tokens)?\nq4moe_gpu.head(mut s, w, top, output, x, vocab_logits, tokens)?\n```\n\n- Weights are `eng_gpu.Matrix` (`eng_gpu.matrix` uploads a tensor in its GGUF encoding);\n  `floats` uploads `f32` values (the norms). An expert tensor is one matrix with\n  `rows = outputs * experts`.\n- `Work.new` loads the kernels and allocates the working buffers for up to `shape.tokens`\n  tokens a call. Nothing is freed before `s.close()`.\n- `mix` is two launches: the norm fused into the down rows, then the up rows with the gated\n  mean. The fallback `moe` path uses four launches for router logits with the shared expert's hidden layer; softmax and top\n  `used` (likeliest first, ties to the lower id), one block a token; the chosen experts' gate\n  and up rows with SwiGLU; every down row with the shared expert and the weighted sum. Only\n  the chosen experts' rows are read, and nothing crosses to the host. A row is cut over four\n  warps when a quarter of it is a whole number of stored blocks, through `dot()` from\n  `eng-gpu/kernels/weight.cuh`.\n- For 8 to 512 tokens, `moe` groups routes by expert if the width is a multiple of 1024,\n  there are at most 512 experts and the number of routes reaches the expert count.\n  Each tile shares decoded weights across up to eight routes and preserves the fallback sum order.\n- `mix_tiled`, `moe_tiled` and `head_tiled` are the earlier forms on the session's own\n  projections (5 and 11 launches). They are faster for `mix` at 16 tokens a call.\n- Kernels are in `kernels/q4moe.cu`, built for `compute_50`/`sm_50` and embedded as\n  `q4moe_ptx.blood`. `make ptx` refreshes it (needs the CUDA toolkit; never at run time).\n\n## Checks\n\n```sh\nblood check . && blood lint . && blood test . --show-output          # GPU tests skip\nHEMO_GPU_TEST=1 blood test . --show-output                             # needs the card\nHEMO_GPU_BENCH=1 blood test . --show-output                            # timing, 1.5 GiB\n```\n\nThe gated test runs both fabricated models, `tiny.gguf` (all F32) and `quant/tiny.gguf`\n(IQ3_S and IQ4_XS expert gate and up, Q4_K down, Q8_0 shared, Q6_K head), block by block in\nthe plain, loop2 and loop3 runs, the 16-token prefill and all sixteen one-token steps of\neach: attention mixer and its injection, feed-forward mixer, experts, injection and head,\neach from the tap before it. On an RTX 3090 the largest difference was 3.0e-7 from `q4moe`\nand 4.8e-7 from llama.cpp's taps, with the same expert ids in the same order. The process\npeaked at 306 MiB. Breaking the mean factor made the earliest prefill-only version fail\n(difference 5.2); that control has not been repeated on the fused kernels.\n\n## Timing\n\n`bench_tests.blood` times the calls at the real shapes (4 x 2048 streams, rank 256, 256\nexperts x 512, top 8, 248320 logits) on noise in the real encodings: Q8_0 mixers and shared\nexpert, F32 routers, IQ3_S or IQ4_XS expert gate and up, Q4_K expert down, Q6_K output.\nRuns on an RTX 3090 shared with other loaded models, host wall clock around repeated calls\nand one `sync`, in microseconds a token. \"First\" is the first run of the tiled forms;\n\"tiled\" and \"fused\" come from one later run, so compare those two columns with each other.\n\n| call | first, 1 token | tiled, 1 token | fused, 1 token | tiled, 16 tokens | fused, 16 tokens |\n| --- | --- | --- | --- | --- | --- |\n| `mix` | 314 | 165 | 65 | 21 | 36 |\n| `inject` | 15 | 4.0 | 4.0 | 1.2 | 1.2 |\n| `moe`, IQ3_S experts | 990 | 602 | 355 | 239 | 271 |\n| `moe`, IQ4_XS experts | 726 | 567 | 356 | 234 | 253 |\n| `head` | 2449 | 1518 | 1305 to 1515 | 604 | 580 |\n\nThe `moe` figures at one token are from the run after the route kernel was made parallel\n(412 and 451 before it). One IQ3_S `moe` splits as 20 (router and shared hidden), 20 (route),\n211 (chosen experts' hidden layers) and 74 (down and sum).\n\nA block is two `mix`, two `inject` and one `moe`: about 0.49 ms a token one at a time, so\nabout 20 ms for 41 blocks plus 1.3 to 1.5 ms for the head, before attention. The tiled forms\ngave about 0.94 ms a block in the same run. The process peaked at 1458 MiB with 1116 MB\nresident. The same call moved by up to 2x between runs, so read these as one sample each.\n\nNot done: `inject` is still its own launch; the head is a plain matrix product over all\n248320 rows; the real model's weights have not been through this package.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-q4-gpu"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

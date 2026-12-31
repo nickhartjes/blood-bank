@@ -1,0 +1,42 @@
+{
+  "key": "batorlancs/applemaild/lib/mime",
+  "owner": "batorlancs",
+  "repo": "applemaild",
+  "path": "lib/mime",
+  "repo_id": 1518250299,
+  "first_party": false,
+  "name": "mime",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Your Apple Mail as a local, read-only API: REST for your code, MCP for your agents. Written in Blood.",
+  "topics": [
+    "apple-mail",
+    "blood",
+    "macos",
+    "mcp"
+  ],
+  "default_branch": "main",
+  "latest_sha": "114a39ab8db620dba1d602df151648e4703e1e10",
+  "latest_commit": 1798678104,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "lib/mime/README.md",
+  "readme": "# mime\n\nReads mail (RFC 5322 and MIME) from bytes. Pure: no files, no services, no dependency but\n`std`. Nothing in it fails or traps on any input; a broken message gives what could be read.\n\n`parse` copies no body. It records where each part's body is in the source, and one part is\ndecoded when it is asked for.\n\n## Interface\n\n```\nnamespace mime\n\npub struct Addr { name: str, address: str }\npub struct Part {\n    number: str        // IMAP part number = Apple Mail's Attachments/<rowid>/<number> folder\n    kind: str          // \"text/plain\": lower case, no parameters\n    charset: str       // lower case, \"\" when absent\n    name: str          // file name, decoded (RFC 2047, RFC 2231 with continuations), \"\" when none\n    content_id: str    // without < >\n    disposition: str   // \"attachment\", \"inline\" or \"\"\n    encoding: str      // transfer encoding, lower case, \"\" when absent\n    body_from: u64     // the body in the source, still encoded\n    body_to: u64\n    cut_out: bool      // has X-Apple-Content-Length: Apple Mail took the body out\n    cut_len: u64       // that header's value\n    multipart: bool\n    depth: u8\n}\npub struct Message {\n    subject: str, from: Vec<Addr>, to: Vec<Addr>, cc: Vec<Addr>, bcc: Vec<Addr>, reply_to: Vec<Addr>\n    date: i64              // Unix seconds, 0 when unknown\n    message_id: str        // without < >\n    in_reply_to: str\n    references: Vec<str>\n    headers_to: u64        // where the body starts\n    parts: Vec<Part>       // flat, depth first, multiparts and leaves\n}\n\npub fn parse(src: [u8]) -> Message\npub fn header(src: [u8], m: Message, name: str) -> Option<str>          // unfolded and decoded\npub fn header_raw(src: [u8], m: Message, name: str) -> Option<Vec<u8>>  // unfolded only\npub fn body_bytes(src: [u8], p: Part) -> Vec<u8>   // base64 and quoted-printable decoded\npub fn body_len(src: [u8], p: Part) -> u64         // body_bytes(src, p).len() without making the bytes\npub fn cut_size(p: Part) -> u64                    // about the file size of a cut-out part, from cut_len\npub fn body_text(src: [u8], p: Part) -> str        // body_bytes, then the part's charset to UTF-8\npub fn text_part(m: Message) -> Option<u64>        // index of the text/plain to show\npub fn html_part(m: Message) -> Option<u64>        // index of the text/html to show\npub fn attachments(m: Message) -> Vec<u64>         // indices of the parts that are files\npub fn emlx_message(file: [u8]) -> Option<(u64, u64)>  // the message inside an .emlx file\npub fn decode_words(raw: [u8]) -> str              // RFC 2047 encoded words\npub fn parse_addresses(value: str) -> Vec<Addr>\npub fn parse_date(value: str) -> i64\npub fn decode_text(bytes: [u8], charset: str) -> str   // bytes in a charset to UTF-8\npub fn charset_known(charset: str) -> bool\npub fn text_fits(bytes: [u8], charset: str) -> bool    // every byte means something in it\n```\n\n`header_raw`, `body_len`, `cut_size`, `decode_text`, `charset_known` and `text_fits` were added to the\nplanned interface; nothing else differs from it.\n\n## Things to know\n\n- **Part numbers.** A message that is not multipart has one part, \"1\". The parts of a\n  multipart are \"1\", \"2\", ..., and inside part 2 \"2.1\", \"2.2\". The outermost multipart itself\n  has \"\". A forwarded message (`message/rfc822`) at \"3\" holds \"3.1\" when it is not multipart\n  and \"3.1\", \"3.2\", ... when it is; its multipart is listed with the number \"3\" again, one\n  level deeper. A forwarded message that was cut out, or that is base64, is one leaf.\n- **Where the headers end.** At the empty line, or, when there is none, at the first line\n  that is no header field (Exchange keeps calendar messages like that). Python's parser does\n  the same.\n- **A cut-out part** keeps its headers and has an empty body. Its file is at\n  `Attachments/<rowid>/<number>/<name>` when Mail has downloaded it. `cut_len` is the length\n  the body had in the message, still encoded (base64 for nearly all), not the size of the\n  file: `cut_size` works the file size out of it.\n- **Shown text.** `text_part` and `html_part` skip attachments, cut-out parts and whatever is\n  inside a forwarded message, and prefer a part with a body and without a file name. A second\n  unnamed text part (a mailing list footer) is neither the shown text nor an attachment.\n- **`attachments`** lists every other leaf that has a file name, says \"attachment\", was cut out\n  or is not `text/*`. Pictures used by the HTML are in it: they have a `content_id`.\n- **`name` is what the sender wrote.** It may hold `/` or `..`. Clean it before it becomes a path.\n- **Charsets.** UTF-8, US-ASCII, UTF-16 and 29 single-byte charsets (ISO-8859-x,\n  windows-125x, KOI8, Mac Roman, three DOS code pages). ISO-8859-1 is read as windows-1252, as\n  browsers do. Text in a charset that is not known (GB2312, Shift_JIS, ...), or in none, is\n  taken as UTF-8 when it is valid UTF-8 and as windows-1252 when it is not. Bytes that mean\n  nothing become U+FFFD. The tables are generated: `python3 tools/gen_charsets.py > charset_tables.blood`.\n- **`parse_addresses` wants the undecoded value** (`header_raw`), because a decoded name may\n  hold a comma. `Message.from`, `to`, `cc`, `bcc` and `reply_to` are already done that way.\n  A comment beside a name stays with it (\"Ada Example (Sales)\"), as mail programs show it;\n  in \"ada@example.org (Ada Example)\" the comment is the name. When a program has put name and\n  address together into encoded words, the value is decoded first and split after.\n- **Encoded words** are decoded also where the RFC would not: folded in the middle, with\n  spaces inside, inside quotes. Python leaves those as they are.\n- **Base64** goes on after padding in the middle of a body (some programs encode in pieces);\n  Python stops there.\n- **Quoted-printable** drops white space at the end of an encoded line, as RFC 2045 says\n  (Python's decoder keeps it).\n- **Not done:** `format=flowed`, uuencode, multi-byte charsets other than UTF-8 and UTF-16,\n  a charset named only in the HTML's `<meta>`, S/MIME and PGP.\n\n## Files\n\n| File | What |\n| --- | --- |\n| `lib.blood` | the types, `parse`, splitting multiparts, which part is shown, `.emlx` |\n| `fields.blood` | header fields, parameters, RFC 2231 |\n| `codec.blood` | base64, quoted-printable, `body_bytes`, `body_text` |\n| `charset.blood`, `charset_tables.blood` | charsets to UTF-8 |\n| `words.blood` | RFC 2047 encoded words |\n| `address.blood`, `date.blood` | address lists, the Date header |\n| `bench.blood` | benchmarks |\n| `*_tests.blood` | tests, on invented messages only |\n\n## Test\n\n```\nblood check\nblood test                                   # all tests; seeded ones run seeds 0 to 7\nblood test --seeds 0:3000 -k \"never traps\"   # a longer fuzz run, about a minute\nblood bench\n```\n\nOn real mail: `experiments/mime-scan/run` parses every message of the Mail store and prints\ncounts and timings, and `experiments/mime-scan/compare.py` checks the result against Python's\n`email` package. Both print counts only.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "batorlancs/applemaild/server"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

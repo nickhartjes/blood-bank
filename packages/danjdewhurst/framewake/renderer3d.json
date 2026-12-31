@@ -1,0 +1,79 @@
+{
+  "key": "danjdewhurst/framewake/renderer3d",
+  "owner": "danjdewhurst",
+  "repo": "framewake",
+  "path": "renderer3d",
+  "repo_id": 1514290992,
+  "first_party": false,
+  "name": "renderer3d",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "scene3d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "camera3d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "geometry3d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A game engine in Blood. Record gameplay, rewind to any moment and try a different outcome.",
+  "topics": [
+    "blood",
+    "deterministic-simulation",
+    "game-engine",
+    "gamedev",
+    "replay",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7ca342f2741fc8f631fef1763179036c28b5e4a2",
+  "latest_commit": 1798681888,
+  "versions": [],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "renderer3d/README.md",
+  "readme": "# Draw and pick a scene from Blood\n\nUse this package to present several copies of the same object, each with\nits own transform and selection. It has no display, clock or file access.\n[Lookout](../experiments/lookout/README.md) draws two games and an empty\nscene with the same Linux and offline web hosts. Run the renderer tests\nalone with `blood test renderer3d --engine native` on Blood 0.0.25.\n\n## Prepare the scene\n\nAdd `renderer3d`, `scene3d`, `camera3d` and `geometry3d` to the workspace\nand to your game dependencies. Keep the following data outside saves.\n\n1. Reserve a [mesh](../geometry3d/README.md) per shape. Publish local\n   vertices and optional indices. Give every slot a fresh owner number.\n2. Map each zero-based model number to a `renderer3d.Model`. Give it\n   the mesh slot, its live key, an RGB tint and a surface number. Several\n   models can share a shape. Provide a new binding after replacement.\n   An in-place vertex patch keeps the key.\n3. Create a [forest](../scene3d/instances.blood) with\n   `scene3d.Forest.create(session, capacity)`. Issue a different nonzero\n   session for each forest whose selections could meet. A clone would\n   accept the same handles. Use new placements for independent copies.\n4. Instantiate a nonempty slice of `Part` values. The first part is the\n   root. Every other part refers to an earlier part by one-based number.\n   The tree gets consecutive addresses from `Placement.first` through\n   `first + parts.len() - 1` within 1 to capacity. The entire range must\n   be free. Parent the root under a live instance or attach it to a body.\n   The body contributes its translation in metres. An empty\n   `scene3d.World.new(run,0)` suffices for an unattached scene.\n\nThis example places two copies of model zero in one tree. Reuse the\nparts at other addresses to make independent pairs.\n\n```blood\npub fn pair(mut scene: scene3d.Forest, world: scene3d.World,\n            first: u32) -> Option<scene3d.Instance> {\n    let offset = scene3d.Affine { t: scene3d.Vector { y: 2.0 } }\n    let parts = [\n        scene3d.Part { mesh: .Some(0) },\n        scene3d.Part { parent: 1, mesh: .Some(0), local: move offset }\n    ]\n    scene.instantiate(world,scene3d.Placement { first },parts)\n}\n```\n\n## Change a pose\n\nKeep the returned `Instance` for selection. Use `resolve(address)` only\nto look up the *current* occupant. Releasing a leaf retires its handle\neven when the address is reused. `subject(world,instance)` finds an\nattached ancestor's recording identity, if the body is still live.\nRebuild attachments after a restore. A missing body hides the subtree.\n\n- `transform(world,instance,local)` checks the derived pose of every\n  descendant before committing. The matrix has three basis columns and\n  a translation. Use metres, radians and positive Y up.\n- `adopt(world,instance,parent,keep)` rejects a cycle or moving an\n  attached root. Keep the local matrix with `.Local`. Choose `.World`\n  to preserve all world poses within the [numeric limits](../experiments/scene3d/README.md#visual-edits).\n  Pass `.None` for no parent. Keep-world allocates temporary comparison\n  storage. Do this outside the tick.\n- `display(instance,false)` hides a subtree. `release(instance)` removes\n  one leaf. Save prior local values, parent and visibility or the removed\n  definition to undo an edit. A refused operation leaves the previous\n  publication intact. Several operations have no combined rollback.\n\nAfter edits or simulation changes call `scene.sync(world,false)` before\nreading `pose`, `shown`, `draw_at`, drawing or picking. A visual edit\ninvalidates publication until sync. A simulation change needs an explicit\nsync even when `ready()` is true. Passing true recomputes every pose.\n\nThe shared stream uses f32 positions. Instance edits check every derived\nworld basis component against ±1e18 and each translation against ±1e38.\nRender and pick check local mesh bounds against ±1e18 and the eye against\n±1e38. Three products and two origins then fit in one f32 value. These\nlimits prevent overflow. For precision use local coordinates near zero\nand place the camera close to the action. A mesh patch can exceed this\nrenderer’s range even when the standalone mesh accepts it. Check the\nlocal bounds before publishing such a patch.\n\n## Draw one frame\n\nBuild a [camera](../camera3d/README.md) for the actual drawable aspect.\nReserve `32 + 10 * maximum_corners` f32 words before the first frame.\nCall `renderer3d.render(scene,camera,meshes,models,mut out)`. On `.None`\ndiscard the entire scratch buffer. It may contain a partial draw.\n`.Some(0)` is a successful clear. Otherwise submit the returned vertex\ncount in ascending authored address order. Keep the first opaque surface\non a depth tie with the default `LESS` test. Each index expands to one corner. Reflected transforms\nreverse winding and normals use the inverse transpose.\n\nThe first 16 words hold the column-major eye-relative matrix. The next\nfour vec4s hold eye and time, game subject and status, forward and vertical\nscale, then right and aspect. The optional `geometry3d.Uniforms` supplies\ntime, subject and status. The vertex stream uses the existing\n[writer layout](../geometry3d/README.md#write-blocks-and-beams). The\nsurface number occupies the material word. Both tint and surface must\nfit in 24 bits. This simple host omits UVs and custom attributes.\nFor direct indexed uploads with those channels see the\n[mesh comparison](../experiments/mesh3d/README.md).\n\nUse `renderer3d.pick(scene,camera,meshes,models,x,y)` on the same\npublication. Convert the pointer to −1 through +1 on each axis with +Y\nup. The ray starts at the near plane and ends at the far plane. It checks\nboth sides of each visible triangle. `.None` rejects an invalid request\nor binding. A valid result with no hit is a miss. A hit gives the\ninstance, triangle number, world position and metres from the ray origin.\nEqual distances prefer the lower authored address, then triangle index.\nThis is geometric selection. It does not sample shader opacity, depth\nquantisation or multisample coverage. Both draw and pick visit every\nvisible corner. Large scenes will need culling.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "danjdewhurst/framewake/experiments/lookout/diorama",
+    "danjdewhurst/framewake/scenery3d"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

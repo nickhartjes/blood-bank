@@ -1,0 +1,51 @@
+{
+  "key": "ebastos/blood-dns",
+  "owner": "ebastos",
+  "repo": "blood-dns",
+  "path": "",
+  "repo_id": 1518240788,
+  "first_party": false,
+  "name": "dns",
+  "version": "0.3.0",
+  "toolchain": null,
+  "caps": [
+    "Net",
+    "Clock",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "DNS message library, stub client and server for the Blood language — a native port of miekg/dns, verified against it",
+  "topics": [
+    "blood",
+    "dns",
+    "dns-library",
+    "dnssec"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7d8857e60faa8144f0dd5cae15bc8d8b1d2611a0",
+  "latest_commit": 1798664678,
+  "versions": [
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-dns\n\nA DNS message library, stub client and server for the\n[Blood](https://github.com/anomalyco/blood) language. The API follows\n[miekg/dns](https://github.com/miekg/dns) v1.1.57 where practical, so it\nis familiar to anyone who has used the de-facto Go DNS library — but it\nis native Blood: only the standard library, no external DNS tools, no Go,\nno FFI.\n\nIt exists because Blood had no DNS library. Porting miekg/dns gives it\none with a battle-tested API, and lets every piece be verified against\nthe original: the interop suite round-trips messages and zone files\nthrough both byte for byte, and fuzz-style tests compare what each\naccepts.\n\n**Status: pre-alpha.** Blood itself is pre-1.0 and its standard-library\ncrypto is unaudited; see [SECURITY.md](SECURITY.md). Not for production.\n\n## What it does\n\n- **Wire format** — `Msg` pack/unpack with name compression, all common\n  RR types, EDNS0, SVCB/HTTPS, TSIG, SIG(0), DNSKEY/RRSIG/NSEC/NSEC3.\n- **Zone files** — `ZoneParser` (`$ORIGIN`, `$TTL`, `$INCLUDE`,\n  `$GENERATE`), `new_rr`, canonical text and RFC 3597 generic records.\n- **Client** — UDP and TCP `Conn`/`Client`, deadlines and cancellation,\n  TCP pipelining (a Blood extra), TSIG and SIG(0), a `resolv.conf` stub\n  resolver, `lookup` and `lookup_host`.\n- **Server** — a long-running poll-loop `Server`, `ServeMux`,\n  `ResponseWriter` handlers, a worker pool, TCP answer streaming and TSIG.\n- **Transfers** — AXFR/IXFR client and server, NOTIFY, dynamic UPDATE\n  builders.\n- **DNSSEC** — RRSIG verification (Ed25519, ECDSA P-256/P-384, RSA),\n  Ed25519 signing and key generation, NSEC/NSEC3 hashing and matching;\n  fixed-width P-256/P-384 verifiers that beat Go's `crypto/ecdsa`.\n\nThe full reference, including every divergence from miekg/dns, is in\n[docs/API.md](docs/API.md).\n\n## Try a query\n\nWith Blood 0.0.27 and a native Clang toolchain, `bdig` is a small dig-like\nCLI built on the client (the design is in\n[docs/plans/2026-12-30-dig-tool-design.md](docs/plans/2026-12-30-dig-tool-design.md)):\n\n```sh\nmkdir -p bin\nblood build dig.main -o bin/dig\nbin/dig @1.1.1.1 example.org A\nbin/dig @8.8.8.8 +dnssec +short example.org DNSKEY\n```\n\n`@server` defaults to port 53; with no `@server` the first nameserver in\n`/etc/resolv.conf` is used. Flags: `+tcp`, `+dnssec`, `+norecurse`, `+cd`,\n`+cookie`, `+nsid`, `+short`, and `+all`/`+noall` with `+question`,\n`+answer`, `+authority`, `+additional`, `+stats` (and their `+no...`\nforms). It exits 0 on any reply, 1 on a network error and 2 on usage.\n\nThe same binary runs scripted checks against live resolvers:\n\n```sh\nbin/dig --check tools/dig/checks.txt\n```\n\nEach line is `[@server] [flags...] [type] name [expectations...]`, with\nexpectations such as `rcode=NOERROR`, `answers>=1`, `has=A`, `has_do=1`,\n`ra=0`, `transport=TCP`, `nsid=1`, `elapsed_ms<=1000`; see\n[docs/TESTING.md](docs/TESTING.md). `make integration` runs the file\nagainst 1.1.1.1 and 8.8.8.8.\n\nThe `lookup` example is a smaller A-only client:\n\n```sh\nblood build lookup.main -o bin/lookup\nbin/lookup 1.1.1.1:53 example.org\n```\n\nReplace the endpoint with your resolver's address. For IPv6 include brackets\naround the IP, e.g. `[::1]:53`. The example prints A addresses to stdout and\nthe response code, transport and elapsed nanoseconds to stderr. It exits 1\nfor a negative or empty answer.\n\n## Use from another Blood application\n\nFor local development, put the library and your app in the same Blood\nworkspace. Copy the library's `package.blood`, source files (`dns.blood`,\n`util.blood` and the `wire/`, `zone/`, `client/`, `serve/`, `dnssec/`,\n`crypto/`, `rr/` directories) into a member named `dns/`. Do not copy the\nrepository's workspace manifest, examples, or interop test program into\nthat member. (Each release also ships a `dns-<version>.tar.gz` with\nexactly those files.)\n\n```blood\n// workspace.blood at the common parent\nWorkspace { members: [\"dns\", \"app\"] }\n```\n\n```blood\n// app/package.blood\nPackage {\n    name: \"app\"\n    entry: \"app.main\"\n    deps: [Dep { name: \"dns\", caps: [.Net, .Clock, .Random] }]\n}\n```\n\n```blood\nnamespace app\n\npub fn main() fails { std.sys.IoError, std.Malformed, dns.Error } {\n    provide { std.sys.Host } {\n        let resolver = std.sys.SocketAddr.parse(\"1.1.1.1:53\")?\n        let client = dns.Client { timeout_ms: 3000 }\n        let result = client.lookup(resolver,\"example.org\",dns.A)?\n        let reply = result.message\n        if reply.rcode() == dns.NOERROR {\n            for ip in reply.addresses() { std.sys.Stdio.write_out(\"$ip\\n\")? }\n        }\n    }\n}\n```\n\n## Documentation\n\n- [docs/API.md](docs/API.md) — full API reference and the miekg/dns API map\n- [docs/TESTING.md](docs/TESTING.md) — how the library is verified, and the benchmarks\n- [docs/PLAN.md](docs/PLAN.md) — design and implementation notes\n- [AGENTS.md](AGENTS.md) — guidance for coding agents working in this repo\n- [CHANGELOG.md](CHANGELOG.md) — releases\n\n## Verification\n\n```sh\nmake test        # Blood unit tests, no external DNS service\nmake interop     # build the Blood peer, run Go loopback tests\nmake check       # both suites, type checking, lint, lookup and dig builds\nmake integration # live resolver checks against 1.1.1.1 and 8.8.8.8 (network)\nmake fuzz        # longer fuzz runs: DNS_FUZZ_N cases, 300000 by default\nmake bench       # Blood benchmarks, then miekg's on the same inputs\n```\n\n`make check` is the gate: Blood unit tests, the Go interop suite against\nmiekg/dns v1.1.57 (round-trips, client and server behavior, fuzz-style\ncomparisons, and the API map held to the source), type checking, lint and\nthe example and dig builds. The Go harness needs Go 1.23+. `make\nintegration` is not part of `make check` because it needs outbound\nnetwork; what each suite covers is described in\n[docs/TESTING.md](docs/TESTING.md).\n\n## Benchmarks\n\nMedians of three interleaved runs on an Apple M4 (macOS, arm64), blood 0.0.27\n(`-O3`, `--warmup-ms 1500`) and Go 1.26.1. Blood's column is the median,\nmiekg's `ns/op`; individual runs can still vary if macOS schedules a short run\nonto an efficiency core.\n\n| Operation             | Blood (ns) | miekg (ns), same machine | vs miekg    |\n| --------------------- | ---------: | -----------------------: | ----------: |\n| pack, compressed      |        468 |                      920 | 49% faster  |\n| pack, uncompressed    |        380 |                      745 | 49% faster  |\n| unpack                |        842 |                     1585 | 47% faster  |\n| zone parse, 86 RRs    |      19300 |                    42700 | 55% faster  |\n| sign, Ed25519         |       9350 |                    15000 | 38% faster  |\n| verify, Ed25519       |      18100 |                    31200 | 42% faster  |\n| verify, ECDSA P-256   |      26000 |                    38600 | 33% faster  |\n| verify, ECDSA P-384   |      91400 |                   341600 | 73% faster  |\n| verify, RSA 2048      |      15000 |                    24400 | 39% faster  |\n\n## Scope\n\nThis is not a full port of miekg/dns. It does not implement recursive\nresolution, caching, RSA or ECDSA signing, chain validation, DoT or DoH.\nUse a trusted resolver; plain DNS is not authenticated.\n\n## License\n\nMIT — see [LICENSE](LICENSE). blood-dns follows the API and behavior of\n[miekg/dns](https://github.com/miekg/dns) (BSD 3-Clause); see\n[NOTICE](NOTICE) for upstream attribution.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "ebastos/blood-dns/bench",
+    "ebastos/blood-dns/interop"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

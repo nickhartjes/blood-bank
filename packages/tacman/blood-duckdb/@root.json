@@ -1,0 +1,56 @@
+{
+  "key": "tacman/blood-duckdb",
+  "owner": "tacman",
+  "repo": "blood-duckdb",
+  "path": "",
+  "repo_id": 1518693542,
+  "first_party": false,
+  "name": "duckdb",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "DuckDB adapter for Blood's sql.Db (in-memory or file; query JSON, CSV and Parquet with SQL)",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "40470a7f28e11d3c7a3d6042302f369f084d73bc",
+  "latest_commit": 1798667792,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# duckdb for Blood\n\nA [DuckDB](https://duckdb.org) adapter for [Blood](https://github.com/anomalyco/blood)'s `sql` package. It\nprovides `sql.Db`, so `sql.query_as`, `sql.query_one`, `sql.exec`, `sql.returning_*`, `sql.tx` and\n`sql.migrate` work on DuckDB just as they do on `sql.sqlite` and `sql.pg`.\n\nDuckDB is an in-process analytical database: like SQLite it runs inside your program, in memory or in one\nfile, but it is built for scans, aggregates and joins over many rows, and it reads JSON, CSV and Parquet\nfiles directly with SQL.\n\nStatus: early (0.1). Tested with Blood 0.0.28 and DuckDB 2.0.1 on macOS (Apple silicon).\n\n## Read JSON files with SQL\n\n```blood\n@derive(Eq, Show, sql.Row)\npriv struct Log {\n    priv level: str,\n    priv log: str,\n}\n\npub fn main() fails { std.sys.IoError, sql.Error } {\n    provide { std.sys.Host, duckdb.Sys } {\n        let dir = \"/srv/logs\"\n        provide { duckdb.Open(\":memory:\", allow_dirs: [dir]) } {\n            let logs = sql.query_as<Log>(\"SELECT level, log FROM read_json(?)\", [sql.text(\"/srv/logs/logs.json\")])?\n            sql.exec_script(\"COPY (SELECT * FROM '/srv/logs/logs.json') TO '/srv/logs/logs.parquet' (COMPRESSION zstd)\")?\n        }\n    }\n}\n```\n\nThe full program is [`examples/json_to_parquet.blood`](examples/json_to_parquet.blood):\n\n```sh\nblood run duckdb_examples.main            # uses $TMPDIR/blood-duckdb-demo\nblood run duckdb_examples.main -- /abs/dir\n```\n\n```\nDuckDB v2.0.1, reading /tmp/blood-duckdb-demo/logs.json\n  info: log text\n  warn: log text 2\n  info: log text 3\n  2 × info\n  1 × warn\nwrote 3 rows to /tmp/blood-duckdb-demo/logs.parquet\nreading /etc/hosts: refused\n```\n\n## Install\n\nYou need libduckdb. On macOS: `brew install duckdb`. On Linux, unpack `libduckdb-linux-*.zip` from\n[DuckDB's releases](https://github.com/duckdb/duckdb/releases) into `/usr/local/lib`.\n\n```sh\nblood pkg add github:tacman/blood-duckdb@v0.1.0 --name duckdb --caps Clock,Fs --allow-ffi\nblood pkg add sql --caps Clock\n```\n\nThat gives `package.blood`:\n\n```blood\ndeps: [\n    Dep { name: \"duckdb\", source: .Git { url: \"https://github.com/tacman/blood-duckdb.git\", tag: \"v0.1.0\" }, caps: [.Clock, .Fs], allow_ffi: true }\n    Dep { name: \"sql\", source: .Blood, caps: [.Clock] }\n]\n```\n\nAdd `sql` too, since your code calls `sql.query_as` and the rest directly. The package's only unsafe code\nis the C shim in `shim/duckdb_shim.c`, which is why it needs `allow_ffi`. Blood code holds no raw\npointers.\n\n## Layers\n\nEvery layer provides `sql.Db` and `duckdb.Engine`, and needs `duckdb.Sys` (the C binding) beside it.\nBlood lets only `main` or a test provide a C service, so provide both there. Helper functions then ask for\n`needs { sql.Db }` (and `duckdb.Engine` if they use it).\n\n| Layer | What it opens |\n|---|---|\n| `duckdb.Memory` | A private in-memory database (DuckDB's `:memory:`). No files, no network. |\n| `duckdb.MemoryWith(threads:, stmt_cache:, migrations:)` | The same, with options and `sql.migrate` migrations applied first. |\n| `duckdb.Open(path, read_only:, threads:, allow_dirs:, stmt_cache:, migrations:)` | A database file (created if missing), or `\":memory:\"`. Needs `std.sys.Fs`. |\n\n```blood\nprovide { duckdb.Sys, duckdb.Memory } {\n    sql.exec_script(\"CREATE TABLE t(n INTEGER)\")?\n    let _ = sql.exec(\"INSERT INTO t VALUES (?), (?)\", [sql.int(1), sql.int(2)])?\n    assert sql.scalar<i64>(\"SELECT sum(n) FROM t\", [])? == 3\n}\n```\n\n`duckdb.Engine` adds:\n\n- `append(table, rows)`: bulk load with DuckDB's Appender, much faster than `INSERT`. All or nothing.\n- `last_error()`: DuckDB's message for the most recent failure. `sql.Error` carries only the kind.\n\n`duckdb.library_version()` returns the linked libduckdb version, such as `v2.0.1`.\n\n## Files and the network\n\nDuckDB can read and write files and URLs from SQL. This adapter turns that off: it sets\n`enable_external_access = false`, turns off extension autoload, autoinstall and community extensions,\nand then sets `lock_configuration = true`, so SQL cannot turn any of it back on.\n\n`Open(..., allow_dirs: [...])` lets SQL read and write files in the listed folders (`read_json`,\n`read_csv`, `read_parquet`, `COPY ... TO`) and nowhere else. Since `Open` needs `std.sys.Fs`, a program\nmust hold file access to use it. Network reads (`httpfs`) are not available.\n\n## Values\n\n| DuckDB | `sql.Val` |\n|---|---|\n| `NULL` | `Null` |\n| `BOOLEAN` | `Bool` |\n| `TINYINT` ... `BIGINT`, `UTINYINT` ... `UINTEGER` | `Int` |\n| `UBIGINT`, `HUGEINT`, `UHUGEINT` | `Int` when the value fits in i64, otherwise exact decimal `Text` |\n| `FLOAT`, `DOUBLE` | `Real` |\n| `VARCHAR` | `Text` |\n| `BLOB` | `Bytes` |\n| `DECIMAL` | exact `Text`, such as `\"12.50\"` |\n| `DATE`, `TIME`, `TIMESTAMP*`, `INTERVAL` | `Text` in DuckDB's own format, such as `\"2026-12-30 16:20:01.25\"` |\n| `UUID`, `ENUM` | `Text` |\n| `LIST`, `STRUCT`, `MAP`, `ARRAY`, `UNION` | not decoded: the row fails `Decode`. Cast it in SQL (`::VARCHAR`, `to_json(...)`) |\n\n`sum()` of an integer column returns `HUGEINT` in DuckDB, so the i64 rule above lets\n`sql.scalar<i64>(\"SELECT sum(n) ...\")` work.\n\nParameters bind as their own types. `?`, `?1` and `$1` placeholders all work. `Ext` values tagged\n`Dialect.Duckdb` bind as text and DuckDB casts them.\n\n## Transactions\n\n`sql.tx`, `sql.tx_write` and `sql.Db.begin(mode)` work. `TxMode.ReadOnly` runs `BEGIN TRANSACTION READ\nONLY`. The other modes all run `BEGIN TRANSACTION`, since DuckDB has one kind.\n\nDuckDB has no savepoints, so transactions cannot nest. A nested `sql.tx` under `sql.InTx` fails\n`sql.Error.Usage`, and the outer transaction rolls back. Running helpers flat inside one transaction with\n`sql.InTx(tx.id())` works.\n\nEach layer holds one DuckDB connection. A transaction owns it from `begin` to `commit` or `rollback`: other\ncalls made meanwhile without the transaction's ID fail `sql.Error.Busy` rather than waiting.\n\n## Errors\n\n| DuckDB | `sql.Error` |\n|---|---|\n| unique or primary key | `UniqueViolation` |\n| foreign key | `ForeignKeyViolation` |\n| `NOT NULL`, `CHECK` | `Constraint` |\n| parser | `Syntax { at: 0 }` |\n| write conflict between transactions | `Busy` |\n| interrupted | `Timeout` |\n| unknown table or column, refused file access, wrong parameter count, nested transaction | `Usage` |\n| failed `COMMIT` | `Transaction` |\n| connection and I/O | `Connection` |\n\n## Build and test\n\n```sh\nblood test                 # Blood tests, against an in-memory DuckDB\nshim/test/run.sh           # the C shim's own tests\n```\n\n`include_dirs` must stay inside the package, so `vendor/include/duckdb.h` is a copy of DuckDB 2.0.1's\nheader. The shim uses only the stable C API, so newer 2.x libraries work with it.\n\nOn macOS the linker may warn that Homebrew's libduckdb was built for a newer macOS. The warning is\nharmless.\n\n## Licence\n\nMIT, like DuckDB and Blood. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "tacman/blood-duckdb/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

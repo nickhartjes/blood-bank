@@ -1,0 +1,68 @@
+{
+  "key": "faolain/blood-libp2p/pkg/ice",
+  "owner": "Faolain",
+  "repo": "blood-libp2p",
+  "path": "pkg/ice",
+  "repo_id": 1517378521,
+  "first_party": false,
+  "name": "p2p.ice",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "p2p.multi",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.proto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "libp2p in Blood, tested against go-libp2p, rust-libp2p and js-libp2p",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "22b359f64dfbac7bf3e9743c0d4825b2507c43ac",
+  "latest_commit": 1798708191,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/ice/README.md",
+  "readme": "# p2p.ice\n\nICE (RFC 8445) with trickling (RFC 8838) for one data component over UDP, the STUN it needs (RFC 8489), and a client for TURN (RFC 8656). It finds a path between two peers that may both sit behind a NAT. It does no I/O and reads no clock.\n\n```blood\nlet a = p2p.ice.Agent.new(p2p.ice.Config { controlling: true }, [Base { socket, addr }], stun_servers, seed, now)\n// Tell the peer a.ufrag() and a.pwd(), and every Candidate event as it comes. Then what the peer says:\na.set_remote(ufrag, pwd, lite, now)\na.add_remote(candidate, now)\na.receive(datagram, socket, from, now)       // STUN only\nwhile a.transmit() is .Some(packet) { /* send it on packet.route */ }\nwhile a.poll() is .Some(event) { /* Candidate, Heard, Selected, Quiet, Lost */ }\n```\n\nRules for the caller:\n\n- `Heard` names an address from which the peer has checked us. Its data may come from there before `Selected`.\n- Once `controlling` has chosen a path it keeps it while it works. The other side follows its peer. So `Selected` can come again on both sides.\n- `Lost` ends it all, when the peer's consent (RFC 7675) has run out: 30 seconds after its last answer.\n- A `Check` packet goes to an address that the peer named. The agent limits their number for one peer. A program with many peers must limit them in all, and may drop any: a dropped check counts as lost.\n\n## When a path dies\n\n- **It is noticed 2.5 seconds after a check without an answer.** Without traffic, that check may be 5 seconds away. `a.doubt(now)`, for when data should have been confirmed and wasn't, has the path checked at once, and `a.alive(now)` says that data came. `a.is_sound(now)` tells whether the last check was answered in time.\n- **Then every other pair is checked anew**, on both sides, and `controlling` nominates one that works. That needs nothing from the peer's program. If none has answered after a second, `Quiet` says so once, and the search goes on.\n- **A restart** (RFC 8445 §9) is `a.restart(bases, servers, seed, now)`: another agent with a name, a password and candidates of its own, and the same role. Exchange both as at first. Keep the old agent going until the new one has `Selected`, then drop it, and with it all that was signed with its passwords. A restart that fails so changes nothing.\n- `a.drop_relay(addr, now)` takes back an address of `add_relay`. `Relay.renew` asks the server at once whether it still knows us.\n\n## TURN\n\nA `Relay` borrows an address at a TURN server, for peers between whom nothing direct works, such as two behind NATs that take a new port for every destination.\n\n```blood\nlet r = p2p.ice.Relay.new(TurnServer { addr, user, password, via }, seed, now)\nr.receive(datagram, now)                     // what comes from the server. False: it is for the agent\nwhile r.transmit() is .Some(datagram) { /* send it to the server */ }\nwhile r.poll() is .Some(event) { /* Ready { addr, outside }, Data { from, bytes }, Failed(why) */ }\nr.send(peer, bytes, now)                     // leaves from the borrowed address\n```\n\nAfter `Ready`, `a.add_relay(addr, socket, outside, now)` has the agent use the address like a socket: what it wants sent from `addr` goes to `r.send`, and `Data` comes back as `a.receive(bytes, addr, from, now)`. After `Selected` there, `r.bind(remote, now)` saves 32 bytes a datagram. `r.leave(now)` gives the address back.\n\n- **A direct path wins.** The other side of a call may choose, though, and has its own rules. Ours waits a second before it settles for a relayed path.\n- **Whoever runs the server** sees who talks to whom, and may drop or delay anything. It can't read what is said, since DTLS runs end to end.\n- **What it sends isn't trusted.** Answers count only with our password's signature, data only from hosts that we have sent to. One `Relay` keeps at most 64 hosts, 64 channels and 64 waiting datagrams, four for each host.\n- **Passwords** are used in the MD5 form of older servers or with SHA-256, whichever the server names. A server whose nonce says that it takes SHA-256 is held to that (RFC 8489 §9.2.1). MD5 is what that protocol has; a password for TURN should be good for nothing else.\n- **Over TCP or TLS** (`via`) the program owns the stream, and TLS. It appends what comes to a buffer and calls `r.take(buffer, now)`, which answers how many bytes to drop from its front, and it writes everything from `transmit` in order. `r.lose()` says that the stream has broken. A `Relay` lives as long as its stream. It holds at most 256 KiB for a slow one, and drops data beyond that. Nonsense on the stream ends it with `Failed(Broken)`, since nobody can tell where the next message begins. Between server and peer it is UDP as ever.\n- `add_relay` takes a last argument, `behind`, by which addresses over a stream count less than others.\n- A server's word that another one should be asked (error 300) counts as a refusal.\n- `TurnBench` is a server in memory, for tests of programs with a `Relay`.\n\n## Against misuse\n\nA peer could name addresses of others to have us send to them. So only 16 remote candidates count, checks are paced, and each pair gets a few. `may_check` lets through public addresses only, unless `private_addrs` is set, never multicast, and no port of a system service but 80 and 443. STUN servers are asked only if the program names some.\n\n## What it leaves out\n\nTCP candidates, TCP from a TURN server to the peer (RFC 6062), several components, and names ending in `.local`, with which browsers hide their addresses. A peer behind one is still found, since it checks us.\n\n## Origin\n\nA port of the `ice` package of [blood-rtc](https://github.com/CapacityLove/blood-rtc) (MIT, see `LICENSE-THIRD-PARTY`), written anew. What differs:\n\n- UDP only. The original also has TCP, a data path of its own and a state for a silent peer. Restarts are written from the RFCs.\n- `may_check` decides where checks may go. The original asks its driver about each address.\n- At most 16 candidates from signaling instead of 64, checks at least 50 ms apart instead of 20, and one pause of 300 ms before a working path is chosen, whatever its kind.\n- `Heard` is new.\n- The TURN client is not a port, but written from the RFCs.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "faolain/blood-libp2p/pkg/engines",
+    "faolain/blood-libp2p/pkg/homepunch",
+    "faolain/blood-libp2p/pkg/webrtc",
+    "faolain/blood-libp2p/pkg/webrtc_peer"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

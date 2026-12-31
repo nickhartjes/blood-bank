@@ -1,0 +1,43 @@
+{
+  "key": "antonarhipov/plasma",
+  "owner": "antonarhipov",
+  "repo": "plasma",
+  "path": "",
+  "repo_id": 1517987742,
+  "first_party": false,
+  "name": "plasma",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A constraint solver for planning problems (shift scheduling, school timetabling, routing) in the Blood language, modelled on Timefold Solver CE",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "4d76d47c635690f5b91d42d83a1ae1d92dab9700",
+  "latest_commit": 1798658221,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\"docs/logo/plasma.svg\" width=\"160\" alt=\"Plasma logo: a core with five parallel tilted rings inside a circle\"></p>\n\n# Plasma\n\nA constraint solver for planning problems (shift scheduling, school timetabling, vehicle\nrouting) written in [Blood](https://blood-lang.org/). You describe what a good plan looks\nlike; Plasma searches for one. It reproduces the core of\n[Timefold Solver](https://github.com/TimefoldAI/timefold-solver) Community Edition: planning\nentities and variables, incremental Constraint Streams, construction heuristics, local search,\nexhaustive search and score explanation.\n\nWebsite: [antonarhipov.com/plasma](https://antonarhipov.com/plasma/).\n\nStatus: early, pre-1.0, on a pre-alpha language (Blood 0.0.25).\n\n## Install\n\nBlood has no package registry; libraries are Git tags. In your package:\n\n```sh\nblood pkg add github:antonarhipov/plasma@v0.1.0 --caps .Scheduler\nblood pkg lock\n```\n\nPin the toolchain Plasma is built with, `toolchain: \"0.0.25\"`, in your `package.blood`.\n`.Scheduler` is the only host access Plasma asks for (`SolverManager` runs jobs on the task\npool); it never touches files, network, clock or environment. Or start from\n[`templates/quickstart`](templates/quickstart), a complete package with tests.\n\n## A taste\n\nA school timetable: lessons get a timeslot and a room, and no room, teacher or grade is double\nbooked. From the [quickstart](templates/quickstart/timetable.blood):\n\n```blood\npub fn model(s: School) -> plasma.Model<School> {\n    let m = plasma.Model.new<School>()\n    let _ = m.entity(\"Lesson\", s.lesson_subject.len())\n    let _ = m.fact(\"Timeslot\", s.timeslots.len())\n    let _ = m.fact(\"Room\", s.rooms.len())\n    let _ = m.var(\"timeslot\", LESSON, TIMESLOT)\n    let _ = m.var(\"room\", LESSON, ROOM)\n    m\n}\n\nfn timeslot(s: plasma.Sol<School>, t: plasma.Tuple) -> i64 { s.val(V_TIMESLOT, t.a()) }\nfn room(s: plasma.Sol<School>, t: plasma.Tuple) -> i64 { s.val(V_ROOM, t.a()) }\nfn teacher(s: plasma.Sol<School>, t: plasma.Tuple) -> i64 { s.facts.lesson_teacher[t.a().to_u64()] }\n\npub fn constraints() -> plasma.Network<School> {\n    let n = plasma.Network.new<School>(.HardSoft)\n    let same_slot = plasma.Joiner.equal(timeslot, timeslot)\n    let rc = n.for_each_unique_pair(LESSON, [same_slot, plasma.Joiner.equal(room, room)])\n    let _ = n.penalize(rc, \"Room conflict\", plasma.Score.hard_soft(1, 0))\n    let tc = n.for_each_unique_pair(LESSON, [same_slot, plasma.Joiner.equal(teacher, teacher)])\n    let _ = n.penalize(tc, \"Teacher conflict\", plasma.Score.hard_soft(1, 0))\n    n\n}\n\npub fn main() needs { std.sys.Stdio } {\n    let f = school()\n    let m = model(f)\n    let s = plasma.Sol.new(m, move f)\n    let cfg = plasma.SolverConfig<School> { term: plasma.Termination.spent_seconds(2) }\n    let r = plasma.solve(move m, move s, constraints(), cfg)\n    let _ = std.sys.Stdio.write_out(\"${r.score.to_text()}\\n${r.calc.summary(3)}\") ?? ()\n}\n```\n\n## Documentation\n\n- [Guide](docs/guide.md): install, a first solver, modelling, constraints, solving, explaining\n  and testing scores, live and parallel solving, coming from Timefold, troubleshooting.\n- [API reference](docs/api.md): every public function and type, generated from the source\n  (`python3 -I docs/gen_api.py`).\n- For AI agents: [`llms.txt`](llms.txt) is the index, and [`skills/plasma`](skills/plasma/SKILL.md)\n  is a skill to load (or copy into your project's skills folder) before writing code that uses\n  Plasma.\n- Examples: [a realistic school week](examples/timetable.blood) (curriculum for twelve classes,\n  specialist rooms, double lessons, part-time staff, pinned tutor periods;\n  `blood run --release plasma.examples.timetable.main -- 30 7A`),\n  [school timetabling](examples/school.blood) (the Timefold quickstart's constraints),\n  [employee scheduling](examples/employees.blood), [vehicle routing](examples/vrp.blood).\n- [Parity with Timefold](docs/parity.md): with the same seed and a step limit, Plasma ends on\n  the same solution as Timefold 2.9.0.\n\n## Performance\n\nSpeed, on the same search as Timefold (both make the same moves and reach the same score), from\nthe [latest report](bench/reports/2026-12-30-speed.md): even on school timetabling, 3.1x faster\non employee scheduling, 1.38x slower on vehicle routing. Memory, from the\n[memory report](bench/reports/2026-12-30-memory.md): 2.4 to 9.6 MB per solve against Timefold's\n256 to 319 MB at its smallest workable heap (about 560 MB at default settings). Reports live in\n[bench/reports](bench/reports); `bench/compare.sh` and `bench/memory.sh` produce new ones, and\n[docs/benchmarks.md](docs/benchmarks.md) has the method and older runs.\n\n## Working on it\n\nThe repository is a Blood workspace: the root package is the library (`src/`), and\n`examples/` and `bench/` are member packages with the programs. `bench/java` holds the Timefold\nside of the benchmarks.\n\n```\nblood test                                    # all tests (differential checks against easy scores)\nblood run --release plasma.bench.main -- 10   # school timetabling benchmark\n```\n\nThe project uses spec-driven skills and [beans](https://github.com/hmans/beans) for tracking;\nsee [CLAUDE.md](CLAUDE.md).\n\n## Acknowledgements and prior art\n\nThe name: plasma is the part of blood that carries everything else, and this library is the\npart of a planning app that carries the constraints. It started out as \"bloodfold\"; the\ncurrent name drops the echo of Timefold's, while the credit below stays.\n\nPlasma follows the design of [Timefold Solver](https://github.com/TimefoldAI/timefold-solver)\nand its predecessor [OptaPlanner](https://www.optaplanner.org/) (both Apache-2.0); it is not\naffiliated with or endorsed by Timefold. Timefold Community Edition 2.8.0 and 2.9.0 was the\nreference for behaviour, and the parts that must draw the same random numbers as Timefold (move\nselection, sublist, pillar and k-opt moves) are ports of its Apache-2.0 code; [NOTICE](NOTICE)\nlists the files. The Enterprise Edition was not consulted. The algorithms come from the literature:\n\n- Late Acceptance: E. K. Burke, Y. Bykov, \"The late acceptance hill-climbing heuristic\", EJOR 2017.\n- Diversified Late Acceptance: M. Namazi, C. Sanderson, M. A. H. Newton, A. Sattar, \"Diversified Late Acceptance Search\", AI 2018.\n- Tabu Search: F. Glover, \"Tabu Search—Part I\", ORSA Journal on Computing, 1989.\n- Simulated Annealing: S. Kirkpatrick, C. D. Gelatt, M. P. Vecchi, Science, 1983.\n- Great Deluge: G. Dueck, \"New optimization heuristics: the great deluge algorithm and the record-to-record travel\", J. Comp. Phys., 1993.\n- Step Counting Hill Climbing: Y. Bykov, S. Petrovic, \"A step counting hill climbing algorithm applied to university examination timetabling\", J. Scheduling, 2016.\n- Ruin and recreate: G. Schrimpf, J. Schneider, H. Stamm-Wilbrandt, G. Dueck, \"Record breaking optimization results using the ruin and recreate principle\", J. Comp. Phys., 2000.\n- Incremental matching network: C. Forgy, \"Rete: A fast algorithm for the many pattern/many object pattern match problem\", AI 1982.\n\n## License\n\nApache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The agent skills in\n`.agents/skills` come from [antonarhipov/agentskills](https://github.com/antonarhipov/agentskills);\n`05-playwright` carries its own Apache-2.0 licence and NOTICE (it derives from Microsoft's\nplaywright-cli).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "antonarhipov/plasma/bench",
+    "antonarhipov/plasma/examples",
+    "antonarhipov/plasma/templates/quickstart"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

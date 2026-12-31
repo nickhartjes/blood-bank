@@ -1,0 +1,147 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-q4",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-q4",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "q4",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "forward",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "weights",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "quant",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "arch",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "recurrent",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "q4_ple",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "q4moe",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "attention",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A local model server written from the ground up in Blood. Runs GGUF models on CPU or NVIDIA GPU, and includes a manager that swaps other model servers on one card.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference"
+  ],
+  "default_branch": "main",
+  "latest_sha": "af2e957d07cc75cd6e00a43d633b02c557ab6344",
+  "latest_commit": 1798701023,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-q4/README.md",
+  "readme": "# eng-q4\n\nThe Qwen4Exp model put together from its pieces (`eng-arch/SPEC.md` build items 1, 10 and 11).\n\n- `q4.bind(arch, Files { first, second, addon })` turns the mapped files into named matrix\n  views. Every large tensor stays as stored, a `quant.Matrix` over the mapping; small F32\n  tensors (norms, convolution taps, decay terms) are decoded. `arch` comes from `arch.describe`\n  for one file or `arch.split` for the two shards.\n- `q4.State.new(model, slots)` holds what one sequence keeps between tokens: recurrent state or\n  keys and values per cache slot, the n-gram window, scratch.\n- `model.start(tokens)` gives the four-stream residual; `model.block(mut state, phys, slot,\n  tokens, mut x, workers)` runs one block on a run of tokens: n-gram embedding where the block\n  has one, attention mixer, recurrent or indexed attention, injection, feed-forward mixer,\n  experts, injection. `model.logits(mut state, x, mut out, workers)` is the output head.\n- `model.eval(mut state, tokens, workers)` runs every block once and returns the last logits.\n  `model.hidden(...)` returns every token's finished residual instead, and\n  `model.embedding(token, mut out)` one unscaled embedding row. `state.clone()` is a snapshot to\n  replay from.\n- `q4.bind_loop(arch.loop_plan(arch, addon, passes)?, files)` binds the loop add-on for two or\n  more passes. `model.looped(loop, mut state, tokens, workers)` is `eval` with the core blocks\n  repeated: `model.enter` makes each extra pass's starting residual, `model.steer` applies the\n  cross-pass mixer before the blocks that have one, and `loop.slot` gives every repeat its own\n  cache slot. `State.new(model, loop.slots)`.\n\nThe pieces are `q4moe` (mixer, experts, head), `recurrent`, `attention` and `q4_ple`, all taking\nweights through `forward.Mat`.\n\n## Checked\n\n`blood check . && blood lint . && blood test .` Against llama.cpp 4066b9d with the loop patch on\nthe fabricated `models/ref-qwen4/tiny.gguf` (64 wide, 4 streams, 4 blocks), plain mode: the\nresidual after every block for a 16-token prefill (largest difference 3.1e-6), all 16 rows of\nlogits (1.5e-6), and the same logits fed one token a call (9.5e-7). Without the folder the tests\nprint a skip note.\n\nTwo and three passes against the `loop2` and `loop3` dumps: each entry residual, the mixer\nbefore block 3 on each pass, the residual after every slot (largest difference 8.5e-6), all\nprefill logits (3.8e-6) and decode logits through `looped` (2.7e-6). Two mutations each fail\nthese tests: using plane 0 on every pass, and letting a repeat share the first pass's slot.\n\nThe quantised fixture `models/ref-qwen4/quant/tiny.gguf` (IQ3_S, IQ4_XS, Q4_K, Q8_0, Q6_K,\nIQ4_NL, BF16), left quantised in the mapping, against llama.cpp's dumps for the decoded copy\nin `exact/`: plain, two and three passes, prefill and decode, largest difference 1.1e-5.\n\n`bind` checks every tensor it binds against the sizes in the header settings and names the\nfirst one that is missing or misshapen. With `Q4_FIRST`, `Q4_SECOND` and `Q4_LOOP` set to the\ntwo Qwen4-35B shards and the loop add-on, one test binds the real model through `arch.split`\nwith `Files { decode: false }`, which reads no weight byte of the shards: 40 blocks, 4 streams\nof 2048, vocabulary 248320, and the loop plans for 2 and 3 passes (blocks 12..28, 56 and 72\nslots, omega 0). Of the 912 tensors, 882 are bound; the 30 left are block 40, the draft\n(NextN) block, which ordinary logits do not use.\n\n## Real weights\n\n`smoke_tests.blood` is the driver: `Q4_FIRST`, `Q4_SECOND`, `Q4_LOOP`, `Q4_IDS` (prompt token\nids), `Q4_PASSES`, `Q4_STEPS`, run with `BLOOD_TEST_TIMEOUT_MS=2400000 blood test . --release\n-k \"real weights\" --show-output`. It prints greedy ids, top-5 logits and seconds a step, and\nchecks that one token a call gives the prefill's logits. `Q4_TAPS=dir` compares each block's\nresidual with llama.cpp dumps in that folder.\n\nOne run each on the Qwen4-35B shards, CPU, 8 threads, an 8-id prompt and 8 greedy steps:\nplain 0.29 to 0.34 s a token, three passes 0.50 to 0.63 s; prefill equals decode exactly in\nboth. llama.cpp 4066b9d with the loop patch on the same files took 0.13 and 0.24 s.\n\nThe outputs do not equal llama.cpp's on these files, and are not expected to: with quantised\nweights llama.cpp also rounds the activations to 8 bits inside each dot product, and this\nengine keeps them as floats. On the tiny fixture llama.cpp differs from itself by 0.03 after\nblock 0 and 0.2 after block 3 between the quantised file and its decoded copy. On the real\nmodel the first greedy id agreed and the second did not (the prompt was arbitrary ids, with\nnear-tied candidates); each block, started from llama.cpp's own residual, came within 0.2 to\n3.4 percent relative RMS of llama.cpp's output, with none standing out. That is consistent\nwith rounding and does not prove the real-size graph exact.\n\n## Not done\n\n- LoopCD is written (`loop.omega`) and never run: the add-on's table is zero and no dump has it\n  on. Overriding passes or omega from main-model metadata or a command line is not wired.\n- One sequence per `State`; no truncation (recurrent state cannot be rewound; clone instead).\n\n## Blood limitations met\n\n- A function that returns a borrowed view (`from { f }`) cannot be called with a temporary or\n  local string among its arguments: lowering refuses with `BorrowedReturn` or `LenderKilled`.\n  `bind` therefore resolves each name to a copyable `arch.Location` first (`find`) and makes\n  the view from that (`view`).\n- An enum whose variants hold borrowed matrices could not be returned either, so the recurrent\n  and indexed weights live in two vectors with an index in each block.\n\nFor plain NextN verification on a state with one slot per target block, call\n`model.verify(mut state, ids, workers)?` with a nonempty batch. Use\n`v.hidden` for every residual row and `v.bytes()` for the rollback payload.\nImmediately call `state.keep(model, move v, k)?` for 0 through ids.len()\naccepted inputs. Full acceptance retains the live state. A shorter prefix\nrestores the selected recurrent matrices and convolution rows, undoes PLE\nring writes and truncates attention without copying KV or replaying tokens.\n\n## Matching llama.cpp on quantised files\n\n`Files { ggml: true }` binds the model with llama.cpp's arithmetic for quantised\nweights: each dot product rounds the activations to 8 bits first, as ggml does, and\nthe recurrent blocks use ggml's order of operations. The default (`false`) keeps full\nprecision and is what the oracle tests at 1e-4 use.\n\nOn the quantised fixture against llama.cpp's own dumps, the largest differences move\nfrom 0.031 to 6.0e-7 at block 0 and from 0.131 to 0.014 on the prefill logits. Later\nblocks do not reach 1e-6: a last-digit difference going into a block can tip an 8-bit\nrounding inside it, so the remaining gap is rounding noise that two builds of llama.cpp\nwould also show.\n\nOn the real model the switch does not bring the output closer to llama.cpp. Over four\nruns of 32 tokens fed llama.cpp's own choices, exact mode picked the same token 125 times\nof 128 and this mode 124. Exact is the default and the mode that gets tuned; this one\nstays as a diagnostic.\n\n## Real block shapes and long prompts\n\n`models/ref-qwen4/geom` is an F32 model with the real model's block shapes. q4 equals\nllama.cpp on it at 1e-4: plain, two and three passes, prefill and one token a call\n(largest difference seen 3.5e-6 on the 16-token runs). The loop case there is slow, so it runs\nonly with `Q4_GEOM=1` and `--timeout 300`.\n\nOn 2105 and on 4200 tokens the largest difference is 4.4e-5, at token 1810. That one is a jump in\nthe model, not an error: the per-layer embedding gate is\n`sigmoid(sign(s) * sqrt(max(|s|, 1e-6)))`, which steps from 0.49975 to 0.50025 as `s`\ncrosses zero, and at that token `s` is within 1e-6 of zero. Any two engines can land on\ndifferent sides. Expect a few of these in a long prompt, each fading within about\neight tokens.\n\nPast 2048 tokens the indexer keeps the 512 best-scoring groups of four tokens. Many\ngroups score exactly zero, and which of those stay is whatever `std::partial_sort`\nleaves in llama.cpp's CPU top-k. `attention.top_pools` follows the same walk, so the\nkept set is the same. llama.cpp on a GPU uses another top-k and may keep other tied\ngroups. The long test is gated because it takes minutes:\n`Q4_LONG=1 blood test eng-q4 --release -k \"4200 tokens\"` (`Q4_LONG=2` for the 4200-token run).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-model",
+    "jesposito/hemogoblin/engine/eng-q4-draft",
+    "jesposito/hemogoblin/engine/eng-q4-draft-gpu",
+    "jesposito/hemogoblin/engine/eng-q4-gpu"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

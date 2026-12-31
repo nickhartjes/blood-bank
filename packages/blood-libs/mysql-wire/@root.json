@@ -1,0 +1,47 @@
+{
+  "key": "blood-libs/mysql-wire",
+  "owner": "Blood-Libs",
+  "repo": "mysql-wire",
+  "path": "",
+  "repo_id": 1518947489,
+  "first_party": false,
+  "name": "mysql_wire",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) sans-I/O MySQL/MariaDB client-server binary & text wire codec: HandshakeV10, OK/ERR/EOF, ColumnDefinition41, zero-alloc Binary & Text ResultSets",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "database",
+    "mariadb",
+    "mysql",
+    "sans-io",
+    "wasm32",
+    "wire-protocol",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "abd4c1293fc5234ad1e30902dc4c19a575980b9b",
+  "latest_commit": 1798688576,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `mysql_wire`\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/mysql-wire@v0.1.0 --name mysql_wire` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nPure Blood (`v0.0.26`) sans-I/O binary and text codec for the **MySQL / MariaDB Client/Server\nProtocol v10**.\n\n- **Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies (`std` only).**\n- **100% portable:** runs identically on native LLVM, the BIR VM, and freestanding\n  `wasm32-unknown-unknown` with **0 host imports**.\n- **Zero-allocation streaming fast paths:** `@derive(Copy)` `Reader`, `PacketSlice`,\n  `HandshakeView`, `OkPacketView`, `ErrPacketView`, `EofPacket`, `ColumnDefinition41View`,\n  `TextRowRef`, and `BinaryRowCursor` decode packets and rows without allocating heap memory\n  (verified with `@budget(max_heap_allocs: 0)` tests).\n\n## Installation\n\nAdd `mysql_wire` as a dependency in your `package.blood`:\n\n```blood\nPackage {\n    name: \"my_app\"\n    version: \"0.1.0\"\n    src: \".\"\n    deps: [\n        Dep {\n            name: \"mysql_wire\"\n            git: \"https://github.com/Blood-Libs/mysql-wire\"\n            tag: \"v0.1.0\"\n            caps: []\n        }\n    ]\n}\n```\n\n## Quick Example\n\n```blood\nnamespace example\n\npub fn parse_session_packets(stream: [u8]) -> u64 fails { mysql_wire.MysqlError } {\n    let r: mysql_wire.Reader = mysql_wire.Reader.new(stream)\n\n    // 1. Decode Initial Handshake v10 frame (zero heap allocations)\n    let hs_pkt: mysql_wire.PacketSlice = mysql_wire.read_packet_slice(mut r)?\n    let hs: mysql_wire.HandshakeView =\n        mysql_wire.decode_handshake_view(hs_pkt.payload.slice(stream))?\n\n    // 2. Decode a ColumnDefinition41 frame\n    let col_pkt: mysql_wire.PacketSlice = mysql_wire.read_packet_slice(mut r)?\n    let col: mysql_wire.ColumnDefinition41View =\n        mysql_wire.decode_column_definition_41_view(col_pkt.payload.slice(stream))?\n\n    // 3. Stream a Binary ResultSet Row using column metadata (zero heap allocations)\n    let row_pkt: mysql_wire.PacketSlice = mysql_wire.read_packet_slice(mut r)?\n    let cur: mysql_wire.BinaryRowCursor =\n        mysql_wire.BinaryRowCursor.new(row_pkt.payload.slice(stream), 1u64)?\n    let val: mysql_wire.BinaryValueRef = cur.next_value(col.column_type, col.flags)?\n    cur.finish()?\n\n    let _ = val\n    hs.connection_id.to_u64()\n}\n```\n\n## Coverage & Parity vs `mysql_common`\n\n| Area | Feature | Status | Notes |\n|---|---|---|---|\n| Framing | 4-byte packet header (`u24_le` + `seq_id`) | Full | Zero-copy `PacketSlice` + `write_packet` |\n| Framing | Multi-packet split/reassembly (`0xFFFFFF` + 0B terminator) | Full | Contiguous `seq_id` + `max_allowed_packet` check |\n| Framing | Compressed protocol (zlib / zstd) | Out of scope (v0.1) | Sans-I/O plain wire protocol only in v0.1 |\n| Primitives | `lenenc_int`, `lenenc_str`, NUL strings, LE fixed ints/floats | Full | Strict rejection of `0xFB`/`0xFF` and truncation |\n| Bitmasks | `CapabilityFlags` (MySQL 8.0 + MariaDB ext), `StatusFlags`, `ColumnFlags` | Full | 64-bit `CapabilityFlags` combines standard + MariaDB |\n| Handshake | `HandshakePacket` (v10) & `HandshakeResponse41` | Full | All 3 auth modes, `connect_attrs`, zstd level |\n| Control | `OkPacket` (`0x00` / `0xFE`), `ErrPacket` (`0xFF`), `EofPacket` (`0xFE`) | Full | Includes `SessionStateChange` (all 6 tracker types) |\n| Commands | `ComQuery`, `ComInitDb`, `ComPing`, `ComQuit`, `ComStmtPrepare`, `ComStmtPrepareOk`, `ComStmtExecute`, `ComStmtClose` | Full | Client NULL-bitmap offset 0, `new_params_bound` 0/1 |\n| Auth | `AuthSwitchRequest`, `AuthSwitchResponse`, `AuthMoreData` | Full | Crypto scrambling (`sha1`/`sha2`/`rsa`) left to caller |\n| ResultSet | `ColumnDefinition41` (all 34 `ColumnType`s + optional defaults) | Full | Zero-copy `ColumnDefinition41View` + owned struct |\n| ResultSet | Text ResultSet Row (`0xFB` NULL + `lenenc_str`) | Full | Zero-copy `TextRowRef` + owned encode/decode |\n| ResultSet | Binary ResultSet Row (NULL-bitmap offset 2, all binary types) | Full | Signed/unsigned ints, floats, bytes, `DATE`/`DATETIME`/`TIME` |\n| Replication | Binlog event parsers (`COM_BINLOG_DUMP*`, row events) | Phase 2 | Not included in v0.1 wire core |\n\n## Known Limitations\n\n- **Compression & authentication cryptography:** zlib/zstd packet framing compression and auth\n  plugin password hashing (`mysql_native_password`, `caching_sha2_password`, `ed25519`, `parsec`)\n  are intentionally kept out of `mysql_wire` v0.1 to keep the core codec minimal and dependency-free.\n- **Replication binlog events:** MySQL binary log event decoding (`binlog` feature in\n  `mysql_common`) is deferred to a future release.\n- **MariaDB bulk execute:** `COM_STMT_BULK_EXECUTE` command discriminator is defined in `Command`,\n  while bulk parameter-array encoding/decoding is deferred to phase 2.\n\n## Verification\n\n```sh\nblood check\nblood lint\nblood test --engine vm\n```\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `mysql_common` 0.38.2 + `flate2` 1 using identical fixtures, identical FNV-1a 64-bit output checksums (`3364381918540626238`), ABBA interleaving, and `5×` liveness gates. Full harness and all 124 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 122-mysql-wire Benchmark Workload (MySQL 8.0 Wire Session Decode: Control, Metadata, Binary & Text ResultSets)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.141 ms/call | 0.186 ms/call | **Blood 1.32× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 1864 KiB | 2244 KiB | -17% |\n| **Native ELF binary** (stripped release) | 156.8 KiB | 327.8 KiB | -52% |\n| **Release build time** (cold) | 1.7s | 9.3s | 5.5× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 0.145 ms/call | 0.276 ms/call | **Blood 1.90× faster** |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 20.4 KiB / **8.1 KiB** | 61.0 KiB / 23.1 KiB | -65% gzip |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 14.1 KiB / **6.7 KiB** | 50.3 KiB / 22.1 KiB | -70% gzip |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=26 executed=26 passed=26 failed=0 skipped=0 refused=0` (1.43s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 1.32× faster natively** (`0.141 ms` vs `0.186 ms`) and **Blood is 1.90× faster in WASM32** (-70% `Oz` gz), with `0 unsafe`, `caps: []`, -52% native ELF, and -17% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## License & Credits\n\nLicensed under the **MIT License** (see [LICENSE](LICENSE)).\n\nProtocol behavior and wire edge cases were verified against the MySQL 8.0/8.4 Client/Server\nProtocol specification and studied alongside `blackbeam/rust_mysql_common` (`mysql_common`,\ndual-licensed MIT OR Apache-2.0). See [NOTICE.md](NOTICE.md) for full attribution.\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "key": "blood-libs/rdf-turtle",
+  "owner": "Blood-Libs",
+  "repo": "rdf-turtle",
+  "path": "",
+  "repo_id": 1518889736,
+  "first_party": false,
+  "name": "rdf_turtle",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) W3C RDF 1.1 Turtle, TriG, N-Triples, N-Quads, and RDF-star parser, RFC 3986 IRI resolver, and canonical serializer",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "n-triples",
+    "rdf",
+    "semantic-web",
+    "trig",
+    "turtle",
+    "wasm32",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "179dd9c15db308075f429d239517214cb568b4ad",
+  "latest_commit": 1798684449,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# `rdf_turtle` — Pure Blood W3C RDF 1.1 Turtle, TriG, N-Triples, N-Quads & RDF-star\n\n<!-- blood-libs:install:start -->\n> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/rdf-turtle@v0.1.0 --name rdf_turtle` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).\n<!-- blood-libs:install:end -->\n\nZero-dependency, `caps: []`, `0 unsafe`, freestanding `wasm32-unknown-unknown`-compatible parser, RFC 3986 / RFC 3987 IRI resolver, and canonical serializer for the W3C RDF 1.1 terse serialization family in **Blood `v0.0.26`**.\n\n## Highlights\n\n- **100% Pure Blood:** `caps: []`, `0 unsafe`, `0 extern service`, zero external dependencies (only `std`), zero disk/network I/O, `0` host imports on `wasm32-unknown-unknown`.\n- **Designed for Throughput:**\n  - Direct `[u8]` slice scanning with `const` 256-byte ASCII lookup tables and SIMD `std.bytes.find_byte*` fast paths for unescaped strings, IRIs, and `#` comments.\n  - Flat iterative nesting stack (`MAX_DEPTH = 128`) for `[ ... ]` blank node property lists and `( ... )` RDF collections — zero recursion overhead, exact `oxttl` emission order.\n  - Streaming borrow callbacks (`parse_turtle_each`, `parse_trig_each`, `parse_ntriples_each`, `parse_nquads_each`) reuse subject and predicate across `;` and `,` lists with zero clones.\n  - Hybrid prefix map: linear scan with length/first-byte filter up to 16 prefixes, upgrading automatically to HashDoS-safe `std.SecureMap` (SipHash-1-3).\n  - Zero-allocation built-in XSD literal variants (`string`, `boolean`, `integer`, `decimal`, `double`) and zero-allocation `a` (`rdf:type`) / `rdf:first` / `rdf:rest` / `rdf:nil` handling.\n\n## Installation\n\nAdd `rdf_turtle` to your `package.blood` (with `caps: []`):\n\n```blood\nPackage {\n    name: \"my_app\"\n    src: \".\"\n    caps: []\n    deps: [\n        Dep { name: \"rdf_turtle\", caps: [] }\n    ]\n}\n```\n\n## Quick Start\n\n### Parsing Turtle 1.1\n\n```blood\nnamespace example\n\npub fn count_people(doc: [u8]) -> u64 fails { rdf_turtle.RdfError } {\n    let count: u64 = 0u64\n    rdf_turtle.parse_turtle_each(doc, rdf_turtle.ParseOptions.default()) { _s, p, o =>\n        if p.iri == rdf_turtle.RDF_TYPE && o == rdf_turtle.Term.named_unchecked(\"http://schema.org/Person\") {\n            count += 1u64\n        }\n    }?\n    count\n}\n```\n\n### Parsing TriG 1.1, N-Triples, N-Quads & RDF-star\n\n```blood\nlet triples: Vec<rdf_turtle.Triple> = rdf_turtle.parse_turtle(ttl_bytes)?\nlet quads: Vec<rdf_turtle.Quad> = rdf_turtle.parse_trig(trig_bytes)?\nlet nt_triples: Vec<rdf_turtle.Triple> = rdf_turtle.parse_ntriples(nt_bytes)?\nlet nq_quads: Vec<rdf_turtle.Quad> = rdf_turtle.parse_nquads(nq_bytes)?\n\n// Enable RDF-star quoted triples (`<< s p o >>`)\nlet star_triples: Vec<rdf_turtle.Triple> =\n    rdf_turtle.parse_turtle_with(star_bytes, rdf_turtle.ParseOptions.with_rdf_star())?\n```\n\n### RFC 3986 Relative IRI Resolution\n\n```blood\nlet resolved: str = rdf_turtle.resolve_iri(\"http://a/b/c/d;p?q\", \"../g\")?\n// -> \"http://a/b/g\"\n```\n\n### Canonical Serialization\n\n```blood\nlet nt: str = rdf_turtle.to_ntriples(triples.view_of())\nlet nq: str = rdf_turtle.to_nquads(quads.view_of())\n\nlet wopts: rdf_turtle.TurtleWriteOptions = rdf_turtle.TurtleWriteOptions {\n    prefixes: [(\"schema\", \"http://schema.org/\"), (\"ex\", \"http://example.org/\")],\n    base_iri: .None,\n    group_by_subject: true,\n    abbreviate_rdf_type: true,\n}\nlet ttl: str = rdf_turtle.to_turtle(triples.view_of(), wopts)\nlet trig: str = rdf_turtle.to_trig(quads.view_of(), wopts)\n```\n\n## Parity & Coverage vs `oxttl` / `oxrdf`\n\n| Feature | `rdf_turtle` v0.1.0 | `oxttl` 0.2.6 / `oxrdf` 0.3.6 | Notes |\n|---|---|---|---|\n| W3C RDF 1.1 N-Triples parser & serializer | Full | Full | Strict line grammar, escapes `\\t\\b\\n\\r\\f\\\"\\'\\\\\\u\\U`, comments |\n| W3C RDF 1.1 N-Quads parser & serializer | Full | Full | Default, named IRI, and blank node graph names |\n| W3C RDF 1.1 Turtle parser & serializer | Full | Full | `@prefix`/`PREFIX`, `@base`/`BASE`, `a`, `;`, `,`, `[...]`, `(...)`, numbers, booleans, `'...'`/`\"...\"`/`'''...'''`/`\"\"\"...\"\"\"`, `PN_LOCAL` escapes |\n| W3C RDF 1.1 TriG parser & serializer | Full | Full | `GRAPH`, `<g> { }`, `_:b { }`, `[] { }`, `{ }`, top-level default triples |\n| RFC 3986 / 3987 IRI validation & §5.2 resolution | Full | Full (via `oxiri`) | All 42 RFC 3986 §5.4 normal & abnormal vectors verified |\n| BCP-47 language tag validation & lowercasing | Full | Full (via `oxilangtag`) | Lowercase normalization + subtag rules |\n| RDF-star quoted triples `<< s p o >>` | Full (`rdf_star: true`) | RDF 1.2 feature (`rdf-12`) | Subject/object + nested up to `max_depth` |\n| Freestanding `wasm32-unknown-unknown` (`0` host imports) | **Yes** | No (`oxrdf` pulls `rand`/`getrandom`) | Deterministic collision-free blank nodes without OS RNG |\n| Streaming chunked `Read`/async I/O & N3 formulas | Not in v0.1.0 | Yes | Slice-based streaming callback (`*_each`) provided for pure `caps: []` |\n| RDF 1.2 directional language tags (`@ar--rtl`) & annotation `{| ... |}` | Not in v0.1.0 | Behind `rdf-12` feature | Planned for future release |\n\n## Known Limitations\n\n- `rdf_turtle` operates strictly on in-memory `[u8]` slices (no file/socket streaming readers) to preserve `caps: []` purity and freestanding WASM32 portability.\n- Notation3 (N3) formulas/variables (`?x`, `=>`) and RDF 1.2 directional language tags (`--ltr`/`--rtl`) / annotation blocks (`{| ... |}`) are out of scope for `v0.1.0`.\n\n<!-- blood-libs:benchmarks:start -->\n## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)\n\nMeasured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `oxrdf` 0.3.6 + `oxttl` 0.2.6 using identical fixtures, identical FNV-1a 64-bit output checksums (`10559884600919326557`), ABBA interleaving, and `5×` liveness gates. Full harness and all 108 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).\n\n**Workload:** 103-rdf-turtle Benchmark Workload (W3C RDF 1.1 Turtle Parsing & IRI Resolution)\n\n| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |\n|---|---:|---:|---|\n| **Native x86_64 speed** (median, 15 ABBA) | 0.622 ms/call | 2.952 ms/call | **Blood 4.75× faster** |\n| **Native Peak RSS** (`/usr/bin/time -v`) | 2152 KiB | 2420 KiB | -11% |\n| **Native ELF binary** (stripped release) | 256.7 KiB | 472.2 KiB | -46% |\n| **Release build time** (cold) | 3.0s | 8.3s | 2.8× faster Blood build |\n| **WASM32 speed** (Node V8, 0 host imports) | 1.192 ms/call | N/A (not freestanding) | Only Blood runs freestanding |\n| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 133.3 KiB / **43.9 KiB** | N/A | Freestanding Blood only |\n| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 90.7 KiB / **36.6 KiB** | N/A | Freestanding Blood only |\n| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=30 executed=30 passed=30 failed=0 skipped=0 refused=0` (1.10s) | — | 0 failed, 0 refused |\n\n> **Honest note:** **Blood is 4.75× faster natively** (`0.622 ms` vs `2.952 ms`) and Blood runs **100% freestanding in WASM32** (`1.192 ms`, `36.6 KiB` `Oz` gz, `0` host imports), whereas `oxrdf` 0.3.6 + `oxttl` 0.2.6 fails freestanding `wasm32-unknown-unknown`, with `0 unsafe`, `caps: []`, -46% native ELF, and -11% Peak RSS.\n<!-- blood-libs:benchmarks:end -->\n\n## Credits & License\n\nInspired by [Oxigraph](https://github.com/oxigraph/oxigraph) (`oxttl` and `oxrdf`, MIT OR Apache-2.0) and the W3C RDF 1.1 specifications. See `NOTICE.md` for full attributions and `LICENSE` (MIT).\n",
+  "claim_file": null,
+  "first_seen": 1798706961,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}
