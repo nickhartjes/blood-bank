@@ -6,14 +6,13 @@
   "repo_id": 1517954111,
   "first_party": false,
   "name": "vena_postgres",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "toolchain": null,
   "caps": [
     "Clock",
     "Env",
     "Fs",
     "Net",
-    "Process",
     "Random",
     "Scheduler",
     "Stdio"
@@ -23,14 +22,59 @@
   "deps": [
     {
       "name": "vena",
-      "source": "path",
+      "source": "none",
       "url": null,
       "tag": null,
       "branch": null,
       "rev": null,
-      "path": "../vena",
-      "caps": [],
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
       "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.awslc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": true
     }
   ],
   "test_deps": [],
@@ -48,9 +92,13 @@
     "tls"
   ],
   "default_branch": "main",
-  "latest_sha": "4b4ebf3b85fd149773d68fb465cc1949690f92f7",
-  "latest_commit": 1798631006,
+  "latest_sha": "77905ec24cd07ca12cdc85668a8d8171d770d56e",
+  "latest_commit": 1798689982,
   "versions": [
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.1",
+    "v0.2.0",
     "v0.1.0"
   ],
   "license": null,
@@ -58,14 +106,13 @@
   "archived": false,
   "fork": false,
   "readme_path": "vena-postgres/README.md",
-  "readme": "# vena-postgres\n\nPure Blood Postgres driver for [Vena](../README.md): wire protocol over\nstd sockets, no FFI, no libpq.\n\n- Auth: trust, cleartext, MD5 (pure Blood MD5), SCRAM-SHA-256\n  (std.crypto SHA-256/HMAC, server signature verified).\n- Extended query protocol with bound parameters (`$1..$n`, typed OIDs);\n  simple query for DDL/migrations.\n- Same `vena.DbRequest` actor protocol as vena-sqlite, so handlers keep\n  calling `ctx.sqlite_insert(...)` etc. unchanged.\n- Migrations reuse `vena.Migration`; `integer primary key` becomes\n  `bigserial primary key`.\n\n```blood\nprovide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {\n    let config = vena_postgres.Config {\n        host: \"127.0.0.1\", port: 5432,\n        user: \"vena\", password: \"...\", database: \"vena_app\",\n    }\n    let conn = match move vena_postgres.connect(config) {\n        .Some(c) => move c,\n        .None => return,\n    }\n    let _ = vena_postgres.migrate(mut conn, [migration])\n    // fork vena_postgres.run_actor(requests, move conn), wire the sink\n    // into the app with app.with_db_actor(sink) — same as SQLite.\n}\n```\n\nDirect use without the actor: `query`, `exec_sql`, `insert`, `find`,\n`all`, `where_eq`, `update`, `delete`, `count`, `close`. Errors land in\n`conn.error` as `SEVERITY SQLSTATE: message`; `QueryResult.ok` is false.\n\nLimits: one connection per actor (operations serialize), IPv4/localhost\nhosts only (no DNS), no TLS to Postgres yet, no prepared-statement\ncache, no COPY/LISTEN/NOTIFY, text-format results mapped by type OID\n(bool/int/float/numeric, everything else text).\n",
+  "readme": "# vena-postgres\n\nPure Blood Postgres driver for [Vena](../README.md): wire protocol over\nstd sockets, no libpq. (TLS uses Blood's `tls.awslc` backend via FFI.)\n\n- Auth: trust, cleartext, MD5 (pure Blood MD5), SCRAM-SHA-256\n  (std.crypto SHA-256/HMAC, server signature verified).\n- Extended query protocol with bound parameters (`$1..$n`, typed OIDs);\n  simple query for DDL/migrations.\n- Same `vena.DbRequest` actor protocol as vena-sqlite, so handlers keep\n  calling `ctx.sqlite_insert(...)` etc. unchanged.\n- Migrations reuse `vena.Migration`; `integer primary key` becomes\n  `bigserial primary key`.\n- Host may be a DNS hostname or IPv4 literal (`std.sys.Dns` resolver).\n- TLS: `sslmode: \"disable\" | \"prefer\"` (default; SSLRequest, plain if\n  the server declines) `| \"require\"` (fail if declined).\n  `sslrootcert` is a PEM CA file; empty uses the system roots.\n  `sslservername` overrides SNI/name checking (default: host).\n  `conn.tls` reports whether the connection is encrypted.\n- Reader pool: `run_pool(requests, config, readers)` opens one writer\n  + N reader connections and routes read ops (find/all/where/count)\n  round-robin to readers, writes to the writer.\n\nSetup: grant `allow_ffi: true` on the `vena_postgres` dep edge, add a\ndirect `tls.awslc` dep (same caps), and provide the TLS layers at the\nroot:\n\n```blood\nprovide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks,\n          tls.awslc.Sys, tls.awslc.Live } {\n    let config = vena_postgres.Config {\n        host: \"db.example.com\", port: 5432,\n        user: \"vena\", password: \"...\", database: \"vena_app\",\n        sslmode: \"require\", sslrootcert: \"ca.pem\",\n    }\n    let conn = match move vena_postgres.connect(config) {\n        .Some(c) => move c,\n        .None => return,\n    }\n    let _ = vena_postgres.migrate(mut conn, [migration])\n    // fork vena_postgres.run_actor(requests, move conn), or\n    // fork vena_postgres.run_pool(requests, config, 4) for a pool;\n    // wire the sink into the app with app.with_db_actor(sink).\n}\n```\n\nDirect use without the actor: `query`, `exec_sql`, `insert`, `find`,\n`all`, `where_eq`, `update`, `delete`, `count`, `close`. Errors land in\n`conn.error` as `SEVERITY SQLSTATE: message`; `QueryResult.ok` is false.\n\nLimits: IPv4 only after DNS resolution (IPv6-only hosts unsupported),\nBlood TLS is pre-alpha/unaudited upstream, `prefer` does not retry\nplain if the TLS handshake itself fails, no client certificates, no\nprepared-statement cache, no COPY/LISTEN/NOTIFY, text-format results\nmapped by type OID (bool/int/float/numeric, everything else text).\n",
   "claim_file": null,
   "first_seen": 1798627270,
   "dependents": [],
-  "score": 45,
+  "score": 65,
   "missing": [
     "license",
-    "recent commit",
     "claim"
   ]
 }

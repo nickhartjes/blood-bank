@@ -1,0 +1,81 @@
+{
+  "key": "alex-hjkl/blood-media-controls",
+  "owner": "alex-hjkl",
+  "repo": "blood-media-controls",
+  "path": "",
+  "repo_id": 1518382100,
+  "first_party": false,
+  "name": "media",
+  "version": "0.2.0",
+  "toolchain": "0.0.28",
+  "caps": [
+    "Net",
+    "Clock",
+    "Env",
+    "Fs",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "bus",
+      "source": "git",
+      "url": "https://github.com/alex-hjkl/blood-bus.git",
+      "tag": "v0.7.0",
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Random"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "System media controls and Now Playing integration for Blood on Linux, macOS and Windows.",
+  "topics": [
+    "blood",
+    "media-controls",
+    "mpris",
+    "smtc"
+  ],
+  "default_branch": "main",
+  "latest_sha": "628b5d61be931cdbd221636ba5d81400a41432e1",
+  "latest_commit": 1798656912,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-media-controls\n\n[![CI](https://github.com/alex-hjkl/blood-media-controls/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/alex-hjkl/blood-media-controls/actions/workflows/ci.yml)\n\nPublish Now Playing information and receive system media requests from Blood.\nYour player owns playback. There is no audio engine, UI dependency, background\nworker or required event loop.\n\nThe package name is `media`. It pins [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28)\nand [blood-bus 0.7.0](https://github.com/alex-hjkl/blood-bus/tree/v0.7.0).\nLinux and macOS have been exercised locally. **Windows support is experimental.**\nThe SMTC smoke test and demo passed on Windows Server 2025 in CI. Hardware key routing and\nheadset behavior depend on OS policy and have not been verified.\n\n## Try it\n\nInstall the pinned compiler, Git, Python 3 and Clang. Use Xcode on macOS.\nWindows needs LLVM, the MSVC C tools and a Windows 10 or 11 SDK.\n\n```sh\nblood pkg fetch\npython3 examples/build.py --only demo --release\n./build/demo\n```\n\nThe silent demo has two tracks, each three minutes long. Try the system's\nplay/pause and skip buttons. Which player gets hardware and headset commands\ndepends on OS focus and session policy. A silent command-line application may\nnot be chosen by the system. The demo logs requests to stderr. Stop the demo\nwith Ctrl+C or MPRIS Quit. For a finite open/publish/wait/close check set\n`MEDIA_SMOKE=1`. The [minimal example](examples/minimal.blood) exits on Stop or\nafter ten idle seconds.\n\nOn Linux, try this isolated session instead of using the desktop bus.\n\n```sh\ndbus-run-session -- bash -ec '\n    build/demo &\n    pid=$!\n    trap \"kill $pid 2>/dev/null || true\" EXIT\n    name=org.mpris.MediaPlayer2.blood_demo\n    gdbus wait --session --timeout 5 \"$name\"\n    playerctl -p blood_demo play\n    playerctl -p blood_demo position 12\n    playerctl -p blood_demo metadata\n    gdbus call --session --dest \"$name\" --object-path /org/mpris/MediaPlayer2 \\\n        --method org.mpris.MediaPlayer2.Quit\n    wait \"$pid\"\n'\n```\n\n## Use in a project\n\nFor a standalone application, start with this `package.blood`. In an existing\nproject, merge the dependency, capabilities and grant. Run `blood pkg lock`\nand commit the lockfile. A workspace puts the toolchain\nand grants in its root manifest. Blood checks transitive grants even when\nbuilding a target where the bus code is eliminated.\n\n```blood\nPackage {\n    name: \"app\"\n    toolchain: \"0.0.28\"\n    caps: [.Net, .Clock, .Env, .Fs, .Random]\n    ffi: Ffi {}\n    deps: [Dep {\n        name: \"media\"\n        source: .Git { url: \"https://github.com/alex-hjkl/blood-media-controls.git\", tag: \"v0.2.0\" }\n        caps: [.Net, .Clock, .Env, .Fs, .Random]\n        allow_ffi: true\n    }]\n    grants: [Grant {\n        via: [\"media\", \"bus\"]\n        source: .Git { url: \"https://github.com/alex-hjkl/blood-bus.git\" }\n        caps: [.Net, .Clock, .Env, .Fs, .Random]\n        allow_ffi: true\n    }]\n}\n```\n\nStart with [minimal.blood](examples/minimal.blood) as your main file and\nrun `blood run app.main`. The essential operations inside the host scope are\n\n```blood\nlet state = media.State {\n    track: .Some(media.Track { id: 1, title: \"Signal\" }),\n    playback: .Paused\n}\nlet controls = media.open(media.Config { id: \"signal\", identity: \"Signal\" }, state)?\ndefer media.Controls.close(move controls)\nlet request = controls.wait(10000)?\nif request is .Some(.Play) {\n    state.playback = .Playing\n    controls.publish(state)?\n}\n```\n\nUse `provide { media.Host }` at the application\nroot. If your application already provides `std.sys.Host`, add `std.os.Libc` and\n`media.Native` alongside it instead. The public operations can fail with `media.Error` and `std.sys.IoError`.\nBlood checks that each linear session is consumed exactly once. Keep operations\non the owning thread, on the main thread for macOS. Leave the scope normally\nto run deferred cleanup, including on errors. Abrupt process termination and\nBlood traps skip defers.\n\n### State and requests\n\n- Publish the initial snapshot at open. After a request, ask the engine to\n  perform it, then publish the actual result. You can ignore requests. Success\n  at the protocol boundary means the request was accepted for delivery.\n- Times use signed **microseconds**. A zero duration means unknown. Keep a\n  stable numeric ID for the current item and change it when replacing that\n  item. Set `track = .None`, disable seeking and zero the position to clear it.\n- `Seek(delta)` is relative and may span the full signed 64-bit range.\n  `Position(target)` is absolute. Use `state.seek_target_us(delta)` to clamp a\n  relative seek without overflow, as in [the demo](examples/demo.blood). Pass\n  `controls.publish(state, .Seeked)?` after a discontinuity to emit MPRIS Seeked.\n- Supply a fresh position when changing rate or playback. Linux extrapolates\n  from the monotonic clock on reads, clamped to known duration. macOS and\n  Windows receive the native timeline. Continuous progress updates are unnecessary.\n- Play, pause and stop are enabled by default. Change `state.actions` and\n  publish again to change availability. Toggle follows the action applicable\n  to the current playback state. Set a positive rate interval containing\n  1.0 to allow speed changes. Volume is a finite nonnegative multiplier.\n- Text fields accept at most 65,535 UTF-8 bytes and no interior NUL.\n  Position and duration must be in 0 through 9,007,199,254,740,991 µs.\n  `state.validate()?` and `config.validate()?` work without host services.\n  `Error.Invalid(field)` identifies the rejected field, for example\n  `.Invalid(.Duration)` or `.Invalid(.RateRange)`.\n- Supply a trusted JPEG or PNG thumbnail in `Track.artwork_bytes` (up to 512 KiB)\n  or set `artwork_url`. They are mutually exclusive. The format check inspects\n  signatures only. Decode and resize untrusted images before passing them in.\n  Embedded artwork stays in memory. MPRIS clients vary in data URI support.\n- Set `State.buffering` while a playing stream stalls. This freezes the timeline\n  without changing toggle intent. Publish a fresh position when resuming. On Linux\n  the resume also emits MPRIS Seeked, since clients extrapolate through the stall.\n- Put an artwork URI in `Track.artwork_url`. Use a trusted local `file:///`\n  URL for portability. The platform notes below cover loader restrictions.\n- Use lowercase URI schemes without a colon in `Config.schemes`. An empty list\n  disables OpenUri. Treat requests, especially URIs, as untrusted. Validate the\n  resource, MIME type and access policy before opening anything. Never execute\n  the string as a command.\n\n### Delivery and recovery\n\n`wait(ms)` returns one owned request or `.None`. A positive wait services\nnative events. On macOS it runs the default CFRunLoop mode. On Windows it\ndispatches thread messages and preserves WM_QUIT. Either can run other\napplication handlers. Inside a UI event loop use `poll()` to drain already\navailable work without a nested wait. On macOS a zero-timeout poll only checks the inbox. The native adapters queue up to 64\nrequests. Overflow rejects the newest request and reports `Error.Overflow`\nonce before delivering the remaining queue. Switching tracks discards stale\nposition, skip, feedback and scan-start requests. Transport commands and scan\nreleases survive if still enabled. For example, two quick Next presses advance\ntwice when the new item also allows Next. Disabling an action drops pending\nrequests for it, even if you immediately enable it again. Narrowing the rate\nrange or shortening the track drops requests outside the new limits.\n\nOn Linux, keep servicing the connection even when paused. A pass handles\nup to 64 inbound steps to avoid starvation. For readiness-based integration,\n[register the socket](examples/reactor.blood) on your poller, call `poll()`\nuntil empty and check `media.linux.needs_dispatch(controls)` before sleeping. Deregister before\nclosing. Input timeouts preserve partial frames. D-Bus replies and publication\nhave separate one-second write deadlines. Opening uses a five-second deadline.\n\nValidation errors and overflow leave the session usable. Calling `wait`,\n`poll`, `publish` or Linux poller registration and removal on a different thread\nreturns `Error.WrongThread`. Closing on a different thread violates an assertion.\nKeep the deferred close in the scope that opened the session.\nTransport or native failures can leave partial updates. Further operations\nreturn `Error.Disconnected`. Close the session, apply your\nown reconnect backoff and open again with the latest state. `Error.Bus`\npreserves the underlying bus error. `Error.Unavailable` means native acquisition\nfailed. `Error.Native` identifies the failing operation and signed platform error code.\n\n## Platform capabilities\n\n| Feature | Linux MPRIS | macOS MediaPlayer | Windows SMTC |\n|---|---|---|---|\n| Play, pause, stop, next, previous | Yes | Yes | Yes |\n| Toggle | PlayPause | Toggle command | Separate Play and Pause |\n| Relative seek | Signed offset | Skip commands, 15 s preferred | No |\n| Absolute position | Track ID checked | Scrubber | Position request |\n| Rewind and fast-forward | Relative Seek | Begin and end | Button press only |\n| Shuffle, repeat, speed | Writable properties | Change commands | Change requests |\n| Player volume | Writable property | No | No |\n| Metadata, playing state and timing | Yes | Yes | Implemented |\n| Artwork | URI or embedded data URI | Local file URL or bytes | URI or in-memory stream |\n| Buffering | Frozen position | Playing at zero rate | Changing |\n| Additional actions | Raise, Quit, OpenUri | Like, dislike, bookmark | Record, channel up/down |\n| Multiple players | Unique names | One per process | One per HWND |\n\nThe matrix describes the adapters. OS versions, remote devices and clients\ndecide which controls appear. Windows CI checks SMTC state and command delivery with a synthetic event.\nDesktop shell behavior and physical devices still need manual testing.\n`Rewind(.Begin)` and `FastForward(.Begin)` indicate a press. Only macOS supplies\nthe corresponding `.End` events. Feedback actions on macOS are\nrequests without a persistent rating or negative-feedback state.\n\n- **Linux** uses pure Blood and blood-bus over the session bus. Choose an\n  MPRIS name suffix such as `player.instance42`. Duplicate claims fail.\n  The service implements the root and Player interfaces, with no TrackList,\n  playlists or fullscreen management. The protocol has no per-command flags\n  for several writable properties. Unsupported writes fail even when a client\n  shows the control. MPRIS clients must use the current track path when seeking.\n- **macOS** uses the shared command and Now Playing centers. Reserve them for\n  this library while open. Closing removes its target tokens and restores\n  the previous command configuration and Now Playing information. Artwork loads synchronously from a trusted\n  local file URL and is cached by URL. Change the URL to refresh it.\n- **Windows** creates a hidden window by default. To use an existing top-level\n  window on the calling thread, set `Config.window` to `.Hwnd(handle)`. Close before destroying a\n  supplied window. WinRT handles artwork URI access. Some shells cannot load\n  local or restricted resources. SMTC has no enable switches for every event,\n  so the adapter filters unsupported requests.\n\n## Development\n\nSee [development and verification](DEVELOPMENT.md) for build commands, local\nblood-bus testing, native declarations and CI requirements.\n\n### Design references\n\nThe contract follows [MPRIS Player](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html)\nand [Root](https://specifications.freedesktop.org/mpris/latest/Media_Player.html),\nApple's [command center](https://developer.apple.com/documentation/mediaplayer/mpremotecommandcenter)\nand [Now Playing center](https://developer.apple.com/documentation/mediaplayer/mpnowplayinginfocenter),\nand Microsoft's [SMTC](https://learn.microsoft.com/en-us/uwp/api/windows.media.systemmediatransportcontrols)\nand [desktop interop](https://learn.microsoft.com/en-us/windows/win32/api/systemmediatransportcontrolsinterop/nf-systemmediatransportcontrolsinterop-isystemmediatransportcontrolsinterop-getforwindow).\n[Souvlaki](https://github.com/Sinono3/souvlaki), [mpv](https://github.com/mpv-player/mpv/blob/master/osdep/mac/remote_command_center.swift)\nand [Chromium](https://github.com/chromium/chromium/blob/main/components/system_media_controls/system_media_controls.h)\ninformed the split between OS requests, enabled actions and player-owned state.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798702051,
+  "dependents": [
+    "alex-hjkl/still-blood"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

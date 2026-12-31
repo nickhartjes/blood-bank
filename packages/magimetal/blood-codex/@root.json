@@ -1,0 +1,78 @@
+{
+  "key": "magimetal/blood-codex",
+  "owner": "magimetal",
+  "repo": "blood-codex",
+  "path": "",
+  "repo_id": 1518853366,
+  "first_party": false,
+  "name": "codex",
+  "version": "0.1.0",
+  "toolchain": "0.0.27",
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Experimental Blood library for signing in with a ChatGPT subscription, listing available models and streaming Codex replies. Your app manages conversation history and token storage.",
+  "topics": [
+    "blood-lang",
+    "codex",
+    "developer-tools",
+    "library",
+    "chatgpt",
+    "llm",
+    "openai",
+    "openai-codex",
+    "streaming",
+    "blood"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e7a61f89134092bfe3785142904d6dae0eed9646",
+  "latest_commit": 1798699486,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-codex\n\nSign in with a ChatGPT subscription, list models, and stream Codex replies from Blood. The caller owns the conversation, supplies the HTTP services, and chooses where to store tokens. This package uses the ChatGPT Codex backend, not the public OpenAI API-key client.\n\n> Experimental. OpenSSL verifies live TLS and computes PKCE. Integration and Blood dependencies are unaudited. Do not use for production. No fallback to Blood TLS.\n\nSource: [`magimetal/magi-code-blood`](https://github.com/magimetal/magi-code-blood/tree/ebb6f186cf7ff0f80e9e42911f5c6db4228b3d3f) at `ebb6f186cf7ff0f80e9e42911f5c6db4228b3d3f`: `packages/codex`, `scripts/openssl-cc`, `tests/secure-readiness.c` and `tests/secure-unavailable.c`. See the [Magi reusable package catalog](https://github.com/magimetal/magi-code-blood#reusable-blood-packages).\n\n## Install\n\nThis package supports Blood 0.0.27. For a standalone demo, save this as `package.blood` in an empty directory outside a workspace. Replace `FULL_COMMIT_SHA` with the full commit ID of the `blood-codex` revision you want to install. The example pins a commit, not a branch or tag. Run `blood pkg lock`. For an existing project, copy the dependency and grants into its configuration. In a workspace, put the grants in `workspace.blood`.\n\n```blood\nPackage {\n    name: \"demo\"\n    entry: \"demo.main\"\n    toolchain: \"0.0.27\"\n    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]\n    deps: [Dep { name: \"codex\", source: .Git {\n        url: \"https://github.com/magimetal/blood-codex.git\"\n        rev: \"FULL_COMMIT_SHA\"\n    }, allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]\n    grants: [\n        Grant { source: .Blood, via: [\"codex\", \"http\"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Grant { source: .Blood, via: [\"codex\", \"http\", \"schedule\"], caps: [.Clock] }\n        Grant { source: .Blood, via: [\"codex\", \"http\", \"tls\"], caps: [.Fs] }\n        Grant { source: .Blood, via: [\"codex\", \"http\", \"tls.io\"], caps: [.Fs, .Net] }\n    ]\n}\n```\n\nThe client needs a clock and scheduler for retries and cancellation, filesystem access for credentials, randomness for login and network access for requests. Blood's HTTP stack also requires `.Process`. Codex starts no process. Keep the transitive grants for HTTP, scheduling and TLS even for the offline example.\n\nReview [secure.c](secure.c) before granting `allow_ffi`. The native `codex_ssl_*` bindings use OpenSSL and macOS DNS-SD. Live connections require IPv4 and use `/etc/ssl/cert.pem`, not personal Keychain certificates.\n\nOn Apple silicon macOS, install Apple command line tools and run `brew install openssl`. Clone the library outside your consumer project. Use the same `FULL_COMMIT_SHA` as in `package.blood`. Review the source and wrapper at that commit before building.\n\n```sh\ngit clone https://github.com/magimetal/blood-codex.git\ngit -C blood-codex checkout --detach FULL_COMMIT_SHA\nexport BLOOD_CC=\"$PWD/blood-codex/scripts/openssl-cc\"\n```\n\nReturn to your consumer directory in the same shell. The wrapper uses Homebrew’s OpenSSL prefix unless you set `OPENSSL_PREFIX` to an absolute path to an installed SDK. The native adapter accepts OpenSSL 3 or 4. The standalone checks were exercised on macOS 27.0.1 arm64 with OpenSSL 4.1.1. Other OpenSSL versions, Intel macOS, Linux, Windows and clean-host setup are unverified. Without the wrapper, local builds use an unavailable stub and this example exits 2.\n\nUse an installed SDK for Git dependencies. Blood checks native header locations for external packages. It rejected OpenSSL headers copied under a temporary directory even though they worked for local workspace builds.\n\n## Example\n\nSave as `main.blood`. Run `blood check` and then `blood run --release --frozen`. The example checks backend readiness and builds a request locally. The executable needs no sign-in and makes no network calls.\n\n```blood\nnamespace demo\n\npub fn main() -> u8 {\n    provide { std.sys.Host, std.tasks.PoolTasks, codex.Secure, codex.Verified(codex.SYSTEM_CA) } {\n        if !codex.live_ready() { return 2 }\n        let request = codex.Request {\n            model: \"gpt-5.4\"\n            tier: codex.resolve_tier(.Fast, \"gpt-5.4\", [])\n            instructions: \"Answer briefly.\"\n            thread: \"example-thread\"\n            items: [.User { text: \"Hello\" }]\n        }\n        if !request.body().contains(\"priority\") { return 1 }\n        request.tier = .None\n        if request.body().contains(\"service_tier\") { 1 } else { 0 }\n    }\n}\n```\n\n## Public API\n\nUse `Client` for login, discovery and replies. For offline work, pass catalog JSON to `parse_models`. Inspect `Model.name` and `Model.efforts`, or serialize input with `Item.wire()` and `Request.body()`. Supply valid JSON for `Request.tools` and preserve provider data in `.Raw`.\n\nHelpers that call the network methods can declare `needs { codex.Web, std.sys.Fs }`. Install `Secure` and `Verified` at the executable root as shown above. Leave native handles and credential writes to the client. Never log `Tokens` or serialized credentials.\n\nFor a custom HTTPS request, call `codex.connect_https(mut req, cancel)` with `codex.Web` and the `Secure` and `Verified` providers shown above. Use an HTTPS URL with an ASCII DNS name (use Punycode for internationalized names) and no userinfo. The call rejects IP literals and names with an underscore or a trailing root dot. It refuses `localhost` by default. It returns `Failure.Unavailable` if the live backend is not ready. For tests only, pass `true` as the third argument (`allow_loopback`). This mode accepts only `https://localhost:<port>`, skips DNS and dials `127.0.0.1`. It still verifies the certificate chain and `localhost` name against the roots supplied to `Verified`.\n\nThe call checks cancellation during DNS, TCP and TLS. For live connects, it checks the full DNS batch before dialing and uses only global IPv4 addresses. The connect budget is 10 seconds or the shorter nonzero request connect or total timeout. The call deducts elapsed connect time from a nonzero total timeout. It sends no HTTP request and does not fall back to another transport.\n\nPass the same request, returned stream and cancel token to `http.HttpStream.open_tls_with_cancel` under the same TLS provider. The HTTP method consumes the TLS stream even on error and rejects a URL host that differs from the verified peer name. If you stop before handing off the stream, close it yourself with `http.Tls.close(move stream)`.\n\n## Request a speed\n\nOmit `Request.tier` for Standard. The offline example exercises the Fast compatibility rule for missing metadata. For a real request, read `client.identity()` first, require a bound login, then pass that identity to `client.models(cancel, identity)` and `Request.identity`. Use `codex.resolve_tier(speed, model, models)` with that catalog. Keep the original model on the request. Discard offers and reports when the login changes.\n\nFast uses the advertised ID or legacy `priority`. Only absent tier metadata allows the GPT 5.4+ fallback. Ultrafast requires the exact `ultrafast` ID. Both can cost more. The validated tier sets the Responses body and routing hint together. Read `Answer.reported` only after success. Missing, `default` and `auto` do not confirm a requested tier. No report guarantees faster service.\n\n## Sign in and stream\n\n1. Create a `codex.Client` with `store` set to a dedicated token file in a private directory. Create that directory first. Keep the file out of logs and version control.\n2. Call `client.start_login()` and open the returned `Login.url` in a browser. Call `client.finish_login(move login, cancel)` to wait for the browser callback on port 1455, or pass the full redirect URL to `client.finish_pasted(move login, url, cancel)` when the browser is on another machine. Treat the redirect URL as a secret. Consume unused challenges with `codex.Login.discard(move login)`.\n3. Get an available model with `client.models(cancel)`. Set `Request.model` from that list and keep `Request.thread` stable for the conversation.\n4. Call `client.respond(request, cancel, on_update)`. Use the callback for streaming display. On `.Restart`, discard the partial display from the interrupted attempt. Append the final `Answer.items` to the conversation, including opaque `.Raw` items needed for the next request.\n\nOnly a completed answer authorizes a tool call. The client allows `MAX_ATTEMPTS` attempts (four) for transient faults such as server errors, rate limits and interrupted streams. A 401 can also trigger one token refresh and replay. Each attempt starts with an empty answer. Do not rerun earlier tools or send an extra continuation on `.Restart`.\n\nMatch `Failure.Stream { kind }` for a stream failure and use `Failure.text()` for display. The fixed `StreamFault` variants distinguish output limits, filtering, unfinished or invalid tool calls, malformed events, inconsistent completion and unclassified failures. Quota and full context retain their own errors. Never display or persist raw provider error fields.\n\nUse the same providers as the example for network calls. Keep default service URLs, client ID, version and trust path. The fixture's allow_loopback setting is not a live option. Do not pass untrusted URLs, root files or environment overrides. A failed backend check means live requests are unavailable. Local state still works. See [transport decision](https://github.com/magimetal/magi-code-blood/blob/ebb6f186cf7ff0f80e9e42911f5c6db4228b3d3f/docs/secure-transport.md).\n\nThe package refreshes tokens when needed. Call `client.sign_out()` to remove its local token file. Login holds a nonblocking exclusive credential lock until completion or discard. Refresh waits up to 60 seconds for that lock. If sign-out reports storage busy, wait for the writer and check the current login before retrying. For deferred logout, capture the original identity and call `client.sign_out_if(identity)` instead. The client compares both account and login stamp under the removal lock. A replacement stays signed in. A matching stranded marker can be removed.\n\n## Credential storage\n\nUse one private local store and the same client version across processes. Each call pins its original account and login before any refresh wait. Treat `.AccountChanged` and `.Reauthenticate` as terminal. Review the account before explicitly sending a new request; never automatically resubmit prior input after login.\n\nWhen you queue work, keep the original opaque identity. Call `client.confirm(identity, cancel)` before a later effect and pass the same identity to discovery and Responses. Confirmation waits for a Pending writer without starting a renewal. It doesn't reserve a login. Missing evidence never authorizes reuse. A legacy account without a stamp can use Standard, but cannot establish which explicit login created old history.\n\nFor a status display or deadline monitor use `client.observe()`. It returns an identity and state from one observation without waiting for another writer. Refreshing means a writer holds the lock. Check again later. Pending means the marker remained after acquiring the lock. Missing means signed out. Unavailable means the store or lock could not be verified. Neither a matching Pending identity nor a busy writer grants authority.\n\nUse a trusted private directory (0700). New locks start at 0600. A regular, empty, single-link 0644 lock from the old release is narrowed to 0600 under exclusive lock on the same descriptor. Other unsafe modes and linked files fail closed.\n\nThe client retains Ready until it has verified the TLS connection and checked cancellation. It then atomically replaces credentials with a private pending record before handing that stream to HTTP. Concurrent callers wait for the writer. If no complete same-account replacement appears, start a new login. `client.sign_in_state()` distinguishes pending from missing. `client.is_signed_in()` returns false for both. Pending can also mean another process is still refreshing. Login replaces this record and sign-out removes it. Never restore an older file to retry refresh.\n\nAn unreadable or corrupt record reports Unavailable. Storage failures identify the failed operation without printing a path. If a directory sync fails, the replacement or removal may already be visible. Check current state after fixing storage. Only failures before Pending publication preserve the old record by construction. See [recovery outcomes](https://github.com/magimetal/magi-code-blood/blob/ebb6f186cf7ff0f80e9e42911f5c6db4228b3d3f/docs/secure-transport.md#credential-continuity-and-recovery).\n\n## Contributing\n\nSee [CONTRIBUTING.md](CONTRIBUTING.md) for checks and review guidance.\n\n## License\n\nCopyright (C) 2026 magimetal and contributors. [Apache-2.0](LICENSE), unchanged from the source package.\n",
+  "claim_file": null,
+  "first_seen": 1798702051,
+  "dependents": [
+    "magimetal/magi-code-blood/packages/app",
+    "magimetal/magi-code-blood/packages/desktop_main",
+    "magimetal/magi-code-blood/packages/tui_main"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

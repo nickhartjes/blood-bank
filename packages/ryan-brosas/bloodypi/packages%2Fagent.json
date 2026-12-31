@@ -41,6 +41,7 @@
       "path": null,
       "caps": [
         "Clock",
+        "Env",
         "Fs",
         "Net",
         "Process",
@@ -73,25 +74,26 @@
   "description": "Native Blood port of Pi coding agent harness — fast, small, Omarchy/Linux-first",
   "topics": [],
   "default_branch": "main",
-  "latest_sha": "fccba9661d77b7ccbdced29990d5a31950ea76b5",
-  "latest_commit": 1798608824,
+  "latest_sha": "a20b20a2969bc627ed623188fdc05d4be9e5152b",
+  "latest_commit": 1798702924,
   "versions": [],
   "license": null,
   "stars": 0,
   "archived": false,
   "fork": false,
   "readme_path": "packages/agent/README.md",
-  "readme": "# pi_agent\n\nMulti-turn agent execution loop, tool dispatch, steering and follow-up queues, and lifecycle events.\n\n## Purpose and layer\n\n`pi_agent` sits in the agent-loop layer of the 12-package workspace (`workspace.blood`). It builds on `pi_ai` and `pi_mcp`, and is consumed by `pi_tui`, `pi_durable`, `pi_coding_agent`, and `pi_evals`.\n\n## Dependencies and capability grants\n\n`packages/agent/package.blood` declares three dependencies:\n\n- `pi_ai` (`caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]`)\n- `pi_mcp` (`caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`)\n- `http` (`source: .Blood`, `caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`)\n\nFunctions in `src/*.blood` declare the following `needs` capabilities:\n\n- `ToolHost` (effect capability for host tool execution)\n- `http.Client`\n- `std.sys.Clock`\n- `std.sys.Env`\n- `std.sys.Fs`\n- `std.sys.Process`\n- `std.tasks.Tasks`\n\n## Source files and exports\n\n- `src/lib.blood`: Package root exporting `ready`.\n- `src/events.blood`: Lifecycle event enum and serializer `AgentEvent` and `event_to_json`.\n- `src/loop.blood`: Execution loop types and entry points `Config`, `Queues`, `LoopResult`, `is_context_overflow_error`, and `run_agent_loop`.\n\n## Check and test\n\n```bash\nTMPDIR=/var/tmp blood --db $(mktemp -d /var/tmp/blood-XXXX) check packages/agent/src/lib.blood\nTMPDIR=/var/tmp blood --db $(mktemp -d /var/tmp/blood-XXXX) test -k pi_agent\n```\n",
+  "readme": "# pi_agent\n\nMulti-turn agent execution loop, dynamic per-turn tool dispatch, `ToolResult.usage` rollup, steering and follow-up queues, and lifecycle events.\n\n## Purpose and layer\n\n`pi_agent` sits in the agent-loop layer of the 15-package workspace (`workspace.blood`). It builds on `pi_ai` and `pi_mcp`, and is consumed by `pi_tui`, `pi_durable`, `pi_coding_agent`, and `pi_evals`.\n\n## Dependencies and capability grants\n\n`packages/agent/package.blood` declares three dependencies:\n\n- `pi_ai` (`caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]`)\n- `pi_mcp` (`caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`)\n- `http` (`source: .Blood`, `caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`)\n\nFunctions in `src/*.blood` declare the following `needs` capabilities:\n\n- `ToolHost` (effect capability for host tool discovery and execution)\n- `http.Client`\n- `std.sys.Clock`\n- `std.sys.Env`\n- `std.sys.Fs`\n- `std.sys.Process`\n- `std.tasks.Tasks`\n\n## Source map\n\nThe runtime follows [Pi’s agent package](https://github.com/earendil-works/pi/tree/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/agent/src). Blood filenames use underscores. Existing callers still use `pi_agent.loop`, `pi_agent.events` and `pi_agent.retry`.\n\n| Pi source | Blood source | Responsibility |\n| --- | --- | --- |\n| `index.ts` | `src/lib.blood` | Package entry point |\n| `agent.ts` | `src/agent.blood` | Shared input queues, delivery order and retry cancellation |\n| `agent-loop.ts` | `src/agent_loop.blood` | Turn boundaries, dynamic tool discovery, sequential tool calls and usage accounting |\n| `stream-fn.ts` | `src/stream_fn.blood` | Cancellable provider stream and per-attempt events |\n| `types.ts` | `src/types.blood`, `src/events.blood` | Configuration, `ToolHost`, loop results, event types and JSON encoding |\n| Native retry policy | `src/retry.blood` | Backoff and classification of transient stream failures |\n\nThe coding-agent runtime owns session persistence. The agent calls `pi_ai` directly and has no separate Pi proxy transport.\n\n## Turn and tool events\n\nEach `turn_start` has one `turn_end` before `agent_end`. A failed attempt closes before retry backoff. Cancelling that wait leaves the turn closed. An aborted partial assistant stream produces no tool results.\n\nWhen a completed assistant message requests several tools, each ID gets one result in request order. Cancellation preserves completed results and gives each remaining call an `Operation aborted` error. Steering and truncated arguments also produce explicit errors for calls that cannot run.\n\nA tool host returns `ToolResult.rejected` when it refuses a call before execution. Executed tools keep their `details` and `durationMs` on the event and transcript, including errors and a measured zero. A skipped or rejected call has no duration. `ToolExecutionEnd.duration_ms` is an `Option<u64>`.\n\n## Regression tests\n\nThe `tests` batch in `package.blood` keeps tests and helpers under `scripts/test/`. The [upstream agent-loop cases](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/agent/test/agent-loop.test.ts) use local providers and deterministic cancellation in Blood.\n\n| File under `scripts/test/` | Coverage |\n| --- | --- |\n| `agent_tests.blood` | Concurrent steering, follow-ups, images, turn limits and truncated calls |\n| `agent_loop_tests.blood` | Dynamic specs, nested usage, redaction, cancellable dispatch and steering |\n| `turn_lifecycle_tests.blood` | Stream interruption, provider errors and retry cancellation |\n| `tool_batch_abort_tests.blood` | Cancellation before dispatch and during a sequential batch |\n| `tool_result_roundtrip_tests.blood` | Execution-only timing, zero vs absent duration and nested JSON details |\n| `utils/loopback.blood` | Shared local HTTP fixtures and request capture |\n\n[Transcript tests](../coding-agent/scripts/test/suite/regressions/agent_transcript_tests.blood) exercise the real tool registry, `get_messages`, saved sessions and terminal cards from the coding-agent layer.\n\n## Check and test\n\nRun from the workspace root.\n\n```bash\n./test.sh blood test packages/agent/scripts/test\n./test.sh blood test packages/coding-agent/scripts/test/suite/regressions/agent_transcript_tests.blood\n./test.sh scripts/test-suite.test.sh\n```\n",
   "claim_file": null,
   "first_seen": 1798571175,
   "dependents": [
+    "ryan-brosas/bloodypi/packages/coding-agent",
     "ryan-brosas/bloodypi/packages/durable",
-    "ryan-brosas/bloodypi/packages/tui",
-    "ryan-brosas/bloodypi/packages/coding-agent"
+    "ryan-brosas/bloodypi/packages/tui"
   ],
-  "score": 65,
+  "score": 45,
   "missing": [
     "license",
+    "recent commit",
     "claim"
   ]
 }

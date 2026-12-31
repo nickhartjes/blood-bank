@@ -6,7 +6,7 @@
   "repo_id": 1517806361,
   "first_party": false,
   "name": "bloodrouter",
-  "version": "0.1.1",
+  "version": "0.1.7",
   "toolchain": null,
   "caps": [
     "Clock",
@@ -50,6 +50,7 @@
       "caps": [
         "Clock",
         "Fs",
+        "Random",
         "Stdio"
       ],
       "allow_ffi": false
@@ -81,7 +82,7 @@
       "allow_ffi": false
     },
     {
-      "name": "tls.io",
+      "name": "tls.awslc",
       "source": "blood",
       "url": null,
       "tag": null,
@@ -90,62 +91,35 @@
       "path": null,
       "caps": [
         "Fs",
-        "Net"
-      ],
-      "allow_ffi": false
-    },
-    {
-      "name": "tls.openssl",
-      "source": "blood",
-      "url": null,
-      "tag": null,
-      "branch": null,
-      "rev": null,
-      "path": null,
-      "caps": [
-        "Fs",
-        "Net",
         "Random"
       ],
       "allow_ffi": true
     },
     {
-      "name": "web",
-      "source": "git",
-      "url": "https://github.com/anomalyco/blood-web.git",
+      "name": "crypto.awslc",
+      "source": "blood",
+      "url": null,
       "tag": null,
       "branch": null,
-      "rev": "fe2e5533e2b62fe3bba2ee3dc16521279a2ce63a",
-      "path": "pkg/web",
+      "rev": null,
+      "path": null,
       "caps": null,
-      "allow_ffi": false
-    },
-    {
-      "name": "web.http",
-      "source": "git",
-      "url": "https://github.com/anomalyco/blood-web.git",
-      "tag": null,
-      "branch": null,
-      "rev": "fe2e5533e2b62fe3bba2ee3dc16521279a2ce63a",
-      "path": "pkg/web/http",
-      "caps": [
-        "Clock",
-        "Fs",
-        "Net",
-        "Process",
-        "Random",
-        "Scheduler"
-      ],
-      "allow_ffi": false
+      "allow_ffi": true
     }
   ],
   "test_deps": [],
   "description": "AI gateway for custom OpenAI/Anthropic-compatible providers, written in Blood",
   "topics": [],
   "default_branch": "main",
-  "latest_sha": "9865a853b69d7f702ea3f65747d536c4c08c6776",
-  "latest_commit": 1798627197,
+  "latest_sha": "b8c25e69351b89693b0f049098547d744c74033a",
+  "latest_commit": 1798701378,
   "versions": [
+    "v0.1.7",
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
     "v0.1.1"
   ],
   "license": null,
@@ -153,7 +127,7 @@
   "archived": false,
   "fork": false,
   "readme_path": "README.md",
-  "readme": "<p align=\"center\">\n  <img src=\"assets/banner.svg\" alt=\"bloodrouter — Custom-provider AI gateway built with Blood\" width=\"100%\">\n</p>\n\n# bloodrouter\n\nAI gateway for **custom providers only**: any OpenAI- or Anthropic-compatible endpoint you point it at.\n100% [Blood](https://github.com/anomalyco/blood) 0.0.26. Single password, dashboard on `:20130`.\n\n> [!NOTE]\n> **Tiny footprint.** 7.6 MB binary, single thread, **18 MB RSS idle, unchanged after 600 streamed requests at 50 concurrency**. Runs on the smallest VPS. See [Footprint](#footprint).\n\n## What it does\n\n- `/v1/chat/completions` (OpenAI) and `/v1/messages` (Anthropic): routed to a provider by `model`.\n- Cross-dialect: an OpenAI client can hit an Anthropic provider and vice versa (stream + non-stream, tools).\n  Upstream error bodies (status >= 400) pass through verbatim.\n- Combos: a named ordered fallback list `{providerId, model}`; circuit breaker opens a provider for 60s after 3 consecutive 5xx/transport failures.\n- API keys (`br-<hex>`) for clients, optional ACL `{\"providers\":[id],\"combos\":[name],\"kinds\":[\"llm\"]}` (empty = allow all); usage logged with prompt/completion tokens.\n- Dashboard at `/`: Home (base URL, endpoints, ready-to-copy curl + OpenAI/Anthropic SDK snippets with your first key), providers (add/edit/delete), keys, combos, usage (daily + monthly totals, last 1000 requests paged). Setup sets the password on first visit; dark/light theme toggle.\n\n## Run\n\n```\nblood build -o bloodrouter && ./bloodrouter      # data/bloodrouter.db, :20130\nsystemd: `cp bloodrouter.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now bloodrouter`\n(Restart=always, RestartSec=2). Smoke tests need :20130 free: `systemctl stop bloodrouter` first, `systemctl start bloodrouter` after.\n```\n\nNo env config. Port, data path and caps are hardcoded (`server.blood`, `package.blood`).\n\n## Footprint\n\nOne binary, one thread, one SQLite file. Built to sit on the smallest VPS without being the reason you upgrade it.\n\n| Metric         | Value                                                                              |\n|----------------|------------------------------------------------------------------------------------|\n| Binary         | 7.6 MB, dynamically linked ELF (glibc `libm` only), no runtime to install          |\n| Threads        | 1                                                                                  |\n| RSS idle       | 18 MB                                                                              |\n| RSS under load | 18 MB, unchanged after 600 streamed requests at 50 concurrency                     |\n| RSS peak       | 83 MB during startup and bursts only, returns to idle afterwards                   |\n| Disk           | one SQLite file, `data/bloodrouter.db`. Usage history capped at 1000 rows; daily and monthly aggregates are permanent and tiny |\n| Dependencies   | none beyond libc. No Redis, no DB server, no Node, no container                     |\n| Config         | none. No env vars; port, paths and caps are hardcoded                              |\n\nMeasured with 600 streamed `/v1/chat/completions` requests at 50 concurrent, RSS sampled at idle and after the run: identical. Streamed responses are translated chunk by chunk (`xlate_stream`), so memory per request stays flat regardless of response length. Non-stream responses are buffered, bounded by upstream body size.\n\n> Numbers above are from the project's reference VPS benchmark. Idle RSS may differ by a few MB with a different libc or kernel page size.\n\n## API (session cookie, same as dashboard)\n\n| Method | Path                   | Body                                                                                   |\n|--------|------------------------|----------------------------------------------------------------------------------------|\n| GET    | `/api/ready`           | `{ok, setup}` (`setup:false` once a password exists)                                   |\n| POST   | `/api/setup`           | `{password}`; 409 if already set up                                                    |\n| POST   | `/api/login`           | `{password}`; 5 wrong attempts lock for 15 min, reset on success                       |\n| POST   | `/api/logout`          |                                                                                        |\n| GET    | `/api/me`              | session check                                                                          |\n| GET    | `/api/providers`       | `{items:[ProviderRow]}` with `api_key` masked (`sk-a...wxyz`, `****` if 8 chars or less) |\n| POST   | `/api/providers`       | `ProviderRow` (omit `id` to create). Blank `api_key` on update keeps the stored key. `base_url` trailing `/` stripped; `/v1`..`/v4` suffix not doubled. `dialect` `openai`\\|`anthropic`, `auth_header` `bearer`\\|`x-api-key`, `models` JSON array. |\n| DELETE | `/api/providers`       | `{\"id\"}`                                                                               |\n| GET/POST/DELETE | `/api/keys`, `/api/combos` | same shape (`KeyRow`, `ComboRow`); key auto-generated when blank; `/api/keys` POST updates `name`/`acl`/`is_active` on existing `id` |\n| GET    | `/api/usage?page=N`    | `{days, months:[{scope,value:JSON{p,c,n}}], recent:[UsageRow], total, page}`. Daily and monthly (12) aggregates are permanent; `recent` keeps the last 1000 requests, 25 per page (`api_key` masked, `status` `ok` or `upstream <code>`) |\n\nGateway (`Authorization: Bearer br-...`): `/v1/chat/completions`, `/v1/messages`, `/v1/models`. `/v1/responses` answers 501. Anthropic SDK: pass the key as `auth_token`, not `api_key` (the SDK puts `api_key` in `x-api-key`, which the gateway does not read).\n\n## Test\n\n```\nblood check\nblood test         # 19 unit (auth, json, stream, translate, xlate)\nbash test/smoke.sh # e2e: bun mock upstream + curl, 61 checks, exit 1 on any failure\nbash test/smoke.sh; (./bloodrouter &); sleep 1; bun test/ui.ts   # dashboard via headless chrome CDP, 25 checks (after smoke seeded the db)\n```\n\nSmoke needs `bun`, `curl`, and writes logs to `/root/.jcode/scratch/` (edit `LOG`/cookie paths if your scratch dir differs). It wipes `data/bloodrouter.db` and needs the systemd unit stopped.\n\n## Layout\n\n`server.blood` routes/session, `auth.blood` argon2id + HMAC-SHA256 session tokens + API keys/ACL, `db.blood` sqlite schema + CRUD,\n`gateway.blood` routing/breaker/upstream request, `xlate.blood` per-flight response translation + usage, `stream.blood`/`translate.blood` dialect conversion,\n`api.blood` dashboard CRUD, `ui.blood` single static page, `json.blood` Value helpers.\n\n## Credits\n\nBuilt with [Blood](https://github.com/anomalyco/blood). Dashboard styling after [JokoUI](https://github.com/rayasabari/joko-ui) (MIT).\n\n## Not built\n\nImages/audio, round-robin combos, cost tracking, per-IP login limit (limiter is global, `http.RequestMeta` exposes no peer addr on 0.0.26), blood-web client.\n",
+  "readme": "<p align=\"center\">\n  <img src=\"assets/banner.svg\" alt=\"bloodrouter — Custom-provider AI gateway built with Blood\" width=\"100%\">\n</p>\n\n# bloodrouter\n\nAI gateway for **custom providers only**: any OpenAI- or Anthropic-compatible endpoint you point it at.\n100% [Blood](https://github.com/anomalyco/blood) 0.0.28. Single password, dashboard on `:20130`.\n\n> [!NOTE]\n> **Tiny footprint.** 7.6 MB binary, single thread, **18 MB RSS idle, unchanged after 600 streamed requests at 50 concurrency**. Runs on the smallest VPS. See [Footprint](#footprint).\n\n## What it does\n\n- `/v1/chat/completions` (OpenAI) and `/v1/messages` (Anthropic): routed to a provider by `model`.\n- Cross-dialect: an OpenAI client can hit an Anthropic provider and vice versa (stream + non-stream, tools).\n  Upstream error bodies (status >= 400) pass through verbatim.\n- Combos: a named list of `{providerId, model, weight?}` steps. `kind` = `fallback` (first step, then next on failure), `round-robin` (start rotates each request) or `weighted` (start picked randomly by per-step `weight`, default 1); the remaining steps always serve as fallbacks. Circuit breaker opens a provider for 60s after 3 consecutive 5xx/transport failures.\n- API keys (`br-<hex>`) for clients, optional ACL `{\"providers\":[id],\"combos\":[name],\"kinds\":[\"llm\"]}` (empty = allow all); usage logged with prompt/completion tokens.\n- Dashboard at `/`: Home (base URL, endpoints, ready-to-copy curl + OpenAI/Anthropic SDK snippets with your first key), providers (add/edit/delete with a **Test provider** probe), keys, combos, plugins, usage (KPIs + per-day and per-month charts, last 1000 requests paged). Setup sets the password on first visit; dark/light theme toggle.\n- Plugins (dashboard toggles, `GET/POST /api/plugins`): agent skills (Ponytail, Caveman, RTK) prepended to the `system` prompt of every proxied request, in both dialects, with a variant selector. Loop Guard (on/off) appends a `[ROUTER NOTE]` correction to the last message when the history repeats a tool call or text loop. Circuit Breaker is a switch too (default on, same behaviour as before).\n\n## Install\n\nOne line, Linux x86_64 with systemd (prebuilt binary, no toolchain needed):\n\n```\ncurl -fsSL https://raw.githubusercontent.com/renggap/bloodrouter/main/install.sh | sudo sh\n```\n\nDownloads the latest GitHub release, verifies its SHA-256, installs to `/usr/local/bin/bloodrouter`, writes a systemd unit (data in `/var/lib/bloodrouter/data/`), starts it and prints the dashboard URL: `http://<host>:20130`. Open it and set the password on first visit.\n\nPin a version with `sudo VERSION=v0.1.2 sh install.sh`. Upgrading is the same command again: the binary is replaced and the service restarted, data is kept.\n\nManual / no systemd:\n\n```\ncurl -L -o bloodrouter https://github.com/renggap/bloodrouter/releases/latest/download/bloodrouter-linux-x86_64\nchmod +x bloodrouter && ./bloodrouter        # data/bloodrouter.db next to the binary, :20130\n```\n\nFrom source (needs [Blood](https://github.com/anomalyco/blood) 0.0.28):\n\n```\nblood build -o bloodrouter && ./bloodrouter\n```\n\nNo env config. Port, data path and caps are hardcoded (`server.blood`, `package.blood`).\n\n## Footprint\n\nOne binary, one thread, one SQLite file. Built to sit on the smallest VPS without being the reason you upgrade it.\n\n| Metric         | Value                                                                              |\n|----------------|------------------------------------------------------------------------------------|\n| Binary         | 7.6 MB, dynamically linked ELF (glibc `libm` only), no runtime to install          |\n| Threads        | 1                                                                                  |\n| RSS idle       | 18 MB                                                                              |\n| RSS under load | 18 MB, unchanged after 600 streamed requests at 50 concurrency                     |\n| RSS peak       | 83 MB during startup and bursts only, returns to idle afterwards                   |\n| Disk           | one SQLite file, `data/bloodrouter.db`. Usage history capped at 1000 rows; daily and monthly aggregates are permanent and tiny |\n| Dependencies   | none beyond libc. No Redis, no DB server, no Node, no container                     |\n| Config         | none. No env vars; port, paths and caps are hardcoded                              |\n\nMeasured with 600 streamed `/v1/chat/completions` requests at 50 concurrent, RSS sampled at idle and after the run: identical. Streamed responses are translated chunk by chunk (`xlate_stream`), so memory per request stays flat regardless of response length. Non-stream responses are buffered, bounded by upstream body size.\n\n> Numbers above are from the project's reference VPS benchmark. Idle RSS may differ by a few MB with a different libc or kernel page size.\n\n## API (session cookie, same as dashboard)\n\n| Method | Path                   | Body                                                                                   |\n|--------|------------------------|----------------------------------------------------------------------------------------|\n| GET    | `/api/ready`           | `{ok, setup}` (`setup:false` once a password exists)                                   |\n| POST   | `/api/setup`           | `{password}`; 409 if already set up                                                    |\n| POST   | `/api/login`           | `{password}`; 5 wrong attempts lock for 15 min, reset on success                       |\n| POST   | `/api/logout`          |                                                                                        |\n| GET    | `/api/me`              | session check                                                                          |\n| GET    | `/api/providers`       | `{items:[ProviderRow]}` with `api_key` masked (`sk-a...wxyz`, `****` if 8 chars or less) |\n| POST   | `/api/providers`       | `ProviderRow` (omit `id` to create). Blank `api_key` on update keeps the stored key. `base_url` trailing `/` stripped; `/v1`..`/v4` suffix not doubled. `dialect` `openai`\\|`anthropic`, `auth_header` `bearer`\\|`x-api-key`, `models` JSON array. |\n| DELETE | `/api/providers`       | `{\"id\"}`                                                                               |\n| GET/POST/DELETE | `/api/keys`, `/api/combos` | same shape (`KeyRow`, `ComboRow`); key auto-generated when blank; `/api/keys` POST updates `name`/`acl`/`is_active` on existing `id` |\n| GET    | `/api/usage?page=N`    | `{days, months:[{scope,value:JSON{p,c,n}}], recent:[UsageRow], total, page}`. Daily and monthly (12) aggregates are permanent; `recent` keeps the last 1000 requests, 25 per page (`api_key` masked, `status` `ok` or `upstream <code>`) |\n\nGateway (`Authorization: Bearer br-...`): `/v1/chat/completions`, `/v1/messages`, `/v1/models`. `/v1/responses` answers 501. When several providers list the same model, pin one with `Name/model` (exact provider name, e.g. `OpenRouter/glm-5.4`); the prefix is stripped before upstream and bare names keep the default route. Anthropic SDK: pass the key as `auth_token`, not `api_key` (the SDK puts `api_key` in `x-api-key`, which the gateway does not read).\n\n## Test\n\n```\nblood check\nblood test         # 34 unit (auth, json, stream, translate, xlate, plugins)\nbash test/e2e.sh   # everything: smoke (80 curl checks), dashboard ui.ts / ui-plugins.ts on the seeded db, ui6.ts on a fresh db, via headless chrome CDP\n```\n\nSmoke needs `bun`, `curl` and `google-chrome`. Everything runs on an isolated instance: port `20995`, db in `$OUT` (default `${TMPDIR:-/tmp}/bloodrouter-test`) via `BLOODROUTER_DB`/`PORT`. It never touches `data/bloodrouter.db` or the systemd service on `:20130`. (Before 0.1.4 the smoke script wiped `data/` and killed `./bloodrouter` by name; running it on the live box deleted the production db.)\n\n## Layout\n\n`install.sh` one-line installer (release download, checksum, systemd unit). `scripts/release.sh` publishes a GitHub release (`bloodrouter-linux-x86_64` + `SHA256SUMS`) that the installer and the in-app updater both consume.\n\n`server.blood` routes/session, `auth.blood` argon2id + HMAC-SHA256 session tokens + API keys/ACL, `db.blood` sqlite schema + CRUD,\n`gateway.blood` routing/breaker/upstream request, `xlate.blood` per-flight response translation + usage, `stream.blood`/`translate.blood` dialect conversion,\n`api.blood` dashboard CRUD, `ui.blood` single static page, `json.blood` Value helpers.\n\n## Credits\n\nBuilt with [Blood](https://github.com/anomalyco/blood). Dashboard styling after [JokoUI](https://github.com/rayasabari/joko-ui) (MIT).\n\n## Not built\n\nImages/audio, round-robin combos, cost tracking, per-IP login limit (limiter is global, `http.RequestMeta` exposes no peer addr), blood-web client.\n",
   "claim_file": null,
   "first_seen": 1798627270,
   "dependents": [],

@@ -1,0 +1,47 @@
+{
+  "key": "alex-hjkl/blood-bus",
+  "owner": "alex-hjkl",
+  "repo": "blood-bus",
+  "path": "",
+  "repo_id": 1517824294,
+  "first_party": false,
+  "name": "bus",
+  "version": "0.7.0",
+  "toolchain": null,
+  "caps": [
+    "Net",
+    "Clock",
+    "Env",
+    "Fs",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure Blood D-Bus client and service library for Linux",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "338812b07c0b697a890ab939c7953f8d2eea2005",
+  "latest_commit": 1798648349,
+  "versions": [
+    "v0.7.0",
+    "v0.6.0",
+    "v0.5.0"
+  ],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<h1><img src=\"docs/assets/logo-wordmark.svg\" alt=\"blood-bus\" height=\"120\"></h1>\n\n[![CI](https://github.com/alex-hjkl/blood-bus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/alex-hjkl/blood-bus/actions/workflows/ci.yml)\n\nA Linux [D-Bus](https://dbus.freedesktop.org/doc/dbus-specification.html) library\nwritten in Blood. Call desktop services, watch signals, or export your own objects\nand properties. A linear `bus.Connection` owns the socket and its bounded queues.\nThe package has no dependencies, C sources, background threads or event loop.\n\nIt targets local desktop buses and has not been audited. Blood itself is pre-alpha.\nFile descriptor passing and abstract sockets are unsupported. See\n[protocol support](docs/protocol.md) for the full matrix and limits.\n\n## Requirements\n\n- [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27)\n- Linux on x86-64 or ARM64 with Clang 16 or later\n\nARM64 is covered by CI only.\n\n## Try it locally\n\nFrom the repository root, list the names on your session bus.\n\n```sh\nblood run examples.list.main\n```\n\nWith [just](https://just.systems), playerctl and the D-Bus tools installed,\n`just player` starts the example media player on a private bus and controls it\nwithout touching your desktop session.\n\n## Add to a project\n\nThe Blood package name is `bus`. Commit the resulting `package.lock`.\n\n```sh\nblood pkg add github:alex-hjkl/blood-bus@v0.7.0 --name bus --allow-ffi \\\n    --caps .Net --caps .Clock --caps .Env --caps .Fs --caps .Random\n```\n\nYour own `package.blood` needs the same `caps` and an empty `ffi: Ffi {}`. Blood\nrequires that declaration for the standard `std.os.Libc` service, which the\nnonblocking Unix dialer uses. For local development, put both packages in one\nworkspace and use the [examples manifest](examples/package.blood).\n\n## Five-minute client and service\n\nTo try the client here, save it as `examples/ring.blood` and change the first\nline to `namespace examples.ring`. For a separate package named `app` in the\nsame workspace, use the code as shown.\n\n```blood\nnamespace app\n\npub fn main() fails { bus.Error, std.sys.IoError } {\n    provide { std.sys.Host, std.os.Libc } {\n        let until = bus.timeout_ms(5000)\n        let c = bus.session(until)?\n        defer bus.Connection.close(move c)\n        let bell = bus.Proxy {\n            destination: \"org.example.Bell\",\n            path: \"/bell\",\n            interface: \"org.example.Bell\"\n        }\n        c.invoke(bell, \"Ring\", [], until)?\n    }\n}\n```\n\nFrom the checkout, build both programs and run them on a private bus.\nFor a separate `app` package, use `app.main` as the client entry point.\n\n```sh\nmkdir -p build\nblood build examples.bell.main -o build/bell\nblood build examples.ring.main -o build/client\ndbus-run-session -- bash -ec '\n    build/bell &\n    service=$!\n    gdbus wait --session --timeout 5 org.example.Bell\n    build/client\n    wait \"$service\"\n'\n```\n\nThe service prints `Ring!` and exits. [Walk through the service](docs/services.md)\nor try [typed calls and properties](docs/calls.md). `timeout_ms` creates an\nabsolute deadline shared by the connection and call. `invoke` checks for an\nempty return and raises `Error.Fault` for a remote error. Keep the deferred\nclose next to construction so every exit consumes the connection.\n\n## Guides\n\n- [Calls and signals](docs/calls.md) covers addresses, deadlines, properties,\n  subscriptions and errors.\n- [Exporting services](docs/services.md) covers objects, typed methods and\n  managed object trees.\n- [Event loops and recovery](docs/async.md) covers nonblocking calls,\n  reconnection and TCP.\n- [Protocol support](docs/protocol.md) lists wire types, limits and trust boundaries.\n- [Troubleshooting](docs/troubleshooting.md) covers common setup and runtime errors.\n- [Development](docs/development.md) covers tests, benchmarks and releases.\n\n## API guide\n\nRun `just api` to print the public signatures and summaries from source.\nUse [just proxy](docs/calls.md#generate-a-proxy) to generate method calls,\nproperty accessors and signal filters from introspection XML.\n\n| Task | Functions |\n| --- | --- |\n| [Connect](src/connect.blood) | `session`, `system`, `connect`, `register`, `Subscription`, `Tcp` |\n| [Client helpers](src/client.blood) | `timeout_ms`, `invoke`, `invoke_as`, `get_property`, `set_property`, `Match`, `subscribe`, `unsubscribe` |\n| [Send and receive](src/transport.blood) | `request`, `pin`, `send`, `receive`, `try_receive` |\n| [Schedule calls](src/dispatch.blood) | `submit`, `queue`, `flush`, `dispatch`, `cancel`, `next_deadline` |\n| [Build messages](src/message.blood) | `Proxy`, `Event`, `Value`, `property`, `variant` |\n| [Export objects](src/object.blood) | `Object`, `Manager`, `bind`, `Response` |\n| [Use the codec alone](src/decode.blood) | `frame_size`, `decode`, `encode`, `Limits` |\n\n## Examples\n\n| Program | Shows |\n| --- | --- |\n| [bell](examples/bell.blood) | A one-call service for the README client |\n| [list](examples/list.blood) | A driver call and an array reply |\n| [mpris](examples/mpris.blood) | A media player service with in-memory state |\n| [control](examples/control.blood) | Property access and change signals |\n| [notify](examples/notify.blood) | A desktop notification |\n| [tray](examples/tray.blood) | A one-shot KDE tray icon |\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798702051,
+  "dependents": [
+    "alex-hjkl/blood-media-controls"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}
