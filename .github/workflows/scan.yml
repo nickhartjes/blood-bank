@@ -31,7 +31,7 @@ jobs:
       - name: Check out the index branch
         run: |
           if git ls-remote --exit-code --heads origin index >/dev/null; then
-            git fetch --depth 1 origin index
+            git fetch --depth 40 origin index  # enough history to find the last discovery
             git worktree add index-tree FETCH_HEAD
             git -C index-tree switch -c index
           else
@@ -44,6 +44,16 @@ jobs:
         run: |
           discover=false
           if [ "${{ github.event.schedule }}" = "17 3 * * *" ] || [ "${{ inputs.discover }}" = "true" ]; then discover=true; fi
+          # GitHub sometimes drops a scheduled run. A refresh that finds no discovery in the last
+          # 24 hours runs as one instead, so a dropped 03:17 run costs hours, not a day.
+          last=$(git -C index-tree log -1 --format=%ct --grep='(discovery)' 2>/dev/null || true)
+          if [ "$discover" != true ] && [ "${{ github.event_name }}" = schedule ] && [ -n "$(git -C index-tree log -1 --format=%H 2>/dev/null)" ]; then
+            age=$(( $(date +%s) - ${last:-0} ))
+            if [ "$age" -gt 86400 ]; then
+              echo "::notice::No discovery in the last $(( age / 3600 )) hours, so this run is a discovery."
+              discover=true
+            fi
+          fi
           if [ "$discover" = true ] && [ "$HAS_SCAN_TOKEN" != true ]; then
             echo "::warning::SCAN_TOKEN is not set, so this run is a refresh instead of a discovery."
             discover=false

@@ -76,11 +76,11 @@ pub layer Api.Live(move token: str, move search_token: str, record: bool): Api n
         let auth = if is_code_search && !search_token.is_empty() { search_token } else { token }
         let kind: u64 = if is_code_search { 0 } else if path.starts_with("/search/repositories") { 1 } else { 2 }
         progress(sent, kind)
-        let reply = send(http.ClientRequest.get("$API_BASE$path"), auth)?
+        let reply = deliver("$API_BASE$path", .None, auth)?
         let waits: u64 = 0
         while wait_out(reply, waits) {
             waits += 1
-            reply = send(http.ClientRequest.get("$API_BASE$path"), auth)?
+            reply = deliver("$API_BASE$path", .None, auth)?
         }
         if record { keep(log, get_key(path), reply) }
         reply
@@ -88,11 +88,11 @@ pub layer Api.Live(move token: str, move search_token: str, record: bool): Api n
 
     fn graphql(body: str) -> Reply fails { GitHubError } {
         progress(sent, 3)
-        let reply = send(http.ClientRequest.post("$API_BASE/graphql").with_text_body(body), token)?
+        let reply = deliver("$API_BASE/graphql", .Some(body.clone()), token)?
         let waits: u64 = 0
         while wait_out(reply, waits) {
             waits += 1
-            reply = send(http.ClientRequest.post("$API_BASE/graphql").with_text_body(body), token)?
+            reply = deliver("$API_BASE/graphql", .Some(body.clone()), token)?
         }
         if record { keep(log, graphql_key(body), reply) }
         reply
@@ -136,6 +136,30 @@ pub const PROGRESS_EVERY: u64 = 25
 
 pub fn progress_line(c: Vec<u64>, min: u64) -> str {
     "progress: ${min} min, ${c[0]} code searches, ${c[1]} repo searches, ${c[2]} REST, ${c[3]} GraphQL"
+}
+
+/// Waits after a request that never reached GitHub (DNS, connect, TLS) before the scan fails.
+pub const MAX_NETWORK_WAITS: u64 = 2
+/// Seconds to wait before sending such a request again: long enough for a runner's DNS to recover.
+pub const NETWORK_WAIT_S: u64 = 60
+
+/// Sends a GET (no `body`) or a POST to `url`. A request that fails before GitHub answers is
+/// sent again after NETWORK_WAIT_S, up to MAX_NETWORK_WAITS times (DISC-19).
+fn deliver(url: str, body: Option<str>, auth: str) -> Reply needs { http.Client, std.sys.Clock, std.sys.Stdio } fails { GitHubError } {
+    let waits: u64 = 0
+    loop {
+        let req = if body is .Some(b) { http.ClientRequest.post(url).with_text_body(b) } else { http.ClientRequest.get(url) }
+        let what = ""
+        let got: Option<Reply> = try { .Some(send(req, auth)?) } catch {
+            GitHubError.Network { what: w } => { what = w; Option<Reply>.None },
+            e => fail e,
+        }
+        if got is .Some(r) { return r }
+        if waits >= MAX_NETWORK_WAITS { fail GitHubError.Network { what } }
+        waits += 1
+        std.sys.Stdio.eprintln("network error ($what): waiting ${NETWORK_WAIT_S}s, try $waits of $MAX_NETWORK_WAITS")
+        std.sys.Clock.sleep(std.time.Duration { ns: (NETWORK_WAIT_S * 1_000_000_000).to_i64() })
+    }
 }
 
 /// Sleeps out a rate limit on `r`; true when the request should be sent again.

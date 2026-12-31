@@ -78,14 +78,17 @@ test "a 403 secondary rate limit is RateLimited, a plain 403 is not" {
     }
 }
 
-test "a transport failure is a Network error" {
+test "a transport failure is a Network error once the network waits run out" {
     provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Test, std.sys.Stdio.Capture, Api.Live("t", "", false) } {
+        let t0 = std.sys.Clock.Test.reading()
         let got = try {
             repo_owner("a", "b")?
             GitHubError.Network { what: "no failure" }
         } catch { e => e }
         assert got is .Network { .. }
         assert got != GitHubError.Network { what: "no failure" }
+        assert std.sys.Clock.Test.reading() >= t0 + MAX_NETWORK_WAITS * NETWORK_WAIT_S * 1_000_000_000
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("network error")
     }
 }
 
