@@ -1,0 +1,52 @@
+{
+  "key": "aarushvan/aorta/mods/coverage",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/coverage",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.coverage",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3f8f5a47903809340ef3341988762c145935066e",
+  "latest_commit": 1798709532,
+  "versions": [
+    "v0.1.7",
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 110,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/coverage/README.md",
+  "readme": "# aorta.coverage\n\nNative Blood module for VS Code-style test coverage gutters, branch/function stats, and a\nbottom-up directory/file coverage summary tree. All state is pure owned data (`std.Storable`);\nthe app renders gutter indicators and tree rows.\n\n## What works\n\n- **Single-pass LCOV parser (`parse_lcov`, `parse_lcov_with_report`, `merge_lcov`)**:\n  - Parses standard `lcov.info` records: `SF:`, `FN:`, `FNDA:`, `DA:`, `BRDA:`, `LF:`, `LH:`,\n    `FNF:`, `FNH:`, `BRF:`, `BRH:`, `TN:`, and `end_of_record`.\n  - Handles LF and CRLF line endings and files missing a trailing `end_of_record`.\n  - Merges duplicate `SF:` records (including Windows/POSIX path aliases) by summing line,\n    branch, and function hit counts and recomputing exact totals.\n  - Supports summary-only records (no `DA:`/`BRDA:`/`FN:`), clamping merged hits to `found`.\n  - Resilient to malformed, truncated, orphan, or overflowing lines (counted in `malformed_lines`).\n- **Windows & POSIX path normalization (`normalize_path`, `relative_path`)**:\n  - Converts `\\` to `/`, lowercases ASCII drive letters (`C:\\...` -> `c:/...`), collapses\n    repeated `/`, resolves `.` and `..` segments, and strips leading `./` and trailing `/`.\n- **Per-file gutter marks & O(log n) viewport queries**:\n  - `LineCoverage`: `.Covered(hits)`, `.Uncovered`, `.PartialBranch(taken, total)`.\n  - `CoverageStore` keeps files sorted by normalized path and each file's `marks` sorted by\n    1-based line number, enabling `gutter_marks_in_range(store, path, first_line, last_line)` in\n    O(log F + log n + k) time.\n- **Directory & file coverage summary tree (`build_tree`)**:\n  - Rolls up line, branch, and function totals bottom-up across folders and workspace total.\n  - Formats compact percentage badges (`\"94.2%\"`) using exact integer-rounded tenths.\n  - Maps percentages to tiers: `.High` (`>= 80.0%`, `0x3FB950`), `.Medium` (`>= 50.0%`,\n    `0xD29922`), `.Low` (`< 50.0%`, `0xF85149`).\n  - Supports sorting by `.NameAsc`, `.NameDesc`, `.CoverageAsc`, `.CoverageDesc` and filtering\n    with `uncovered_only: true` (pruning empty folders).\n\n## API (`namespace aorta.coverage`)\n\n| Call | Returns | Meaning |\n|---|---|---|\n| `CoverageStore.new()` | `CoverageStore` | Empty coverage store. |\n| `parse_lcov(text)` | `CoverageStore` | Parse LCOV text into a fresh store. |\n| `parse_lcov_with_report(text)` | `(CoverageStore, ParseReport)` | Parse LCOV text and return metrics. |\n| `merge_lcov(mut store, text)` | `ParseReport` | Merge LCOV text into an existing store. |\n| `gutter_marks_in_range(store, path, first_line, last_line)` | `Vec<GutterMark>` | 1-based inclusive viewport query (O(log n)). |\n| `line_coverage(store, path, line)` | `Option<LineCoverage>` | Single-line coverage lookup. |\n| `file_stats(store, path)` | `Option<CoverageStats>` | File line/branch/function totals. |\n| `file_marks(store, path)` | `Vec<GutterMark>` | All gutter marks for a file, ascending. |\n| `file_functions(store, path)` | `Vec<FunctionCoverage>` | Merged function entries for a file. |\n| `file_branches(store, path)` | `Vec<BranchCoverage>` | Merged branch entries for a file. |\n| `file_paths(store)` | `Vec<str>` | Sorted normalized paths in the store. |\n| `workspace_stats(store)` | `CoverageStats` | Totals summed across all files. |\n| `remove_file(mut store, path)` | `bool` | Drop one file's coverage. |\n| `store.clear()` | `()` | Clear all coverage data. |\n| `build_tree(store, opts: TreeOptions)` | `CoverageTree` | Flattened bottom-up summary tree. |\n| `find_tree_node(tree, path)` | `Option<u64>` | Look up a tree row by path. |\n| `normalize_path(path)` | `str` | Normalize Windows/POSIX path separators and segments. |\n| `relative_path(path, root)` | `str` | Normalize and strip workspace root prefix. |\n| `format_ratio(hit, found)` | `str` | Format e.g. `\"94.2%\"`. |\n| `format_percent(pct)` | `str` | Format floating-point percentage e.g. `\"94.2%\"`. |\n| `badge_for_ratio(hit, found)` | `CoverageBadge` | Badge text, tier, and color. |\n| `badge_for_percent(pct)` | `CoverageBadge` | Badge text, tier, and color. |\n| `tier_for(pct)` / `tier_color(tier)` | `CoverageTier` / `u32` | Color tier and packed sRGB hex. |\n\n## App integration calls\n\nKeep `coverage: aorta.coverage.CoverageStore` inside the app's `S` (`std.Storable`) state.\n\n- **On loading / refreshing `lcov.info`**:\n  ```blood\n  let report = aorta.coverage.merge_lcov(mut s.coverage, lcov_text)\n  let tree = aorta.coverage.build_tree(s.coverage, TreeOptions { sort_by: .CoverageAsc, uncovered_only: false })\n  ```\n- **Each frame (gutter painting for visible rows)**:\n  ```blood\n  let marks = aorta.coverage.gutter_marks_in_range(s.coverage, active_path, first_visible_1based, last_visible_1based)\n  ```\n- **On exit**: no handles or resources to close; `CoverageStore` is plain owned data.\n\n## Notes\n\n- Line numbers in `GutterMark` and `gutter_marks_in_range` are **1-based** to match LCOV `DA:`/`BRDA:`.\n- `CoverageStore`, `CoverageTree`, and all supporting structs satisfy `std.Storable`.\n- No UI widgets, file watchers, or `app/` wiring are included in this module.\n",
+  "claim_file": null,
+  "first_seen": 1798714125,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

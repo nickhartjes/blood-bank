@@ -1,0 +1,87 @@
+{
+  "key": "chocochu/transcribe.blood/native/silero",
+  "owner": "chocochu",
+  "repo": "transcribe.blood",
+  "path": "native/silero",
+  "repo_id": 1518310300,
+  "first_party": false,
+  "name": "silero",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "gguf",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "weights",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "transcribe",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Local speech recognition, written in Blood and Metal. Live dictation and file transcription with Qwen3-ASR, Parakeet and Whisper.",
+  "topics": [
+    "apple-silicon",
+    "asr",
+    "blood-lang",
+    "metal",
+    "parakeet",
+    "qwen3-asr",
+    "speech-to-text",
+    "whisper"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7633350f6db7acd71ff41ca8712d71cd6c08665f",
+  "latest_commit": 1798693146,
+  "versions": [
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "native/silero/README.md",
+  "readme": "# Silero voice detection\n\nUse Silero when a silent key press or typing could produce an unwanted transcript.\nIt runs in Blood on one CPU thread. With the filter on, Qwen and Parakeet Unified\nwait for speech before starting recognition. Once they hear speech, they receive\nthe **whole recording**, including the beginning and any pauses. A recording\nwithout detected speech produces no previews and one empty final.\n\n## Try it\n\nBuild the [CLI from source](../../README.md#transcribe-a-wav), then download the\n[Silero v6.2 F32 GGUF](https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf)\n(1.24 MB) as `vad.gguf`. The CLI expects a 16 kHz mono WAV.\n\n```sh\ncurl -fL -o vad.gguf \\\n  https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf\n./transcribe -m qwen.gguf -l yue --live --vad vad.gguf recording.wav\n./transcribe -m unified.gguf --live --vad vad.gguf english.wav\n```\n\nThe filter is opt-in. Omit `--vad` for the original live behavior. Offline\ntranscription and direct stream flushing stay unfiltered. A background\nspeaker can pass the filter. Very short or quiet speech can be lost. For\nexample, the default settings rejected 11 of 7,060 short WenetSpeech-Yue\nclips, including five previously correct transcripts. See the\n[speech and silence checks](../../bench/results/accuracy.md#what-gets-through-and-what-gets-lost).\n\n## Embed it\n\nIn the [Blood session example](../../README.md#embed-in-blood), supply the\ncheckpoint when opening the session. Use the usual `.Live` calls. The worker\nchecks new audio at preview time and processes any remaining samples at release.\nThe caller can discard the GGUF bytes once the session is open.\n\n```blood\nlet vad = std.sys.Fs.read(\"vad.gguf\")?\nlet session = model.session(.Some(vad.view_of()))?\ndefer transcribe.Session.close(move session)\nlet _ = session.begin(\"auto\", .Live)?\nsession.feed(pcm)?\nlet result = session.finish([])?\n```\n\nFor detection alone, depend on the `silero` package. Use 16 kHz mono f32\nsamples. Each score covers 512 samples (32 ms). Segment offsets are in\nsamples, with an inclusive start and exclusive end.\n\n```blood\nlet detector = silero.Model.parse(std.sys.Fs.read(\"vad.gguf\")?)?\nlet result = detector.run(pcm)?\nlet has_speech = !result.segments.is_empty()\n```\n\n`Model.run` accepts optional [segmentation settings](segments.blood). The\ndefaults require more than 250 ms of speech. For incremental probabilities,\nkeep a `silero.Stream.new()` per recording. Call\n`stream.process(detector, chunk, .Feed) { false }?` for each packet and\n`stream.process(detector, [], .Flush) { false }?` at the end. The callback\ncan return true to cancel. Flushing scores a partial frame once and resets\nthe stream. Only whole-clip runs return segments.\n\nC and Python clients can load the detector separately using the v0.6.0\n[VAD API](https://github.com/handy-computer/transcribe.cpp/blob/fcdf11ce393741db1bf7a84c9d3b6d74c6684866/include/transcribe/vad.h).\nChoose `auto` or `cpu` for Silero. The GPU recognizers use Metal on macOS or CUDA on Linux, and TinyASR runs on the CPU.\nLoading a detector does not change any other model's sessions.\n\n## Verify against transcribe.cpp\n\nAfter [Phase 0 setup](../../bench/shared/README.md#reproduce-phase-0), run\nfrom the project root. The first Python process saves stock scores and\nboundaries. The second compares the Blood library on the same audio. Both\nalso compare 20 ms packets with whole-clip inference.\n\n```sh\nblood --frozen test native/silero src cmd --release\nbash abi/build.sh .native/bin/libtranscribe.dylib\nrun=$(mktemp -d)\npython3.13 -B bench/tools/accuracy/vad.py \"$run/reference.jsonl\"\npython3.13 -B bench/tools/accuracy/vad.py \"$run/reference.jsonl\" --candidate .native/bin/libtranscribe.dylib\npython3.13 -B bench/tools/compatibility/abi/check.py .native/bin/libtranscribe.dylib --models vad --backend cpu\n```\n\nUse the same `--suite` for both processes to check a different corpus.\nFor [real-time replay](../../bench/tools/latency/replay/README.md#how-to-read-a-replay),\nbuild `nativebench.main` as `.native/bin/replay` and run\n`python3.13 -B bench/tools/latency/replay/replay.py --native --vad live`. Compare with a\nsecond run without `--vad`. Keep first-preview and final latency separate.\n",
+  "claim_file": null,
+  "first_seen": 1798714125,
+  "dependents": [
+    "chocochu/transcribe.blood/native/tiny",
+    "chocochu/transcribe.blood/native/engine",
+    "chocochu/transcribe.blood/abi"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

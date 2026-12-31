@@ -1,0 +1,69 @@
+{
+  "key": "authdog/sdk/blood",
+  "owner": "authdog",
+  "repo": "sdk",
+  "path": "blood",
+  "repo_id": 1077882340,
+  "first_party": false,
+  "name": "authdog",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Official SDKs for the Authdog authentication and user management platform",
+  "topics": [
+    "python",
+    "sdk",
+    "golang",
+    "java",
+    "rust"
+  ],
+  "default_branch": "main",
+  "latest_sha": "2e75faf8b64cfba76a2734ca95f97dcb073aa994",
+  "latest_commit": 1798710499,
+  "versions": [],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/README.md",
+  "readme": "# Authdog Blood SDK\n\nOfficial [Blood](https://blood-lang.org) SDK for Authdog authentication and user management.\n\n## Installation\n\nAdd this to your `package.blood`:\n\n```blood\nPackage {\n    name: \"app\"\n    entry: \"app.main\"\n    toolchain: \"0.0.28\"\n    deps: [\n        Dep {\n            name: \"authdog\"\n            source: .Git { url: \"https://github.com/authdog/sdk\", branch: \"main\", path: \"blood\" }\n            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]\n        }\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Dep { name: \"tls.awslc\", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }\n    ]\n    grants: [\n        Grant { via: [\"http\", \"schedule\"], source: .Blood, caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], source: .Blood, caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], source: .Blood, caps: [.Fs, .Net] }\n    ]\n}\n```\n\n`caps` and `grants` are the permissions Blood asks you to approve. They are the ones the `http`\npackage needs; the SDK adds none. Run `blood pkg lock` once; `package.lock` then pins the commit. `blood pkg update` moves it.\n\nTested with Blood 0.0.28. The SDK depends only on Blood's `http` package. Your app chooses the TLS\nimplementation: the examples here use `tls.awslc`.\n\n## Usage\n\n```blood\n/// Prints the user behind the access token in `AUTHDOG_ACCESS_TOKEN`.\npub fn main() fails { std.sys.IoError } {\n    provide { http.Client.Host, tls.awslc.Sys, tls.awslc.Live } {\n        if std.sys.Env.var_non_empty(\"AUTHDOG_ACCESS_TOKEN\") is .Some(token) {\n            std.sys.Stdio.write_out(\"${describe(token)}\\n\")?\n        } else {\n            std.sys.Stdio.eprintln(\"Set AUTHDOG_ACCESS_TOKEN to a user's access token.\")\n        }\n    }\n}\n\nfn describe(access_token: str) -> str needs { http.Client } {\n    let client = authdog.Client.new(.{ base_url: \"https://api.authdog.com\" })\n    try {\n        let user = client.user_info(access_token)?.user\n        \"Signed in as ${user.display_name ?? user.user_name} (${user.id})\"\n    } catch {\n        authdog.Error.Authentication { .. } => \"Not signed in\",\n        // The API also answers 404 when no user matches the token.\n        authdog.Error.Api { status: .Some(404), .. } => \"Not signed in\",\n        authdog.Error.Api { message, .. } => \"API error: $message\",\n        authdog.Error.Parse { message } => message.clone(),\n    }\n}\n```\n\nRun it from this directory:\n\n```bash\nAUTHDOG_ACCESS_TOKEN=... blood run authdog_example.main\n```\n\nThe client holds settings only. The connection comes from the `http.Client` you provide, so there is\nnothing to close. `base_url` is required. `timeout_ms` limits the whole request and defaults to 10\nseconds.\n\n`GET /v1/userinfo` always sends `Authorization: Bearer <access-token>`. A configured `api_key` does\nnot replace that header.\n\nIt accepts tokens from every Authdog environment. If you use `user_info` to protect a server, compare\n`user.environment_id` with your own environment ID.\n\n## Management API\n\nSet `api_key`, then call the function for the resource:\n\n```blood\nlet client = authdog.Client.new(.{ base_url: \"https://api.authdog.com\", api_key: .Some(api_key.clone()) })\n\nfor tenant in authdog.tenants.list(client, .{})?.tenants {\n    std.sys.Stdio.eprintln(\"${tenant.name} (${tenant.id})\")\n}\n\nlet found = authdog.users.search(client, \"ten_1\", \"env_1\", .{ q: .Some(\"ada\"), limit: .Some(10) })?\n```\n\nRequest bodies are JSON text. Lists of organizations, tenants, users and groups are typed; most other\nresults are `std.json.Value`.\n\n`client.health()` plus `organizations`, `tenants`, `projects`, `environments`, `users`, `groups`,\n`rbac`, `audit`, `events`, `webhooks`, `notification_channels`, `service_accounts`,\n`personal_access_tokens`, `api_secrets`, `authzen`, `scim`, `hris`, `mcp`, `otel`, `oidc_clients`,\n`actions`, `addons`, `billing`, `settings`, `elevate`, `email_providers`, `feature_flags`, `forms`,\n`provisioning_tokens`, `impersonation`, `portal`, `security`, `threats`, `vanity_domains`,\n`widgets`, `sms_providers`, and `connected_apps` wrap Waves 1–5 of the public API. See\n`specs/004-api-parity/`. For any other path, use `client.request` or `client.request_as<T>`.\n\n`environment_secret`, `scim_token`, and `hris_token` are optional settings: the AuthZEN/MCP runtime,\nSCIM, and HRIS Bearers. AuthZEN discovery is unauthenticated.\n\n## Errors\n\n| Error | When |\n|-------|------|\n| `Authentication { message }` | HTTP 401 |\n| `Api { status, message }` | Other HTTP failures; `status` is `.None` when no response arrived |\n| `Parse { message }` | A successful response whose body is not the expected JSON |\n\n`err.message()` and `err.status()` work on every variant.\n\nFor an invalid token, `GET /v1/userinfo` can answer 404 instead of 401. Treat both as not signed in.\n\n## Testing your app\n\nProvide `http.Client.Stub` instead of `http.Client.Host`, and no request leaves the test:\n\n```blood\ntest \"the API is up\" {\n    provide { http.Client.Stub(.empty()) } {\n        http.ClientStubCtrl.on_get(\"/v1/health\", 200, r#\"{\"ok\":true}\"#)\n        assert authdog.Client.new(.{ base_url: \"https://api.authdog.com\" }).health()?.ok\n    }\n}\n```\n\n## Development\n\n```bash\nblood check\nblood test\nblood lint\nblood build example/main.blood -o .blood/example\n```\n\nOr from the repo root: `moon run blood:test`.\n\n## License\n\nMIT License - see [LICENSE](../LICENSE) for details.\n",
+  "claim_file": null,
+  "first_seen": 1798714125,
+  "dependents": [
+    "authdog/sdk/blood/example"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

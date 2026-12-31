@@ -1,0 +1,52 @@
+{
+  "key": "aarushvan/aorta/mods/restclient",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/restclient",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.restclient",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3f8f5a47903809340ef3341988762c145935066e",
+  "latest_commit": 1798709532,
+  "versions": [
+    "v0.1.7",
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 110,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/restclient/README.md",
+  "readme": "# aorta.restclient\n\nPure text handling for VS Code `.http` and `.rest` files: multi-request parsing with exact source\nline spans, `{{var}}` substitution with cycle detection and deterministic dynamic variables,\nbidirectional cURL conversion (without invoking a shell or `curl`), safe JSON pretty-printing, and\nresponse summary formatting. No network, filesystem, clock, or RNG calls are made.\n\n## Files\n\n- `package.blood` — package `aorta.restclient`, no capabilities.\n- `restclient.blood` — public API, namespace `aorta.restclient`.\n- `restclient_tests.blood` — 26 native tests covering parsing, resolution, cURL codec, JSON\n  formatting, and response summaries.\n- `README.md` — this document.\n\n## What works\n\n- **Multi-request `.http`/`.rest` parser (`parse_http`)**:\n  - Handles UTF-8 BOM, LF, CRLF, and bare CR line endings.\n  - Splits sections on `###` delimiters with optional request names.\n  - Skips `#` and `//` comments outside request bodies.\n  - Parses `@name = value` declarations (last declaration wins, empty values supported).\n  - Parses HTTP method, URL target (allowing spaces inside `{{ ... }}`), and optional `HTTP/x[.y]`\n    version token.\n  - Joins multi-line `?` and `&` query continuations before any `#fragment` without duplicate\n    separators, skipping interleaved comments.\n  - Preserves duplicate headers, embedded colons in values, and empty header values; rejects invalid\n    header names and control characters.\n  - Treats everything after the blank line ending headers through the next `###` or EOF as literal\n    body text (preserving comments, `@var` lines, whitespace, and missing trailing newlines).\n  - Records zero-based half-open `SourceSpan { start_line, end_line }` where `start_line` is the\n    request method line.\n- **Variable resolution (`resolve_text`, `resolve_request`)**:\n  - File variables shadow environment variables; unresolved and malformed placeholders remain\n    literal.\n  - Detects direct and cross-scope cycles (`a -> b -> a`, `self -> self`) without blocking\n    unrelated substitutions.\n  - Bounds expansion work (`64` nesting depth, `65536` substitutions, `8388608` expanded bytes) to\n    prevent exponential blowup on acyclic dependency graphs.\n  - Supports dynamic variables from explicit `DynamicVariables { unix_ns, guid_seed }`:\n    - `{{$timestamp}}` — UTC Unix seconds (floor-rounded for negative timestamps).\n    - `{{$isoTimestamp}}` — UTC RFC 3339 timestamp via `std.time.format_rfc3339`.\n    - `{{$guid}}` — deterministic RFC 4122 version 4 UUID advancing state across URL, headers, and\n      body.\n- **cURL codec (`to_curl`, `parse_curl`)**:\n  - `to_curl` exports a POSIX-shell-quoted `curl -q --globoff ...` command (using `Name;` for empty\n    header values, `--data-raw` for bodies, `--http1.0`/`1.1`/`2`/`3` flags, and `--url`). Returns\n    `\"\"` for unrepresentable requests (invalid method/header/URL/version, control characters, or NUL\n    in body).\n  - `parse_curl` lexes literal shell words (single/double quotes, backslash escapes, LF/CRLF line\n    continuations) for `curl`/`curl.exe`, rejects shell operators and unquoted/double-quoted\n    expansions (`$`, backticks), handles attached short flags and `--flag=value`, infers `POST`\n    when data is present without `-X`, distinguishes missing body from empty `--data-raw ''`, and\n    rejects external `@file` inputs and unsupported options via `CurlError`.\n- **JSON formatter (`format_json_pretty`)**:\n  - Validates a single JSON value using `std.json.skip_value` and rejects trailing tokens,\n    invalid escapes, mismatched brackets, and excessive nesting.\n  - Pretty-prints valid JSON while preserving exact UTF-8, string escapes, and number spellings;\n    returns invalid input verbatim. Indentation width is capped at 32 spaces.\n- **Response summary (`ResponseSummary.new`)**:\n  - Maps status codes to `\"2xx\"`, `\"3xx\"`, `\"4xx\"`, `\"5xx\"`, or `\"other\"`.\n  - Formats elapsed milliseconds (`ms` below 1000, `s` with two decimals at/above 1000) and byte\n    sizes (`B`, `KB`, `MB` using 1024-byte units).\n\n## API (`namespace aorta.restclient`)\n\nTypes:\n\n- `pub struct Header { pub name: str, pub value: str }`\n- `pub struct SourceSpan { pub start_line: u64, pub end_line: u64 }`\n- `pub struct Request { pub name: str, pub method: str, pub url: str, pub http_version: str, pub headers: Vec<Header>, pub body: Option<str>, pub span: SourceSpan }`\n- `pub struct RequestFile { pub variables: Map<str, str>, pub requests: Vec<Request> }`\n- `pub struct DynamicVariables { pub unix_ns: i64, pub guid_seed: u64 }`\n- `@derive(Copy, Eq, Show) pub enum CurlError { InvalidCommand, InvalidArgument, UnsupportedOption, MissingUrl, MultipleUrls }`\n- `pub struct ResponseSummary { pub status: u16, pub badge_class: str, pub duration: str, pub size: str }`\n\n| Call | Returns | Meaning |\n|---|---|---|\n| `parse_http(source)` | `RequestFile` | Parse `.http`/`.rest` source into variables and requests with line spans. |\n| `resolve_text(text, file, env, inputs)` | `str` | Substitute `{{var}}` and dynamic placeholders in one string. |\n| `resolve_request(req, file, env, inputs)` | `Request` | Resolve URL, header values, and body while preserving `name`, `method`, `http_version`, header names, and `span`. |\n| `to_curl(req)` | `str` | Format a single POSIX-shell `curl` command, or `\"\"` if unrepresentable. |\n| `parse_curl(cmd)` | `Result<Request, CurlError>` | Parse one literal `curl` command without invoking a shell. |\n| `format_json_pretty(body, indent)` | `str` | Pretty-print one valid JSON value, or return `body` verbatim. |\n| `ResponseSummary.new(status, elapsed_ms, bytes)` | `ResponseSummary` | Build badge class and formatted duration/size strings. |\n\n## Known gaps\n\n- Pure text module only: no HTTP client/transport, no UI integration, no response header/cookie jar\n  parsing, and no chained request references (`{{req.response.body...}}`).\n- Clock and GUID values are injected through `DynamicVariables`; the caller supplies wall-clock\n  nanoseconds and a per-request seed.\n- `parse_curl` rejects external file inputs (`-d @file`), unquoted/double-quoted shell expansions,\n  pipes/redirects, and options outside the supported subset.\n- `format_json_pretty` formats only single-value JSON payloads; NDJSON/JSONL is returned verbatim.\n\n## Test command and output\n\nWith `BLOOD_CC` pointing at `link.exe` and `blood` 0.0.23:\n\n```powershell\nblood test mods/restclient --engine native --db ..\\..\\db\\pc-w15-restclient\n```\n\nOutput:\n\n```text\nok listed=0 picked=26 executed=26 passed=26 failed=0 skipped=0 refused=0\n```\n\n`blood check mods/restclient --db ..\\..\\db\\pc-w15-restclient` prints:\n\n```text\nok: check\n```\n",
+  "claim_file": null,
+  "first_seen": 1798714125,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

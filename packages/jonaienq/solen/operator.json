@@ -1,0 +1,92 @@
+{
+  "key": "jonaienq/solen/operator",
+  "owner": "jonaienq",
+  "repo": "solen",
+  "path": "operator",
+  "repo_id": 1514360528,
+  "first_party": false,
+  "name": "solen_operator",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "solen_operator.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "metrics",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "schedule",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "High-performance drop-in Redis/Valkey/DragonflyDB KV store in Blood with Multi-VSR+ active-active HA, TLS 1.3/mTLS, and live elastic scaling",
+  "topics": [
+    "blood",
+    "consensus",
+    "high-availability",
+    "io-uring",
+    "kubernetes",
+    "kubernetes-operator",
+    "kv-store",
+    "redis",
+    "valkey",
+    "vsr"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b9b8423524a39bfd3c87e07ce956b30ae846f6cc",
+  "latest_commit": 1798719776,
+  "versions": [
+    "v0.1.0-beta.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "operator/README.md",
+  "readme": "# solen-operator\n\nKubernetes Operator for [Solen](../README.md), written in Blood (`0.0.26+`).\n\n## What it manages\n\n`solen-operator` reconciles two namespaced CRDs in API group `solen.io/v1alpha1`:\n\n- **`SolenCluster`** (`sc`, `solen`): manages the StatefulSet, headless and client Services, `PodDisruptionBudget`, and optional Prometheus `ServiceMonitor`. Orchestrates elastic scale-up (`CLUSTER SCALEUP`), safe scale-down (`CLUSTER DRAINNODE` + `CLUSTER SAFETOEXIT`), quorum-safe rolling upgrades, NotReady pod healing, live TLS/ACL secret reloads (`ACL LOAD`), and `/scale` subresource status updates for HPA and KEDA.\n- **`SolenBackup`** (`sb`): triggers on-demand or cron-scheduled `BGSAVE` snapshots on a healthy pod of the target `SolenCluster` and tracks bounded execution history up to `spec.retentionCount`.\n\n## Safety guarantees\n\n- **Zero-data-loss elastic scaling**: scale-down drains slot groups via `CLUSTER DRAINNODE` and waits for `CLUSTER SAFETOEXIT` before decrementing StatefulSet replicas.\n- **Admission invariants via Kubernetes CEL**: `SolenCluster` and `SolenBackup` enforce invariants directly in the CRD OpenAPI v3 schema (`x-kubernetes-validations`) with no webhook server or TLS certificate bootstrap:\n  - `spec.replicas >= spec.replicationFactor`\n  - `spec.replicationFactor in [1, 3, 5]` (immutable after creation)\n  - `spec.groups`, `spec.cores`, `spec.clientPort`, `spec.clusterBasePort`, `spec.storage.enabled`, and `spec.storage.storageClassName` are immutable after creation\n  - `spec.clusterBasePort + spec.cores - 1 <= 65535`\n  - `spec.tls.secretName != ''` when `spec.tls.enabled == true`\n  - `spec.tls.caSecretName != ''` when `spec.tls.requireClientCert == true`\n  - `spec.clusterName != ''` and `spec.retentionCount >= 1` on `SolenBackup`\n- **Active-passive HA leader election**: runs `replicas: 2` by default using a `coordination.k8s.io/v1` `Lease` (`SOLEN_OPERATOR_LEASE_NAME`) with per-pod identity (`SOLEN_OPERATOR_IDENTITY`) and graceful `SIGTERM` Lease vacation for fast standby takeover.\n- **PSS Restricted and file-mounted secrets**: runs as non-root UID/GID `10001`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [\"ALL\"]`, `RuntimeDefault` seccomp profile, `enableServiceLinks: false`, and read-only `0400` file-mounted TLS/auth/ACL secrets. The operator automatically materializes per-cluster TLS Secrets into `/tmp/solen-op-tls` for multi-cluster TLS/mTLS admin connections.\n- **Observability**: serves `/metrics` (Prometheus), `/healthz` (liveness), and `/readyz` (readiness) on `SOLEN_OPERATOR_METRICS_ADDR` (default `:8080`).\n\n## CRD examples\n\n### SolenCluster\n\n```yaml\napiVersion: solen.io/v1alpha1\nkind: SolenCluster\nmetadata:\n  name: prod-cache\n  namespace: default\nspec:\n  replicas: 3\n  replicationFactor: 3\n  groups: 12\n  cores: 4\n  image: ghcr.io/jonaienq/solen:v0.1.0\n  durability: quorum-ram-wal\n  eviction: noeviction\n  storage:\n    enabled: true\n    size: 20Gi\n  tls:\n    enabled: true\n    secretName: prod-cache-tls\n  auth:\n    secretName: prod-cache-auth\n    passwordKey: password\n  metrics:\n    enabled: true\n    port: 9121\n    serviceMonitor: true\n```\n\n### HorizontalPodAutoscaler targeting `SolenCluster /scale`\n\n`SolenCluster` implements the `/scale` subresource (`specReplicasPath: .spec.replicas`, `statusReplicasPath: .status.readyReplicas`, `labelSelectorPath: .status.selector`), allowing HPA and KEDA to target the cluster directly instead of mutating the underlying StatefulSet:\n\n```yaml\napiVersion: autoscaling/v2\nkind: HorizontalPodAutoscaler\nmetadata:\n  name: prod-cache\n  namespace: default\nspec:\n  scaleTargetRef:\n    apiVersion: solen.io/v1alpha1\n    kind: SolenCluster\n    name: prod-cache\n  minReplicas: 3\n  maxReplicas: 12\n  metrics:\n    - type: Resource\n      resource:\n        name: cpu\n        target:\n          type: Utilization\n          averageUtilization: 70\n```\n\n### SolenBackup\n\n```yaml\napiVersion: solen.io/v1alpha1\nkind: SolenBackup\nmetadata:\n  name: prod-cache-nightly\n  namespace: default\nspec:\n  clusterName: prod-cache\n  schedule: \"0 2 * * *\"\n  targetPath: /var/lib/solen/backups\n  retentionCount: 7\n```\n\n## Build and test\n\nFrom `operator/`:\n\n```bash\nblood pkg fetch\nblood check --all-errors\nblood lint\nblood test --guard\nblood build solen_operator.main -o target/solen-operator --opt 3 --lto full\n```\n\nBuild the multi-stage container image:\n\n```bash\ndocker build -t ghcr.io/jonaienq/solen-operator:v0.1.0 operator/\n```\n\n### Kyverno Chainsaw Kind E2E suite\n\nRun the declarative [Kyverno Chainsaw](https://github.com/kyverno/chainsaw) end-to-end test suite against an isolated Kind cluster (6 scenarios covering 1-pod WAL recovery, CRD CEL admission & immutability, 3-pod HA hard/graceful pod kills under continuous dual-mode VIP+Cluster client load, `3 -> 4 -> 5 -> 3 -> 4` elastic scaling + primary leadership rebalancing + PVC cleanup, rolling upgrade & broken-image rollback, mTLS + ACL zero-restart rotation, multi-pod backups, and HA operator Lease failover):\n\n```bash\noperator/tests/run_chainsaw_kind.sh\n```\n\nRun a single Chainsaw scenario (e.g. elastic scaling):\n\n```bash\nTEST_FILTER=03-elastic-scale-rebalance operator/tests/run_chainsaw_kind.sh\n```\n\nRun across the multi-version Kubernetes compatibility matrix (`v1.27` through `v1.37`):\n\n```bash\noperator/tests/run_chainsaw_k8s_matrix.sh\n```\n\n## Helm installation\n\nInstall the CRDs and operator (cluster-wide RBAC, 2 HA replicas with Lease leader election):\n\n```bash\nhelm upgrade --install solen deploy/charts/solen \\\n  --namespace solen-system --create-namespace \\\n  --set operator.enabled=true \\\n  --set auth.autoGenerateClusterSecret=true\n```\n\nRestrict the operator to a single namespace (switches RBAC from `ClusterRole`/`ClusterRoleBinding` to namespaced `Role`/`RoleBinding`):\n\n```bash\nhelm upgrade --install solen deploy/charts/solen \\\n  --namespace solen-system --create-namespace \\\n  --set operator.enabled=true \\\n  --set operator.watchNamespace=prod \\\n  --set auth.autoGenerateClusterSecret=true\n```\n\nApply CRDs standalone:\n\n```bash\nkubectl apply -f operator/crds/\n```\n\n### Operator environment variables\n\n| Variable | Description | Default |\n|---|---|---|\n| `SOLEN_OPERATOR_NAMESPACE` | Namespace used for reconciliation and Lease storage | Pod namespace (`metadata.namespace`) or `operator.watchNamespace` |\n| `SOLEN_OPERATOR_WATCH_NAMESPACE` | Explicit single watched namespace when `operator.watchNamespace` is set | Unset (cluster-wide) |\n| `SOLEN_OPERATOR_IDENTITY` | Unique holder identity for Lease leader election | Pod name (`metadata.name`) |\n| `SOLEN_OPERATOR_METRICS_ADDR` | HTTP bind address for `/metrics`, `/healthz`, `/readyz` | `:8080` |\n| `SOLEN_OPERATOR_LEASE_NAME` | `coordination.k8s.io/v1` Lease name | `<fullname>-operator-leader` |\n",
+  "claim_file": null,
+  "first_seen": 1798714125,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

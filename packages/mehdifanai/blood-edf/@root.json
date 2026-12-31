@@ -1,0 +1,59 @@
+{
+  "key": "mehdifanai/blood-edf",
+  "owner": "mehdifanai",
+  "repo": "blood-edf",
+  "path": "",
+  "repo_id": 1519361159,
+  "first_party": false,
+  "name": "blood_edf",
+  "version": "0.9.0",
+  "toolchain": "0.0.28",
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood EDF/EDF+/BDF biosignal binary parser, Radix-2 FFT & Welch PSD spectral engine with zero-import client-side WebAssembly waveform playground.",
+  "topics": [
+    "biosignal",
+    "blood-lang",
+    "dsp",
+    "edf",
+    "eeg",
+    "fft",
+    "wasm",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "990235bfe5dc9c99887e85612eb72be8122f088a",
+  "latest_commit": 1798716841,
+  "versions": [
+    "v0.9.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <picture>\n    <source media=\"(prefers-color-scheme: dark)\" srcset=\"docs/assets/logo-dark.svg\">\n    <source media=\"(prefers-color-scheme: light)\" srcset=\"docs/assets/logo-light.svg\">\n    <img alt=\"blood-edf\" src=\"docs/assets/logo-dark.svg\" width=\"280\">\n  </picture>\n</p>\n\n# blood-edf\n\nZero-capability (`caps: []`) pure-Blood (`v0.0.28`) binary parser, synthetic generator, iterative Radix-2 FFT, and Welch Power Spectral Density (PSD) engine for **EDF**, **EDF+ (C/D)**, and **24-bit BioSemi BDF** biosignal recordings.\n\nCompiled to an **86.9 KiB (`38.6 KiB` Brotli) zero-import WebAssembly** module (`docs/blood_edf.wasm`) for 100% client-side browser inspection with zero host I/O, zero network imports, and zero PHI.\n\n- **Interactive WASM Playground:** [mehdifanai.github.io/blood-edf](https://mehdifanai.github.io/blood-edf/)\n- **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)\n- **Benchmark Methodology:** [bench/README.md](bench/README.md)\n\n## Why `blood-edf`?\n\nClinical and neurophysiology biosignal files (EEG, EMG, tremor accelerometry, polysomnography) are frequently sensitive and historically parsed with C extensions that have full ambient process authority. In Blood, `package.blood` declares `caps: []`, which statically forbids the entire library from accessing the filesystem, network, clock, environment, or stdio. Callers inject data sources and DSP settings strictly via compile-time algebraic effects (`SignalSourceCap` and `SpectralPolicyCap`), and the WebAssembly build exports 3 C-ABI entrypoints with **0 host imports**.\n\n## Features (`v0.9.0`)\n\n- **Strict Binary Parser (`parser.blood`):**\n  - Parses official 256-byte fixed headers (`version`, `patient_id`, `recording_id`, `start_date`, `start_time`, `header_bytes`, `reserved` detecting `EDF+C`, `EDF+D`, and `0xFF+\"BIOSEMI\"` 24-bit BDF, `num_data_records`, `record_duration_sec`, `num_signals`) and columnar `num_signals × 256`-byte signal headers.\n  - Fail-closed bounds and overflow validation: rejects truncated buffers, invalid version headers, `num_signals <= 0`, `header_bytes != 256 * (num_signals + 1)`, `dig_max <= dig_min`, `phys_max == phys_min`, `samples_per_record <= 0`, `record_duration_sec <= 0`, and payload length mismatches with typed `EdfError`.\n  - Linear physical sample extraction (`Vec<f64>`) for both **16-bit LE two's complement (EDF/EDF+)** and **24-bit LE two's complement (BDF)** via:\n    `phys_min + (dig - dig_min) * (phys_max - phys_min) / (dig_max - dig_min)`.\n  - Spec-compliant synthetic EDF (`generate_synthetic_edf`) and 24-bit BDF (`generate_synthetic_bdf`) generators using deterministic mathematical waveforms only (zero PHI).\n- **Pure-Blood DSP & Spectral Engine (`dsp.blood`):**\n  - Iterative in-place Radix-2 Cooley-Tukey FFT (`fft_radix2`, pure `std.f64.sin_cos`, zero FFI).\n  - Periodic Hann windowing (`hann_window`) and 50%-overlap constant-detrended Welch PSD (`welch_psd`) with precomputed bit-reversal and stage twiddle tables.\n  - Clinical neurophysiology bandpower integration (`extract_bandpowers`): Delta (`0.5–4 Hz`), Theta (`4–8 Hz`), Alpha (`8–13 Hz`), Beta (`13–30 Hz`), plus Tremor band (`3–12 Hz`) peak frequency, band share, and peak-to-total power ratio.\n- **Compile-Time Algebraic Effects (`lib.blood`):**\n  - `service SignalSourceCap` with `InMemorySignalSourceCap`\n  - `service SpectralPolicyCap` with `DefaultHannSpectralPolicy` and `CustomHannSpectralPolicy`\n- **Property & Unit Verification (`verify_tests.blood`):**\n  - 26 passing tests (`blood test --release`), including 4 randomized `pkg/verify` property checks (640 randomized trials): never-trap parser fuzzing, EDF generate→parse round-trip (`< 0.05` uV), pure sine Welch peak accuracy (`±1` bin), and FFT Parseval energy conservation (`< 1e-9` relative error).\n\n## Quick Start\n\n```sh\n# 1. Verify toolchain, static checks, lint, and full release test suite (26 tests)\nblood check\nblood lint\nblood test --release\n\n# 2. Run native -O3 microbenchmarks\nblood bench\n\n# 3. Build & run the zero-capability native self-check binary\nblood build --release --opt 3 --lto full -o edf_cli examples/edf_cli.blood\n./edf_cli\n\n# 4. Build & verify the zero-import WebAssembly artifact\nblood build --opt z --lto full --target wasm32-unknown-unknown --emit cdylib -o docs/blood_edf.wasm\nnode bench/verify_wasm.mjs docs/blood_edf.wasm\n```\n\n### Library Example (Pure Blood)\n\n```blood\nlet raw = blood_edf.generate_synthetic_edf(256u64, 6u64, 5.0, 10.0)?\n\nlet report = provide {\n    blood_edf.InMemorySignalSourceCap(raw),\n    blood_edf.DefaultHannSpectralPolicy,\n} {\n    blood_edf.analyze_signal_source(\"synthetic_tremor\", 0u64)?\n}\n// report.bands.tremor_peak_hz == 5.0\n// report.bands.tremor_band_ratio > 0.90\n```\n\n## Benchmarks (`Windows x64`, `v0.9.0`)\n\nIdentical 10-second, 2-channel, 256 Hz synthetic EDF (`11,008` B) → strict parse → 2,560-sample `i16` LE physical extraction → Hann Welch PSD (`nperseg = 256`, 19 segments) → clinical bandpowers:\n\n![blood-edf v0.9.0 peer benchmarks](docs/assets/benchmarks.svg)\n\n| Implementation | Target / Runtime | Median | p95 | Throughput | Notes |\n|---|---|---:|---:|---:|---|\n| **`blood-edf` Native** | `blood bench -O3` | **32.87 µs** | 33.44 µs | **30,424 ops/s** | Pure Blood, `caps: []`, 4.4 MiB RSS |\n| **`blood-edf` WASM** | `docs/blood_edf.wasm` (V8) | **66.48 µs** | 81.16 µs | **15,043 ops/s** | 86.9 KiB raw (`38.6 KiB` br), `0` imports, includes JSON output |\n| **Node.js V8 JS** | `bench/peer_node.mjs` | **74.53 µs** | 78.47 µs | **13,417 ops/s** | Warmed `Float64Array` JIT, no JSON encoding |\n| **Python 3 stdlib** | `bench/peer_py.py` | **3,229.10 µs** | 3,280.82 µs | **310 ops/s** | Pure Python stdlib (`struct` + `math`) |\n\nFull methodology, micro-stage timings, and scope disclosures are in [bench/README.md](bench/README.md).\n\n## Interactive Playground Preview\n\n<p>\n  <img src=\"docs/assets/playground_dark.png\" alt=\"blood-edf WASM Playground in Dark Mode\" width=\"49%\">\n  <img src=\"docs/assets/playground_light.png\" alt=\"blood-edf WASM Playground in Light Mode\" width=\"49%\">\n</p>\n\n## Privacy & Clinical Scope Notice\n\n`blood-edf` is an open-source biosignal container parser and spectral DSP library. All bundled presets, tests, and benchmarks use **100% synthetic mathematical sine waveforms** and contain zero protected health information (PHI). The browser playground runs entirely client-side inside a zero-import WebAssembly sandbox; local files dropped into the UI never leave your device. Not a medical device or diagnostic system.\n\n## License\n\nMIT — Copyright (c) 2026 Mehdi Fanai. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798714125,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}
