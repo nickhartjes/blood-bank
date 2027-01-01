@@ -1,0 +1,53 @@
+{
+  "key": "marwanainaili2307-web/bmirror",
+  "owner": "marwanainaili2307-web",
+  "repo": "bmirror",
+  "path": "",
+  "repo_id": 1520029543,
+  "first_party": false,
+  "name": "bmirror",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Random",
+    "Process",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": "bmirror.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Android mirror in your browser: single Blood binary, ADB + scrcpy v5.2 server, embedded WebCodecs UI. No FFmpeg/SDL/libusb.",
+  "topics": [
+    "android",
+    "blood",
+    "blood-lang",
+    "scrcpy",
+    "webcodecs"
+  ],
+  "default_branch": "main",
+  "latest_sha": "37de78957ecbc13f8ac2da35dbc3965c1949dba7",
+  "latest_commit": 1798773022,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bmirror\n\n**Android screen mirror & control in any browser — pure [Blood](https://blood-lang.org) server (~696 KiB binary, ~3 MiB RAM, 0 deps, 0 unsafe, 0 KB client install).**\n\n▶ **Live WebCodecs demo:** https://marwanainaili2307-web.github.io/bmirror/\n(real Android 14 CI capture, decoded locally in your browser — 0 server upload)\n\n![bmirror live in Chrome, mirroring Android 14](docs/assets/bmirror-live.png)\n\n## Measured\n\n| Metric | Value |\n|---|---|\n| Release binary (CI, `--release --opt 3`) | **712,976 B** |\n| Idle RSS (demo-replay mode) | **2,988 KB** |\n| Package dependencies | **0** (no FFmpeg / SDL / libusb / OpenSSL) |\n| `unsafe` / FFI | **0** |\n| Client install | **0 KB** — embedded HTML/JS, browser `VideoDecoder` |\n| E2E | ✅ Android 14 KVM emulator + `scrcpy-server-v5.2` + Chrome WebCodecs, [green Actions run 53060249737](https://github.com/marwanainaili2307-web/bmirror/actions/runs/53060249737) |\n\nE2E proof from that run: `codec=avc1.42C029`, `configSupported=true`,\ndecoded frames 1 → 97, canvas hash changed after swipe/Home/Settings\ninput through the browser controls, `consoleErrors=0`, and a clean\n125-frame `.bmr` recording (320×640, ffprobe-valid H.264) committed on\nSIGINT. That exact recording is the [live demo](https://marwanainaili2307-web.github.io/bmirror/).\n\n## Quick Start\n\nYou need an ADB server with a device/emulator attached, and the pinned\nscrcpy server jar (verified by SHA-256 before every push):\n\n```sh\ncurl -fsSL -o scrcpy-server-v5.2 \\\n  https://github.com/Genymobile/scrcpy/releases/download/v5.2/scrcpy-server-v5.2\necho \"24c077cb675b72adfa759e9d46a561585201a999fba172e196de85c71aae7e56  scrcpy-server-v5.2\" | sha256sum -c -\n\nblood build --release --opt 3 -o bmirror\n./bmirror --listen 0.0.0.0:8080\n# open http://localhost:8080/  — touch, keyboard, Back/Home/Recents, clipboard\n```\n\nNo device handy? Replay the bundled sample, or record a real session\nfor later replay (clean stop on SIGINT/SIGTERM):\n\n```sh\n./bmirror --demo-replay assets/demo.bmr\n./bmirror --record session.bmr --max-size 720\n./bmirror --demo-replay session.bmr\n```\n\nOptions: `--adb-host`, `--adb-port`, `--serial`, `--server-jar`,\n`--server-sha256`, `--max-size`, `--video-bit-rate`, `--record`.\nSee `--help`.\n\n## How it works\n\n- **Pure-Blood ADB smart-socket client**: `host:devices`,\n  `host:transport:<serial>`, `sync:` SEND push of the server jar to\n  `/data/local/tmp/bmirror-server.jar`, `shell:` launch of\n  `com.genymobile.scrcpy.Server 5.2`, then `localabstract:scrcpy_<scid>`\n  video + control sockets (`tunnel_forward=true`, `audio=false`,\n  `video_codec=h264`, `send_frame_meta=true`, 5 s abstract-connect retry).\n- **Pure-Blood HTTP + RFC 6455 WebSocket server.** `GET /` is an\n  embedded dark-mode page: WebCodecs `VideoDecoder` with an avcC\n  description built from SPS/PPS and Annex-B → AVCC conversion, onto\n  `<canvas>`, with FPS / decode-ms / bitrate HUD, pointer + keyboard\n  input, Back/Home/Recents, and two-way clipboard.\n- Browser control frames map to **exact scrcpy v5.2 control packets**\n  (touch / keycode / text / back / clipboard / reset-video),\n  byte-for-byte asserted in the mock harness.\n- Latest-wins frame queue: stale frames are drained, never buffered\n  into latency. `--record` writes the `.bmr` replay format through an\n  atomic file, committed cleanly on SIGINT/SIGTERM.\n\n## Verify\n\n```sh\nblood check && blood test && blood lint\npython3 tests/mock_adb_ws.py    # mock ADB + scrcpy loopback, 24 checks\nnode tests/verify_demo.mjs      # docs demo parser + AVCC check\n```\n\nCI (`.github/workflows/e2e-android.yml`) builds the binary, boots a\nreal Android 14 KVM emulator, mirrors it into headless Chrome via\nPlaywright, asserts decoded frames + canvas pixel change after real\ninput, and uploads the `.bmr` recording, screenshot, and video.\n\n## Current Limits\n\n- **1 WebSocket viewer at a time.**\n- Video + input + clipboard — **no audio yet**.\n- IPv4 listen address only.\n- **Emulator-verified** (Android 14, API 34); physical-device OEM\n  touch-security toggles (e.g. Xiaomi \"USB debugging (Security\n  settings)\") are unverified.\n- The 734 KB `scrcpy-server-v5.2` jar is not bundled; supply it beside\n  the binary or via `--server-jar` (SHA-256 pinned).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

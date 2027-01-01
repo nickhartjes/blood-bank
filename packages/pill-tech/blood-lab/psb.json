@@ -1,0 +1,58 @@
+{
+  "key": "pill-tech/blood-lab/psb",
+  "owner": "pill-tech",
+  "repo": "blood-lab",
+  "path": "psb",
+  "repo_id": 1519990936,
+  "first_party": false,
+  "name": "psb",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "psb.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Four standalone open-source developer tools written in Blood v0.0.28, with reproducible benchmarks.",
+  "topics": [
+    "benchmark",
+    "blood",
+    "blood-lang",
+    "cli",
+    "developer-tools",
+    "markdown",
+    "mcp",
+    "open-source",
+    "proxy",
+    "sse"
+  ],
+  "default_branch": "main",
+  "latest_sha": "87cd15843cec119b60de3aaa77232053f60dcf75",
+  "latest_commit": 1798757492,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "psb/README.md",
+  "readme": "# psb: a swarm coordinator you can prove\n\n> **Experimental · Blood v0.0.28 (pre-alpha, unaudited TLS/crypto — provided AS IS with no warranty; not for production use or live production API keys/credentials).**\n>\n> Independent experimental benchmark by Pill Technologies OÜ; not affiliated with or endorsed by Blood or any listed AI provider.\n\n`psb` is a coordination kernel for many agents sharing one list of work, written in\n[Blood](https://blood-lang.org). It does two things with that kernel:\n\n- **`psb verify`** explores every reachable interleaving of a small swarm, crashes and stalls included,\n  and proves six invariants. Remove a guard and it prints the shortest run that breaks one.\n- **`psb sim`** runs thousands of agents over thousands of work items on a virtual clock. The same seed\n  gives the same schedule, down to a 64-bit replay hash.\n\nBoth call the same `Board` in [`src/kernel.blood`](src/kernel.blood). The model is not a sketch of the\ncode; it runs the code.\n\n```console\n$ psb verify --inject-bug stale-epoch\nmodel: agents 2, items 4, crashes 1, stalls 2, surrenders 0\nguard removed: stale-epoch\n...\nBROKEN no_stale_epoch_mutation, in 5 steps; no shorter run breaks anything:\n\n  1. A takes item 0 from the ready queue (epoch 1)\n  2. time passes; every lease has one tick less\n  3. time passes; every lease has one tick less\n  4. B claims item 0 by name (epoch 2)\n  5. A renews item 0 with epoch 1: accepted\n```\n\nThat is the classic lease bug: an agent stalls, loses its item, wakes up and carries on.\n\n## Build\n\nYou need Linux x86-64 or arm64, or macOS on Apple silicon, and clang 16 or newer.\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28     # Blood v0.0.28\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood build -o psb\nblood test\n```\n\n## Use\n\n```sh\npsb verify                                  # prove the default model: 2 agents, 4 items\npsb verify --agents 3 --items 3             # another one\npsb verify --stalls 1 --surrenders 1        # agents may also give an item up as stuck\npsb verify --max-states 100000              # stop early; reports BOUNDED, never PROVED\npsb verify --inject-bug hot-lane --json\npsb sim --agents 1000 --items 5000 --seed 42 --crash-rate 0.05\npsb sim --no-hash                           # time the run without the replay hash\npsb sim --inject-bug stale-epoch            # the referee counts what gets through\npsb bench                                   # 100 to 5000 agents, on your machine\n```\n\nThe default model needs about 1.1 GB of memory and a few seconds; `--stalls 1` needs an eighth of that.\n\nExit codes: `verify` returns 0 when the model is proved, or when an injected bug breaks the invariant it\nshould; 3 when it stopped at `--max-states`; 1 otherwise. `sim` returns 0 for a clean run and 1 for a\nviolation or a stall. Bad arguments return 2.\n\n## What the kernel does\n\n- **Leases and epochs.** A claim lasts until its lease runs out, unless renewed. Every claim raises the\n  item's epoch, and every change must present the current one, so an agent that lost its item cannot\n  renew, close or give up on it.\n- **Hot lanes.** Items can name a path they edit. Two items whose paths overlap (`core` and `core/io`)\n  never run at once. An item that finds its lane busy parks on it and wakes when it frees.\n- **Merge locks.** An item closes under the lock its plan names, taken by compare-and-swap, with its own\n  agent's pass. A crashed holder's lock can be taken over when its lease lapses; the generation number\n  stops the old holder from merging under it or freeing it.\n- **Dependencies.** An item waits until everything it depends on is done, then wakes exactly once.\n\nThe kernel is a plain value. It takes the time as an argument and does no I/O, which is what lets one\nimplementation serve a model checker, a simulator and tests.\n\n## What is proved\n\n| Invariant | Meaning | Guard to remove |\n|---|---|---|\n| `no_double_claim` | an item never has two live holders | `double-claim` |\n| `no_stale_epoch_mutation` | an agent that lost its item changes nothing | `stale-epoch` |\n| `no_hot_lane_overlap` | overlapping paths are never worked on at once | `hot-lane` |\n| `merge_lock_exclusion` | a merge lock has one live holder, and an agent that lost it can neither merge under it nor free it | `stale-lock` |\n| `no_lost_wakeups` | every item wakes exactly once, and every run finishes all of them | `lost-wakeup` |\n| `deadlock_freedom` | every state can move on, or everything is done | `leaked-lock` |\n\nHow far the checks trust the kernel differs:\n\n- **Claims, epochs, lanes and merge locks** are judged from outside it. The model keeps its own record of\n  who has lost an item or a lock, and counts live holders from the agents' own tickets and passes.\n- **Wake-ups and completion** are judged from the board. `no_lost_wakeups` runs `Board.lost_wakeup`, which\n  recomputes every dependency from the plan but reads the board's own statuses and queues, and a run is\n  finished when the board's count of done items says so.\n\nThe simulator's referee is told only what the kernel granted and accepted, and never reads the board.\n\nA proof covers the model you ran and no more. These are the ones published in `bench/RESULTS.md`:\n\n| Command | Agents | Items | Crashes | Stalls | Surrenders | States |\n|---|---:|---:|---:|---:|---:|---:|\n| `psb verify` | 2 | 4 | 1 | 2 | 0 | 722,077 |\n| `psb verify --stalls 1` | 2 | 4 | 1 | 1 | 0 | 89,730 |\n| `psb verify --stalls 1 --surrenders 1` | 2 | 4 | 1 | 1 | 1 | 439,559 |\n| `psb verify --agents 3 --items 3` | 3 | 3 | 1 | 2 | 0 | 106,712 |\n\nEach fault count is the most a run may contain. A stall is a tick of the clock while every lease holder is\nhealthy; ticks that wait out a crashed agent's lease are free. An item's lease lasts two ticks and a merge\nlock's one. All items land under one merge lock. Only the third model lets an agent give an item up, so\nonly there is a late agent's attempt to do so covered by the proof.\n\nNone of this says anything formal about a thousand agents. The simulator and its referee cover that end by\nrunning it, which is evidence and not proof.\n\n## Where Blood helps\n\n- [`verify`](https://github.com/anomalyco/blood) is a first-party package: breadth-first exploration,\n  liveness, shrinking and mutation checks work on any type that implements its `Model` trait.\n- The test VM schedules `fork`s as fibers on a virtual clock. `tests/fiber_tests.blood` runs the kernel\n  under `std.tasks` with 1,000 fibers, and `fiber_seed` replays an interleaving exactly.\n- Services are typed effects. The kernel's signatures have no `needs`, so the compiler refuses any call\n  from it to the file system, the network, the clock service or the scheduler. That does not cover\n  `std.perf.now_ns()`, a raw counter that needs no effect: the simulator's `run_plan` reads it twice to\n  report its running time, and nothing in the schedule depends on it. The kernel never calls it.\n\nOne limit: in Blood v0.0.28 those fibers exist only in the test VM. In a native build the deterministic\nlayer runs each fork to its end before the next. So `psb sim` does not use `std.tasks`: each agent is a\nsmall state machine, and one event queue decides who runs.\n\n## Speed\n\n| | 1,000 agents, 5,000 items | | | 5,000 agents, 100,000 items | | |\n|---|---:|---:|---:|---:|---:|---:|\n| | run ms | vs `psb` | peak MB | run ms | vs `psb` | peak MB |\n| `psb` | 4.64 | 1.0x | 3.39 | 450 | 1.0x | 13.2 |\n| Node, same design | 44.0 | 9.5x | 69.6 | 1,622 | 3.6x | 170 |\n| Python, same design | 151 | 32.4x | 25.8 | 10,842 | 24.1x | 66.1 |\n| Node, `async` | 75.7 | 16.3x | 80.4 | 4,326 | 9.6x | 247 |\n| Python, `asyncio` | 329 | 70.8x | 27.6 | 29,918 | 66.5x | 75.0 |\n\nMedians on one 8-vCPU cloud VM: 15 timed runs for the smaller swarm, 5 for the larger, and 5 for memory.\nMB is 1,000,000 bytes. `run ms` leaves out process start and plan generation.\n\n- All five programs first ran the same swarm in an untimed pass and had to print the same replay hash. The\n  timed runs skip the hash; the seeded draws and the referee are still timed, in all five.\n- **The \"same design\" rows are the fair comparison**: agents as state machines on one event queue, like\n  `psb`. The other two use a coroutine per agent.\n- The `asyncio` row is no verdict on asyncio. To keep the virtual clock in order, it pays for a full pass\n  of the event loop on every event.\n- Agents are simulated and call no model. This is the cost of coordinating them, a tiny part of what a real\n  agent spends.\n\n[`bench/RESULTS.md`](bench/RESULTS.md) has every size, start-up times, the checker's numbers and the\ncaveats. Read those before quoting a figure. `bench/run.sh` repeats all of it.\n\n## Layout\n\n| Path | What it holds |\n|---|---|\n| `src/kernel.blood` | the kernel: `Board` and its calls |\n| `src/plan.blood` | work items, dependencies, hot paths; the plan generator |\n| `src/model.blood` | the formal model around the kernel |\n| `src/prove.blood` | exploring, liveness, shrinking, and traces in words |\n| `src/sim.blood`, `src/audit.blood` | the simulator and its referee |\n| `src/mix.blood` | seeded draws and the replay hash |\n| `src/main.blood` | the command line |\n| `bench/baselines/` | the Python and Node ports |\n\nBlood is pre-alpha, and so is this. MIT licensed.\n\n---\n\n*Reproducible point-in-time benchmarks on documented hardware/versions; results vary by workload and environment. Independent benchmark by Pill Technologies OÜ — not affiliated with or endorsed by Blood or any third-party project/provider.*\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

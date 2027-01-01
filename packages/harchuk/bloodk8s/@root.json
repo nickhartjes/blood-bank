@@ -1,0 +1,56 @@
+{
+  "key": "harchuk/bloodk8s",
+  "owner": "harchuk",
+  "repo": "bloodk8s",
+  "path": "",
+  "repo_id": 1520395012,
+  "first_party": false,
+  "name": "bloodk8s",
+  "version": null,
+  "toolchain": "0.0.29",
+  "caps": null,
+  "entry": "bloodk8s.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Independent Kubernetes-compatible container orchestrator in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "432a7d587e0a492ec4c2c6a9483bc5c329ea52c7",
+  "latest_commit": 1798807351,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bloodk8s\n\nAn independent Kubernetes-compatible container orchestrator written in [Blood](https://github.com/anomalyco/blood). The control plane is built from scratch; it does not embed Kubernetes, K3s or another orchestrator.\n\n[Documentation & operator manual](https://bloodk8s.readthedocs.io/en/latest/) · [Roadmap](ROADMAP.md) · [CI](https://github.com/harchuk/bloodk8s/actions)\n\n**Release status:** development is progressing toward a hardened, production-ready Kubernetes-compatible platform. The current single-node implementation has verified native compilation, kubectl discovery/CRUD/scale, live watch, and persistent API state on Linux amd64. CI has also verified actual containerd CRI readiness and CoreDNS on a dedicated runner. Full container lifecycle and networking acceptance results are tracked in [validation evidence](docs/validation.md). The production release gates are in [ROADMAP.md](ROADMAP.md).\n\n## Scope\n\nThe tested single-node implementation includes Kubernetes core, apps and batch API subsets, durable local and authenticated etcd storage, replica reconciliation, CPU/RAM-aware scheduling, CRI lifecycle management, CNI networking and ClusterIP/DNS. The separately packaged native worker now authenticates with per-node mTLS and inspects scoped runtime assignments; real multi-node transport and service/DNS prerequisites are tested independently, with remote container execution and scheduling still gated. The target is reliable operation across multiple production nodes, with secure access, durable state and Kubernetes interoperability. Compatibility is currently limited to the documented and tested API operations; no Kubernetes conformance certification is claimed.\n\n## Quick start\n\nUse a **disposable Linux amd64 VM** with root access, cgroups, internet access, unused loopback ports 8080 and 6443, and no conflicting routes for `10.244.0.0/24` and `10.96.0.0/24`. Do not run this on a production machine or a shared Kubernetes node: the runtime setup changes networking and starts privileged daemons.\n\nInstall prerequisites (Ubuntu 24.04 is the CI target; Go 1.26.12 must be available on PATH):\n\n```sh\nsudo apt-get update\nsudo apt-get install -y clang lld curl ca-certificates git openssl\ngit clone https://github.com/harchuk/bloodk8s.git\ncd bloodk8s\nbash scripts/install-blood.sh\nexport BLOOD_TOOLCHAIN=local\nbash scripts/build.sh\nbash scripts/test.sh\nsudo bash scripts/setup-runtime.sh\n```\n\nIn one terminal, start the control plane:\n\n```sh\nsudo bash scripts/run.sh\n```\n\nIn a second terminal, create a dedicated kubeconfig. Use this kubeconfig only for the dedicated bloodk8s instance.\n\n```sh\numask 077\nsudo bash scripts/kubeconfig.sh > ./kubeconfig\nexport KUBECONFIG=\"$PWD/kubeconfig\"\nkubectl version --client\nkubectl get nodes\nkubectl get namespaces\n```\n\nThe target acceptance sequence, once the server is available, is:\n\n```sh\nkubectl create deployment nginx --image=nginx --replicas=2\nkubectl get pods\nkubectl logs deployment/nginx\nkubectl scale deployment nginx --replicas=3\nkubectl expose deployment nginx --port=80\nkubectl get services\nkubectl delete deployment nginx\n```\n\nUse kubectl v1.30.0 as the compatibility baseline; maintained clients v1.36.8, v1.37.4 and v1.38.0 also pass the documented strict API subset. OpenAPI v2 JSON/protobuf and v3 JSON schemas describe supported resources; standard kubectl manifest creation and explain use them. Server admission remains authoritative; bounded Server-Side Apply and managed fields are supported for text ConfigMaps and a bounded Deployment subset; other workload SSA remains pending. The client API uses TLS 1.3 at `https://127.0.0.1:6443` with a pinned certificate and private administrator/namespace-reader bearer credentials. The native Blood backend on loopback port 8080 also requires the token. Full Kubernetes RBAC API and production PKI remain release gates; keep both ports isolated. See [local API authentication](docs/local-auth.md).\n\nStop the foreground control plane with Ctrl-C, then run:\n\n```sh\nsudo bash scripts/setup-runtime.sh stop\n```\n\nPersistent cluster data lives in `/var/lib/bloodk8s`; stopping is not a reset.\n\n## Testing\n\n```sh\nbash scripts/test.sh                 # native/unit and adapter tests\nsudo bash scripts/setup-runtime.sh\nsudo env BLOODK8S_E2E_DISPOSABLE=1 bash tests/e2e/run.sh\nsudo bash scripts/setup-runtime.sh stop\n```\n\nThe end-to-end suite runs real containers and explicitly fails when required\nruntime/network functionality is absent. The CI workflow builds once and independently verifies the exact same binaries in fresh API-only, etcd and privileged runtime jobs. The CI workflow builds the pinned\ncompiler target, tests code and runs the privileged suite on a fresh Ubuntu\nrunner. See [E2E setup](tests/e2e/README.md) for diagnostics and restrictions.\nA populated suite or an in-memory protocol test does not by itself establish\nsuccessful cluster operation.\n\n## Design and participation\n\n- [Architecture](ARCHITECTURE.md)\n- [Roadmap and release gate](ROADMAP.md)\n- [Compiler evidence](docs/compiler.md)\n- [Validation evidence and outstanding E2E gates](docs/validation.md)\n- [API contract](docs/kubectl-contract.md)\n- [Pod logs and supported options](docs/pod-logs.md)\n- [Exec readiness and liveness probes](docs/exec-probes.md)\n- [Actual kubectl compatibility matrix](docs/kubectl-matrix.md)\n- [Kubernetes protobuf request transport](docs/protobuf-transport.md)\n- [OpenAPI v2/v3 compatibility](docs/openapi.md)\n- [Capability-gated schemas](docs/openapi-gates.md)\n- [Deployment rolling updates](docs/rolling-update.md)\n- [Batch Jobs and completion semantics](docs/jobs.md)\n- [CronJobs and schedule semantics](docs/cronjobs.md)\n- [DaemonSets and node placement](docs/daemonsets.md)\n- [StatefulSets and stable identity](docs/statefulsets.md)\n- [ConfigMaps and container environment](docs/configmaps.md)\n- [Secrets and encrypted state](docs/secrets.md)\n- [Service Endpoints and EndpointSlices](docs/endpoints.md)\n- [Headless Services](docs/headless-services.md)\n- [Node labels, selectors and NoSchedule placement](docs/node-placement.md)\n- [Live watch semantics](docs/watch.md)\n- [Offline state backup and recovery](docs/state-recovery.md)\n- [Checksummed snapshot format](docs/snapshot-format.md)\n- [Authenticated encryption codec and key lifecycle](docs/storage-encryption.md)\n- [Storage and HA design](docs/storage-design.md)\n- [Retained local PV/PVC storage](docs/local-volumes.md)\n- [Verified etcd transport](adapter/etcd/README.md)\n- [Optional etcd-backed snapshot store](docs/etcd-snapshot-store.md)\n- [Optional etcd per-record storage](docs/etcd-records-store.md)\n- [Lease-backed etcd writer ownership](docs/etcd-writer-lease.md)\n- [Active/passive API-only control plane](docs/control-plane-ha.md)\n- [Independent encrypted etcd recovery](docs/etcd-recovery.md)\n- [Dedicated host runtime ownership](docs/runtime-owner.md)\n- [Network policy planner and transport design](docs/network-policy-design.md)\n- [Guarded ingress NetworkPolicy API](docs/network-policy-api.md)\n- [CNI veth identity and anti-spoof guard](docs/cni-veth-guard.md)\n- [Guarded runtime](docs/guarded-runtime.md)\n- [Guarded activation](docs/guarded-activation.md)\n- [Guarded IP reuse](docs/network-ip-reuse.md)\n- [Metrics](docs/metrics.md)\n- [Component health and readiness](docs/readiness.md)\n- [Monitoring and alerting](monitoring/README.md)\n- [Systemd installation and operations](docs/systemd-operations.md)\n- [Release candidate packaging, checksums and SBOM](docs/release-packaging.md)\n- [Dependency security and provenance](docs/supply-chain.md)\n- [Local TLS, credential rotation and expiry](docs/local-auth.md)\n- [Dedicated node mTLS identity](docs/node-identity.md)\n- [Node-scoped workload protocol](docs/node-workloads.md)\n- [Bounded API audit trail](docs/audit.md)\n- [Transport limits](docs/transport-limits.md)\n- [Restrictive workload security contexts](docs/workload-security.md)\n- [Real API benchmark](docs/api-benchmark.md)\n- [Pagination and optimistic updates](docs/pagination.md)\n- [Delete preconditions and supported options](docs/delete-options.md)\n- [kubectl client-side apply](docs/client-side-apply.md)\n- [Contributing](CONTRIBUTING.md)\n- [Security](SECURITY.md)\n\nLicensed under [Apache-2.0](LICENSE). Blood and other dependencies retain\ntheir own licenses.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

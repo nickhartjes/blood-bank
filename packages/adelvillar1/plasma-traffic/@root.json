@@ -1,0 +1,61 @@
+{
+  "key": "adelvillar1/plasma-traffic",
+  "owner": "adelvillar1",
+  "repo": "plasma-traffic",
+  "path": "",
+  "repo_id": 1519898051,
+  "first_party": false,
+  "name": "traffic",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "geom",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "water",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Deterministic street and boat traffic: road graph, 180 s trip schedule, agent poses",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "60c29c623d58e4dfff68478988166ef5c159f380",
+  "latest_commit": 1798748508,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# traffic\n\nUse when a Blood program needs a deterministic street and water traffic model for a city scene:\na road graph built from projected road polylines (snap, junctions, one-way), a seeded trip\nschedule on 0.25 s steps over a 180 s loop, and agent poses for cars on the graph and boats on\n`water` loop routes.\n\n## Status\n\nv0.1.0 — first release. Pure Blood, no FFI, no services, no filesystem access. Deterministic and\ntotal over its inputs (empty graphs, degenerate routes and bad ids return empty results or zero\nposes instead of trapping).\n\n## Dependencies\n\n- `geom` — general math library (unused by the current source; declared for the sibling-library\n  convention).\n- `water` — boat routes: `water.loop_route` builds the loop inside an inset polygon ring,\n  `water.route_in_water` rejects loops that leave the water, `water.poly_area_m2` is the area\n  filter. `water.Body` polygons are the input to `boats_from_water`.\n\n## Contract\n\n### Constants\n\n- `SNAP_M = 1.5`, `LOOP_S = 180.0`, `STEP_S = 0.25`, `BOAT_SPEED_MPS = 4.6`,\n  `BOAT_INSET_M = 12.0`, `MIN_EDGE_M = 1.0`, plus `MIN_PT_GAP_M = 0.25`,\n  `CYCLE_MAX_EDGES = 64`, `PALETTE_SLOTS = 8`.\n\n### Types\n\n- `Pt { x, z: f64 }` — local metres (x east, z south).\n- `Way { class: u8, oneway: bool, width_m: f64, points_xz: Vec<f64> }` — flat\n  `[x0, z0, x1, z1, …]` polyline (the app's `LocRoad` shape). Class codes match\n  `sky.model`/terrain lane classes: 0 primary, 1 secondary, 2 tertiary, 3 residential,\n  4 living_street, 5 service, 6 unclassified, 7 footway.\n- `Edge { id, from, to: u64, class: u8, oneway: bool, width_m, speed_mps, length_m: f64,\n  pts_xz: Vec<f64> }` — points run `from` → `to`.\n- `RoadGraph { nodes_xz: Vec<f64>, edges: Vec<Edge> }` — flat node coordinates.\n- `Pose { x, z, heading_rad: f64 }` — heading is the direction of travel, `atan2(dz, dx)`.\n- `Route { pts_xz: Vec<f64>, cum_m: Vec<f64>, length_m: f64, closed: bool }` — arc-length\n  table (`cum_m[0] = 0`, non-decreasing, last = `length_m`).\n- `Agent { id: u64, route: Route, s0_m, speed_mps, lane_offset_m: f64, kind: u64, color: u64 }`\n  — `kind` 0 car / 1 boat; `color` 0..7 is a palette index the app maps to paint.\n- `Schedule { agents: Vec<Agent>, loop_s: f64, step_s: f64 }`.\n- `BoatAgent { id: u64, route: Route, s0_m, speed_mps: f64, kind: u64, color: u64 }` — boats are\n  agents on `water` route geometry.\n\n### Functions\n\n- `class_speed_mps(class) -> f64` — 0 primary 13.0, 1 secondary 11.0, 2 tertiary 9.0,\n  3 residential 7.0, 4 living_street 5.0, 5 service 5.0, 6 unclassified 6.5, 7 footway 0.0;\n  unknown classes also 0.0.\n- `graph_from_ways(ways, snap_m) -> RoadGraph` — skips ways with speed 0 or < 2 points, drops\n  consecutive points closer than 0.25 m, makes every way endpoint a node and any interior\n  vertex within `snap_m` of another way's vertex a node too, clusters node candidates within\n  `snap_m` onto the lowest node id, splits ways at shared vertices into edges, keeps one edge\n  per two-way way (traversable both ways) and one `from` → `to` edge per one-way way, drops\n  self-loops and edges < 1.0 m, and assigns ids in input order. `snap_m <= 0` disables snapping.\n- `node_edges(graph, node) -> Vec<u64>` — edge ids that can START at `node`: the forward\n  direction when the node is `edge.from`, plus the reverse direction when the node is\n  `edge.to` and the edge is not one-way. A one-way edge can only be entered at its `from` node.\n- `edge_pose(graph, edge, s_m) -> Pose` — arc length along the edge polyline (clamped to\n  `0 .. length_m`), heading along travel.\n- `graph_stats(graph) -> (u64, u64)` — (nodes, edges); `graph_status(graph) -> str` —\n  `\"traffic: <edges> edges, <nodes> nodes\"`.\n- `route_from_pts(pts_xz, closed) -> Route` — takes the points by `move`; when `closed` the\n  closing segment is part of `length_m` and `cum_m` carries one entry per point plus the total.\n- `route_at(route, s_m) -> Pose` — wraps `s_m` modulo `length_m` when closed, clamps\n  otherwise; heading of the segment being travelled; a zero-length route gives a zero pose.\n- `route_cycle(graph, start_edge, seed, target_len_m, max_edges) -> Route` — deterministic walk\n  from `start_edge` in its forward direction; at each node the next edge is\n  `hash_u64(seed, node, step)` over the edges startable there, never immediately reversing the\n  edge just used unless the node has no other option, one-way respected. It stops when the walk\n  returns to the start node (a true closed loop), when the accumulated length reaches\n  `target_len_m` (`> 0`), or after `max_edges` edges; the last two close the route out and back\n  along the same points. `closed` is always true.\n- `schedule_new(graph, seed, count, loop_s, step_s) -> Schedule` — `count` car agents spread\n  over the drivable edges: each gets a closed `route_cycle` with\n  `target_len_m = class_speed * loop_s`, `speed_mps` = the class speed of its start edge,\n  `s0_m = (i / count) * route length`, `lane_offset_m = width_m / 4` (positive = right of the\n  heading of travel, so the app offsets `pose + lane_offset * right_normal(heading)`),\n  `kind = 0`, `color = hash_u64(seed, i, 7) % 8`. Non-positive `loop_s`/`step_s` fall back to\n  `LOOP_S`/`STEP_S`.\n- `step_count(loop_s, step_s) -> u64` — `round(loop_s / step_s)`, at least 1.\n- `schedule_pose(schedule, agent, step) -> Pose` — `t = (step mod steps) * step_s`,\n  `s = (s0_m + speed * t) mod route.length_m`, then `route_at`. Because every route closes,\n  `pose(t)` and `pose(t + loop_s)` are identical.\n- `boats_from_water(bodies, seed, inset_m, min_area_m2, max_boats) -> Vec<BoatAgent>` — per body\n  polygon with `water.poly_area_m2 >= min_area_m2`: `water.loop_route(poly, inset_m,\n  BOAT_SPEED_MPS)`, kept only when `water.route_in_water` is true;\n  `s0_m = hash_u64(seed, i, 1000) % 1000 / 1000 * length`, `kind = 1`,\n  `color = hash_u64(seed, i, 7) % 8`, up to `max_boats`. `inset_m <= 0` uses `BOAT_INSET_M`.\n- `boat_pose_at(boat, t_s) -> Pose` — `s = (s0_m + speed * t_s) mod length`, sampled with\n  `route_at`.\n- `hash_u64(a, b, c) -> u64` — SplitMix-style hash (same construction as `terrain.hash_u64`)\n  behind every seeded choice.\n\n## Deterministic notes\n\n- No clocks, RNG state or I/O: every choice is `hash_u64(seed, …)`, so a given graph, seed and\n  schedule reproduce byte-identical routes and poses on every run and platform.\n- A schedule loop is `step_count(loop_s, step_s)` steps; `schedule_pose(step)` therefore equals\n  `schedule_pose(step + steps)`, which is what makes the 180 s loop a seamless lap.\n- Car routes are closed: a walk that returns to its start node is a true loop, a walk that hits\n  `target_len_m` or `max_edges` is closed out and back over the same points.\n- Boat loops come from `water.loop_route` and are validated with `water.route_in_water`; a\n  polygon whose inset collapses produces no boat.\n- Known limits: a closed way whose first and last vertex coincide and that touches no other way\n  collapses to a self-loop and yields no edge (supply ring roads as chains whose ends snap to\n  two distinct nodes); nodes that lose all their edges to the 1 m / self-loop filters stay in\n  `nodes_xz` and are still counted by `graph_stats`.\n\n## Build & test\n\n```bash\nblood check .\ncd tests && BLOOD_TEST_TIMEOUT_MS=60000 BLOOD_NO_VERDICT_CACHE=1 blood test . --release\n```\n\n`tests/traffic_tests.blood` holds 21 pure-synthetic tests: graph snapping/junctions/one-way/\ndrops, `edge_pose` and `route_at` geometry, cycle determinism and out-and-back closure, schedule\ncounts, loop closure and seed spread, and boats on synthetic `water.Body` squares (including the\n`water` round-trip: the loop stays in the polygon).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

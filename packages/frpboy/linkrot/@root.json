@@ -1,0 +1,75 @@
+{
+  "key": "frpboy/linkrot",
+  "owner": "frpboy",
+  "repo": "linkrot",
+  "path": "",
+  "repo_id": 1520197259,
+  "first_party": false,
+  "name": "linkrot",
+  "version": "0.1.0",
+  "toolchain": "0.0.28",
+  "caps": null,
+  "entry": "linkrot.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.awslc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Broken link checker for websites and Markdown repos, parallel probing, CI exit codes. Built in Blood.",
+  "topics": [
+    "blood-lang",
+    "cli",
+    "link-checker",
+    "markdown"
+  ],
+  "default_branch": "main",
+  "latest_sha": "da2ecb3eb354e962499cb73ba29c8fa453c0dabc",
+  "latest_commit": 1798780424,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# linkrot\n\nFind broken links before your readers do.\n\nlinkrot checks URLs directly, or extracts http/https links from Markdown files and directories, dedupes them, and probes them in parallel. It tries HEAD first and falls back to GET when a server refuses HEAD (403, 405 or 501). A link is ok on HTTP 200 to 399.\n\nBuilt in [Blood](https://blood-lang.org), the agent-first language from Kit Langton at Anomaly, the team behind OpenCode. Sister tool: [racecheck](https://github.com/frpboy/racecheck), which races endpoints and picks the fastest healthy one.\n\n![linkrot card](docs/linkrot-card.png)\n\n## Use\n\n```sh\nlinkrot README.md docs/\nlinkrot https://example.com https://blood-lang.org\nlinkrot --json docs/ > report.json\nlinkrot --csv --timeout 3000 --max-links 250 content/\n```\n\nOutput shows each link, status, latency, method used and the file it was found in, then a summary like `2/3 ok, 1 broken`.\n\nExit codes: `0` every link ok, `1` at least one broken, `2` usage error. That makes linkrot a one-line CI gate for docs and blogs.\n\n## Install\n\nLinux x86_64, from a release:\n\n```sh\ncurl -fsSL https://raw.githubusercontent.com/frpboy/linkrot/main/install.sh | sh\n```\n\nThe installer downloads the release tarball, verifies its SHA256 checksum, and installs to `~/.local/bin`.\n\nFrom source, with Blood 0.0.28:\n\n```sh\nblood test\nblood check\nblood lint\nblood build linkrot.main -o ./linkrot\n./linkrot --help\n```\n\n## Options\n\n- `--timeout MS` per-attempt timeout, 100 to 30000 ms, default 5000\n- `--max-links N` most links per run, 1 to 500, default 100. linkrot refuses rather than silently checking a subset\n- `--json` / `--csv` reports for scripts and spreadsheets\n- `--allow-http` allow plain http links, default HTTPS only\n- `--allow-private` allow localhost and private IP links, for local dev servers you own\n- `--help`, `--version`\n\n## What it extracts\n\nMarkdown links and images, autolinks and bare URLs in `.md`, `.markdown`, `.mdx` and `.txt` files, recursively in directories. Relative links, anchors and `mailto:` links are skipped. Duplicate URLs are checked once, credited to the first file they were found in. See `examples/guide.md`.\n\n## Safety defaults\n\nFail-closed, using Blood's HTTP client policy: HTTPS only unless `--allow-http`, localhost and private IPs blocked unless `--allow-private`, URLs with credentials rejected, response bodies capped at 64 KiB and never printed, at most 500 links per run.\n\nBuilt on Blood 0.0.28 with certificate-validating TLS through the aws-lc backed layer. Blood itself is still early pre-alpha with no backward compatibility before 1.0, so use linkrot as a developer utility, not a production dependency.\n\n## Why Blood\n\nThe probe declares the service it needs:\n\n```blood\npub fn probe_link(link: Link, timeout_ms: u64) -> LinkResult needs { http.Client }\n```\n\nNo hidden network calls. The root wires the real client in; tests wire in Blood's stub client, so HEAD, GET fallback and broken-link tests run with no network. A property test generates ok/broken mixes and checks the broken count always matches. Parallel probing uses structured concurrency with per-link timeouts.\n\n## Verified locally\n\nAgainst a local test server, checking a Markdown directory:\n\n```text\nok      http://127.0.0.1:18771/ok  200  5 ms  HEAD  in guide.md\nok      http://127.0.0.1:18771/nohead  200  3 ms  GET  in guide.md\nbroken  http://127.0.0.1:18771/missing  404  2 ms  HEAD  in sub/more.md\n\n2/3 ok, 1 broken\n```\n\nJSON, CSV, exit codes 0/1/2 and dedupe across files were also verified. 10 tests pass, check and lint clean on Blood 0.0.28.\n\n## Browser companion\n\n`web/index.html` is a companion page in the Blood theme. It checks links from the visitor's own browser; when CORS hides a status it says \"reachable, status hidden by CORS\", never a fake confirmed 200. The CLI is the real tool. There is deliberately no public server-side arbitrary-URL checking, because that is an SSRF and abuse surface.\n\n## Roadmap\n\n- Respect `robots.txt` for site crawls, and same-site crawl mode from a start URL\n- Redirect chain reporting\n- Allowlist file for known-flaky links\n- Anchor checking inside Markdown files\n\n## Licence\n\nApache 2.0. See `LICENSE`.\n\nMade by [Rahul Muraleedharan (frpboy)](https://frpboy.in). Read more: [What is Blood?](https://frpboy.in/blog/what-is-blood-agent-first-language-opencode-team) and [racecheck build story](https://frpboy.in/blog/racecheck-building-endpoint-racer-in-blood).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

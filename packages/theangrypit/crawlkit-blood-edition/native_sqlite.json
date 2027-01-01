@@ -1,0 +1,68 @@
+{
+  "key": "theangrypit/crawlkit-blood-edition/native_sqlite",
+  "owner": "TheAngryPit",
+  "repo": "crawlkit-blood-edition",
+  "path": "native_sqlite",
+  "repo_id": 1519802714,
+  "first_party": false,
+  "name": "crawlkit_native_sqlite",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "time",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "An independent Blood implementation of CrawlKit for local crawlers, SQLite storage, ranked search and incremental snapshots.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a494ca49b2be9c69ba501cfa4326007be95f2612",
+  "latest_commit": 1798740822,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "native_sqlite/README.md",
+  "readme": "# Native SQLite and state\n\nThis opt-in package adapts the SQLite FFI and per-connection statement-cache design from the private MailCrawl Blood experiment. `LICENSE-MailCrawl` preserves its MIT license. It dynamically links the system SQLite library and exposes `SQLite` and `std.Unsafe` as explicit capabilities. SQLite opens paths directly on the host: its access does not go through Blood's `std.sys.Fs` layer. Grant these capabilities only to callers authorized for those paths. The test suite creates disposable synthetic databases only.\n\n## Choose an owner\n\nEach linear connection owns its own 64-entry statement cache. Close it once, lend it to a synchronous callback or move it into a store. [Choose a query API](QUERY.md) according to the cell types and memory bound you need.\n\n`store_file.open_pool(Options)` applies the schema once, opens additional connections on demand and retains the most recently returned idle connections. Both limits default to one. The idle limit cannot exceed the open limit. For an anonymous `:memory:` pool with several connections, the library draws a fresh name so borrowers see the same database while a different pool remains isolated. Use an explicit named memory URI to share between pools.\n\n`Pool.with_connection` gives a callback exclusive use of one connection. Waiting honors a cancellation source. Running SQL can use the separate cancellation scope below. The pool rolls back an abandoned transaction and retires a connection if it cannot recycle it. It retains other session state such as temporary tables. Avoid changing persistent connection settings inside a borrowed scope. Consume the pool with `close` after its borrowers finish.\n\n## Transaction boundaries\n\n`transaction` uses the connection's lock mode. File and URI opens default to deferred. The low-level connector defaults to immediate. `store.migrate` takes a write reservation and reads the current main schema version under that lock. The callback receives the old version only when an upgrade is needed. The migration and new version commit together. Callback failure rolls back the changes. An empty version table may already have been created.\n\n`with_transaction_guard` runs a callback inside a transaction that the caller has already opened. It rejects explicit transaction and savepoint commands, checks for an implicit rollback before more work and restores the SQLite authorizer on return. The caller owns the final commit or rollback. A callback may still perform external work. Only pass trusted code to it.\n\n## Open paths\n\n`store_file.open_file` and `open_read_only` accept POSIX filenames, `:memory:` and local `file:` URIs. A literal path can create parent directories. A URI must name an existing parent. The [parser](location.blood) and [settings](pragmas.blood) accept open and cache modes, a typed set of pragmas, lock mode, time formats and named time zones. Grant the time dependency `.Fs` for the host zone database. The native SQLite library itself accesses the host filesystem directly.\n\n`_dqs=false` disables string literals in double quotes for both DDL and DML. `_defensive=true` enables SQLite defensive mode before the first statement. A false value keeps the linked library's default, which differs between Apple and Homebrew builds. `_error_rc` is validated. Blood reports typed error codes, so the Go flag's message formatting does not apply. Custom VFS, immutable and lock bypass settings are refused. Arbitrary pragma text is outside this interface.\n\nRun `./verify-store-file.sh` for URI, pool and interruption checks. The interruption test stops a disposable writer before commit, reopens the old version and retries. `./verify-state.sh` compares state operations with the pinned Go implementation.\n\nRun `./verify-store-hardlinks.sh` to test file identity and transaction locks in debug and release builds. On POSIX, closing an unrelated descriptor for a database or its shared-memory file can drop SQLite locks held by the same process. The store checks native filesystem support on the parent directory, inspects file names with `lstat`, and tightens loose permissions with `fchmodat` using `AT_SYMLINK_NOFOLLOW`. The parent directory must be readable. The test starts an independent writer before and after a second local open in both DELETE and WAL modes. That writer must stay busy until rollback.\n\nBoth file-store openers reject symlinks, multiple hard links and special files at the main database, `-wal`, `-shm` and `-journal` paths. SQLite can touch sidecars even on a read-only open. These checks deliberately differ from upstream Go and require `std.os.Libc`. Only use a trusted directory. Another process with permission to replace entries can race path checks, including the permission change. A custom SQLite VFS would be necessary to enforce file identity atomically. The lower-level `open_database` and `open_database_follow` expose raw SQLite behavior without these checks.\n\n## State and checkpoints\n\nUse `state.save_checkpoint` and `load_checkpoint` for the default, scoped and cursor keys across UTC years 0000 through 9999. The checked timestamp must fit before a write can replace an existing value. `checkpoint_stale` treats a nonpositive maximum age as disabled and considers the exact deadline fresh. The clock-based convenience functions use the smaller `std.time.Timestamp` range.\n\nThe `state.new`, `new_with_clock`, `new_scoped`, `new_scoped_with_clock`, `new_scoped_mapped`, `new_cursor`, `new_cursor_with_clock` and `new_cursor_mapped` functions construct typed state handles. Their `store_*`, `scoped_store_*` and `cursor_store_*` operations take the caller-owned linear connection on each call. The handle does not bind or own a connection, unlike Go's store. Clock-injected handles select an ID resolved by the caller-provided `StateClock` service; wall-clock handles use `std.sys.Clock`. Both services must be provided for setters and staleness checks. The service must keep an ID bound to the intended clock for the handle lifetime. Context cancellation, arbitrary Go database clients, Go error wrapping and the full Go time range remain unsupported.\n\n`bind_store`, `bind_scoped_store` and `bind_cursor_store` move a connection into a linear handle, preserving its identity across operations. The corresponding `unbind_*` returns ownership to the caller; unlike Go multiple handles cannot simultaneously share the same connection.\n\n`store.open_memory_store`, `store_file.open_file_store`, and `store_file.open_read_only_store` return a linear store with the original requested path. `store.path` reports it and `store.with_db` lends its owned connection to a synchronous callback without exposing a raw pointer. `store.close` consumes the handle. `store.adopt` explicitly pairs a caller-owned connection with a caller-supplied path; it cannot verify that label. Use `open_pool` for shared access. Go nil receiver behavior and context or error identity do not carry over.\n\n## Cancellation\n\n`cancel_pair` creates a one-shot POSIX cancellation source and token. A source can be shared with `Shared.share`; `signal` requests cancellation and returns whether shutdown succeeded. The token keeps the peer alive, so releasing the last external source without signaling does not interrupt queries. Release each source handle with `close_cancel_source` and the token with `close_cancel_token`. `with_cancellation` installs connection-local SQLite progress and busy handlers while lending the connection to its callback, rejects nested scopes, then clears the progress handler and restores the connection's prior `busy_timeout`. `cancellable_query` is a convenience wrapper. `state.with_cancellation` and `state.with_mapped_cancellation` preserve the state error variants and report interrupted operations as SQLite code 9. These APIs do not provide Go context error identity or arbitrary Go context propagation. Do not change SQLite busy or progress handlers inside the callback.\n\nThe cancellation scope checks the token before entry, during SQLite virtual-machine progress, and during lock waits. A native SQLite extension or user function that blocks without returning to SQLite cannot be interrupted by this mechanism. Busy waiting uses polling in intervals of up to 10 ms and may differ from SQLite's built-in retry schedule; host poll errors fail closed. Cancellation racing a completed short statement may still return success, and prior writes in a multi-statement callback are not automatically rolled back. The socket pair is currently supported on macOS and Linux only. Close-on-exec flags are set after socket creation, leaving a small descriptor-inheritance race with concurrent process creation; shutdown signals the shared socket even if a writer descriptor was inherited. This mechanism has been exercised on macOS arm64, not yet on Linux, and should not be treated as complete Go `context.Context` parity.\n\n`./verify-state-cancel.sh` compares synthetic pre-cancellation, a long SQLite query, a long state lookup and a subsequent query against the pinned local Go reference in development and release builds. The native tests also exercise a locked database, restoration of a changed busy timeout, nested-scope rejection, an independent connection and concurrent token-close/signal activity.\n\n## Typed scans\n\nUse `scan_typed` for a read-only SQL cursor or `scan_table_typed` for one named table. Both reject duplicate column labels before calling the consumer. For named tables, a filter may still write to other tables on this connection, including a namesake in a different schema. Named scans use SQLite 3.37 or later to resolve tables, views and virtual tables. Direct writes to the source and trigger writes to it fail with SQLite code 23. Views, virtual tables and their shadow tables use the read-only path. Table and index metadata queries and version getters remain available during the scan. On SQLite 3.37 through 3.40, a virtual table constructor can request permission to update the catalog. These versions refuse scans with writable schema enabled before allowing the constructor to proceed. Nested typed scans and changes to the connection authorizer are refused during the callback. Ordinary nested reads remain available. The guard ends when the cursor closes, including on early stop or error.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "theangrypit/crawlkit-blood-edition/fixtures/snapshot-export-memory-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/snapshot-incremental-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/snapshot-incremental-fs-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/snapshot-publish-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/snapshot-restore-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/snapshot-restore-fs-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/sqlite-cache-real-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/state-cancel-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/state-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/store-file-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/store-hardlink-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/store-query-consumer",
+    "theangrypit/crawlkit-blood-edition/snapshot_export_memory",
+    "theangrypit/crawlkit-blood-edition/snapshot_incremental",
+    "theangrypit/crawlkit-blood-edition/snapshot_incremental_fs",
+    "theangrypit/crawlkit-blood-edition/snapshot_publish",
+    "theangrypit/crawlkit-blood-edition/snapshot_restore",
+    "theangrypit/crawlkit-blood-edition/snapshot_restore_fs"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

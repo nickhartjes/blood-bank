@@ -1,0 +1,111 @@
+{
+  "key": "anymindgroup/skunk-codegen",
+  "owner": "AnyMindGroup",
+  "repo": "skunk-codegen",
+  "path": "",
+  "repo_id": 666702457,
+  "first_party": false,
+  "name": "skunk_codegen",
+  "version": null,
+  "toolchain": "0.0.30",
+  "caps": null,
+  "entry": "skunk_codegen.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "crypto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "pg",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Source code generator for skunk from Postgres database schema",
+  "topics": [
+    "codegen",
+    "codegenerator",
+    "postgres",
+    "scala",
+    "skunk",
+    "sbt"
+  ],
+  "default_branch": "master",
+  "latest_sha": "4084907e87a74fc9282a32f6e71ec4577ddd449a",
+  "latest_commit": 1798795763,
+  "versions": [
+    "v0.3.1",
+    "v0.2.5",
+    "v0.2.4",
+    "v0.2.3",
+    "v0.2.2",
+    "v0.2.1",
+    "v0.2.0",
+    "v0.1.13",
+    "v0.1.12",
+    "v0.1.11",
+    "v0.1.10",
+    "v0.1.9",
+    "v0.1.8",
+    "v0.1.7",
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0",
+    "v0.0.24",
+    "v0.0.23",
+    "v0.0.22",
+    "v0.0.21",
+    "v0.0.20"
+  ],
+  "license": null,
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# skunk-codegen\n\n`skunk-codegen` is a Scala 3 code generator for PostgreSQL database schemas. It introspects your database and generates type-safe Scala code for use with the [skunk](https://typelevel.org/skunk) functional Postgres library.\n\nThe generator is written in [Blood](https://blood-lang.org/) and uses its native [`pg` client](https://github.com/anomalyco/blood/tree/HEAD/pkg/pg). It ships as a native command-line binary for generating Scala 3 code from disposable local PostgreSQL databases.\n\n## Features\n\n- **Schema Introspection:** Reads tables, columns, constraints (primary, unique, foreign keys), indexes, and enums from a PostgreSQL database.\n- **Code Generation:** Produces Scala case classes, codecs, and table definitions for each table and enum in your schema.\n- **Migration Support:** Runs Flyway compatible database migrations.\n- **Container Integration:** Can spin up a PostgreSQL container with Docker or Podman for isolated code generation.\n- **Customizable:** Supports excluding tables, specifying output/source directories, and customizing package names.\n\n## Usage\n\nInstall Docker or Podman for the default container mode. The generator prefers Docker when available and falls back to Podman. Set `CONTAINER_RUNTIME=podman` or `CONTAINER_RUNTIME=docker` to select one explicitly. [Build the executable from source](#build-and-test) to run the Blood version.\n\n```shell\n./skunk_codegen \\\n  -use-docker-image=\"postgres:17-alpine\" \\\n  -output-dir=my/out/dir \\\n  -pkg-name=my.package \\\n  -exclude-tables=table_name_a,table_name_b \\\n  -source-dir=path/to/db/migrations\n```\n\n**Command line arguments:**\n- `-output-dir` (required): Output directory for generated Scala files\n- `-pkg-name` (required): Scala package name for generated code\n- `-source-dir` (required): Directory containing migration SQL files\n- `-use-docker-image`: PostgreSQL container image (default: `postgres:17-alpine`)\n- `-use-connection`: Connect to a disposable local PostgreSQL server by URI instead of starting a container. The user in the URI must be able to create a temporary database. Connections use plain TCP; the temporary database is dropped after generation.\n- `-exclude-tables`: Comma-separated list of tables to exclude\n- `-scala-version`: Scala version (default: 3.7.1)\n- `-debug`: Enable debug output (`true`/`1` to enable)\n- `-force`: Force code generation, ignoring cache (`true`/`1` to enable)\n\n#### Example usage of command line as source generator in [sbt](https://www.scala-sbt.org):\n\n```scala\nlazy val myProject = (project in file(\".\"))\n  .settings(\n    Compile / sourceGenerators += skunkCodeGenTask(\n      pkgName = \"my.package\",\n      migrationsDir = file(\"src\") / \"main\" / \"resources\" / \"db\" / \"migration\",\n    )\n  )  \n\ndef skunkCodeGenTask(\n  pkgName: String,\n  migrationsDir: File,\n  excludeTables: List[String] = Nil,\n) = Def.task {\n  import sys.process.*\n  import scala.jdk.CollectionConverters.*\n  import java.nio.file.Files\n\n  val logger    = streams.value.log\n  val outDir    = (Compile / sourceManaged).value\n  val outPkgDir = outDir / pkgName.split('.').mkString(java.io.File.separator)\n\n  val cmd = List(\n    \"./path/to/skunk_codegen\",\n    s\"-output-dir=${outDir.getPath()}\",\n    s\"-pkg-name=$pkgName\",\n    s\"-source-dir=${migrationsDir.getPath()}\",\n    s\"-exclude-tables=${excludeTables.mkString(\",\")}\",\n    \"-force=false\",\n  ).mkString(\" \")\n\n  logger.debug(s\"Running skunk code generator with: $cmd\")\n\n  val errs = scala.collection.mutable.ListBuffer.empty[String]\n  cmd ! ProcessLogger(i => logger.info(s\"[Skunk codegen] $i\"), e => errs += e) match {\n    case 0 => ()\n    case c => throw new InterruptedException(s\"Failure on code generation:\\n${errs.mkString(\"\\n\")}\")\n  }\n\n  Files\n    .walk(outPkgDir.toPath)\n    .iterator()\n    .asScala\n    .collect {\n      case p if !Files.isDirectory(p) => p.toFile\n    }\n    .toList\n}\n```\n\n\n## Output\n\n- Scala files for each table and enum in the specified package directory.\n- Type-safe codecs and helper methods for querying and updating tables.\n- Support for array types, nullable columns, and enum mappings.\n\n---\n\n## Build and test\n\nInstall the Blood version pinned in [`package.blood`](package.blood), fetch the locked dependencies with `blood pkg fetch`, then run `blood build -o skunk_codegen`. Run `./test.sh` with Scala CLI, Java, and a working Docker or Podman runtime to build the native generator, generate Scala sources, then compile and exercise them against PostgreSQL.\n\nWhen upgrading Blood, update the `BLOOD_VERSION` environment variable in [the CI workflow](.github/workflows/ci.yml) and the toolchain pin in `package.blood`, then run `blood pkg update` to refresh the lockfile.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

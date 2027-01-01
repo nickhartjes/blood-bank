@@ -1,0 +1,47 @@
+{
+  "key": "hyperbaba/sqlb",
+  "owner": "hyperbaba",
+  "repo": "sqlb",
+  "path": "",
+  "repo_id": 1520401700,
+  "first_party": false,
+  "name": "sqlb",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "sqlb.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "A SQLite-compatible database engine written in Blood — same on-disk file format, verified against sqlite 3.45.1 in both directions",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "70a7b95fae169d23b6ec7fc8c0f5e65da66542e9",
+  "latest_commit": 1798798318,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# sqlb\n\n**A SQLite-compatible database engine written in [Blood](https://github.com/anomalyco/blood)** —\nno C, no bytecode VM, just the language — with the **same on-disk file format\nas real SQLite**. Databases written by sqlb open in `sqlite3`, Python, and any\nother SQLite client; databases written by SQLite open in sqlb. Compatibility\nis verified in both directions against CPython's `sqlite3` (3.45.1), including\n`PRAGMA integrity_check` on sqlb-written files.\n\n```\n$ ./sqlb demo.db \"CREATE TABLE t(id INTEGER PRIMARY KEY, n INTEGER)\"\n$ ./sqlb demo.db \"CREATE INDEX ix ON t(n)\"\n$ ./sqlb demo.db \"SELECT * FROM t WHERE n >= 100 AND n <= 110\"   -- bounded index range scan\n$ ./sqlb demo.db \"UPDATE t SET n = 42\"                            -- bulk index rebuild\n```\n\n## Benchmarks\n\n`bench/bench.py` runs the **same SQL text** through both engines: sqlb as a\nreal CLI process (start → open → schema load → parse → execute → commit) vs\nCPython's `sqlite3` module (the C library, 3.45.1 — the same client used as\nthe file-format oracle). 20,000-row workloads, best-of-3. Full tables, the\ndurability matrix and the per-workload analysis: **[bench/RESULTS.md](bench/RESULTS.md)**.\n\n| workload | sqlb | SQLite (via CPython) | sqlb/sqlite |\n|---|---:|---:|---:|\n| **insert-autocommit** — 2k rows, per-statement commit | 3363 ms* | 14066 ms* | **0.24x** ✅ |\n| **index-insert** — 2k rows with index maintenance | 22.3 ms | 30.1 ms | **0.74x** ✅ |\n| **point-lookup** — 200 rowid seeks | 1.8 ms | 2.2 ms | **0.83x** ✅ |\n| insert-txn — 20k rows, one transaction | 97.5 ms | 55.2 ms | 1.77x |\n| index-point — 200 equality probes via index | 10.8 ms | 6.1 ms | 1.76x |\n| scan — SELECT * 20k rows (sqlb formats every row) | 16.2 ms | 11.0 ms | 1.48x |\n| scan-sorted — SELECT * ORDER BY id | 15.5 ms | 10.9 ms | 1.43x |\n| index-range — bounded two-sided index scan | 1.1 ms | 0.2 ms | 4.6x |\n| index-update — UPDATE indexed column, 20k rows | 68.5 ms | 16.0 ms | 4.3x |\n| update-all — UPDATE 20k rows | 14.7 ms | 3.3 ms | 4.5x |\n| delete-all — DELETE 20k rows (truncate fast path) | 5.4 ms | 0.9 ms | 5.8x |\n\n\\* This run's absolute times were captured during a noisy window (both sides\ninflated ~6×; the same workload measured 549 ms vs 2312 ms in a quiet one).\n**Ratios are stable** — that is the number to trust. Details in RESULTS.md.\n\n**sqlb beats the SQLite C library through its Python client** on three\nworkloads — per-statement-commit INSERT (0.24x: one commit `fdatasync` vs\nSQLite's journal create/write/fsync/unlink dance), inserts with index\nmaintenance, and rowid point lookups — and is within 2× on bulk insert,\nscans and index probes. The remaining 4–6× on UPDATE/DELETE is per-row\ninterpreted overhead (~0.7 µs/row of record churn vs VDBE's C memmove) on\nabsolute times of 5–70 ms for 20k-row workloads.\n\nsqlb's process starts in **0.5 ms**; a `python3 -c` invocation pays **8.8 ms**\nof interpreter start before its first query.\n\n## Durability (honest version)\n\nEvery commit writes dirty pages and issues one `fdatasync` — committed data\nis on disk. There is **no rollback journal** (yet): a crash mid-commit cannot\nroll forward or back the way a journaled SQLite can. That single missing\npiece is why the autocommit row above is a 4× win over SQLite's default\n(journal ON, synchronous FULL ≈ 6.8 ms/commit on the test disk) and a loss\nto journal-OFF (which fsyncs nothing). WAL, journal modes and\n`PRAGMA synchronous` are roadmap items.\n\n## What works\n\n- `CREATE TABLE` (typed columns, `INTEGER PRIMARY KEY` rowid alias), `DROP TABLE`\n- `CREATE INDEX` / `DROP INDEX` — multi-column, ASC/DESC, UNIQUE enforced;\n  real SQLite index b-trees in the same file\n- `INSERT` / `SELECT` (`WHERE`, `ORDER BY`, `LIMIT`/`OFFSET`) / `UPDATE` / `DELETE`\n- Index narrowing: rowid-alias seeks, equality seeks, one-sided range seeks,\n  **bounded two-sided range scans**, bulk indexed-column UPDATE via\n  index-reset + rebuild (unique indexes keep row-by-row semantics so key\n  swaps still fail like SQLite)\n- Transactions (`BEGIN`/`COMMIT`/`ROLLBACK`), persistent SQLite-format files,\n  CLI one-shot + REPL with the sqlite3 shell's list-mode output\n- 108 tests: codec boundary vectors from the C source, randomized b-tree\n  fuzz against sorted models (including index trees under random\n  collation/direction KeyInfos), end-to-end SQL\n\nNot yet: joins, aggregates, `GROUP BY`, WAL, rollback journal, `VACUUM`,\n`REINDEX`, `WITHOUT ROWID`, `PRAGMA` statements. The full deviation list is\nin [ARCHITECTURE.md](ARCHITECTURE.md) — everything unsupported fails cleanly\nwith a SQLite-style error, never misexecutes.\n\n## Build & run\n\nRequires the [Blood](https://github.com/anomalyco/blood) toolchain.\n\n```sh\nblood build        # produces ./sqlb\nblood test         # 108 tests\npython3 bench/bench.py --runs 3 --rows 20000   # reproduce the benchmarks\n```\n\n```sh\n./sqlb <database> \"<sql>\"       # run statements, print results\n./sqlb <database>               # interactive REPL\n./sqlb <database> < script.sql  # run a script from stdin\n```\n\nOutput matches the sqlite3 shell's default list mode: one row per line,\nvalues `|`-separated, NULL empty, blobs `x'…'`.\n\n```sql\nCREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, age INTEGER);\nCREATE INDEX ix_age ON t(age);\nINSERT INTO t VALUES (1, 'alice', 30);\nINSERT INTO t VALUES (2, 'bob', 25);\nSELECT name, age FROM t WHERE age >= 20 AND age <= 30 ORDER BY age;\nUPDATE t SET age = 31 WHERE name = 'alice';\nDELETE FROM t WHERE age > 30;\nBEGIN; INSERT INTO t VALUES (3, 'carol', 35); COMMIT;    -- ROLLBACK also works\n```\n\n## How it works (short version)\n\n- The on-disk format is reproduced field by field from SQLite's C source\n  (varints, modern serial types, page headers, overflow chains, freelist\n  trunks, `sqlite_master`) — every detail hexdump-verified against\n  databases written by the reference implementation.\n- Table and index b-trees follow SQLite's balance discipline, including the\n  `balance_deeper` root shape (root page numbers never change, so\n  `sqlite_master` stays valid) and the index tree's interior-key-entry\n  invariant (X1–X5, documented and fuzz-verified).\n- No VDBE: a scan-and-filter executor with targeted fast paths —\n  rowid-alias seeks, index narrowing, the DELETE truncate optimization,\n  binary-searched index descents, and the bulk index rebuild.\n- Blood's effect system replaces SQLite's `rc`/`goto` ladders; every page is\n  a bounds-checked `Vec`, so a corrupt file is an error value, never UB.\n\nFull design notes: [ARCHITECTURE.md](ARCHITECTURE.md).\n\n## License\n\nMIT — see [LICENSE](LICENSE).",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

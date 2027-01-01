@@ -1,0 +1,57 @@
+{
+  "key": "mkecasewire/bloodline-daw/harmony",
+  "owner": "mkecasewire",
+  "repo": "bloodline-daw",
+  "path": "harmony",
+  "repo_id": 1518337546,
+  "first_party": false,
+  "name": "harmony",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "audio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A free, open source digital audio workstation that runs in the browser, written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1f944571806c4bf56764e7d61eddbe389c5c4e0e",
+  "latest_commit": 1798801199,
+  "versions": [],
+  "license": "MIT",
+  "stars": 18,
+  "archived": false,
+  "fork": false,
+  "readme_path": "harmony/README.md",
+  "readme": "# Finding the key and chords of a recording\n\n`harmony` is a streaming offline analyser with zero host imports. Run it in a worker on decoded\nplanar `f32` audio at 8,000 to 192,000 Hz, mono or stereo.\n\n## Usage\n\n1. Call `harmony.Analyzer.new(sample_rate)` (`8000.0..=192000.0` Hz; returns `.None` otherwise).\n2. Feed consecutive chunks in any size via `feed_mono(samples)` or `feed_stereo(left, right)`.\n   Check each `bool` return: mismatched stereo lengths, non-finite samples (`NaN` or `±Inf`), or\n   audio exceeding 2 hours return `false` without mutating state. Empty slices are valid no-ops.\n   Stereo mixes down to mono (`0.5 * (L + R)`). Output is invariant to chunk size.\n3. Call `finish()` for change-segmented chords, or `finish_on_beats(beats)` with strictly\n   increasing, non-negative finite beat times in seconds (returns `.None` on an invalid grid).\n   Both borrow `Analyzer`, so callers can re-run with a new beat grid without re-feeding audio.\n   Call `reset()` to clear accumulated audio while reusing scratch buffers.\n\n### Output types\n\n- `Analysis { duration, tuning_cents, key, chords }`:\n  - `tuning_cents: Option<f64>` — estimated tuning deviation in `[-50, 50)` cents relative to\n    A4 = 440 Hz, estimated first and applied before chroma extraction; `.None` when no steady\n    tonal tuning peak is present.\n  - `key: Option<KeyEstimate>` — `primary` and `runner_up` (`Key { tonic: 0..11, mode: .Major |\n    .Minor, confidence: 0..=1 }`), or `.None` for silence, noise, drums, speech, or fewer than\n    three active pitch classes (such as a single note).\n  - `chords: Vec<ChordSpan>` — contiguous spans covering `0.0..duration` in seconds. Each span\n    holds `Option<Chord>` (`Major`, `Minor`, `Dominant7`, `Minor7`, `Sus2`, `Sus4`, `Power`),\n    where `.None` means \"no chord\".\n- Display helpers: `pitch_name(pc)`, `Key.text()`, and `Chord.text()`.\n\n### What connecting to `app` needs\n\n- Run `Analyzer` on a background Web Worker (or off-main-thread wasm instance) fed with planar\n  `f32` chunks from decoded clips, because 5 minutes of stereo takes ~1.1 s in wasm.\n- Keep `harmony/` out of `session/` if `.Fs` capability restrictions apply (`audio` 0.0.24\n  declares `.Fs` even though `harmony` performs no file I/O).\n- Map `KeyEstimate.primary` and `runner_up` to project/clip metadata, and optionally pass project\n  beat timestamps (`offset + i * 60 / bpm`) into `finish_on_beats` when the clip tempo is known.\n- Display `.None` cleanly as \"No key\" / \"No chord\" rather than hiding failed estimates.\n\n## Published methods\n\n- **Anti-aliased decimation:** cascaded 23-tap Blackman-windowed half-band FIR filters bring\n  8–192 kHz input into `[8, 16)` kHz (~−77 dB stopband) with exact linear phase.\n- **Harmonic/percussive masking:** 5-frame temporal median and 9-point strided spectral median\n  Wiener masking over Hann STFT magnitudes (`audio.hann_window`, `audio.fft_radix2_inplace`),\n  following D. Fitzgerald, *\"Harmonic/Percussive Separation using Median Filtering\"*, DAFx-10 (2010).\n- **Peak refinement & circular tuning:** log-magnitude parabolic peak interpolation (J. O. Smith &\n  X. Serra, *\"PARSHL\"*, ICMC 1987) feeding a 1-cent circular deviation histogram with Gaussian\n  smoothing and resultant-length gating (K. Dressler & S. Streich, *\"Tuning Frequency Estimation\n  Using Circular Statistics\"*, ISMIR 2007).\n- **Chroma extraction:** tuning-shifted 3-bins-per-semitone log-frequency spectrum compressed with\n  `ln(1 + 15 x)` and factored via support-gated dual-atom coordinate-descent NNLS (normal + weak-\n  fundamental harmonic templates), adapting M. Mauch & S. Dixon, *\"Approximate Note Transcription\n  for the Improved Identification of Difficult Chords\"* (NNLS Chroma), ISMIR 2010.\n- **Chord segmentation:** cosine similarity with missing-tone penalty and mild bass tie-breaking\n  over 85 states (12 roots × 7 kinds + NoChord) decoded by exact O(T·S) Viterbi HMM smoothing,\n  following T. Fujishima (ICMC 1999), A. Sheh & D. Ellis (ISMIR 2003), and L. Oudre, Y. Grenier &\n  C. Févotte (ISMIR 2009).\n- **Key estimation:** Pearson correlation against the Krumhansl & Kessler (1982) / Krumhansl (1990)\n  major and minor probe-tone profiles, combined with Temperley-style (2007) diatonic scale fit,\n  detected-chord cadential fit, and phrase-boundary anchors.\n\n## Measurements\n\nRun `blood test harmony/ --show-output` to run the synthetic evaluation across all 24 keys, four\ntimbres (`Rich`, `Piano`, `Mellow`, and `WeakFund` with fundamental ~18 dB below harmonic 2),\ndetunings up to ±40 cents, drum grooves on top, non-root bass inversions, monophonic melodies,\nsingle notes, and non-tonal signals (silence, DC, white/pink noise, drums, and speech-like formants).\nThese numbers measure synthetic test audio, not arbitrary commercial recordings.\n\n- **Key accuracy (72 recordings, all 24 keys):** 64/72 exact (88.9%), 67/72 top-2 including\n  runner-up (93.1%). By slice: clean progressions 22/24 exact (24/24 top-2); drums + inversions +\n  Aeolian `i-VII-VI-VII` loops 18/24 exact (19/24 top-2); monophonic melodies 24/24 exact.\n  Confusions: 5 relative major/minor (3 caught as runner-up), 0 parallel, 0 fifth, 3 `bVII` major\n  on `i-VII-VI-VII` loops where `VII` occupies half the recording, 0 no-answer.\n- **Chord accuracy (256 spans, all 7 kinds + NoChord):** 252/256 exact (98.4%), 0 wrong roots,\n  32/32 exact `NoChord`. Confusions: 3 `Minor` predicted as `Minor7` (under inversions with strong\n  upper harmonics) and 1 `Minor7` predicted as `Minor` (under piano decay with drums).\n- **WebAssembly benchmark (5 minutes of stereo audio, zero-import wasm32 in Node v22.23.5):**\n  - 44.1 kHz stereo (13,230,000 frames): **1.09 s** warm / **1.12 s** cold (~275× real-time;\n    `feed_stereo` 1,072 ms, `finish` 19 ms; 7.6 MB linear wasm memory; 83 KB wasm binary).\n  - 48.0 kHz stereo (14,400,000 frames): **1.14 s** warm / **1.10 s** cold (~263× real-time;\n    `feed_stereo` 1,123 ms, `finish` 19 ms; 7.6 MB linear wasm memory).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "mkecasewire/bloodline-daw/app",
+    "mkecasewire/bloodline-daw/listen",
+    "mkecasewire/bloodline-daw/sections",
+    "mkecasewire/bloodline-daw/synth"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

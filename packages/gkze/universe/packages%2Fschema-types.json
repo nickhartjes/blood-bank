@@ -1,0 +1,82 @@
+{
+  "key": "gkze/universe/packages/schema-types",
+  "owner": "gkze",
+  "repo": "universe",
+  "path": "packages/schema-types",
+  "repo_id": 1485327939,
+  "first_party": false,
+  "name": "schematypes",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "jsonschema",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "jsonpointer",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "openapi",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "bloodsource",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "One polyglot monorepo for everything: machines, dotfiles, and software.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b0043da98f6b95fe6067f1013414a8f8faf2f40",
+  "latest_commit": 1798756223,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/schema-types/README.md",
+  "readme": "# Schema types\n\nGenerate typed [Blood](https://blood-lang.org) models and their JSON codecs\nfrom a bundled document. This package depends on\n[OpenAPI](../openapi), [JSON Schema](../json-schema), [JSON Pointer](../json-pointer) and\n[Blood source](../blood-source). It needs no filesystem, network or compiler\ncapabilities.\n\n## Generate standalone models\n\nPass [`generate`](src/models.blood) a `std.json.Value`, a map from plain\n[RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) pointers to preferred\ntype names, and a namespace. Each pointer must select a schema. The containing\ndocument can itself be a schema, or a bundle such as an\n[OpenAPI](https://spec.openapis.org/oas/v3.0.3.html) document.\n\n```blood\nlet roots = Map.new<str, str>()\nroots.insert(\"/components/schemas/Invoice\", \"Invoice\")\nlet models = schematypes.generate(document, roots, \"billing\")?\n```\n\nWrite `models.source` as a Blood file in that namespace. The generated\ncode uses the standard library. Models with [runtime branch validation](src/validators.blood)\nalso require the JSON Schema package and its dependencies. The\n[OpenAPI client generator](../openapi-blood) packages those dependencies.\nUse `models.names` to look up the\nallocated names by pointer, including nested models and referenced targets.\nSupply roots in a stable order for reproducible names. Bundle external resources\nand resolve anchors to local pointer fragments before generation.\n\n- [Records](src/records.blood) expose named fields. A missing optional\n  field is `.None`. For an optional nullable string, `.Some(.None)` encodes\n  explicit null. A required nullable field still needs its key on the wire.\n  A missing required member fails decoding. Recursive inline fields use\n  `SchemaLink<T>` around a `Box<T>`.\n- Extra keys round-trip in `additional`, typed when an additional-property\n  schema is provided. Declared keys take precedence if a caller also inserts\n  them into this map. A closed schema can still round-trip unknown members\n  through the codec. Validate separately when accepting input.\n- Numbers use `std.json.Number` to retain precision and spelling.\n  [String, boolean and numeric enums](src/alternatives.blood) retain unknown\n  values in `Unrecognized`. Numeric cases match exact spellings so that\n  `4.09e2` round-trips even if only `409` appears in the enum. A singleton\n  null enum gets a `Null` case. In a nullable enum, the surrounding\n  `Option` handles an explicit null member and the remaining choices\n  keep their typed variants regardless of order.\n- [Single-branch compositions](src/intersections.blood) expose a typed\n  `value`. An object intersection collects fields from each `allOf` branch,\n  unions their required names and keeps undeclared members in `additional`.\n  Later declarations of the same key supply its field type. Use branch\n  views to inspect other constraints on that key. Pure alias cycles use\n  a raw payload to avoid unbounded recursion.\n- [Union enums](src/unions.blood) carry a typed payload per branch.\n  The decoder checks each selected payload against the original JSON,\n  preserving array order and number spellings. Object member order can\n  change at any nesting level. Named branch payloads use `SchemaLink<T>`\n  to bound the size of recursive enums.\n- Shape guards consider wire kinds, required and closed keys, property\n  types, explicit discriminators and string enum guards. For inline array\n  branches it checks every element against the item shape. An empty array\n  cannot distinguish branches by item type.\n- [Disjointness analysis](src/disjoint.blood) checks every pair of\n  alternatives. Distinct wire kinds, incompatible required fields,\n  closed keys and mutually exclusive string tags can establish separation.\n  Integer and number share a wire kind. Two array branches with distinct\n  item shapes need at least one nonempty constraint to exclude overlap at\n  `[]`. Nested proofs are depth limited. A discriminator mapping alone\n  does not prove that the schemas exclude each other.\n- Proven disjoint unions use shape guards. For other unions in OpenAPI\n  3.0 and 3.1 documents, the generator tries to bundle and compile a branch\n  [validator](src/validators.blood). For supported schemas it emits a\n  constant [instruction table](../json-schema/src/instructions.blood) with\n  resolved local references. Each decode and typed view borrows the same\n  table and compiled pattern matchers. The evaluation budget and matching\n  branch indices are local to each call. Unhandled assertions use the\n  full native evaluator.\n  With a validator, `oneOf` requires exactly one matching branch.\n  No match, ambiguous `oneOf` or failure to recover a lossless typed value\n  raises `std.json.Bad`. Retain response bytes to inspect decoding failures.\n- [Overlapping alternatives](src/overlap.blood) in `anyOf` can match\n  simultaneously. One match produces the corresponding variant. Multiple\n  matches produce `.Overlap(item)`. Call `item.matches(1)` for the first\n  branch, counting from one in schema order. The first lossless typed\n  projection supplies the encoding. The outer enum's `as_*` methods\n  derive independent views from it. Without a compiled validator,\n  `matches` reports only guarded, lossless shape projections. For example,\n  an integer and a number share a wire kind.\n- If validation is unavailable and a `oneOf` cannot be proven disjoint,\n  or an `anyOf` includes an opaque branch without a shape guard, the\n  decoder keeps ambiguous or unprojectable JSON in `Unresolved`.\n- Use `as_*` and `from_*` methods to read or construct individual branches,\n  including when several share a wire shape. Explicit union constructors\n  retain the chosen variant in memory. Decoding again evaluates the\n  wire value independently. Explicit discriminator mappings\n  also get `as_tag_*` and `from_tag_*` methods that check the tag.\n- `models.dynamic` lists pointers for named wrappers whose entire payload\n  is dynamic JSON. `models.fallback` lists union enums with an\n  `Unresolved` case. The other union lists are `models.disjoint` for\n  pairwise proofs, `models.validated` for runtime-checked `oneOf` and\n  `models.overlapping` for typed `anyOf` with an overlap case.\n  These lists exclude free-form fields and map entries.\n\nThese codecs describe wire shapes. A successful projection does not prove\na schema match, uniqueness of a union alternative, or compliance with\nnumeric bounds, patterns and other constraints. Apply a compatible\n[validation engine](../json-schema/src/validation.blood) to the original\ninstance when these matter. JSON object member ordering and whitespace may\nchange during a round trip.\n\n## Project closed records into declarations\n\nUse [`declarations`](src/types.blood) for callers that need editable\n[Blood declarations](../blood-source/src/source.blood) before rendering.\nSupply a checked Draft 2020-12 schema, the index obtained from its engine\nand a root type name. Call `bloodsource.render` with a namespace and those\ndeclarations. This smaller projection accepts closed records with explicit\nproperties, scalars, arrays with one item schema and shared static references.\nUnsupported shapes return a reason and the offending pointer.\n\n## Verify\n\nRun `blood test schematypes --show-output` from the workspace root. The\n[codec tests](src/models_tests.blood) generate a standalone temporary\npackage and run its tests with the Blood compiler on the path. The\n[declaration tests](src/types_tests.blood) also use the validation engine.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "gkze/universe/packages/openapi-blood"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

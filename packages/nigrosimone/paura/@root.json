@@ -1,0 +1,49 @@
+{
+  "key": "nigrosimone/paura",
+  "owner": "nigrosimone",
+  "repo": "paura",
+  "path": "",
+  "repo_id": 1519678582,
+  "first_party": false,
+  "name": "paura",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Net",
+    "Process",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "HTTP/1.1 server framework written in Blood",
+  "topics": [
+    "blood",
+    "http-server",
+    "performance",
+    "web-framework",
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "6f5c0fc3dfa0de173c1bfa34f1347f7b99da72ac",
+  "latest_commit": 1798790691,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# paura\n\nA fast HTTP/1.1 server framework written in [Blood](https://github.com/anomalyco/blood). It has routes, middleware, JSON, compression, files and TLS, and one epoll loop for each CPU.\n\n> [!WARNING]\n> **paura is experimental.** I made it to see how fast a server in this language can be. Do not use it in production.\n>\n> **Blood itself is early pre-alpha**, and it changes a lot without backward compatibility. A new version of Blood can break paura, and the API of paura can change too.\n\n**First of 173 frameworks** in the HTTP/1.1 ranking of [HttpArena](https://http-arena.com), with 4.4 million requests per second on 32 cores. The entry still waits for the review: see [Benchmark](#benchmark).\n\n## Quickstart\n\nIt runs on Linux x86-64 only. It needs Blood 0.0.28, and OpenSSL 3 with its headers.\n\n`package.blood`, with the commit you want to use:\n\n```blood\nPackage {\n    name: \"hello\"\n    version: \"0.1.0\"\n    entry: \"hello.main\"\n    deps: [Dep {\n        name: \"paura\"\n        source: .Git { url: \"https://github.com/nigrosimone/paura.git\", rev: \"COMMIT\" }\n        caps: [.Clock, .Net, .Process, .Scheduler, .Stdio]\n        allow_ffi: true\n    }]\n}\n```\n\n`main.blood`:\n\n```blood\nnamespace hello\n\n/// Each worker has its own state.\npriv struct State { visits: i64 }\n\npriv fn index(mut c: paura.Ctx, mut s: State) {\n    s.visits += 1\n    c.write(\"Hello! Visits: \")\n    c.write_int(s.visits)\n}\n\npriv fn build() -> (paura.App<State>, State) {\n    let app: paura.App<State> = paura.App.new<State>()\n    app.get(\"/\", index)\n    (move app, State { visits: 0 })\n}\n\npub fn main() {\n    provide { std.sys.Host, paura.Kernel, std.tasks.PoolTasks } {\n        paura.run(paura.Settings { port: 8080 }) { build() }\n    }\n}\n```\n\nThen:\n\n```sh\nblood pkg lock\nblood pkg fetch\nblood build hello.main --release -o hello\n./hello    # http://127.0.0.1:8080\n```\n\n## Guide\n\nThe lines that begin with `app` go in `build`.\n\n### Routes\n\nA parameter takes one segment of the path. Handlers read them by position.\n\n```blood\npriv fn user(mut c: paura.Ctx, mut _s: State) {\n    let .Some(id) = c.param_int(0) else { c.respond(404, [], .Text(\"no such user\")); return }\n    c.write(\"user \")\n    c.write_int(id)\n}\n\napp.get(\"/users/{id}\", user)\napp.route(paura.Method.Put, \"/users/{id}\", user)\n```\n\n### Request\n\n| What | How |\n|---|---|\n| Parameter of the path | `c.param_int(0)`, `c.param_text(0)` |\n| Parameter of the query | `c.query_int(\"page\")`, `c.query_text(\"q\")` |\n| Header, with the name in lower case | `c.header(\"x-key\")` |\n| Body | `c.body()`, `c.body_int()` |\n| Field of a form | `c.form_text(\"name\")` |\n| JSON | `c.read_json(mut doc)` |\n\n`param_text`, `query_text` and `form_text` are decoded, `body` and `header` give the bytes as they came.\n\n### Answer\n\nIn one call, with status, headers and body:\n\n```blood\npriv fn create(mut c: paura.Ctx, mut _s: State) {\n    c.respond(201, [(\"Location\", \"/users/7\")], .Text(\"made\"))\n}\n\n/// A long file is sent in parts, so the memory does not grow with its size.\npriv fn page(mut c: paura.Ctx, mut _s: State) {\n    c.respond(200, [], .File(\"public\", c.param_text(0) ?? \"\"))\n}\n\napp.post(\"/users\", create)\napp.get(\"/pages/{name}\", page)\n```\n\nOr in pieces, with `c.status`, `c.set_header` and `c.write`.\n\nWith `c.wait` the answer comes some milliseconds later, and the worker serves the others in the meantime. There is an example in [tests/app](tests/app/app.blood).\n\n### JSON\n\nStructs are written directly into the answer. What comes from the client is read as a document of any shape.\n\n```blood\n@derive(paura.ToJson) struct Greeting { message: str, length: u64 }\n\npriv fn greet(mut c: paura.Ctx, mut _s: State) {\n    let doc = paura.Doc.new()\n    if !c.read_json(mut doc) { c.respond(400, [], .Text(\"not JSON\")); return }\n    let .Some(name) = doc.get(doc.root(), \"name\") else { c.respond(400, [], .Text(\"no name\")); return }\n    c.json(Greeting { message: \"Hello!\", length: doc.text_of(name).len })\n}\n\napp.post(\"/greet\", greet)\n```\n\n### Middleware\n\nIt runs for all the routes, in order. `use_before` can stop a request with its own answer, `use_after` can change what the handler wrote.\n\n```blood\npriv fn key(mut c: paura.Ctx, mut _s: State) -> bool {\n    if c.header(\"x-key\") is .Some(_) { return true }\n    c.respond(401, [], .Text(\"no key\"))\n    false\n}\n\napp.use_before(key)\napp.use_after(paura.compress)    // brotli or gzip, for the clients that take it\n```\n\n### TLS and the other settings\n\nTLS 1.2 and 1.3 are made by OpenSSL, on a second port. Set `tls_port`, `cert` and `key` in `paura.Settings`. If the `tls` module of the kernel is loaded, the kernel encrypts.\n\nThe number of workers, the limit on the body, the time for idle connections and the rest are in [src/run.blood](src/run.blood), each one with its default.\n\n## What is missing\n\n- HTTP/2 and WebSocket.\n- Reading a body in parts: a request is read all before the handler.\n- Ranges and `ETag` for files.\n\n## How it works\n\n- **One thread for each CPU**, with its own epoll loop and its own `SO_REUSEPORT` listeners. The workers share almost nothing.\n- **Sockets in the order of the client's CPU** (`SO_INCOMING_CPU`). A client with many connections gets its answers one after the other, so it wakes up one time and not one for each answer.\n- **Answers in batches.** The handlers run first, then the answers go out. A batch of 3 or more uses one `io_uring` call, if the kernel allows it.\n- **Few workers when there is little to do.** A CPU that wakes up for one request is expensive, so the workers move their connections to a few of them. A worker that is full gives a part back, and one with 32768 connections takes no more.\n- **Little memory for a quiet connection:** a row of 20 bytes, and about 4 KB in the kernel.\n\nThe order, the batches and the moves can be turned off in the settings.\n\n## Benchmark\n\npaura is **first of 173 frameworks** in the HTTP/1.1 ranking of [HttpArena](https://http-arena.com), with 6908 points of 7000:\n\n| | Framework | Points |\n|---|---|---|\n| **1** | **paura** | **6908** |\n| 2 | necronomicon | 6502 |\n| 3 | valk | 6461 |\n| 4 | plod | 6390 |\n| 5 | aegon | 6374 |\n\nIt is first in 7 profiles of 10 (json is new and does not count in the points yet):\n\n| Profile | Connections | Result | Position |\n|---|---|---|---|\n| baseline | 4,096 | 4,416,878 requests/s | **1** of 173 |\n| limited-conn | 4,096 | 2,781,675 requests/s | **1** of 173 |\n| json | 4,096 | 565,506 requests/s | **1** of 43 |\n| json-comp | 4,096 | 1,127,213 requests/s | **1** of 163 |\n| latency-10k | 1,024 | 15.4 us of CPU for a request, p99 96 us | **1** of 172 |\n| latency-1m | 1,024 | 15.6 us of CPU for a request, p99 179 us | **1** of 172 |\n| 8gbit | 512 | 31.7 us of CPU for a request, p99 164 us | **1** of 162 |\n| async | 32,000 | 2,950,626 requests/s | 2 of 165 |\n| connections-1m | 1,000,000 | 18.2 us of CPU for a request, p99 442 us | 3 of 74 |\n| json-tls | 4,096 | 1,833,457 requests/s | 9 of 164 |\n\nThe numbers are from [the run of the arena](https://github.com/http-arena/HttpArena/pull/2249#issuecomment-8267396718) on 2026-12-31, with commit `7db58fd`, in tuned mode, on 32 cores of a Threadripper PRO 3995WX. The entry waits for the review, so it is not on the board yet. I calculated the positions with the formula and the data of the arena on 2027-01-01, with all its frameworks, also the experimental ones. Engines have another ranking.\n\nThe same kinds of load, in small, on your machine:\n\n```sh\ntests/build.sh\ntests/bench.sh 2    # the number of workers, the other CPUs are for the client\n```\n\nIt is good to compare two versions. The numbers are not comparable with the arena: the machine is another one and this build has no PGO.\n\n## Tests\n\n```sh\ntests/build.sh      # also needs gcc, python3 and openssl\ntests/run.sh        # needs libbrotlidec\ntests/workers.sh\ntests/gather.sh\n```\n\n## Prior art\n\n- [uWebSockets](https://github.com/uNetworking/uWebSockets) inspired the design: one loop for each thread with nothing in common between them, and answers that are collected and sent together.\n- [viltrum](https://github.com/Tuntii/viltrum) had the idea to send a batch with one `io_uring` call.\n\n## License\n\n[Apache-2.0](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "nigrosimone/paura/tests/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

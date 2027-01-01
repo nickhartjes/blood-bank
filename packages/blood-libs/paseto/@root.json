@@ -1,0 +1,50 @@
+{
+  "key": "blood-libs/paseto",
+  "owner": "Blood-Libs",
+  "repo": "paseto",
+  "path": "",
+  "repo_id": 1519873848,
+  "first_party": false,
+  "name": "paseto",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Zero-dep PASETO v4/v2 (local & public), PASERK (k4/k2 keys & IDs) & structured Claims validation: pure XChaCha20/BLAKE2b/Poly1305/Ed25519.",
+  "topics": [
+    "authentication",
+    "blake2b",
+    "blood",
+    "blood-lang",
+    "cryptography",
+    "ed25519",
+    "paserk",
+    "paseto",
+    "tokens",
+    "wasm32",
+    "caps-free",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c4eed2b56d4fce7041aeb14e337f2727868b978e",
+  "latest_commit": 1798786731,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# paseto\n\n<!-- blood-libs:header:start -->\n<p align=\"left\"><a href=\"https://github.com/Blood-Libs/paseto/actions/workflows/ci.yml\"><img src=\"https://github.com/Blood-Libs/paseto/actions/workflows/ci.yml/badge.svg\" alt=\"CI\"></a> <img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/blood-v0026.svg\" alt=\"Blood v0.0.26\"> <img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/caps-empty.svg\" alt=\"caps: []\"> <img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/unsafe-zero.svg\" alt=\"0 unsafe\"> <img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/wasm-freestanding.svg\" alt=\"wasm32 0 imports\"> <img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/license-mit.svg\" alt=\"MIT\"> <a href=\"https://nerdofertas.com/\"><img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/sponsor-nerd-ofertas.svg\" alt=\"sponsor: Nerd Ofertas\"></a></p>\n\n> **Install (`Blood v0.0.26`):** `blood pkg add github:Blood-Libs/paseto@v0.1.0`\n> **Docs & Benchmarks:** [blood-libs.github.io/paseto/](https://blood-libs.github.io/paseto/) · **Catalog:** [Blood-Libs Catalog](https://github.com/Blood-Libs/.github/blob/main/CATALOG.md) · **All 340 benchmarks:** [Blood-Libs/benchmarks](https://github.com/Blood-Libs/benchmarks) · **Category:** Security & Crypto\n\n> CI-verified on BIR VM + native LLVM x86_64. Benchmark vs Rust `1.101` queued for suite `v0.34.0`.\n<!-- blood-libs:header:end -->\n\nPure Blood (`v0.0.26`) implementation of **PASETO** (Platform-Agnostic Security Tokens)\nversions **v4** (`v4.local`, `v4.public`) and **v2** (`v2.local`, `v2.public`),\n**PASERK** key serialization and IDs (`k4.*`, `k2.*`), Pre-Authentication Encoding (PAE),\nand structured JSON `Claims` & `Footer` validation — ported from Rust's `pasetors 0.9.1`.\n\n- **`caps: []`** (zero OS capabilities, no hidden clock or RNG syscalls)\n- **`0 unsafe`**, **`0 extern service`**, **`0` external Blood dependencies** (`std` only)\n- **Freestanding `wasm32-unknown-unknown` compatible** (0 host imports)\n- **Zero-allocation hot paths** verified by `@budget(max_heap_allocs: 0)` proofs\n- **DSE-proof stack wiping** on derived keys, subkeys, nonces, and intermediate buffers\n\n> **Note:** Pre-alpha, unaudited cryptography — do not deploy in high-assurance production\n> without an independent security audit.\n\n## Installation\n\nAdd `paseto` to your `package.blood` dependencies:\n\n```blood\nPackage {\n    name: \"my_app\"\n    src: \".\"\n    deps: [Dep { name: \"paseto\", caps: [] }]\n    caps: []\n}\n```\n\n## Quick Start\n\n### PASETO `v4.local` (Authenticated Encryption)\n\n```blood\nlet key: [u8; 32] = ...   // 32-byte symmetric key\nlet nonce: [u8; 32] = ... // 32-byte CSPRNG nonce supplied by caller\nlet sk = paseto.SymmetricKey.from_array(.V4, key)\n\nlet token: str = paseto.v4_local_encrypt_with_nonce(\n    sk,\n    nonce,\n    \"{\\\"data\\\":\\\"secret\\\",\\\"exp\\\":\\\"2035-01-01T00:00:00Z\\\"}\",\n    b\"{\\\"kid\\\":\\\"k4.lid.example\\\"}\",\n    b\"implicit-context\",\n)?\n\nlet untrusted = paseto.UntrustedToken.parse_v4_local(token)?\nlet trusted = paseto.v4_local_decrypt(\n    sk,\n    untrusted,\n    .Some(b\"{\\\"kid\\\":\\\"k4.lid.example\\\"}\"),\n    b\"implicit-context\",\n)?\nassert trusted.payload() == \"{\\\"data\\\":\\\"secret\\\",\\\"exp\\\":\\\"2035-01-01T00:00:00Z\\\"}\"\n```\n\n### PASETO `v4.public` (Ed25519 Signatures) + Claims Validation\n\n```blood\nlet kp = paseto.AsymmetricKeyPair.from_seed(.V4, seed32)?\nlet pid = paseto.PaserkId.from_public(kp.public_key)?\n\nlet footer = paseto.Footer.new()\nfooter.key_id(pid)\nlet footer_json = footer.to_json_str()\n\nlet now: i64 = 1_750_000_000i64\nlet claims = paseto.Claims.new_at(now)?\nclaims.issuer(\"auth.example\")?\nclaims.subject(\"user-42\")?\nclaims.add_additional_str(\"role\", \"admin\")?\n\nlet token = paseto.v4_public_sign(kp.secret_key, claims.to_json_str(), footer_json, b\"ctx\")?\n\nlet inspected = paseto.UntrustedToken.inspect(token)?\nlet rules = paseto.ClaimsValidationRules.new()\nrules.validate_issuer_with(\"auth.example\")\n\nlet (trusted, verified_claims) = paseto.v4_public_verify_claims(\n    kp.public_key, inspected, rules, now + 30i64, .Some(footer_json), b\"ctx\",\n)?\n```\n\n### PASERK Key Serialization & IDs\n\n```blood\nlet sk = paseto.SymmetricKey.v4(raw32)?\nlet serialized: str = sk.to_paserk()            // \"k4.local....\"\nlet parsed = paseto.SymmetricKey.from_paserk(.V4, serialized)?\nlet lid = paseto.PaserkId.from_symmetric(sk)?   // \"k4.lid....\"\n```\n\n## Parity vs Upstream (`pasetors 0.9.1`)\n\n| Feature Area | `pasetors 0.9.1` | `paseto` (Blood) | Notes |\n|---|---|---|---|\n| PASETO `v4.local` | Encrypt / Decrypt | Full (`v4_local_encrypt_with_nonce`, `v4_local_encrypt_into`, `v4_local_decrypt`, `v4_local_decrypt_into`) | Passes all official `4-E-1`..`4-E-10` & `4-F-1`..`4-F-5` vectors |\n| PASETO `v4.public` | Sign / Verify | Full (`v4_public_sign`, `v4_public_verify`) | Passes all official `4-S-1`..`4-S-3` & `4-F-*` vectors |\n| PASETO `v2.local` | Encrypt / Decrypt | Full (`v2_local_encrypt_with_nonce`, `v2_local_decrypt`) | BLAKE2b-192 nonce derivation + XChaCha20-Poly1305; passes `2-E-1`..`2-E-9` |\n| PASETO `v2.public` | Sign / Verify | Full (`v2_public_sign`, `v2_public_verify`) | Passes all official `2-S-1`..`2-S-3` & `2-F-*` vectors |\n| PAE (LE64 framing) | `pae::pae` | Full (`pae`, `pae3/4/5_into`, streaming `pae5_blake2b_mac_into`) | Zero-alloc streaming MAC for `v4.local` |\n| Base64url no-pad | `ct-codecs` | Strict RFC 4648 §5 via `std.enc.Base64.UrlNoPad` | Rejects `=`, whitespace, and non-canonical trailing bits |\n| PASERK (`k4.*`, `k2.*`) | `local`/`public`/`secret` + `lid`/`pid`/`sid` | Full parity for `k4.*` and `k2.*` | Passes all official `k4.*` & `k2.*` test vectors |\n| `UntrustedToken` | Typed `UntrustedToken<T, V>` | Typed `parse_*` + auto-detect `inspect` | Extracts version, purpose, payload, and footer prior to verification |\n| `Claims` & `ClaimsValidationRules` | `serde_json` + `time` | Full (`Claims`, `ClaimsValidationRules`, strict RFC 3339, unique JSON keys, depth ≤ 128) | Explicit `now_unix_secs: i64` keeps `caps: []` |\n| `Footer` | `Footer` + regex key guard | Full (`max_keys`, `max_len`, `kid`, disallowed PASERK prefix guard) | Preserves JSON key insertion order |\n| PASETO v3 / v5 / v6 | Optional features | Out of scope for v0.1.0 | P-384 (`v3`) and post-quantum/draft (`v5`/`v6`) deferred to future releases |\n| Implicit OS CSPRNG | `getrandom` | Caller-supplied nonce / seed | Keeps core library 100% `caps: []` and deterministic |\n\n## Known Limitations\n\n- **Versions v3, v5, and v6:** Not included in `v0.1.0` (NIST P-384 ECDSA and draft post-quantum versions are deferred).\n- **Caller-supplied entropy:** To preserve `caps: []` purity and freestanding `wasm32-unknown-unknown` compatibility, callers provide the 32-byte (`v4.local`) or 24-byte (`v2.local`) CSPRNG nonce and 32-byte Ed25519 seed explicitly.\n- **Explicit UTC timestamp:** `Claims.new_at` and `ClaimsValidationRules.validate_claims` take `now_unix_secs: i64` explicitly rather than reading an OS clock.\n- **All-zero Ed25519 seed:** Matches `pasetors 0.9.1` (`ed25519-compact`) by rejecting an all-zero 32-byte Ed25519 secret seed in `AsymmetricSecretKey`.\n\n## Verification\n\n```sh\nexport BLOOD_DB=/tmp/blood-paseto-db\nexport BLOOD_PKG_CACHE=/tmp/blood-paseto-pkg-cache\nblood check\nblood lint\nblood test --engine vm\n```\n\n<!-- blood-libs:sponsor:start -->\n## Sponsor\n\n<p align=\"center\">\n  <a href=\"https://nerdofertas.com/\">\n    <picture>\n      <source media=\"(prefers-color-scheme: dark)\" srcset=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/sponsor-strip-dark.svg\">\n      <source media=\"(prefers-color-scheme: light)\" srcset=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/sponsor-strip-light.svg\">\n      <img alt=\"Maintained and sponsored by Nerd Ofertas (nerdofertas.com)\" src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/sponsor-strip-light.svg\" width=\"100%\">\n    </picture>\n  </a>\n</p>\n\nMaintained and sponsored by [Nerd Ofertas](https://nerdofertas.com/).\n<!-- blood-libs:sponsor:end -->\n\n## License & Credits\n\nLicensed under the **MIT License** (see [LICENSE](LICENSE)).\nSee [NOTICE.md](NOTICE.md) for upstream `brycx/pasetors 0.9.1` and official PASETO/PASERK test vector attributions.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

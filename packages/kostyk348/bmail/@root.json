@@ -1,0 +1,76 @@
+{
+  "key": "kostyk348/bmail",
+  "owner": "kostyk348",
+  "repo": "bmail",
+  "path": "",
+  "repo_id": 1519650311,
+  "first_party": false,
+  "name": "bmail",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bmail.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Gmail API client in Blood: OAuth2 refresh, profile, message list, MIME send with attachments, consent URL and code exchange — replaces the Python mailer",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cli",
+    "gmail",
+    "mail",
+    "oauth"
+  ],
+  "default_branch": "main",
+  "latest_sha": "6d76fc94e84361f2e55884497b645fa34bc96c1d",
+  "latest_commit": 1798735485,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\"docs/icon.svg\" width=\"88\" height=\"88\" alt=\"bmail icon\"></p>\n\n<p align=\"center\"><img src=\"docs/banner.svg\" alt=\"bmail\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/badge-blood.svg\" alt=\"Blood 0.0.28\"> <img src=\"docs/badge-version.svg\" alt=\"version 0.1.0\"> <img src=\"docs/badge-license.svg\" alt=\"MIT\"> <img src=\"docs/badge-deps.svg\" alt=\"std + pkg\"> <img src=\"docs/badge-tests.svg\" alt=\"tests green\"></p>\n\n# bmail\n\n**Gmail API client in Blood: OAuth2 refresh, profile, message list, MIME send with attachments, consent URL and code exchange — the Python mailer replaced by one native binary.**\n\n`bmail` talks to Gmail's REST API directly with `pkg/http` + `pkg/tls`. It reads the same credentials as the old Python mailer (`~/.hermes/profiles/careeressa/.env` for `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET`, and `~/.hermes/profiles/careeressa/workspace/mailer/token.json` for the OAuth token), so it is a drop-in replacement for `check` / `list` / `send`.\n\n## Demo\n\n<p align=\"center\"><img src=\"docs/demo.svg\" alt=\"bmail terminal demo\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/flow.svg\" alt=\"bmail pipeline\" width=\"100%\"></p>\n\n## Build and run\n\n```sh\nblood pkg lock\nblood check .\nblood test\nblood build bmail.main -o target/bmail\n\nbmail check   [--env FILE] [--token FILE]            # refresh token, print profile + counts\nbmail list    [--limit N] [--query Q] [--format full|ids]\nbmail send    --to A [--cc B] --subject S (--body TEXT | --body-file FILE) [--attach FILE]\nbmail auth-url [--env FILE]                          # print the Google consent URL\nbmail auth-code CODE [--env FILE] [--token FILE]     # exchange a code, store token.json\nbmail help | --version\n```\n\n### Real output (this machine, 31.12.2026)\n\n```sh\n$ bmail auth-url\nhttps://accounts.google.com/o/oauth2/v2/auth?client_id=116685005941-amtf8hv5u75p389mvkg4v9huqm2frpec.apps.googleusercontent.com&redirect_uri=http%3A%2F%2F127.0.0.1%3A8765%2F&response_type=code&scope=...&access_type=offline&prompt=consent\n\n$ bmail check\nbmail: token refresh failed (HTTP 400): {\n  \"error\": \"invalid_grant\",\n  \"error_description\": \"Bad Request\"\n}\n```\n\nThat `invalid_grant` is the honest state of the stored refresh token: the OAuth app is in **Testing** mode, where refresh tokens live ~7 days. Re-authorise with `bmail auth-url` (open it in a browser signed in as the mailbox owner, approve), then `bmail auth-code '<code from the redirect URL>'` — the token JSON is rewritten in place. After that `bmail check` prints `ok: <email>` with message/thread counts.\n\n### What each command does\n\n| command | HTTP | notes |\n|---|---|---|\n| `check` | POST `oauth2.googleapis.com/token` (refresh) + GET `gmail/v1/users/me/profile` | prints email, messagesTotal, threadsTotal |\n| `list` | GET `messages?maxResults=N[&q=]` + per-id `messages/<id>?format=metadata&metadataHeaders=From&Subject&Date` | `--format ids` skips the second call |\n| `send` | POST `messages/send` with `{\"raw\": base64url(mime)}` | text is UTF-8 base64; non-ASCII Subject → RFC 2047 `=?UTF-8?B?…?=`; `--attach` builds `multipart/mixed` |\n| `auth-url` | none | consent URL with `access_type=offline`, `prompt=consent`, redirect `http://127.0.0.1:8765/` |\n| `auth-code` | POST token endpoint (`grant_type=authorization_code`) | writes `token.json` |\n\n## How it works\n\n```\nbmail (one binary, pkg/http + pkg/tls)\n  ├─ parse_env / env_get          KEY=VALUE lines, quotes stripped, # comments skipped\n  ├─ form_encode                  application/x-www-form-urlencoded via std.enc.push_percent(.Form)\n  ├─ rfc2047                      non-ASCII headers -> =?UTF-8?B?<base64>?=\n  ├─ mime_build / wrap76          RFC 5322 text (base64, 76-char lines) or multipart/mixed + attachment\n  ├─ raw_payload                  std.enc.base64_str(bytes, .UrlNoPad)\n  ├─ refresh                      refresh_token -> access_token, merged back into token.json fields\n  └─ cmd_check / list / send / auth-url / auth-code\n```\n\nService wiring: `main` provides `std.sys.Host, std.os.Libc, http.DnsLookup, http.ClientFetch(...), tls.Unaudited`; helpers declare `needs { http.Client }`.\n\n## Limits and boundaries\n\n- **Not verified live against a working token in this session**: the stored refresh token returns `invalid_grant` (Testing-mode expiry), so `check`/`list`/`send` were exercised only up to the OAuth error; the MIME/encoding/URL logic is covered by 5 unit tests and the offline smoke. Re-run `bmail auth-url` + `bmail auth-code` to activate live calls.\n- No incremental sync, no threads/labels/attachments download, no draft support; `list` fetches metadata per message (N+1 requests).\n- Attachment reading uses `/bin/sh` (`basename`, `base64 -w 0`) rather than a byte reader in Blood.\n- No token expiry caching: every command refreshes first; `expires_in` is stored but not compared to a clock.\n- `auth-code` expects the code from the redirect URL manually (no local HTTP listener on :8765).\n- 5 unit tests (`blood test`) + `scripts/smoke.sh` (version/help, auth-url construction, env/token/send/auth-code/unknown-command error paths, unit tests green).\n\n## Provenance\n\nBuilt for the Blood toolbox of this workspace: the careeressa profile's cold-mail pipeline was Python; `bmail` replaces it with a Blood binary that speaks the same Gmail API with the same credential files.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

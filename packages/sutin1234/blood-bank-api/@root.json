@@ -1,0 +1,113 @@
+{
+  "key": "sutin1234/blood-bank-api",
+  "owner": "sutin1234",
+  "repo": "blood-bank-api",
+  "path": "",
+  "repo_id": 1519507903,
+  "first_party": false,
+  "name": "bank_api",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bank_api.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "swagger_ui",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "libs/swagger_ui",
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "7c7a12a032d722f01b5203a56663141c6634f83b",
+  "latest_commit": 1798724795,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-bank-api\n\nBlood Bank REST API built with Blood `http`, `sql`/`sql.sqlite`, and embedded Swagger UI.\nProduction-oriented: API key auth + roles, rate limiting, structured JSON logs, pagination,\ntransactional audit trail, readiness health check and graceful shutdown.\n\n## Run\n\n```sh\nblood run\n```\n\n- API: `http://localhost:8081`\n- Swagger UI: `http://localhost:8081/docs`\n- OpenAPI JSON: `http://localhost:8081/docs/openapi.json`\n\nThe server uses `bank.db` (SQLite, WAL mode) and applies migrations on startup. It stops cleanly\nwhen it receives `SIGINT` or `SIGTERM`, draining in-flight requests for up to 5 seconds.\n\n`Makefile` wraps the common commands: `make check`, `make test`, `make build`,\n`make docker-build`, `make up`, `make down`, `make logs`. The default build target is\n`dist/bank-api`.\n\n> **Production:** the default development API keys (`dev-api-key`, `dev-readonly-key`) are only\n> for local use. Set `BANK_API_KEYS` in every non-local environment.\n\n### Docker Compose\n\n```sh\ncp .env.example .env          # adjust keys/limits; dev defaults work out of the box\nmake docker-build             # blood build -> dist/bank-api, then docker compose build\ndocker compose up -d          # or: make up\n```\n\n- API: `http://localhost:8081` (host port from `BANK_HOST_PORT`; container listens on `0.0.0.0:8080`).\n- SQLite data is persisted in the `bank_data` volume mounted at `/data` (`BANK_DB_PATH=/data/bank.db`).\n- The image runs as non-root user `bank` (uid `10001`) on a read-only root filesystem with `/tmp`\n  as tmpfs; only `/data` is writable.\n- `HEALTHCHECK` probes `/health` every 30s without needing `curl` in the runtime image.\n- The Blood compiler is not shipped as a base image, so the Linux server binary is built on the\n  host first (`make build`, or `blood build bank_api.main --release -o dist/bank-api`) and copied\n  into `ubuntu:24.04` at the same glibc generation. Pass `BLOOD_TARGET=linux-x64` to `make build`\n  if your host's Blood default target is not Linux x86-64.\n\n### Cloudflare Worker\n\nCloudflare Workers cannot run the native Blood Linux binary, so `worker/` is a JavaScript\ndelivery adapter backed by **Cloudflare D1** (SQLite) that mirrors the same API contract,\nauth/roles, validation, error envelope, pagination, transactional audit writes, rate limiting\nand structured `http_request`/`http_response` logs (to Workers Logs).\n\n```sh\nmake worker-schema              # apply worker/schema.sql to remote D1 (bank-api-db)\nmake worker-deploy              # deploy with wrangler login / CLOUDFLARE_API_TOKEN\nmake worker-deploy-temp         # deploy to a temporary preview account (claim URL printed)\nmake worker-dev                 # local worker on http://127.0.0.1:8787\n```\n\nSee [`worker/README.md`](worker/README.md) for D1 setup, `wrangler.toml` bindings, env vars\n(`BANK_API_KEYS`, `BANK_RATE_LIMIT_MAX`, `BANK_RATE_LIMIT_WINDOW_MS`), live smoke-test commands\nand the differences from the Blood server (per-isolate rate limit, D1 `batch()` transactions,\ntemporary preview account expiry unless claimed).\n\n### Environment variables\n\n| Variable | Default | Description |\n| --- | --- | --- |\n| `BANK_API_HOST` | `127.0.0.1` | Bind address: `127.0.0.1`/`localhost` (loopback) or `0.0.0.0` (all interfaces; required in Docker). Invalid values fall back to `127.0.0.1`. |\n| `BANK_API_PORT` | `8081` | Listen port (`1..65535`, invalid falls back to `8081`). |\n| `BANK_DB_PATH` | `bank.db` | SQLite database file path. |\n| `BANK_API_KEYS` | dev keys | Comma-separated `token:actor:role`; role is `admin` (default) or `readonly`. |\n| `BANK_RATE_LIMIT_MAX` | `100` | Max requests per actor per window (`0` is clamped to `1`). |\n| `BANK_RATE_LIMIT_WINDOW_MS` | `60000` | Fixed rate-limit window in milliseconds. |\n| `BANK_SQLITE_READERS` | `4` | SQLite reader connections in the pool. |\n| `BANK_SQLITE_BUSY_MS` | `5000` | SQLite busy timeout in milliseconds. |\n\nExample:\n\n```sh\nBANK_API_HOST=0.0.0.0 BANK_API_PORT=8081 \\\nBANK_DB_PATH=/var/lib/bank-api/bank.db \\\nBANK_API_KEYS='prod-admin:alice:admin,prod-readonly:bob:readonly' \\\nBANK_RATE_LIMIT_MAX=120 BANK_RATE_LIMIT_WINDOW_MS=60000 \\\nblood run\n```\n\n## Authentication & authorization\n\n- Public paths (no API key): `GET /health`, `GET /docs`, `GET /docs/openapi.json`.\n- All `/api/*` paths require either `Authorization: Bearer <token>` or `X-API-Key: <token>`.\n- Missing/invalid key → `401` with `WWW-Authenticate: Bearer realm=\"blood-bank-api\"`.\n- `readonly` keys can call `GET` endpoints; write methods → `403`.\n\nDevelopment keys: `dev-api-key` (`dev-admin`, admin) and `dev-readonly-key` (`dev-readonly`, readonly).\n\n## API behavior\n\n### Errors\n\nEvery error uses one JSON envelope:\n\n```json\n{\"code\":\"bad_request\",\"message\":\"invalid blood_type; expected one of A+, A-, B+, B-, AB+, AB-, O+, O-\"}\n```\n\n- `400` validation / bad query parameters; `401` unauthorized; `403` forbidden;\n  `404` unknown route or missing donor; `405` wrong method; `422` malformed/unknown JSON field;\n  `429` rate limited; `500` storage/internal failure.\n- Unknown routes, wrong methods and derived API errors (RFC 9457 problems) are normalized into\n  the same envelope while preserving status, headers and the error message.\n\n### Pagination\n\n`GET /api/donors`, `GET /api/blood/requests`, and `GET /api/audit-logs` accept\n`?limit=<1..100>&offset=<>=0>` (defaults `limit=20`, `offset=0`) and return:\n\n```json\n{\"items\":[],\"total\":0,\"limit\":20,\"offset\":0}\n```\n\nInvalid bounds or non-numeric values return `400`.\n\n### Rate limiting\n\nPer-actor fixed window (`actor` is the API key actor; requests without a valid key share the\n`anonymous` bucket). Responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and\n`X-RateLimit-Reset`. Exceeding the limit returns `429` with `Retry-After` (seconds) and\n`X-RateLimit-Remaining: 0`. Public docs/health paths are not rate limited.\n\n### Validation\n\n- `name`, `patient_name`: trimmed; required; max 200 characters.\n- `blood_type`: trimmed; one of `A+ A- B+ B- AB+ AB- O+ O-`.\n- `phone`: trimmed; optional (defaults to `\"\"`); max 32 chars; only digits, space, `+`, `-`, `(`, `)`.\n- `units`: must be `> 0`; donation requires an existing donor.\n- Request bodies reject unknown JSON fields (`422`).\n\n### Audit trail\n\nEvery successful create/record operation inserts the entity row **and** its `audit_logs` row in\na single `BEGIN IMMEDIATE` SQLite transaction (`sql.tx_write`). If the audit insert fails, the\nentity write is rolled back. `GET /api/audit-logs` lists entries (`id, actor, action, entity,\nentity_id, details, created_at`) with pagination.\n\nActions: `donor.created`, `donation.recorded`, `blood_request.created`.\n\n### Logging\n\nOne JSON object per line on stderr. `RequestLogWrap` (outermost layer) emits **two records for\nevery request** — including rejected (`401`/`403`/`404`/`429`) responses:\n\n```json\n{\"ts_ms\":1798640126974,\"level\":\"info\",\"event\":\"http_request\",\"request_id\":\"req-1\",\"method\":\"POST\",\"path\":\"/api/donors\",\"query\":\"\",\"status\":0,\"latency_ms\":0,\"actor\":\"dev-admin\",\"content_type\":\"application/json\",\"bytes\":58,\"user_agent\":\"curl/8.7.1\",\"message\":\"\"}\n{\"ts_ms\":1798640126976,\"level\":\"info\",\"event\":\"http_response\",\"request_id\":\"req-1\",\"method\":\"POST\",\"path\":\"/api/donors\",\"query\":\"\",\"status\":201,\"latency_ms\":2,\"actor\":\"dev-admin\",\"content_type\":\"application/json\",\"bytes\":61,\"user_agent\":\"curl/8.7.1\",\"message\":\"\"}\n```\n\n- `http_request` — logged when the request enters the chain: `method`, `path`, `query`, `actor`,\n  request `content_type`, body `bytes`, `user_agent`; `status` is `0` and `latency_ms` is `0`.\n- `http_response` — logged after the inner stack answers: `status`, `latency_ms`, response\n  `content_type` and `bytes`; `level` is `error` for `>= 500`, `warn` for `>= 400`, else `info`.\n- Request/response bodies are never logged (avoids leaking donor/patient data); only sizes and\n  content types are recorded.\n- `X-Request-Id` is echoed from the request or generated (`req-<n>`), returned on the response,\n  and included in both records. Startup/stop lifecycle events use `event:\"server_start\"` /\n  `\"server_stop\"` (same record shape, `actor:\"system\"`, empty request fields).\n\n## Architecture\n\nClean Architecture with dependencies pointing inward:\n\n```\npackage.blood                 manifest (src: \"src\", entry bank_api.main)\npackage.lock                  pinned dependencies\nworkspace.blood               workspace members + capability grants\nDockerfile / compose.yaml     container runtime (prebuilt Linux binary) + compose stack\nMakefile                      check / test / build / docker-build / up / down / logs\n.env.example                  documented environment template\nmigrations/                   SQLite schema reference SQL, mirrors runtime migrations\n  001_init.sql                v1 core tables (donors, donations, blood_requests)\n  002_audit_logs.sql          v2 audit_logs + lookup indexes\nsrc/\n  main.blood                  composition root (config, wiring, signals, graceful shutdown)\n  config.blood                environment config + API keys/roles + bind address\n  api/                        transport / interface adapters\n    api.blood                 @derive(http.Api) contract\n    api_live.blood            BankApiLive -> BankService + actor from AuthService\n    dto.blood                 JSON request/response DTOs + pagination envelopes\n    auth.blood                API key auth/roles (AuthService + AuthLive)\n    middleware.blood          RequestLogWrap -> RateLimitWrap -> AuthWrap -> JsonErrorWrap\n    status.blood              DomainError -> HTTP status mapping\n  observability/\n    logger.blood              LogRecord + Logger + JsonLogger (stderr JSON lines)\n  services/                   use cases + ports\n    bank_service.blood        BankService + BankServiceLive\n    ports.blood               Donor/Donation/BloodRequest/Audit/WriteStore/HealthProbe ports\n  domain/                     pure business rules (no http/sql dependencies)\n    donor.blood               Donor, NewDonor, validation/normalization\n    donation.blood            Donation, NewDonation, validation\n    blood_request.blood       BloodRequest, NewBloodRequest, validation/normalization\n    inventory.blood           StockLevel, InventoryItem, inventory assembly\n    audit.blood               AuditLog, AuditDraft\n    pagination.blood          Page + pagination bounds\n    blood_type.blood          supported blood types\n    errors.blood              DomainError\n  repositories/               persistence adapters\n    migrations.blood          schema migrations (v1 core, v2 audit_logs + indexes)\n    repositories.blood        SQLite repositories, transactional WriteStore, HealthProbe\n  tests/                      unit + integration tests\nlibs/swagger_ui/              embedded Swagger UI library (workspace member)\nworker/                       Cloudflare Worker adapter (JS + D1, mirrors the API contract)\n  wrangler.toml               Worker name, entry, D1 binding DB -> bank-api-db\n  schema.sql                  D1 schema mirroring migrations/*\n  src/index.js                router, auth, rate limit, validation, logging, D1 repos\n  src/openapi.js              OpenAPI spec snapshot from BankApi.Http.contract().openapi()\n```\n\nNamespaces follow the folder layout: `bank_api.api`, `bank_api.services`, `bank_api.domain`,\n`bank_api.repositories`, `bank_api.observability`, `bank_api.config` and `bank_api` (entry).\n\nMiddleware order (outermost first): `RequestLogWrap` → `RateLimitWrap` → `AuthWrap` →\n`JsonErrorWrap` → `BankApi.Http.App` (+ `swagger_ui.DocsWithConfig`). Because wrappers run after\nroute matching they also see `404`/`405`/`OPTIONS` responses and normalize them.\n\n### Adding a feature\n\n1. Add domain model/rules in `src/domain/`.\n2. Add/extend a port in `src/services/ports.blood` if persistence is needed.\n3. Add use-case method to `BankService` and `BankServiceLive`.\n4. Implement the port in `src/repositories/repositories.blood` (and a migration; mirror it in\n   `migrations/NNN_name.sql` and extend `src/tests/migrations_tests.blood`).\n5. Add DTOs + route in `src/api/` and wire in `src/api/api_live.blood`.\n6. Add tests in `src/tests/` and run `blood check && blood test`.\n\n## Tests\n\n```sh\nblood check\nblood test\n```\n\n40 tests cover:\n\n- `src/tests/domain_tests.blood` — validation rules, blood-type catalogue, inventory expansion, status mapping\n- `src/tests/application_tests.blood` — use cases, pagination, normalization, error propagation\n- `src/tests/infrastructure_tests.blood` — SQLite repositories, transactional audit writes, rollback on audit failure\n- `src/tests/migrations_tests.blood` — runtime migrations match the `migrations/*.sql` reference files\n- `src/tests/http_tests.blood` — HTTP handlers, error envelopes, DTO defaults\n- `src/tests/api_tests.blood` — end-to-end routes, pagination, audit trail, validation, Swagger UI\n- `src/tests/middleware_tests.blood` — auth/roles, rate limiting + window reset, request logs, graceful shutdown signal\n- `src/tests/config_tests.blood` — env parsing/fallbacks, bind address and API key parsing\n- `src/tests/observability_tests.blood` — structured JSON logger\n- `libs/swagger_ui/swagger_ui_tests.blood` — Swagger UI rendering, paths, escaping, HEAD/method handling\n\nRuntime migrations live in `src/repositories/migrations.blood` and run automatically at startup;\n`migrations/001_init.sql` and `migrations/002_audit_logs.sql` mirror the same DDL for DBAs and\nreview.\n\n## Endpoints\n\n| Method | Endpoint | Auth | Purpose |\n| --- | --- | --- | --- |\n| GET | `/health` | public | Health + SQLite readiness check |\n| GET | `/api/donors?limit=&offset=` | any key | List donors (paginated) |\n| POST | `/api/donors` | admin | Create donor |\n| GET | `/api/blood/inventory` | any key | Inventory by blood type |\n| POST | `/api/blood/donations` | admin | Record donation |\n| GET | `/api/blood/requests?limit=&offset=` | any key | List blood requests (paginated) |\n| POST | `/api/blood/requests` | admin | Create blood request |\n| GET | `/api/audit-logs?limit=&offset=` | any key | List audit trail (paginated) |\n\n## Production Checklist\n\nดูสถานะ Testing & Production Readiness ได้ที่ [`PRODUCTION_CHECKLIST.md`](PRODUCTION_CHECKLIST.md)\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

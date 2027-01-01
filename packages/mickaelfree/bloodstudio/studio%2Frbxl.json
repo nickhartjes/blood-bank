@@ -1,0 +1,70 @@
+{
+  "key": "mickaelfree/bloodstudio/studio/rbxl",
+  "owner": "mickaelfree",
+  "repo": "BloodStudio",
+  "path": "studio/rbxl",
+  "repo_id": 1517362848,
+  "first_party": false,
+  "name": "rbxl",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "lz4",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Build Roblox games with AI agents. Give each agent a separate Rojo project, edit Luau through MCP or the CLI, and verify RBXL builds. Includes Jump Lab and reproducible RAM and throughput benchmarks. An experimental port of Rustudio to Blood.",
+  "topics": [
+    "benchmark",
+    "blood-lang",
+    "game-development",
+    "gtk4",
+    "linux",
+    "luau",
+    "roblox",
+    "rojo",
+    "rustudio",
+    "scene-editor",
+    "ai-agents",
+    "mcp-server"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c4acf082f6941952724c39e461538d1412495621",
+  "latest_commit": 1798771566,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "studio/rbxl/README.md",
+  "readme": "# rbxl\n\nLit et réécrit un fichier Roblox binaire (`.rbxl`, `.rbxm`) sans rien perdre. Contrat commun : [`docs/ROBLOX.md`](../../docs/ROBLOX.md).\n\n```blood\nlet place = rbxl.open(data)?\nlet id = place.find(\"Workspace/Map/Door[2]\") ?? -1\nplace.set(id, \"Transparency\", \"\", \"0.5\")?\nlet out = place.save()?\n```\n\n## Ce qui est garanti\n\n- Sans changement, `save` rend les octets d'origine. Remettre la même valeur n'est pas un changement.\n- Après un changement, seuls les blocs concernés sont réécrits, en LZ4. Les autres gardent leurs octets compressés, même inconnus.\n- Le fichier est entièrement vérifié à l'ouverture. Un fichier abîmé donne `Bad`, jamais un plantage. Limites : 1 Gio décodé, 4 millions d'objets.\n- Même source, même résultat.\n\n## Types et forme texte\n\n`kind` donne le nom, `get` et `set` le texte. Le nombre est toujours le plus court qui redonne la même valeur ; `nan`, `inf` et `-inf` existent.\n\n| Type | Texte |\n| --- | --- |\n| `string` | texte avec `\\n \\r \\t \\\\` et `\\xNN` ; si le texte n'est pas de l'UTF-8, chaque octet au-dessus de 127 est écrit `\\xNN` |\n| `bool` | `true` ou `false` |\n| `int32` `int64` `float32` `float64` `Enum` `BrickColor` | nombre |\n| `UDim` / `UDim2` | échelle et décalage / X puis Y |\n| `Vector2` `Vector3` `Vector3int16` `Color3` `NumberRange` `Rect` | nombres séparés par une espace |\n| `Color3uint8` | `#RRGGBB` |\n| `CFrame` | 12 nombres : position, puis rotation par lignes |\n| `OptionalCFrame` | comme `CFrame`, ou `nil` |\n| `Ref` | chemin, ou `nil` |\n| `Ray` | origine puis direction |\n| `Faces` `Axes` | nombre, un bit par face ou axe |\n| `NumberSequence` | `temps valeur marge` pour chaque point |\n| `ColorSequence` | `temps r v b marge` pour chaque point |\n| `PhysicalProperties` | `default`, ou densité, friction, élasticité et leurs deux poids, puis l'absorption acoustique si elle existe |\n| `Font` | `graisse style famille`, puis le fichier de police s'il est connu |\n| `Content` | adresse, vide si absent ; `?` pour un objet |\n| `Bytecode` | texte, modifiable seulement par `set_bytes` |\n| `SharedString` `UniqueId` `SecurityCapabilities` `opaque` | `?`, non modifiables |\n\n`Ray`, `Faces`, `Axes`, `Vector3int16`, les séquences, `PhysicalProperties`, `OptionalCFrame`, `Font` et `Content` ont ici un texte, alors que `docs/ROBLOX.md` les range avec `?`.\n\n## Noms des propriétés\n\n`properties` donne les noms du fichier. `get`, `set`, `kind`, `bytes` acceptent aussi le nom affiché dans Roblox Studio : `Size` pour `size`, `Color` pour `Color3uint8`, `Image` pour `ImageContent`. Si le fichier ne les contient pas, `Font` devient `FontFace` et `IgnoreGuiInset` devient `ScreenInsets`, comme dans Roblox. `CornerRadius` règle les quatre coins d'un fichier récent. `Color3` est accepté pour une couleur `Color3uint8`, arrondi à 1/255.\n\nLe type donné à `set` peut être vide si la propriété existe déjà dans le fichier ou dans la table des valeurs par défaut.\n\n## Valeurs par défaut\n\nUn fichier range chaque propriété par classe : tous les objets d'une classe l'ont, ou aucun.\n\n- **Nouvel objet** : il reçoit la valeur par défaut de Roblox. Si elle est inconnue, la valeur que tous les autres objets de la classe partagent, sinon zéro.\n- **Nouvelle propriété** : les autres objets reçoivent la valeur par défaut de Roblox. Si elle est inconnue, `set` refuse.\n\n`defaults.blood` est produit par `defaults.luau` depuis la base de Lune :\n\n```sh\nlune run studio/rbxl/defaults.luau studio/rbxl/defaults.blood\n```\n\n## Limites\n\n- Ajouter ou supprimer un objet est refusé si sa classe a une propriété d'un type inconnu, sauf si toute la classe disparaît. Dans les fichiers d'essai, seul `Terrain` est concerné.\n- `add` rend un nouveau numéro. Après une suppression, `save` renumérote les derniers objets pour ne pas laisser de trou : reprendre les numéros avec `find` après avoir rouvert le fichier.\n- `move_to` et `add` placent l'objet après ses nouveaux frères.\n- Un bloc de signature (`SIGN`) disparaît après un changement, car il ne serait plus juste.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "mickaelfree/bloodstudio/studio/anim/cli",
+    "mickaelfree/bloodstudio/studio/forge",
+    "mickaelfree/bloodstudio/studio/project",
+    "mickaelfree/bloodstudio/studio/rbxlx",
+    "mickaelfree/bloodstudio/studio/render/cli",
+    "mickaelfree/bloodstudio/studio/vfx",
+    "mickaelfree/bloodstudio/studio/view",
+    "mickaelfree/bloodstudio/tests/render/scenes"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

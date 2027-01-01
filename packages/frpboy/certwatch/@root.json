@@ -1,0 +1,70 @@
+{
+  "key": "frpboy/certwatch",
+  "owner": "frpboy",
+  "repo": "certwatch",
+  "path": "",
+  "repo_id": 1520200494,
+  "first_party": false,
+  "name": "certwatch",
+  "version": "0.1.0",
+  "toolchain": "0.0.28",
+  "caps": null,
+  "entry": "certwatch.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.awslc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "TLS certificate expiry checker for many hosts in parallel, warn before expiry, CI exit codes. Built in Blood.",
+  "topics": [
+    "blood-lang",
+    "certificates",
+    "cli",
+    "tls"
+  ],
+  "default_branch": "main",
+  "latest_sha": "771f58a457699f9dea4eda83cff114e9306adba7",
+  "latest_commit": 1798780751,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# certwatch\n\nCheck TLS certificates for many hosts in parallel, and get warned before they expire.\n\nBuilt in [Blood](https://blood-lang.org), the agent-first language from [Kit Langton](https://github.com/kitlangton) at [Anomaly](https://github.com/anomalyco), the team behind [OpenCode](https://opencode.ai). Companion tool to [racecheck](https://github.com/frpboy/racecheck).\n\n```text\n$ certwatch example.com frpboy.in github.com\nok  example.com:443  52 days left  chain 3  TLS_AES_128_GCM_SHA256  alpn http/1.1  350 ms\nok  frpboy.in:443  67 days left  chain 3  TLS_AES_128_GCM_SHA256  alpn http/1.1  253 ms\nok  github.com:443  85 days left  chain 3  TLS_AES_128_GCM_SHA256  alpn http/1.1  509 ms\n```\n\n## Why\n\nExpired certificates take sites down, and checking each domain by hand does not scale. certwatch does a real TLS 1.3 handshake with every host in parallel, validates the certificate path against your system trust roots, and reports the leaf expiry from the validated handshake. Put it in CI or a cron job: exit code 1 means something expires soon, already expired, or failed.\n\n## Install\n\nLinux x86_64 release binary, checksum verified:\n\n```sh\ncurl -fsSL https://raw.githubusercontent.com/frpboy/certwatch/main/install.sh | sh\n```\n\nOr build from source with Blood 0.0.28:\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood build certwatch.main -o ./certwatch\n./certwatch example.com\n```\n\n## Usage\n\n```text\ncertwatch [options] HOST[:PORT] [HOST[:PORT] ...]\ncertwatch --config hosts.txt [options]\n```\n\nHosts may be bare names (`example.com`), host and port (`mail.example.com:8443`), or `https://` URLs (path ignored).\n\n| Option | Meaning |\n| --- | --- |\n| `--warn-days N` | Warn when expiry is within N days, 0 to 3650 (default 30) |\n| `--timeout MS` | Per-host timeout, 100 to 30000 ms (default 5000) |\n| `--config FILE` | Hosts from a file, one per line, `#` comments |\n| `--json` | JSON report for scripts |\n| `--csv` | CSV report for spreadsheets |\n| `--help`, `--version` | Help and version |\n\nExit codes: `0` every certificate ok, `1` any expiring, expired or failed, `2` usage error. At most 50 hosts per run. Failed hosts are retried once. Results are sorted soonest expiry first, failures last.\n\nExample config file: [`examples/hosts.txt`](examples/hosts.txt).\n\n## What it reports, and what it cannot\n\nBlood's TLS handshake reports what it proved: leaf `not_after`, validated chain length, cipher suite and ALPN. That is what certwatch prints. It does **not** expose issuer, subject or not-before from a live handshake in Blood 0.0.28, so certwatch does not invent them. IPv6-only hosts are not supported yet; DNS must return an IPv4 address.\n\n## Why Blood\n\nThe probe declares its services in its signature:\n\n```blood\npub fn probe_one(target: Target, timeout_ms: u64, warn_days: u64) -> CertResult\n    needs { tls.Tls, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }\n```\n\nNo hidden network, clock or randomness. The expiry logic is a pure core fed by stubbed handshake outcomes in tests, so the suite touches no network. A property test generates days-left values and checks status always matches, and a deterministic task test proves parallel checks respond in order of speed. Parallel probing uses Blood structured concurrency (`par_map`).\n\nTLS is certificate-validating through the aws-lc backed layer (`tls.awslc`) on Blood 0.0.28. Blood itself is still early pre-alpha with no backward compatibility before 1.0, so use certwatch as a developer utility, not a production dependency.\n\n## Verified locally\n\nBlood 0.0.28: 10 tests pass, check clean, lint 0 findings. Live run against example.com, frpboy.in and github.com reported 52, 67 and 85 days left, chain 3, exit 0. JSON, CSV, usage error exit 2 and `--help`/`--version` verified.\n\n## Web companion\n\n`web/index.html` is a Blood-theme explainer page. Browsers cannot read peer certificates, so there is no fake browser-side cert check; the CLI is the tool.\n\n## Read more\n\n- [What is Blood? on frpboy.in](https://frpboy.in/blog/what-is-blood-agent-first-language-opencode-team)\n- [racecheck build story on frpboy.in](https://frpboy.in/blog/racecheck-building-endpoint-racer-in-blood)\n- [racecheck](https://racecheck.frpboy.in), the endpoint racer companion\n\n## Licence\n\nApache License 2.0. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

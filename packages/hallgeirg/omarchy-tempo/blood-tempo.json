@@ -1,0 +1,66 @@
+{
+  "key": "hallgeirg/omarchy-tempo/blood-tempo",
+  "owner": "hallgeirg",
+  "repo": "omarchy-tempo",
+  "path": "blood-tempo",
+  "repo_id": 1402333752,
+  "first_party": false,
+  "name": "blood_tempo",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Clock",
+    "Env",
+    "Stdio"
+  ],
+  "entry": "blood_tempo.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "time",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Preview: native Go Toggl dashboard and Omarchy bar timer, inspired by Timery and btop.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "aa6fa1299a349cf86a167c11b7f9cef262df3ebd",
+  "latest_commit": 1798757002,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood-tempo/README.md",
+  "readme": "# Tempo core in Blood\n\nThis is a pilot. It ports the pure parts of Tempo's Go code to [Blood](https://github.com/anomalyco/blood) 0.0.26 and compares the two on the same input. Tempo does not use it. Nothing outside this directory changed.\n\n## What was ported\n\n| File | Ported from | What it does |\n|---|---|---|\n| [core.blood](core.blood) | `src/core.go` | Time entries, local day boundaries, seven-day and week totals, merging of synced entries |\n| [redaction.blood](redaction.blood) | `src/attribution.go` | Privacy rules for apps, hosts, URLs and titles |\n| [attribution.blood](attribution.blood) | `src/attribution.go` | `ComputeAttribution`: one timeline from Workweek, local activity, Toggl and calendar, with client matching and margins |\n| [main.blood](main.blood) | new | The `tempo-blood` command, JSON in and JSON out |\n\nThese parts stay in Go and QML: the terminal interface, the Quickshell widget, Hyprland IPC, operating system process hooks, the Toggl and Startside HTTP clients, the cache files and the CSV export. The search in `src/projects.go` belongs to the terminal interface and was not ported.\n\n## Why Blood fits this code\n\n**The compiler limits what the program can reach.** [package.blood](package.blood) sets `caps: [.Fs, .Clock, .Env, .Stdio]`. If someone makes `main` need `std.sys.Net` or `std.sys.Process`, `blood check` refuses the package. The privacy function `sanitize` declares no access at all, so it cannot read a file or a clock either.\n\nThis does not prove that the privacy rules are right. `.Fs` also covers writing, and `.Stdio` prints the report. The tests check the rules.\n\n**Properties are tested on random input.** [tempo_tests.blood](tempo_tests.blood) uses `verify.property` for these:\n\n- Splitting an entry where the local date changes keeps every nanosecond. No segment is empty. The test reads the date inside each segment every ten minutes, at random points and around each change of the clocks, and it must stay the same. The zones include Oslo, Cairo, Havana, St. John's and Apia.\n- For every date in the seven days, the seconds shown for the segments add up to the daily total. The test includes start times with fractions of a second and the hour that St. John's goes through twice.\n- A redacted activity never shows its host, title, path or token, and redacting it again changes nothing.\n- Attributed, unattributed, internal and idle seconds add up to the covered time, rounded once. The covered time is counted separately in the test.\n\n## Commands\n\nRun these in `blood-tempo/`:\n\n```sh\nblood check --all-errors\nblood test\nblood build blood_tempo.main -o ~/.local/bin/tempo-blood\ntempo-blood selftest\npython3 compare_with_go.py\n```\n\nBlood warns that Clang 23.1.5 can miscompile vectorized loops at `-O2` and `-O3`. Run `compare_with_go.py` against every release build, or build with `--dev`.\n\nEach command reads a file or standard input:\n\n```sh\necho '{\"timezone\":\"Europe/Oslo\",\"now\":\"2026-10-26T09:00:00Z\",\"entries\":[{\"id\":1,\"start\":\"2026-10-24T22:00:00Z\",\"duration\":93600}]}' | tempo-blood split-day\necho '{\"app\":\"Chrome\",\"browserHost\":\"https://mail.google.com/\",\"label\":\"Offer\"}' | tempo-blood redact\ntempo-blood attribute input.json\n```\n\n`attribute` reads `{ now, feed, activities, toggl, context, hourlyCostNok }`. `feed` and `context` are the Workweek and Startside contracts that Go reads, and `toggl` is Tempo's `snapshot.json`. Every part may be left out. Without `now`, the command uses the clock.\n\nThe input must be one JSON document with nothing but white space after it. `hourlyCostNok` must be from 0 to 1,000,000, and `amountNok` at most 1,000,000,000,000 above or below zero.\n\nThe exit status is 0 for an answer, 1 for a failed selftest and 2 for unusable input. An error message names the field and the format it must have. It never repeats a value, a path or an argument.\n\n## Comparison with Go\n\n[compare_with_go.py](compare_with_go.py) copies `src/` to a temporary directory under `$TMPDIR`, or `~/.cache/tmp` when that is unset. It adds a test program there and runs both sides. Go's build cache, module cache and temporary files stay in that directory too. The script needs Go 1.26 and the modules in `go.sum`, which must be in your module cache already. Run `go mod download` in `src/` if they are not. The script copies the downloads it needs from your module cache and never writes there.\n\nBlood hides more than Go does. For the parity cases, the script applies Blood's stricter privacy rules to Go's copy of the input first, with its own Python version of them. Blood gets the input unchanged. Both must then give the same answer.\n\nResults on omarchy-pro on 31 December 2026, against the release build:\n\n| Cases | Equal |\n|---|---|\n| Days, from the Go tests | 5 of 5 |\n| Attribution, from the Go tests and the demo report | 7 of 7 |\n| Privacy rules, 3 lists with 405 activities | 3 of 3 |\n| Random days in six time zones | 250 of 250 |\n| Random attribution | 250 of 250 |\n\nThe median process took 11.6 ms for 63 KB of activity in Blood, and 33.1 ms in the Go test program. Other jobs were running on the machine, and the times vary between runs. The Go figure includes starting Go's test runner and the terminal libraries, which took 13.6 ms with an empty report. It is not the speed of the shipped `tempo` command.\n\n## Where the two differ on purpose\n\nThe script checks numbers 1 to 5 and fails if either side changes.\n\n1. **A password in a URL.** Go cuts a host at the first colon. For `https://me:token@mail.google.com` it finds no host, so it keeps the page title. Blood drops everything before `@` first and redacts the activity.\n2. **A user name in a URL.** For `https://name.token@example.com` Go stores `name.token@example.com` as the host. Blood stores `example.com`.\n3. **Other ways to write a host.** Go misses `https://%6dail.google.com/path` and `https://mail.google.com\\path`. Blood decodes the `%` escapes and ends the host at `\\`, as a browser does, before it reads the list. When it can't read a host safely, it clears the host and redacts the title. That covers broken escapes, white space, control characters, missing or extra slashes, ports that aren't numbers from 0 to 65535, and invalid IPv4, IPv6 and `xn--` names. It also covers a user name or a port in a `file:` URL.\n4. **Activities marked `hostRedacted: true`.** Go keeps the host and the label they arrive with, and shows the label in the report. Blood always clears the host. It keeps the label only when it is `Private app` or `Redacted browser activity`, and otherwise writes `Redacted browser activity`.\n5. **Days without a midnight, or with two.** In Cairo and Havana, summer time starts at 00:00. For an entry of 48 hours over that day, Go's daily totals add up to 49 hours in Cairo and 47 in Havana. Blood starts the day at 01:00 and gets 48. In St. John's in 2009, the clocks went from 00:01 on 1 November back to 23:01 on 31 October. Go counts that hour on 1 November. Blood counts 59 minutes of it on 31 October. 1 November then has two segments in `split-day`. Their `countedSeconds` add up to the daily total, and a second left over from rounding goes to the segment with the largest fraction. Oslo is not affected.\n6. **Ties.** Go sorts over maps, so two buckets of equal length and name can swap places between runs. Blood always gives the same order.\n7. **Input.** Blood wants the exact JSON field names. It refuses dates and durations that would overflow, negative hourly costs, and amounts above the limits. Go ignores case, wraps around, and uses the default cost when the cost is negative.\n\n## Known limits\n\n- Both versions cut each day to whole seconds. An entry that starts on a fraction of a second can lose up to one second at each midnight in the daily totals. `split-day` also gives the exact `durationNs`.\n- Blood hides some hosts that browsers accept. These are hosts with letters outside the Latin, Greek and Cyrillic alphabets, also when written as `xn--` names, and hosts with combining marks. IPv4 addresses in short, octal or hexadecimal form are hidden too, and so is a host with a colon but no port after it.\n- Neither version looks for host names inside the labels of other activities.\n- Both versions keep the page title when the host is a name without a dot, such as `localhost`.\n- Right after clocks turn back across midnight, the current date is the earlier one. The minutes already spent on the later date appear in the seven days once that date returns.\n- `std` has no Unicode case tables. The port lowers Latin, Greek and Cyrillic letters itself.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "key": "kostyk348/bsup",
+  "owner": "kostyk348",
+  "repo": "bsup",
+  "path": "",
+  "repo_id": 1519626847,
+  "first_party": false,
+  "name": "bsup",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bsup.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Systemd-shaped supervisor for agent units in Blood: TOML units, start/stop/status/logs, one-shot monitor with restart policy",
+  "topics": [
+    "agents",
+    "blood",
+    "blood-lang",
+    "cli",
+    "supervisor",
+    "systemd"
+  ],
+  "default_branch": "main",
+  "latest_sha": "a1f0c2044ee3fffc16bdb298502c76645844dad8",
+  "latest_commit": 1798735494,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\"docs/icon.svg\" width=\"88\" height=\"88\" alt=\"bsup icon\"></p>\n\n<p align=\"center\"><img src=\"docs/banner.svg\" alt=\"bsup\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/badge-blood.svg\" alt=\"Blood 0.0.28\"> <img src=\"docs/badge-version.svg\" alt=\"version 0.1.0\"> <img src=\"docs/badge-license.svg\" alt=\"MIT\"> <img src=\"docs/badge-deps.svg\" alt=\"pkg/toml\"> <img src=\"docs/badge-tests.svg\" alt=\"tests green\"></p>\n\n# bsup\n\n**A systemd-shaped supervisor for agent units, written in Blood: TOML unit files, start/stop/restart, status, logs and a one-shot `monitor` pass that restarts dead units per policy.**\n\n`bsup` keeps agent helper processes alive without systemd (this machine runs dinit): units live in `units/<name>.toml`, runtime state in `state/<name>.json`, output in `logs/<name>.log`. Spawning and signalling go through `/bin/sh` (nohup + `kill -0`/`kill -TERM`), the logic and state are Blood.\n\n## Demo\n\n<p align=\"center\"><img src=\"docs/demo.svg\" alt=\"bsup terminal demo\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/flow.svg\" alt=\"bsup pipeline\" width=\"100%\"></p>\n\n## Build and run\n\n```sh\nblood check .\nblood test\nblood build bsup.main -o target/bsup\n\nbsup install NAME --cmd \"...\" [--restart always|on-failure|no] [--cwd DIR]\nbsup start NAME | stop NAME | restart NAME\nbsup status\nbsup logs NAME [--lines N]\nbsup list\nbsup monitor\nbsup help | --version\n```\n\nState dir: `--dir DIR` or `$BSUP_DIR` or `~/.local/share/bsup`.\n\n```toml\n# units/tick.toml (written by `bsup install`)\nname = \"tick\"\ncmd = \"while true; do date >> tick.txt; sleep 1; done\"\nrestart = \"always\"      # always | on-failure | no\ncwd = \"/tmp/work\"\n```\n\n`restart` policy in `monitor`: `always` → start when down; `on-failure` → start only if the last state was `running` (it crashed); `no` → never auto-start. `stop` sets `status = stopped`, so even `always` units stay down until started again? No — `always` starts a stopped unit too (that is what `always` means); use `on-failure` or `no` to keep stopped units down.\n\n### Real output\n\n```sh\n$ bsup install tick --restart always --cwd /tmp/work --cmd \"while true; do echo tick >> tick.txt; sleep 1; done\"\ninstalled unit tick (restart always)\n\n$ bsup start tick\nstarted tick pid 24311\n\n$ bsup status\nUNIT\tSTATE\tPID\tRESTARTS\tPOLICY\ntick\trunning\t24311\t0\talways\n\n$ bsup logs tick --lines 3\ntick\ntick\ntick\n\n$ kill -9 24311; bsup monitor\nstart tick (pid 24378, restarts 1, policy always)\nmonitor: 1 units, 1 started\n\n$ bsup status\ntick\trunning\t24378\t1\talways\n\n$ bsup stop tick\nstopped tick\n```\n\n## How it works\n\n```\nbsup (one binary, pkg/toml)\n  ├─ units/<name>.toml   name, cmd, restart, cwd          (toml.parse)\n  ├─ state/<name>.json   UnitState { name, pid, status, restarts }  (@derive(std.Json))\n  ├─ sh(script)          /bin/sh -c via std.sys.Process.run, captures stdout\n  ├─ start_unit          nohup sh -c \"<cmd>\" >> logs/<name>.log 2>&1 & echo $!  -> pid\n  ├─ is_alive(pid)       kill -0 PID\n  ├─ stop_unit           kill -TERM PID, state stopped\n  ├─ cmd_status          UNIT/STATE/PID/RESTARTS/POLICY table (running|dead|stopped)\n  ├─ cmd_monitor         one pass over all units, restarts per policy, bumps restarts counter\n  └─ logs / list / restart\n```\n\n## Limits and boundaries\n\n- Not systemd: no cgroups, no resource limits, no socket activation, no dependencies between units, no readiness checks (a unit is \"running\" if its pid answers `kill -0`), no journald (plain append-only log files).\n- `monitor` is one-shot: run it from cron/loop (`* * * * * bsup monitor`). There is no built-in daemon loop.\n- Pids can be recycled by the OS; a restarted process with a stale pid file is not distinguished from the original.\n- Unit commands run through `/bin/sh -c` with double-quote/backslash/backtick/`$` escaping; complex quoting inside `cmd` (nested quotes) needs care. Environment variables from the parent are inherited; there is no `Environment=` directive.\n- `stop` sends SIGTERM and does not wait for the process to exit.\n- 5 unit tests (`blood test`) + `scripts/smoke.sh` (install, start, status, logs, double-start error, kill → monitor restart with counter, stop, restart, policy `no`, errors).\n\n## Provenance\n\nBuilt for the Blood toolbox of this workspace: agents on this dinit machine need a small, inspectable supervisor for helper units (a ticker, a watcher, a bridge) — a systemd-shaped tool in Blood with plain files for state and logs.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

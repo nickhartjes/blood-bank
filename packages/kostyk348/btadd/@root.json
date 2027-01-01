@@ -1,0 +1,47 @@
+{
+  "key": "kostyk348/btadd",
+  "owner": "kostyk348",
+  "repo": "btadd",
+  "path": "",
+  "repo_id": 1519553167,
+  "first_party": false,
+  "name": "btadd",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "btadd.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Drive the tadd terminal daemon from the command line in Blood: run commands in panes, command-block journal, snapshots, search — one binary, zero dependencies",
+  "topics": [
+    "agent",
+    "blood",
+    "blood-lang",
+    "cli",
+    "jsonrpc",
+    "terminal",
+    "unix-socket",
+    "zero-dependencies",
+    "tadd"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3c36d44150159e6562eabd4d08d03f5bb79de987",
+  "latest_commit": 1798735498,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\"docs/icon.svg\" width=\"88\" height=\"88\" alt=\"btadd icon\"></p>\n\n<p align=\"center\"><img src=\"docs/banner.svg\" alt=\"btadd\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/badge-blood.svg\" alt=\"Blood 0.0.28\"> <img src=\"docs/badge-version.svg\" alt=\"version 0.1.0\"> <img src=\"docs/badge-license.svg\" alt=\"MIT\"> <img src=\"docs/badge-deps.svg\" alt=\"std only\"> <img src=\"docs/badge-tests.svg\" alt=\"tests green\"></p>\n\n# btadd\n\n**Drive the [tadd](https://github.com/kostyk348/tadd) terminal daemon from the command line — written in [Blood](https://github.com/anomalyco/blood), zero dependencies.**\n\n`btadd` is a single 0.5 MB native binary that speaks the tadd daemon's line-delimited JSON-RPC over its Unix socket. It can run a command in a pane, wait for the shell-integration block to finish, print the captured output and exit with the command's own exit code — plus sessions, snapshots, block journal, search and raw input.\n\n## Demo\n\n<p align=\"center\"><img src=\"docs/demo.svg\" alt=\"btadd terminal demo\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/flow.svg\" alt=\"btadd pipeline\" width=\"100%\"></p>\n\n## Why\n\n- **Agent terminal without Python.** `btadd run 'cargo test'` is the whole loop: find the waiting prompt block, send the line, poll `block.get`, print `output`, exit with `exit_code`.\n- **One binary, zero dependencies.** No Rust toolchain, no Python, no JSON library: `std.json.Cursor` + `std.os.unix_connect`/`recv`/`send_all` + `std.bytes.Bytes`.\n- **Tested.** 17 unit tests (`blood test`) cover argument parsing, request/response framing, payload parsers and frame-text extraction (wide chars included); `scripts/smoke.sh` runs a real daemon and drives it end to end.\n\n## Requirements\n\n- A running `tadd` daemon: `tadd --socket PATH --shell /bin/bash --cols 120 --rows 32`.\n- For `run` and the block journal: the pane shell must emit OSC 133 markers (`source shell/tadd.bash` from the tadd repo, or `shell/tadd.fish` / `shell/tadd.zsh`). Without integration `run` fails with a clear message instead of guessing.\n- To build: Blood 0.0.28+.\n\n## Build\n\n```sh\nblood check .\nblood test\nblood build btadd.main -o target/btadd\n```\n\n## Usage\n\n```sh\nbtadd [--sock PATH] [--session S] [--pane N] <command> [args]\n```\n\n| Command | What it does |\n| --- | --- |\n| `btadd ping` | checks the daemon (`pong`) |\n| `btadd list` | lists sessions (`name`, size, alive, pid, shell, title, panes) |\n| `btadd snap [--scrollback]` | prints the pane's screen text (or scrollback + screen) |\n| `btadd send TEXT` | types TEXT into the pane (no Enter) |\n| `btadd send-line TEXT` | types TEXT and presses Enter |\n| `btadd blocks [--limit N]` | lists command blocks, newest first |\n| `btadd block ID` | one block with its output |\n| `btadd search QUERY [--limit N]` | searches pane output (scrollback + screen) |\n| `btadd run CMD [--timeout MS]` | runs CMD in the pane, waits for its block, prints output, exits with its code |\n| `btadd help` / `btadd --version` | usage / version |\n\nFlags: `--json` (raw tadd payload), `--sock PATH` (default `$TADD_SOCK`, then `$XDG_RUNTIME_DIR/tadd/tadd.sock`, then `/tmp/tadd-<uid>/tadd.sock`), `--session S` (default `main`), `--pane N` (default `0`), `--timeout MS` (default `120000`).\n\n### Examples (real output)\n\n```sh\n$ btadd --sock ~/.local/share/tadd/tadd.sock list\nagent\t120x32\talive\tpid=10710\t/bin/bash\tlain@host:~/repos/tadd\tpanes=1\nmain\t120x32\talive\tpid=10712\t/bin/bash\tlain@host:~\tpanes=1\n\n$ btadd --sock ~/.local/share/tadd/tadd.sock --session agent run 'echo hello-from-btadd; uname -s'\nhello-from-btadd\nLinux\n$ echo $?\n0\n\n$ btadd --sock ~/.local/share/tadd/tadd.sock --session agent run 'false'; echo \"rc=$?\"\nrc=1\n\n$ btadd --sock ~/.local/share/tadd/tadd.sock --session agent blocks --limit 4\np0-b4\t0\t-\t-\np0-b3\t0\t0\t0ms\tprintf \"a\\nb\\nc\\n\"\np0-b2\t0\t7\t0ms\tsh -c \"exit 7\"\np0-b1\t0\t1\t0ms\tfalse\n\n$ btadd --sock ~/.local/share/tadd/tadd.sock --session agent block p0-b1\nid: p0-b1\npane: 0\ncmd: false\nexit: 1\nduration_ms: 0ms\nrunning: false\noutput_lines: 0\n--- output ---\n```\n\n## How it works\n\n```\nbtadd  ── Unix socket (line JSON-RPC) ──►  tadd daemon\n  {\"id\":1,\"method\":\"blocks.list\",\"params\":{\"session\":\"agent\",\"pane\":0,\"limit\":5}}\n  {\"id\":1,\"ok\":true,\"data\":{\"blocks\":[...],\"total\":N}}\n```\n\n- `transport.blood` — socket connect/close, request line builder, line framing (`take_lines`), response-id matching, `ok`/`error`/`data` unwrap (`std.json.Cursor`).\n- `format.blood` — payload parsers (`parse_blocks`, `parse_block_detail`, `parse_sessions`, `parse_search`), `frame_text` (cells → rows, skips `WIDE_CONT` continuation cells, trims trailing blanks), table/detail renderers.\n- `main.blood` — flags, commands, `cmd_run` (waiting prompt block → `input` → poll `block.get` every 20 ms → output + exit code, timeout → error).\n\n`run` waits on the block that was already open at the prompt (`running == true`, empty `cmd`), so a stale finished block is never mistaken for the new command.\n\n## Limits and boundaries\n\n- Linux/macOS only (Unix domain sockets; `std.os.unix_connect`).\n- `run` requires a shell with OSC 133 integration; plain shells have no block journal, so `run`/`blocks`/`block` fail with an explanatory message (use `send-line` + `snap` there).\n- `run` polls every 20 ms; it is a CLI convenience, not a low-latency event stream (use the daemon's `wait` RPC via `taddctl` for that).\n- No `attach`, `split`, `camera`, `bookmark`, `broadcast`, `undelete`, `wait`, `resize`, `signal`, `world`, `pane-*` — `taddctl` covers those; `btadd` is the agent-side subset.\n- Block `cmd` text is whatever the shell's `DEBUG` trap reports (first simple command), same as `taddctl`.\n- Blood is pre-alpha: built and tested against Blood 0.0.28.\n\n## Provenance\n\nBuilt for profile `forgessa` after dogfooding `tadd-run` (a shell wrapper around `taddctl` + `bjq`) while working in the tadd daemon: `btadd` replaces that wrapper with one Blood binary and adds the rest of the agent-side RPCs. Related find: [kostyk348/tadd](https://github.com/kostyk348/tadd) (terminal daemon, infinite canvas).\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

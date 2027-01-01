@@ -1,0 +1,85 @@
+{
+  "key": "chungjung-d/blood-map",
+  "owner": "chungjung-d",
+  "repo": "blood-map",
+  "path": "",
+  "repo_id": 1520491858,
+  "first_party": false,
+  "name": "bloodmap",
+  "version": "0.1.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "proto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "text.font",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A MapLibre-compatible map renderer written from scratch in Blood",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "map",
+    "maplibre",
+    "renderer",
+    "vector-tiles"
+  ],
+  "default_branch": "main",
+  "latest_sha": "28bd0c18bdbadf23d66c6580b8295e5fa0084f00",
+  "latest_commit": 1798804904,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-map\n\nA map renderer written from scratch in [Blood](https://github.com/anomalyco/blood). It reads\n[MapLibre styles](https://maplibre.org/maplibre-style-spec/) and draws them on the CPU, to a PNG or live in a\nnative window. It does not use, wrap or port MapLibre: tiles, expressions, labels, terrain, globe and rasterizer\nare all here.\n\n[한국어 README](README.ko.md)\n\n![Seoul, tilted, with buildings, haze and labels](docs/seoul.jpg)\n\n| | |\n|---|---|\n| ![Bukhansan in 3D](docs/terrain.jpg) | ![The globe with its air](docs/globe.jpg) |\n| ![Cairo, with Arabic labels](docs/cairo.jpg) | ![A hundred thousand markers over Seoul](docs/markers.jpg) |\n| ![Roof shapes, shadows and ambient occlusion](docs/roofs.jpg) | |\n\n> [!WARNING]\n> This is young, and so is the language: Blood is pre-alpha and changes without backward compatibility. The\n> compiler version is pinned in `workspace.blood` (0.0.30). The library, its tests and the demo run on macOS on\n> Apple Silicon and on Linux on x86-64, with the same pictures down to the pixel. The window has only been run on\n> macOS.\n\n## Try it\n\nInstall Blood (the [Blood README](https://github.com/anomalyco/blood#get-started) says what it needs):\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n```\n\nThen, in this directory:\n\n```sh\n# A window. Drag to pan, scroll to zoom, right-drag to turn and tilt, click for what is there.\n# Keys: + and - zoom, N north, T tilt, G globe, arrows pan.\nblood run --release bloodmap.app.main\n\n# The same over other places, as a globe, or with a million markers.\nblood run --release bloodmap.app.main -- --center 2.35,48.86 -z 14 --pitch 60\nblood run --release bloodmap.app.main -- --globe -z 2\nblood run --release bloodmap.app.main -- --markers 1000000 -z 11\n\n# A picture.\nblood run --release bloodmap.render.main -- --center 126.978,37.5665 -z 15 --pitch 60 -o seoul.png\n```\n\nWithout `--style` the programs show [OpenFreeMap](https://openfreemap.org)'s Liberty style. `--style` takes any\naddress or file of a MapLibre style, also one on a tile server of your own (`--style http://localhost:3000/…`).\nDownloads are kept in `~/.cache/bloodmap`, or where `BLOODMAP_CACHE` says.\n\n## Use it in a program\n\n```sh\nblood pkg add github:chungjung-d/blood-map@v0.1.1 --name bloodmap --caps Fs,Scheduler\nblood pkg add image\n```\n\n```rust\nlet engine = bloodmap.host.Engine.open(\"style.json\")?\nlet camera = bloodmap.scene.Camera { lng: 126.978, lat: 37.5665, zoom: 14.0, pitch: 45.0, width: 800, height: 600, scale: 2.0 }\nstd.sys.Fs.write(\"map.png\", bloodmap.host.png(engine.render(camera))?)?\n```\n\nThe engine asks for what it needs as services, so the program decides where bytes come from and who draws:\n\n```rust\nprovide { std.sys.Host, std.tasks.PoolTasks } {\n    provide { bloodmap.soft.Cpu, bloodmap.host.Files.Local } { … }\n}\n```\n\n`Files.Local` reads files only. `bloodmap.web` has a layer that loads over HTTP and keeps copies on disk.\n\nA map can change while it runs. The calls match those of MapLibre's `Map`, with values as JSON:\n\n```rust\nengine.add_source(\"stops\", json)?\nengine.add_layer(json, \"labels\")?                          // below the layer \"labels\"\nengine.set_property(\"road\", \"line-color\", json)?           // glides, by the clock given to `tick`\nengine.set_filter(\"road\", json)?\nengine.set_feature_state(\"stops\", \"\", \"5\", json)\nengine.set_light(json); engine.set_sky(json); engine.set_terrain(json)?; engine.set_globe(true)\nfor hit in engine.world.features_at(camera, 400.0, 300.0, 4.0, []) { … }   // topmost first\n```\n\n[`programs/demo`](programs/demo/src/main.blood) builds a map this way without any network. To keep a window\nresponsive, `Engine.wants` says what a view still lacks and `Engine.accept` takes it in when it has arrived;\n[`programs/app`](programs/app/src/worker.blood) draws and loads on two threads with them.\n\n## What it covers\n\nThe target is version 27.7 of the MapLibre style specification, as implemented by MapLibre GL JS 6.23.1.\n\n- **Every layer type**: background, fill, line, symbol, circle, heatmap, fill-extrusion, raster, hillshade and\n  color-relief, with their paint and layout properties, data-driven styling, transitions, feature state and\n  global state.\n- **All expressions**, legacy filters and functions, and colour interpolation in RGB, HCL, Lab, Oklab and Oklch.\n- **Sources**: vector tiles (MVT and MapLibre Tiles), raster and raster-dem tiles, GeoJSON with clustering, and\n  images. Overzooming, TMS and quadkey addresses, sparse tilesets, `promoteId`.\n- **Labels**: collisions, variable anchors, text along lines, vertical text, mixed formatting, icons that stretch\n  around text, Arabic joining and bidirectional text, glyphs from PBF ranges or from font files.\n- **3D**: terrain, globe, sky, haze and atmosphere; buildings with roof shapes, rounded corners, shadows and\n  ambient occlusion; lines and symbols in the air.\n\nNot covered:\n\n- Video and canvas sources and custom layers.\n- Shaping for scripts whose letters move or merge, other than Arabic: Devanagari, Khmer, Myanmar and others come\n  out letter by letter. Characters that neither the glyph server nor the style's fonts have are left out.\n- Refusing bad styles. What is wrong with one, down to the types in its expressions, is told in `Engine.notes`;\n  it is still drawn as well as can be.\n- Drawing on a GPU. The renderer takes a flat list of drawing commands, so another one could take its place.\n\n### Compared with the reference\n\n`programs/conform` draws the render tests of MapLibre GL JS and compares the pictures with the expected ones. A\npixel counts as wrong when its colour is neither at that place nor right next to it, by the measure and with the\nthreshold that MapLibre uses itself.\n\n| Pixels off | Tests |\n|---|---|\n| none | 876 (49.9%) |\n| at most 0.2% | 1239 (70.6%) |\n| at most 1% | 1544 (88.0%) |\n| at most 5% | 1693 (96.5%) |\n\nThat is of 1755 tests; 118 more are skipped because they need video, a canvas, a custom layer, the network,\ndebugging marks or a call that is missing here. To repeat it:\n\n```sh\ngit clone --depth 1 --branch v6.23.1 https://github.com/maplibre/maplibre-gl-js\nblood run --release bloodmap.conform.main -- --tests maplibre-gl-js/test/integration\n```\n\nOf the 645 expression tests of the specification 600 agree. Most of the others end\nin an error there and in the value as it was found here, or measure a distance of zero as a millimetre there.\n\n## Speed\n\nMilliseconds for one frame of 1200x800 at 2x, so 2400x1600 pixels, on an Apple M5 Pro (15 cores):\n\n| Made-up map | 100,000 | 1,000,000 |\n|---|---|---|\n| circles | 5.0 | 23.7 |\n| circles with data-driven colour, size and transparency | 8.6 | 86.0 |\n| icons that make room for each other | 9.8 | 33.9 |\n| icons, all shown | 6.6 | 50.1 |\n| clusters | 0.3 | 0.3 |\n| buildings, tilted by 60 degrees | 10.4 | 12.8 |\n\n`blood run --release bloodmap.bench.main` prints all of them. Real maps are lighter: Seoul with all its buildings\nand labels at a tilt of 75 degrees takes about 23 ms at 3024x1800 pixels. While the map moves the window\nlowers its resolution when a frame would take longer than 13 ms, and draws the full picture once it stops.\n\n## How it is put together\n\n```\nstyle ─┐\n       ├─► scene ──► gfx.List ──► gfx.Renderer ──► gfx.Frame\ntile ──┘                          (soft.Cpu)\n```\n\n| Namespace | |\n|---|---|\n| `bloodmap.style` | reads styles; compiles and evaluates expressions |\n| `bloodmap.tile` | MVT, MapLibre Tiles, GeoJSON, clustering, elevation |\n| `bloodmap.font`, `bloodmap.script` | glyphs from font files; Arabic joining and text direction |\n| `bloodmap.scene` | what is seen: cameras, tile choice, label placement, terrain, globe. Turns a view into a list |\n| `bloodmap.gfx` | the list of drawing commands, and the service that draws one |\n| `bloodmap.soft` | the renderer that comes with it: bands of rows on all cores, exact area coverage |\n| `bloodmap.host` | the engine around it: loading, caching, changing a map while it runs |\n| `bloodmap.web` | bytes over HTTP |\n\nDeciding what to draw and drawing it are separate on purpose. `scene` knows nothing about pixels, `soft` nothing\nabout maps, and nothing below `host` knows where bytes come from.\n\n## Data\n\nThe programs load tiles, fonts and icons from OpenFreeMap by default: © [OpenMapTiles](https://openmaptiles.org),\ndata from [OpenStreetMap](https://www.openstreetmap.org/copyright). Show the attribution of whatever style you\nuse; sources carry it in `attribution`. The mountains in the picture above come from the\n[Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) on AWS.\n\n## Contributing\n\nSee [CONTRIBUTING.md](CONTRIBUTING.md).\n\n## License\n\n[MIT](LICENSE)\n\nThis project is not affiliated with MapLibre.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "chungjung-d/blood-map/programs/app",
+    "chungjung-d/blood-map/programs/conform",
+    "chungjung-d/blood-map/programs/demo",
+    "chungjung-d/blood-map/web"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

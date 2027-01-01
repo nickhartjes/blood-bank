@@ -1,0 +1,127 @@
+{
+  "key": "bharathvaj-ganesan/stinger/packages/report",
+  "owner": "bharathvaj-ganesan",
+  "repo": "stinger",
+  "path": "packages/report",
+  "repo_id": 1520085116,
+  "first_party": false,
+  "name": "stinger.report",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "stinger.log",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "otel",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Random"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "log",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Web Framework for building fast web apps in🩸",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1e02b80c3954c85a420b295077f238fa0bbabd95",
+  "latest_commit": 1798804451,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/report/README.md",
+  "readme": "# stinger.report\n\nSends what an app logs to where somebody looks: logs to an OpenTelemetry collector, errors to Sentry, and a word to\nPushover when a production server starts. Each part is off until its variables are set.\n\n```blood\nlet (settings, problems) = stinger.report.Settings.from_env(\"notes\", environment)\nfor problem in problems { std.Log.warn(problem) }\nlet reports = stinger.report.Reports.new(settings)\ndefer reports.close()\n\nprovide { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(settings.client()) } {\n    stinger.report.with_reports(reports) { =>\n        provide { stinger.report.Collect(reports, .Info), stinger.log.Trail.Live, stinger.log.WithSteps, stinger.log.Redact } {\n            // The app, with an http.Client of its own.\n        }\n    }?\n}\n```\n\n`Collect` stands left of `WithSteps` and `Redact`, so that it gets records without secrets. The `std.Log` and the\n`http.Client` around `with_reports` belong to its workers: that log must write without `Collect`, or the reports would\nreport themselves. `settings.client()` allows private addresses, and plain HTTP when an address asks for it, because these\naddresses come from the owner. Do not give that client to the app.\n\n## Variables\n\n| Variable | Meaning |\n| --- | --- |\n| `OTEL_EXPORTER_OTLP_ENDPOINT` | The collector, such as `http://localhost:4318`. `/v1/logs` is added |\n| `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | The whole address for logs. It wins |\n| `OTEL_EXPORTER_OTLP_(LOGS_)PROTOCOL` | `http/protobuf`, the default, or `http/json`. gRPC is not supported |\n| `OTEL_EXPORTER_OTLP_(LOGS_)HEADERS` | `name=value,name2=value2`, for tokens |\n| `OTEL_EXPORTER_OTLP_(LOGS_)TIMEOUT` | Milliseconds for one request, 10 000 by default |\n| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Who sends. The name is the app's by default |\n| `OTEL_LOGS_EXPORTER=none`, `OTEL_SDK_DISABLED=true` | Keep it off |\n| `SENTRY_DSN` | Turns on error reports |\n| `SENTRY_RELEASE`, `SENTRY_ENVIRONMENT` | The version, and another name for the environment |\n| `PUSHOVER_USER_KEY`, `PUSHOVER_API_TOKEN` | Turn on notes. The one about the start is for the environment `production` |\n\nA variable that is set wrong turns off its own part and is named in `problems`.\n\n## What is sent\n\n**Logs** from the given level up: the message, the level, every field as an attribute, and the trace if there is one. The\n`cause` of an error becomes `exception.message`. The steps before an error are left out.\n\n**Errors** as Sentry events: what failed, where, its cause, the request with its id, the caller's id, and the steps before\nit as breadcrumbs. Blood has no stack trace, so errors are grouped by where they come from, the route, the status and their\nwords, without the words that have digits in them.\n\n**Notes** with `reports.note(..)`. The one about the start is sent when `stinger.http` logs that it is listening.\n\n## What it costs the app\n\nLogging puts a record in a queue and never waits. The queues hold 2048 log records, 100 errors and 16 notes, and no more\nthan 16 MB of text each. What does not fit is dropped and counted in `reports.stats()`.\n\nOne worker for each place sends off the request path: up to 512 log records at once, every two seconds. A request that fails\non the way, or with 408, 429 or 5xx, is kept and repeated after one second, then two, up to a minute, or as long as the other\nside asks. Any other refusal drops it. A note is given up after three attempts. The log gets one line when a place stops\nworking and one when it works again.\n\nWhen the app returns, what is queued is sent within `flush_ms`, five seconds by default. After that a request is broken off\nand the rest is counted as dropped.\n\nGroot drops the batches of a collector that is down. Here they wait, and only the overflow is lost. A collector that took a\nbatch but answered too late gets it twice.\n\n## Not verified against real services\n\nThere were no accounts. Check once with a real collector for each protocol, a Sentry project (grouping, breadcrumbs, the\nrate limit headers) and a phone.\n\n## Credits\n\nThe variables, the batches and the note are after [Groot](https://github.com/AshikNesin/groot) by Ashik Nesin, MIT. The\nencoding of logs as protobuf is Blood's `otel`.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "key": "bharathvaj-ganesan/stinger/packages/files",
+  "owner": "bharathvaj-ganesan",
+  "repo": "stinger",
+  "path": "packages/files",
+  "repo_id": 1520085116,
+  "first_party": false,
+  "name": "stinger.files",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "stinger.http",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "log",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "zip",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Web Framework for building fast web apps in🩸",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1e02b80c3954c85a420b295077f238fa0bbabd95",
+  "latest_commit": 1798804451,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/files/README.md",
+  "readme": "# stinger.files\n\nFile storage: one service, `Files`, with layers for a folder on disk and for memory, and an HTTP API for signed-in\ncallers.\n\n```blood\nprovide { stinger.files.Files.Disk(\"data/files\") } {\n    let key = stinger.files.Key.parse(\"reports/2026.csv\")?\n    let object = Files.put(key, \"a,b\\n\", \"text/csv\")?      // also Files.get, Files.copy\n    let page = Files.list(.{ prefix: \"reports/\", by_folder: true })?\n}\n```\n\nFor something large, `Files.begin`, `append` and `finish` write it in pieces, and `Files.read` reads a piece at a time.\nAn object has a `version` that is new with every write. `read` fails with `Changed` instead of mixing two versions.\n\n## The API\n\n`Api` has these routes, all for a signed-in caller. An app mounts it where it likes and adds\n`stinger.http.rules(mount, Api.Http.contract(), Api.access())`.\n\n| Route | What |\n| --- | --- |\n| `GET /files?folder=&cursor=&limit=` | One folder level |\n| `POST /files/upload` | A form with up to 50 files named `file`, and `folder`. At most 100 MB |\n| `GET /files/download?path=&inline=` | A file. `Range`, `ETag` and conditions work |\n| `DELETE /files` | `{\"paths\": [...]}` |\n| `PUT /files/rename` | `{\"from\", \"to\"}`. Replaces what is at `to` |\n| `POST /folders` | `{\"path\"}`. Writes `.keep`, which listings leave out |\n| `GET /folders/download?path=` | A ZIP archive, of everything without `path` |\n| `DELETE /folders?path=` | Everything in the folder |\n\n- **Each account has files of its own**, at `accounts/ID/` in the storage. The API shows that folder as the root, and\n  nothing else, to administrators as well. `stinger.files.Space.Live(shared: bool)` decides it: with `true` all callers share\n  one space, as in Groot, and each can read, replace and delete everything. In an app with `stinger.start` this is\n  `shared_files: true` in its `Config`. Another rule, such as a folder for each team, is another layer of `Space`.\n- Changing between the two moves nothing: files that were shared stay at the root of the storage.\n- Downloads are attachments. `inline=true` shows pictures, sound, film and plain text. Any other type, such as HTML, SVG,\n  PDF, scripts and styles, is sent as `application/octet-stream`, so nothing stored can run in the app's origin.\n- A form on another site can send an upload. `stinger.http.Stack` refuses it when it comes with a cookie.\n- There are no rate limits here, and no limit on how much is stored.\n\n## On disk\n\n`docs/Report.pdf` is the file `docs/%52eport.pdf@`. Each file starts with a short header (content type, version, time) and\nthen has the object's bytes, so one rename replaces everything about an object at once. Uploads are written in `.partial`\nand synced before the rename. Opening the storage removes partial uploads older than a day. Files that were put there by hand are not objects.\n\nSymbolic links below the root are not followed. Someone who can write to that folder while the app runs is trusted:\nfolders are checked just before they are used, since Blood has no `openat`. Losing power just after a deletion may bring the object back.\n\nThe system limits the whole path, to 1023 bytes on macOS and 4095 on Linux, and a capital letter or a byte outside ASCII\ntakes three. Linux has room for the longest key, and macOS refuses long ones with `TooLong`.\n\n## Large files and the server\n\n```blood\nprovide {\n    stinger.files.Files.Disk(\"data/files\"), stinger.files.Sender.Streaming(.{}), stinger.files.Space.Live(false), stinger.files.Api.Live, ...\n} { stinger.http.serve(8080)? }\n```\n\n`Sender.Streaming` is the one to use with `stinger.http.serve`: it reads 64 KB at a time, so a download takes no memory to\nspeak of. An app without it provides `stinger.http.Streams.None`. `Sender.Buffered` builds the whole body in memory and is\nfor tests without a server.\n\n- **A stream has no `Content-Length`**, so browsers cannot show how much is left.\n- **Streams are read on the one thread that serves all connections.** That is quick on a local disk. On a slow network disk it\n  holds up everyone.\n- **An upload is in memory as a whole** before the handler sees it, since Blood 0.0.29 reads bodies that way. One of\n  100 MB takes about 230 MB for a moment. `stinger.http` keeps that in bounds, and `packages/http/bodies.blood` says how:\n  - All bodies over the default limit share `max_body_memory`, 256 MB. Only bytes that have arrived count.\n  - When it is full, the address with the most in it loses its slowest upload. The client sees the connection end.\n  - Who uploads too much at once from one address gets 503.\n  - They must declare their size. Without `Content-Length` the answer is 411.\n  - They may take as long as they need, unless they stay below 16 KB a second for 30 seconds. All other requests have\n    60 seconds to arrive.\n\n  The server knows addresses only with `serve_with_peers`. With `serve`, or behind a proxy, everyone shares one address, and\n  someone who really sends a lot can slow the uploads of others. Let the proxy limit that.\n\n## Adding a layer\n\nA new layer, such as one over S3, implements `Files` and runs `storage_behaves` and `busy_key_behaves` from\n`contract_tests.blood`. `read` is a ranged get on the condition that the version is the same, and `begin` to `finish` a multipart upload.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "bharathvaj-ganesan/stinger/examples/todos/server",
+    "bharathvaj-ganesan/stinger/packages/admin_trial",
+    "bharathvaj-ganesan/stinger/packages/files_page",
+    "bharathvaj-ganesan/stinger/packages/start",
+    "bharathvaj-ganesan/stinger/templates/postgres/server"
+  ],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

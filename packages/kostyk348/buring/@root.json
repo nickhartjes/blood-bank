@@ -1,0 +1,44 @@
+{
+  "key": "kostyk348/buring",
+  "owner": "kostyk348",
+  "repo": "buring",
+  "path": "",
+  "repo_id": 1519626297,
+  "first_party": false,
+  "name": "buring",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "buring.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Agent mail with an io_uring-shaped ring in Blood: submit SQEs, reap completions, recv from mailboxes with a cursor — zero dependencies",
+  "topics": [
+    "agents",
+    "blood",
+    "blood-lang",
+    "cli",
+    "io-uring",
+    "mail"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e71766ef4ad60bf8f0b915c287fcaad26b2a3985",
+  "latest_commit": 1798735500,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\"docs/icon.svg\" width=\"88\" height=\"88\" alt=\"buring icon\"></p>\n\n<p align=\"center\"><img src=\"docs/banner.svg\" alt=\"buring\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/badge-blood.svg\" alt=\"Blood 0.0.28\"> <img src=\"docs/badge-version.svg\" alt=\"version 0.1.0\"> <img src=\"docs/badge-license.svg\" alt=\"MIT\"> <img src=\"docs/badge-deps.svg\" alt=\"std only\"> <img src=\"docs/badge-tests.svg\" alt=\"tests green\"></p>\n\n# buring\n\n**Agent mail with an io_uring-shaped ring: `submit` SQEs, `reap` completions, `recv` from per-agent mailboxes with a read cursor — written in Blood, zero dependencies.**\n\n`buring` is the internal mailbox between agents (libraressa, archivessa, chartessa, forgessa…). Like io_uring, a sender does not deliver directly: it posts a **submission queue entry** (`sq.log`), a reaper turns pending SQEs into **completion queue entries** (`cq.log`) and mailbox lines (`mail/<agent>.jsonl`), and the receiver consumes messages from its cursor (`cursor/<agent>`). Everything is append-only JSONL on disk — inspectable with `cat`, no server, no Python.\n\n## Demo\n\n<p align=\"center\"><img src=\"docs/demo.svg\" alt=\"buring terminal demo\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/flow.svg\" alt=\"buring pipeline\" width=\"100%\"></p>\n\n## Build and run\n\n```sh\nblood check .\nblood test\nblood build buring.main -o target/buring\n\nburing submit --from A --to B --subject S [--body TEXT | --body-file FILE] [--ring DIR]\nburing reap [--ring DIR]\nburing recv --agent A [--all] [--ring DIR]\nburing peek --agent A [--ring DIR]\nburing stats [--ring DIR]\nburing ring [--ring DIR]\nburing help | --version\n```\n\nRing directory: `--ring DIR` or `$BURING_RING` or `~/.local/share/buring`.\n\n```\n<ring>/\n  sq.log              submission queue (SQEs, one JSON per line)\n  cq.log              completion queue (CQEs, one JSON per line)\n  mail/<agent>.jsonl  delivered messages per recipient\n  cursor/<agent>      read cursor (number of consumed messages)\n```\n\n### Real output\n\n```sh\n$ buring submit --from libraressa --to archivessa --subject \"find: bluetooth\" --body \"bluetooth invented 1994, killed by wifi\"\nsubmitted sqe 1: libraressa -> archivessa (find: bluetooth)\n\n$ buring submit --from forgessa --to archivessa --subject \"pr: #611\" --body-file body.txt\nsubmitted sqe 2: forgessa -> archivessa (pr: #611)\n\n$ buring stats\nring /tmp/ring\nsq: 2 submitted, cq: 0 completed, pending: 2\nagents: 0\n\n$ buring reap\ndelivered 1 -> archivessa\ndelivered 2 -> archivessa\nreaped: 2 completions\n\n$ buring reap\nreaped: nothing pending\n\n$ buring recv --agent archivessa\n── #1 from libraressa → archivessa: find: bluetooth\nbluetooth invented 1994, killed by wifi\n── #2 from forgessa → archivessa: pr: #611\nlong body from a file\nsecond line\n(2 messages, cursor 0 -> 2)\n\n$ buring recv --agent archivessa\nno new messages for archivessa (2 total)\n```\n\n## How it works\n\n```\nburing (one binary, std only)\n  ├─ Sqe { id, from, to, subject, body }   @derive(std.Json), one line per record\n  ├─ Cqe { id, to, status }                completion queue entry\n  ├─ Msg { id, from, to, subject, body }   mailbox entry\n  ├─ submit   next_id() = max id + 1, append to sq.log\n  ├─ reap     completed_ids(cq.log), for each pending SQE: append Msg to mail/<to>.jsonl + Cqe\n  ├─ recv     lines from cursor to total, render, advance cursor (clamped), --all ignores cursor\n  ├─ peek     render all mailbox lines, cursor untouched\n  └─ stats    sq/cq/pending counts + per-mailbox message counts\n```\n\n## Limits and boundaries\n\n- Single-writer assumption: `append_line` is read-modify-`write_atomic`, so two concurrent `submit`/`reap` processes can lose one line. There is no file lock and no offset/eventfd ring; it is the *shape* of io_uring (SQ → CQ, reap, cursor), not its lock-free implementation.\n- `reap` is explicit (or run from a cron/loop); there is no daemon, no notifications, no blocking `recv`.\n- Delivery is at-most-once per reaper pass: if `reap` crashes between appending the mailbox line and the CQE, the next reap delivers the message again.\n- One mailbox per recipient, no threads/read-receipts/attachments, bodies are plain text in JSONL (newlines escaped by JSON).\n- 4 unit tests (`blood test`) + `scripts/smoke.sh` (submit → stats → reap → no-op reap → recv cursor → peek → recv --all → new message after cursor → errors).\n\n## Provenance\n\nBuilt for the Blood toolbox of this workspace: agents exchange durable notes (finds, PR links, stack cards) through a ring that mirrors io_uring's submit/reap model, with nothing but Blood and the filesystem.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

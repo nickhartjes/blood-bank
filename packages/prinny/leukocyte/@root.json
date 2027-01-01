@@ -1,0 +1,118 @@
+{
+  "key": "prinny/leukocyte",
+  "owner": "prinny",
+  "repo": "leukocyte",
+  "path": "",
+  "repo_id": 1519403625,
+  "first_party": false,
+  "name": "leukocyte",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "leukocyte.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "verify",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui.tokens",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "tui",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "terminal",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "ui",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "ui.app",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "image",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Jailed launcher for binaries, container images, and games, written in Blood. One policy core compiles profiles to bubblewrap and podman plans with sealed networking, controlled egress, and a per-run audit record.",
+  "topics": [],
+  "default_branch": "master",
+  "latest_sha": "f600b1f1ca33c86f633c720e8e58931e1861a540",
+  "latest_commit": 1798760915,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Leukocyte\n\nLeukocyte is a jailed launcher for local binaries, container images, and\ngames, written in [Blood](https://github.com/anomalyco/blood). One policy\ncore compiles a declarative profile into an exact execution plan for one of\ntwo backends — bubblewrap or podman — and an executor runs that plan with\nsealed networking by default, a fake HOME, controlled mounts, resource\nlimits, and a per-run audit record.\n\nProfiles are line-based `key=value` files. Nothing is ever built as a shell\nstring: plans are argv arrays end to end, validation failures are explicit\nnamed errors, and every run writes its compiled plan and outcome to a run\ndirectory for later inspection.\n\n## Target classes\n\n- **Binary** — a local executable with an argv, run under bubblewrap or in a\n  minimal podman runtime image.\n- **Image** — an OCI image reference. A digest is required; a plan is never\n  generated for an undigested image.\n- **Game** — an installed game tree with a start script, run as an\n  interactive session. Games use the bubblewrap backend.\n\n## Network models\n\n- **Sealed** — no network namespace access (podman `--network none`,\n  bubblewrap `--unshare-net`). The default.\n- **Loopback** — a single port published on `127.0.0.1` only, with a token\n  passed as a file reference, never as a value in a profile or plan.\n- **Public egress** — opt-in only, governed by a per-profile allowlist with\n  observe and enforce modes. Never a default, and always flagged in the\n  plan and audit record.\n\nNetwork activity is captured by a fail-closed netlog: if capture cannot be\narmed and verified before the target starts, the target is not released,\nand if capture dies mid-run the run is killed.\n\n## Capability model (games)\n\nGame behaviour is not per-game code. A single capability registry in the\npolicy core defines every game feature once; a game profile only toggles\ncapabilities and supplies their parameters:\n\n- interactive session, graphical display\n- GPU, audio, and input device access\n- persistent per-game state (a read-write persistent mount kind)\n- runtime seeding (`umu` or none)\n- launcher menu handling (wait timeout, window pattern)\n- host ensures: declarative host-state requirements (hosts-file entries, a\n  ptrace-scope ceiling) that are checked, applied idempotently at session\n  start, and recorded with before/after values\n- loopback sidecar: a helper process that shares only the session's\n  network namespace and serves content on a loopback port; it runs outside\n  the sandbox and is labelled as such in the plan, the session record, and\n  the user interfaces\n- stale-lock cleanup, extra log collection, executable identity matching\n\nBecause capabilities live in one registry, a toggle changes exactly the\nplan segments that capability owns — a property the test suite verifies by\ndiffing compiled plans.\n\n## Lifecycle\n\nThe command-line verbs are the canonical interface; the terminal and\ngraphical UIs are two surfaces over the same state model and records.\n\n| Verb | Purpose |\n| --- | --- |\n| `leukocyte <profile-file>` | Compile a profile and print the plan JSON. Executes nothing. |\n| `run` / `exec-plan` | Execute a compiled plan (exec-plan refuses a plan that does not byte-match a fresh compile). |\n| `session-start` / `session-status` / `session-stop` | Interactive session lifecycle for games, with a session record per run. |\n| `install` | Verify a packed installer (header + payload), list its contents, and extract it in a jail into the games tree. |\n| `analyze` | Static inventory of a tree: start/runtime detection, script network scan. Executes nothing. |\n| `validate` | Policy validation with named errors. |\n| `healthcheck` | Named pass/warn/fail preflight checks, stored as a record. Verdicts: `HEALTHY`, `DEGRADED`, `FAILED`. |\n| `uninstall [--keep-state]` | Remove a leukocyte-installed tree; `--keep-state` archives per-game state first. Never touches installer files. |\n| `netreport` | Classify a run's captured network destinations (public, DNS, LAN, loopback, unix). |\n| `status [profile]` | Read-only overview of all profiles, or one profile in detail. |\n| `profile-set` / `profile-unset` / `profile-reset` | Edit per-game capability toggles through a profile overlay, never the shipped profile file. |\n\nRunning `leukocyte` with no arguments opens the terminal UI;\n`leukocyte --gui` opens the graphical UI.\n\n## Status and stage model\n\n`status` derives each game's stage from its records and tree, read-only:\n\n- `profile-only` — a profile exists; no tree, no install record.\n- `tree-present-external` — a tree exists at the profile's path but\n  leukocyte did not install it; the install is not verified by leukocyte.\n- `installed` — leukocyte's install record exists, with its timestamp,\n  source installer, and tree.\n\nThe overview also reports, per profile, the session phase, the latest\nhealthcheck verdict, and which lifecycle records (validate, analyze,\nhealthcheck, install) exist and when they were written.\n\n## Building and testing\n\nRequirements: Linux x86_64, bubblewrap, podman, a systemd user session, a C\ncompiler (for the static netlog shim), and the Blood toolchain at the\npinned version below. The graphical UI additionally needs wgpu-native v29\ninstalled at `~/.local/wgpu-native` (the build uses the checked-in\n`tools/wgpu-clang` compiler wrapper so the renderer's native library\nlinks).\n\nThe toolchain is not vendored. Supply a Blood **v0.0.29** `blood-home`\ndirectory (the directory containing `bin/blood`) in one of two ways:\n\n```sh\n# Environment override:\nBLOOD_HOME=/path/to/blood-home ./run_tests.sh\n\n# Or place it in the checkout:\ncp -r /path/to/blood-home .toolchain/blood-home\n```\n\nThen:\n\n```sh\n./build.sh      # build/leukocyte, leukocyte-exec, leukocyte-tui, leukocyte-gui, leukocyte-shim\n./run_tests.sh  # unit, snapshot, and executor integration suites\n```\n\nThe integration suite uses a systemd user session and passwordless `sudo`\nfor its bpftrace network-capture proofs. The test harness serializes runs\nwith a lock file and caps compiler parallelism (`BLOOD_JOBS` /\n`BLOOD_THREADS`, default 4 each); it fails if any capture process survives\nthe suite.\n\n## Repository layout\n\n- `src/` — policy core, executor, terminal UI, graphical UI (Blood).\n- `profiles/` — shipped profiles, including the three game profiles.\n- `snapshots/` — golden plan JSON the suite compares byte-for-byte.\n- `tests/`, `targets/` — integration proofs and synthetic test targets.\n- `docs/` — design documents for the network-capture and egress subsystems.\n- `vendor/` — vendored upstream Blood packages; see below.\n\n## Vendored upstream packages\n\nThis repository is a Blood workspace. The packages under `vendor/pkg/` are\nan unmodified copy of the `pkg/` subtree of\n[anomalyco/blood](https://github.com/anomalyco/blood) at commit\n`e81cbcb1b714fe58b5f7105029795fb684385674` (Blood v0.0.29), vendored\nbecause a build against the toolchain store copy could not link the graphical\nrenderer's native library in v0.0.26; the vendored workspace build remains\nthe supported path in v0.0.29. No vendored source file has been\nmodified; `vendor/LICENSE` (MIT, Copyright (c) 2026 Anomaly) and\n`vendor/PROVENANCE.md` record the source.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

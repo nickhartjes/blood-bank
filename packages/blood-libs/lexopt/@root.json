@@ -1,0 +1,49 @@
+{
+  "key": "blood-libs/lexopt",
+  "owner": "Blood-Libs",
+  "repo": "lexopt",
+  "path": "",
+  "repo_id": 1519869162,
+  "first_party": false,
+  "name": "lexopt",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Minimalist pedantic POSIX/GNU CLI argument parser: borrowed-slice & flat packed argv bytes parsers, 100% @budget(max_heap_allocs: 0) & lexopt.",
+  "topics": [
+    "argument-parser",
+    "blood",
+    "blood-lang",
+    "cli",
+    "getopt",
+    "posix",
+    "wasm32",
+    "zero-alloc",
+    "lexopt",
+    "caps-free",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7e059a7916c907ce0a4740aab337b0c4f0e2cf5c",
+  "latest_commit": 1798786453,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# lexopt (Blood)\n\n<!-- blood-libs:header:start -->\n<p align=\"left\"><a href=\"https://github.com/Blood-Libs/lexopt/actions/workflows/ci.yml\"><img src=\"https://github.com/Blood-Libs/lexopt/actions/workflows/ci.yml/badge.svg\" alt=\"CI\"></a> <img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/blood-v0026.svg\" alt=\"Blood v0.0.26\"> <img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/caps-empty.svg\" alt=\"caps: []\"> <img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/unsafe-zero.svg\" alt=\"0 unsafe\"> <img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/wasm-freestanding.svg\" alt=\"wasm32 0 imports\"> <img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/license-mit.svg\" alt=\"MIT\"> <a href=\"https://nerdofertas.com/\"><img src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/sponsor-nerd-ofertas.svg\" alt=\"sponsor: Nerd Ofertas\"></a></p>\n\n> **Install (`Blood v0.0.26`):** `blood pkg add github:Blood-Libs/lexopt@v0.1.0`\n> **Docs & Benchmarks:** [blood-libs.github.io/lexopt/](https://blood-libs.github.io/lexopt/) · **Catalog:** [Blood-Libs Catalog](https://github.com/Blood-Libs/.github/blob/main/CATALOG.md) · **All 340 benchmarks:** [Blood-Libs/benchmarks](https://github.com/Blood-Libs/benchmarks) · **Category:** Parsers, Queries & Languages\n\n> CI-verified on BIR VM + native LLVM x86_64. Benchmark vs Rust `1.101` queued for suite `v0.34.0`.\n<!-- blood-libs:header:end -->\n\nA minimalist, pedantic POSIX/GNU command-line argument parser written in 100% pure\nBlood (`v0.0.26`), faithful to [`lexopt 0.3.2`](https://github.com/blyxxyz/lexopt)\nwith **zero heap allocations** (`@budget(max_heap_allocs: 0)`) across borrowed-slice\nand flat-argv parsing.\n\n- **Pure & Freestanding:** `caps: []`, `0 unsafe`, `0 extern service`, zero external\n  dependencies (`std` only), `wasm32-unknown-unknown` ready.\n- **Zero-Allocation Hot Path:** `Parser` (`[str]`), `BytesParser` (flat packed\n  `ArgvSlice`), and `BytesSliceParser` (`[[u8]]`) borrow directly from caller memory\n  with zero heap allocations across `next()`, `value()`, `optional_value()`,\n  `values()`, `raw_args()`, `try_raw_args()`, `bin_name()`, and `Error.format_into()`.\n- **Pedantic `lexopt 0.3.2` Semantics:** clustered short flags (`-abc`), attached\n  and separate values (`-ofile`, `-o=file`, `-o file`, `--long=value`, `--long=`),\n  dynamic `set_short_equals(bool)`, `--` end-of-options separator, single `-` as\n  positional argument, `UnexpectedValue` when an attached value is not consumed,\n  lazy multi-value `values()`, safe lookahead via `try_raw_args()`, Unicode short\n  flags (`-µ`, `-é`, `-💣`), and raw non-UTF-8 byte preservation in `BytesParser`.\n\n## Installation\n\nAdd `lexopt` to your `package.blood`:\n\n```blood\nPackage {\n    name: \"my_cli\"\n    version: \"0.1.0\"\n    src: \".\"\n    caps: []\n    deps: [\n        Dep { name: \"lexopt\", caps: [] }\n    ]\n}\n```\n\n## Quick Start\n\n```blood\nnamespace my_cli\n\npub struct Config {\n    pub thing: str,\n    pub number: u32,\n    pub shout: bool,\n}\n\npub fn parse_args(argv: [str]) -> Config fails { lexopt.Error } {\n    let thing: Option<str> = .None\n    let number: u32 = 1u32\n    let shout: bool = false\n    let p: lexopt.Parser = lexopt.Parser.from_iter(argv)\n\n    while true {\n        let .Some(arg) = p.next()? else { break }\n        match arg {\n            lexopt.Arg.Short('n') | lexopt.Arg.Long(\"number\") => {\n                number = lexopt.parse_u32(p.value()?)?\n            }\n            lexopt.Arg.Long(\"shout\") => {\n                shout = true\n            }\n            lexopt.Arg.Value(val) if thing.is_none() => {\n                thing = .Some(lexopt.parse_string(val))\n            }\n            _ => fail arg.unexpected(),\n        }\n    }\n\n    let .Some(target) = thing else {\n        fail lexopt.Error.from_str(\"missing argument THING\")\n    }\n    Config { thing: target, number, shout }\n}\n```\n\n## Flat Packed Argv (`ArgvSlice` + `BytesParser`)\n\nFor zero-allocation parsing over binary buffers, Linux `/proc/self/cmdline`\nNUL-delimited buffers, or raw non-UTF-8 OS byte slices:\n\n```blood\n// Supports u32-prefixed, u16-prefixed, NUL-delimited, or explicit [ArgSpan] tables:\nlet argv: lexopt.ArgvSlice = lexopt.ArgvSlice.from_nul_delimited(cmdline_bytes)\nlet p: lexopt.BytesParser = lexopt.Parser.from_flat_argv(argv)\nwhile true {\n    let .Some(arg) = p.next()? else { break }\n    match arg {\n        lexopt.BytesArg.Short('o') => {\n            let raw_path: [u8] = p.value()? // preserves invalid UTF-8 bytes verbatim\n        }\n        lexopt.BytesArg.Long(name) if lexopt.bytes_eq(name, \"count\") => {\n            let count: u64 = lexopt.parse_u64_bytes(p.value()?)?\n        }\n        _ => fail arg.unexpected(),\n    }\n}\n```\n\n## Parity with `lexopt 0.3.2`\n\n| Feature | `lexopt 0.3.2` (Rust) | `lexopt` (Blood) | Allocation Profile |\n|---|---|---|---|\n| `Parser.from_iter` / `from_args` / `from_slice` | `Parser::from_iter` / `from_args` | Full parity | **0 heap allocs** |\n| `Parser.from_vec` / `from_args_vec` | Owned `Vec<OsString>` | `OwnedParser` | Caller-owned `Vec<str>` |\n| Flat packed argv (`ArgvSlice`) & `[[u8]]` | N/A | `BytesParser` / `BytesSliceParser` | **0 heap allocs** |\n| `next()`, `Arg::{Short, Long, Value}` | Full | Full (`Arg` + `BytesArg`) | **0 heap allocs** |\n| `value()`, `optional_value()` | Full | Full | **0 heap allocs** |\n| Lazy `values()` (`-a=b c` vs `-ab c`) | `ValuesIter` | `Values` / `BytesValues` | **0 heap allocs** |\n| `raw_args()`, `try_raw_args()` | `RawArgs` (`peek`, `next_if`, `as_slice`) | `RawArgs` / `BytesRawArgs` | **0 heap allocs** |\n| `bin_name()`, `set_short_equals(bool)` | Full | Full | **0 heap allocs** |\n| `Parser.state()` inspection | Private | Public `ParserState` | **0 heap allocs** |\n| `ValueExt` typed value parsers | `parse`, `parse_with`, `string` | `parse_{i64,i32,u64,u32,u16,f64,bool,string,with}` + `*_bytes` | **0 heap allocs** on success |\n| `Error` diagnostics (`Display`) | Exact messages | `Error.format_into(mut out)` / `Error.format()` | **0 heap allocs** into pre-sized `Bytes` |\n| Non-UTF-8 short/long/value bytes | Unix `OsString` | `BytesParser` / `BytesSliceParser` (RFC 3629 maximal subpart) | **0 heap allocs** on non-error paths |\n| `Parser::from_env()` | Calls `std::env::args_os()` | Pass `std.os.args()` to `Parser.from_args(args.view_of())` | Keeps library `caps: []` |\n\n## Testing & Verification\n\n```sh\nblood check\nblood lint\nblood test --engine vm\n```\n\n<!-- blood-libs:sponsor:start -->\n## Sponsor\n\n<p align=\"center\">\n  <a href=\"https://nerdofertas.com/\">\n    <picture>\n      <source media=\"(prefers-color-scheme: dark)\" srcset=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/sponsor-strip-dark.svg\">\n      <source media=\"(prefers-color-scheme: light)\" srcset=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/sponsor-strip-light.svg\">\n      <img alt=\"Maintained and sponsored by Nerd Ofertas (nerdofertas.com)\" src=\"https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/sponsor-strip-light.svg\" width=\"100%\">\n    </picture>\n  </a>\n</p>\n\nMaintained and sponsored by [Nerd Ofertas](https://nerdofertas.com/).\n<!-- blood-libs:sponsor:end -->\n\n## License\n\nMIT License — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

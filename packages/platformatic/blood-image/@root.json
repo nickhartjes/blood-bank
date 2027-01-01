@@ -1,0 +1,62 @@
+{
+  "key": "platformatic/blood-image",
+  "owner": "platformatic",
+  "repo": "blood-image",
+  "path": "",
+  "repo_id": 1517941779,
+  "first_party": false,
+  "name": "blood_image",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "napi",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "./napi",
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Decode, resize and encode PNG, JPEG, WebP, GIF, BMP, QOI and PPM images in Node.js, powered by Blood's image package",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "ea3e9622d20602e3aaafecbfb1486c93dc1394c9",
+  "latest_commit": 1798751010,
+  "versions": [
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-image\n\nDecode, resize and encode images in Node.js. It wraps [`image`](https://github.com/anomalyco/blood/tree/dev/pkg/image), the image package of the [Blood](https://github.com/anomalyco/blood) language, as a native addon built with [napi-blood](https://github.com/platformatic/napi-blood).\n\n- Reads and writes PNG, JPEG, WebP, GIF, BMP, QOI and PPM.\n- Resizes with Lanczos3, or with filters that match Pillow's output.\n- Works on plain RGBA pixels in a `Buffer`, so it combines with anything else that does.\n- Refuses images over a pixel limit before decoding them.\n- No system libraries: the codecs are part of the addon.\n\n> **Status:** experimental. Blood is pre-alpha.\n\n## Install\n\n```sh\nnpm install blood-image\n```\n\nPrebuilt binaries are provided for Linux x64 (glibc) and macOS arm64. On other platforms, [build from source](#build-from-source).\n\n## Usage\n\n```js\nconst { readFileSync, writeFileSync } = require('node:fs')\nconst { probe, convert, decode, resize, encode } = require('blood-image')\n\nconst photo = readFileSync('photo.png')\n\nprobe(photo)\n// { format: 'png', width: 2000, height: 1500, channels: 3, hasAlpha: false }\n\n// A JPEG thumbnail 400 pixels wide, in one call.\nwriteFileSync('thumb.jpg', convert(photo, { format: 'jpeg', width: 400, quality: 80 }))\n\n// The same in steps, with access to the pixels in between.\nconst image = decode(photo)            // { width, height, data }\nimage.data[3] = 0                      // RGBA, four bytes per pixel\nconst small = resize(image, { width: 400 })\nwriteFileSync('thumb.webp', encode(small, { format: 'webp' }))\n```\n\nThe package is CommonJS and also loads with `import`. TypeScript declarations are included.\n\n## API\n\n`probe`, `decode`, `encode`, `resize` and `convert` are synchronous and run on the calling thread. Each has an asynchronous form with the same arguments, described in [Asynchronous functions](#asynchronous-functions).\n\nEncoded input may be a `Buffer`, a `TypedArray` or an `ArrayBuffer`. An image is an object `{ width, height, data }`, where `data` holds `width * height * 4` bytes of straight (not premultiplied) RGBA, rows top to bottom. Functions that return an image return `data` as a `Buffer`.\n\n### `probe(input, [options])`\n\nReads the header, without decoding the pixels, and returns `{ format, width, height, channels, hasAlpha }`. `channels` is what the file stores, 1 to 4. A header that reads well does not prove that the rest of the file does.\n\n| Option | Default | |\n| --- | --- | --- |\n| `maxPixels` | `32_000_000` | Refuse images with more pixels than this. |\n\n### `decode(input, [options])`\n\nDecodes to an image. Takes the same `maxPixels` option. An animated GIF or WebP gives its first frame.\n\n### `encode(image, [options])`\n\nEncodes an image and returns a `Buffer`.\n\n| Option | Default | |\n| --- | --- | --- |\n| `format` | `'png'` | `'png'`, `'jpeg'`, `'webp'`, `'gif'`, `'bmp'`, `'qoi'` or `'ppm'`. |\n| `quality` | `80` | JPEG quality, 1 to 100. Ignored by the other formats. |\n| `chromaSubsampling` | `'4:2:0'` | JPEG only: `'4:2:0'` or `'4:4:4'`. |\n| `background` | none | `'#rrggbb'` or `0xRRGGBB`. Composites the image onto this color first. |\n\nWhat each encoder writes:\n\n| Format | Output |\n| --- | --- |\n| PNG | 8-bit RGB when every pixel is opaque, otherwise 8-bit RGBA. |\n| JPEG | Baseline. Alpha is dropped; set `background` to composite instead. |\n| WebP | Lossless only. At most 16,384 pixels per side. |\n| GIF | One frame, exact colors. Fails with `ERR_IMAGE_UNSUPPORTED` when the image has more than 256 colors or partial transparency; it does not quantize. |\n| BMP | 32-bit BGRA with an alpha mask. |\n| QOI | RGBA. |\n| PPM | Binary P6. Alpha is dropped. |\n\n### `resize(image, options)`\n\nReturns a new image. Give `width`, `height` or both. With one, the other keeps the aspect ratio. With both, the image is stretched to exactly that size; there is no cropping or letterboxing.\n\n| Option | Default | |\n| --- | --- | --- |\n| `width`, `height` | | Target size in pixels. |\n| `filter` | `'lanczos3'` | See below. |\n| `maxPixels` | `32_000_000` | Refuse a result with more pixels than this. |\n\n`'lanczos3'` keeps full precision until both passes are done. The other filters, `'nearest'`, `'box'`, `'bilinear'`, `'hamming'`, `'bicubic'`, `'lanczos'`, `'mks2013'` and `'mks2021'`, match Pillow 13's RGBA resampling including its rounding, and are limited to 32 million pixels on either side whatever `maxPixels` says.\n\n### `convert(input, [options])`\n\nDecodes, resizes if `width` or `height` is given, and encodes, without the pixels crossing into JavaScript. Takes the options of `decode`, `resize` and `encode`, and returns a `Buffer`.\n\n### Asynchronous functions\n\n`probeAsync`, `decodeAsync`, `encodeAsync`, `resizeAsync` and `convertAsync` take the same arguments as the functions above and return a `Promise` for the same result. The work runs on a thread of the libuv pool, so the event loop keeps running.\n\n```js\nconst { convertAsync } = require('blood-image')\n\nconst thumbnail = await convertAsync(photo, { width: 400, format: 'jpeg' })\n```\n\n- The input is copied before the call returns, so you can reuse or change the buffer afterwards.\n- Errors reject the promise, bad arguments included.\n- The pool has four threads by default. Set `UV_THREADPOOL_SIZE` before Node.js starts to change it.\n\n### Errors\n\nWrong argument types throw a `TypeError`. Problems with the image throw an `ImageError` with one of these codes. The asynchronous functions reject with the same errors.\n\n| `code` | Meaning |\n| --- | --- |\n| `ERR_IMAGE_MALFORMED` | The data is damaged, truncated, or not an image in a known format. |\n| `ERR_IMAGE_UNSUPPORTED` | The format or a feature of the file is not supported, or the encoder cannot represent the image. |\n| `ERR_IMAGE_PIXEL_LIMIT` | The image or the resize result is over `maxPixels`. `err.width` and `err.height` hold the refused size. |\n\n## Limits\n\n- `maxPixels` cannot be raised above 67,108,864 (a 268 MB raster), the largest the image package handles.\n- The synchronous functions block the event loop for as long as they run. Use the asynchronous ones for large images on a server.\n- The input, and the pixels of `decode`, `resize` and `encode`, cross the JavaScript boundary as copies. `convert` avoids the copies of the pixels. The asynchronous functions copy their input and their result too.\n- No EXIF rotation, color profile or gamma handling, and no metadata is kept. Pixels are 8 bits per channel; 16-bit PNG samples are reduced.\n- No lossy WebP output, no animation output, no AVIF, TIFF, HEIC or SVG.\n- No cropping, rotation, blur or other image operations beyond resizing and compositing onto a flat color.\n- There are no prebuilt binaries for Windows, Linux arm64, musl or Intel Macs.\n\n## Build from source\n\nYou need Node.js 22.13 or later, a C compiler, and the Blood toolchain:\n\n```sh\ncurl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh --version 0.0.26\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\nnpm install\nblood pkg fetch\nnpm run build\nnpm test\n```\n\n`blood pkg fetch` downloads the `image` package pinned in `package.lock`. `npm run build` compiles `src/lib.blood` to `blood-image.<platform>.node` and generates `binding.js`, the loader that `index.js` wraps.\n\n## Benchmark\n\n`npm run bench` makes a 400-pixel-wide JPEG thumbnail of a 2000 x 1500 picture, from a JPEG and from a PNG source, with blood-image and with [sharp](https://sharp.pixelplumbing.com) held to one thread. The picture is synthetic, and the two libraries do not do identical work (sharp also handles color profiles and metadata), so treat the result as an indication.\n\n## How it works\n\n- `src/lib.blood` exports five functions with napi-blood's derives, each in a synchronous and an asynchronous form. `image` is pure Blood with no capabilities and no C code.\n- Native functions declare their failures as an `ImageError` enum. napi-blood throws each variant with its own `code`, and `index.js` rethrows it as the JavaScript `ImageError` class.\n- `src/napi_generated.blood` is the Node-API registration, generated by `napi-blood build`. It is committed; do not edit it.\n- `napi/` is the napi-blood runtime, vendored by `napi-blood new`.\n- `index.js` validates arguments and options.\n\n## Releasing\n\nSee [RELEASING.md](RELEASING.md).\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

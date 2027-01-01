@@ -1,0 +1,66 @@
+{
+  "key": "vampirichq/vamp_oidc",
+  "owner": "VampiricHQ",
+  "repo": "vamp_oidc",
+  "path": "",
+  "repo_id": 1519693000,
+  "first_party": false,
+  "name": "vamp_oidc",
+  "version": "0.0.2",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "OpenID Connect authorization code flow with PKCE and pinned RS256 verification for Vampiric Web",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "353886831e60631928f93e8ca8c76806fbeb4911",
+  "latest_commit": 1798737595,
+  "versions": [
+    "v0.0.2",
+    "v0.0.1"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# vamp_oidc\n\nOpenID Connect sign-in for [Vampiric Web](https://github.com/VampiricHQ/web). A public client uses the authorization code flow with S256 PKCE. Botan 3 verifies RS256 ID tokens. Choose automatic provider discovery and signing-key rotation or pin a single RSA public key. Your app gets the verified issuer and subject pair and owns accounts, sessions and authorization.\n\n**Experimental, for offline evaluation.** Blood 0.0.24 describes its TLS and cryptography as unaudited pre-alpha. The tests use stub endpoints and independently signed RSA fixtures. No live provider has been certified.\n\n## Install\n\nThe CLI skips the [local setup](https://github.com/VampiricHQ/web/blob/main/CONTRIBUTING.md#extension-setup) prompt because [setup.blood](setup.blood) declares no tasks. Configure the issuer, client ID and redirect URI for your app.\n\nInstall the Botan 3 development library and use Blood 0.0.24. Review the [package grants and native bindings](package.blood). If `vamp docs oidc` lists v0.0.2, run `vamp add oidc` to install an editable service starter. For a manual install in a generated app, run\n\n```sh\nblood pkg add github:VampiricHQ/vamp_oidc@v0.0.2 --caps Clock,Fs,Net,Process,Random,Scheduler --allow-ffi\nvamp check\nvamp test\n```\n\nExisting v0.0.1 callers can keep using the pinned-key API. Update the dependency and lockfile together. Review any customized starter before switching to the discovery calls below.\n\n## Discover a provider\n\nRegister a public client with token endpoint authentication method `none`, code flow, S256 and an exact HTTPS callback. Assign a separate callback per issuer. Configure the issuer and client ID on the server. Never take the issuer or trusted origins from a request or token.\n\n```blood\npriv fn garden_client(now: u64) -> vamp_oidc.Client\n    needs { http.Client } fails { vamp_oidc.LoginError } {\n    vamp_oidc.discover(.{\n        issuer: \"https://id.example/tenant\",\n        client_id: \"garden\",\n        redirect_uri: \"https://garden.example/login/callback\"\n    }, now)?\n}\n```\n\nThis loads `https://id.example/tenant/.well-known/openid-configuration`. The issuer must match exactly, including any trailing slash. Metadata must advertise code flow and RS256. If advertised, PKCE, grant and scope lists must support S256, authorization_code and openid respectively.\n\nAuthorization, token and JWKS URLs must share the issuer’s exact HTTPS origin by default. For a provider that hosts keys elsewhere, add `trusted_origins: [\"https://keys.example\"]` to the configuration. Each additional origin is trusted for all three endpoints. Use exact origins including any port, without paths or trailing slashes. URLs with user information, query strings or fragments are unsupported.\n\n## Handle a sign-in\n\nKeep one server-side Client per registration and serialize access to its mutable caches. Pass trusted Unix seconds on every call. Provide `http.Client` with certificate verification and no redirects or retries. Use `http.Client.Stub` for testing.\n\n1. Call `vamp_oidc.begin_discovered(mut client, now)?` with `std.sys.Random`. Store the Login server-side for the initiating browser using a random Secure, HttpOnly, SameSite=Lax cookie. Redirect to `login.url`. Keep the transaction, callback query, tokens and request bodies out of logs.\n2. Atomically take and delete that browser’s transaction on callback, including failures. Reject missing transactions, provider errors, duplicate parameters and any conflicting returned issuer. Pass one decoded state and one decoded code to `vamp_oidc.finish_discovered(mut client, move login, state, code, now)?` with `vamp_oidc.Botan` provided. Start over on failure. Never retry a code.\n3. Resolve `identity.issuer` and `identity.subject` together against an authorized local account. Check account status and rotate the session ID before signing in. Return a generic failure on denial. The package creates no routes or accounts.\n\nTransactions last five minutes. Tokens need a single string audience, matching nonce, visible ASCII subject up to 255 bytes, integer iat within the last five minutes and a future integer exp. Optional azp and nbf are enforced. Keep clocks synchronized.\n\n## How rotation works\n\n- Discovery loads metadata immediately. The first callback fetches the JSON Web Key Set from the validated `jwks_uri`. Refresh happens on use, with no background worker. The client checks the token’s `kid` against unique, visible ASCII key IDs up to 256 bytes. It uses only public RS256-compatible RSA signing keys with 2048–8192 bit moduli and odd public exponents from 3 through 4294967295.\n- Metadata and keys have separate five-minute cache limits. Shorter max-age values, Age, no-cache and no-store constrain reuse. An expired entry cannot authenticate a login during an outage. A changed JWKS URI invalidates the old set. A changed authorization or token endpoint invalidates a pending login before the code is sent.\n- An unfamiliar key ID or signature mismatch against fresh keys triggers one extra JWKS fetch, including when a provider reuses a key ID. Forced refreshes are limited to one per client per 30 seconds. The code exchange runs once. A new set replaces the entire previous set. Keep both keys published during a planned rollover. A removed key may remain usable until the next refresh. Recreate clients and discard pending logins for immediate revocation.\n- Metadata is limited to 64 KiB and key sets to 256 KiB and 64 entries. Tokens cannot supply a key or key URL. Client secrets, UserInfo, refresh tokens, logout and access-token consumption are outside this release.\n\n## Pin a key instead\n\nObtain the RSA signing key from the operator and encode its SubjectPublicKeyInfo DER as standard base64 on one line. Configure `vamp_oidc.Provider` with `issuer`, `authorize`, `token`, `client_id`, `redirect_uri` and `rsa_spki_base64`. Pair `vamp_oidc.begin_login(provider, now)?` with `vamp_oidc.finish_login(move login, state, code, now)?`. This path uses only the pinned key and makes no discovery or key requests. Rotate it manually and discard pending logins at rotation.\n\n## Verify offline\n\nRun `blood check --frozen`, `blood lint`, `blood test` and `blood test --engine native`. The [discovery tests](discovery_tests.blood) exercise issuer and endpoint validation. The [rotation tests](rotation_tests.blood) run complete code exchanges with two OpenSSL-signed fixtures, overlapping keys, reused IDs, cache expiry and failed refreshes. The [pinned-key tests](oidc_tests.blood) include the [RFC 7636 Appendix B](https://www.rfc-editor.org/rfc/rfc7636#appendix-B) PKCE example.\n\nSee [OpenID Connect Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig), [OpenID Connect Core signing-key rotation](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys) and [JSON Web Key](https://www.rfc-editor.org/rfc/rfc7517).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "vampirichq/web/extensions/vamp_signin"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

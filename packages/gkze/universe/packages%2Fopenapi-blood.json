@@ -1,0 +1,69 @@
+{
+  "key": "gkze/universe/packages/openapi-blood",
+  "owner": "gkze",
+  "repo": "universe",
+  "path": "packages/openapi-blood",
+  "repo_id": 1485327939,
+  "first_party": false,
+  "name": "openapiblood",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "openapiblood.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "openapi",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "bloodsource",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "schematypes",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "One polyglot monorepo for everything: machines, dotfiles, and software.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1b0043da98f6b95fe6067f1013414a8f8faf2f40",
+  "latest_commit": 1798756223,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/openapi-blood/README.md",
+  "readme": "# Generate a Blood client\n\nTurn a bundled [OpenAPI](https://spec.openapis.org/oas/v3.1.1.html) document\ninto a [Blood](https://blood-lang.org) client. The [compiler](src/main.blood)\nreads a local file and emits source without accessing the network.\n\n## Build a runnable generator\n\nFrom the [workspace](../../workspace.blood) on macOS, use the\n[build command](src/Cli.ts) with a fresh output directory.\n\n```sh\nblood pkg fetch --frozen\nuniverse openapi-blood build -o \"$work/generator\"\nuniverse openapi-blood verify\n```\n\nThe [builder](src/Generator.ts) compiles a fresh\n[projected workspace](src/Inputs.ts) and checks the executable bytes and\npermissions in `bin/openapi-blood`. Blood verifies the exact reachable\n[dependency pins](../../package.lock) offline. The [verification command](src/Verify.ts)\nrequires two independent projected builds to produce identical executable\nbytes and behavior. It separately compares generated code, inventory and\nstale-output diagnostics with a full workspace build. The full workspace\ncan embed different package identities, so the report records any byte\ndifference separately. Cross-host reproducibility remains open.\n\n## Generate and verify\n\nFrom the [workspace](../../workspace.blood), choose a fresh output directory\nand a simple lowercase namespace. With a local contract named `api.yaml`,\ngenerate a standalone workspace and compare its source against a second generation.\n\n```sh\nbuild=$(mktemp -d)\nblood build openapiblood.main -o \"$build/openapi-blood\"\n\"$build/openapi-blood\" api.yaml sdk \"$build/client\" --workspace packages/http-serialization\n\"$build/openapi-blood\" api.yaml sdk \"$build/client/sdk/src/client.blood\" --check\n(cd \"$build/client\" && blood pkg lock && blood check sdk)\n```\n\nThe [workspace writer](src/bundle.blood) creates a fresh directory with the\ngenerated package, [HTTP runtime](../http-serialization) sources, capability\ngrants, input digest (`spec.sha256`) and `inventory.json`. For clients with\nbranch validators, keep [JSON Schema](../json-schema) and\n[JSON Pointer](../json-pointer) beside the HTTP runtime. The writer copies\ntheir production sources into the workspace. Consumers need\nneither the generator nor the original contract to compile this client.\nUse a new directory for each generation. The check compares client source\nonly. Compare the input digest separately to detect documentation changes.\n\nFor an existing workspace, generate just the package and inventory.\n\n```sh\n\"$build/openapi-blood\" api.yaml sdk ./sdk --package\n\"$build/openapi-blood\" api.yaml sdk ./sdk/src/client.blood --check\n\"$build/openapi-blood\" api.yaml sdk ./inventory.json --inventory\n```\n\nRegister the resulting package alongside [HTTP serialization](../http-serialization) in a workspace\nwith the HTTP grants shown in the [integration test](../antfly/src/generated_tests.blood).\nIf the generated manifest includes `jsonschema`, register both schema\nruntime packages in that workspace too.\nRun `blood pkg lock` and `blood check` there. To refresh just the client file,\nomit `--check` in the source comparison command. This overwrites the destination.\nUse separate paths for the input and output.\n\nFor in-memory use, pass the result of [`openapi.parse`](../openapi) and the\nnamespace to `openapiblood.generate`. The `--inventory` file mirrors\n`Output.inventory()`. Each operation has its original ID, method, route,\nfunction suffix and type prefix. The `models` map links schema pointers to\n[generated types](../schema-types). The `disjoint` list identifies typed\nunions whose alternatives cannot overlap. Their decoders reject unmatched\nvalues. The `validated` list records `oneOf` decoders that require exactly\none matching branch. The `overlapping` list records `anyOf` decoders with\ntyped views of multiple matches. Inspect `precompiled` to see which\nvalidators reuse a constant table and `runtime_validators` to find any\nthat compile a bundled schema during decoding. Both run offline and\nrequire no initialization by the caller. The `fallback` list identifies\ntyped unions that can retain an unresolved payload. The `dynamic` list\ncounts whole raw wrappers. These\nlists exclude open record members, arbitrary map values and binary data.\n[Blood source](../blood-source) handles identifier and literal rendering.\n\n## Call an operation\n\nConstruct `ApiGenClient` with the server base URL and one supported credential.\nSet `timeout` and `max_response_bytes` on the client to override transport\ndefaults. Use `open_*` to consume large bodies incrementally.\nFor each operation the compiler emits the following interfaces.\n\n- [`prepare_*`](src/request.blood) builds a request from a typed input record.\n  An omitted body differs from a present nullable value. String parameters\n  with a declared enumeration use a generated enum with a wire conversion.\n- `open_*` exposes incremental reads for operations with declared response\n  content. Inspect the status and headers,\n  then transfer ownership to the [event or record reader](../http-serialization/src/stream.blood)\n  or close the body yourself.\n- `duplex_*` accepts a typed upload record, a fresh streaming HTTP/2 socket\n  and an absolute deadline for POST operations accepting octet streams.\n  Use the [duplex transport](../http-serialization/src/duplex.blood) for\n  single-use or interactive exchanges. The caller supplies framing and\n  closes the returned stream. The `call_*` and `open_*` paths buffer uploads.\n- [`raw_*`](src/request.blood) takes a parameters record and a body. Choose\n  `.Bytes` with the original media type to preserve exact request bytes.\n  This bypasses typed body construction, including required-body checks.\n- [`call_*` and `decode_*`](src/response.blood) buffer the response and select\n  a variant by status and media type. Specific profiles take priority over\n  broader media ranges. A response without declared content\n  must have an empty body. Extra bytes select `.Unexpected` and remain\n  available for diagnosis. Call `response.raw()` on any variant\n  to recover the original buffered response, including ordered headers and\n  bytes. Typed variants also expose `.body`, `.headers`, `.status` and `.raw`.\n  The raw payload preserves whitespace and spelling across decoding. This\n  retains a copy of the payload in memory alongside its decoded value.\n\nFollow the [reader's supported profile](../openapi/README.md#supported-profile).\nParameters use wire values for array elements and object members. Headers\nremain available as HTTP headers. Codecs do not enforce all schema constraints.\nUse the [message checks](../openapi/src/messages.blood) separately for payload\nvalidation. Run `blood test openapiblood` for compiler tests and the\n[pinned client test](../antfly/README.md#test-the-generated-client) for\n[Antfly](https://github.com/antflydb/antfly) interoperability.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

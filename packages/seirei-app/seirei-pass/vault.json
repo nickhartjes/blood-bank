@@ -1,0 +1,101 @@
+{
+  "key": "seirei-app/seirei-pass/vault",
+  "owner": "seirei-app",
+  "repo": "seirei-pass",
+  "path": "vault",
+  "repo_id": 1518693229,
+  "first_party": false,
+  "name": "seirei.vault",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "crypto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "crypto.awslc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "seirei.crypto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Seirei Pass: a desktop password manager written in BLOOD",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "e9c7451a9862870c8c8fd25a9a07f55f82b63890",
+  "latest_commit": 1798777440,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "vault/README.md",
+  "readme": "# seirei.vault\n\nThe vault core of Seirei Pass, in BLOOD. It creates, opens, edits, saves, and locks an account on this device, as the [vault format](../docs/specs/vault-format.md) defines it.\n\n**Do not store real passwords with it.** Nobody has audited it, and the format lists [conditions](../docs/specs/vault-format.md) that are not met yet.\n\nIt does not implement sync, backup files, the Emergency Kit, password or key changes, migration, or Windows.\n\n## API\n\nThe doc comments state every rule and error. [`smoke/main.blood`](smoke/main.blood) is a complete program that uses this API.\n\n| Type | What it does | File |\n| --- | --- | --- |\n| `Account` | An unlocked account. It holds the lock, the keys, and the edits that are not saved. | [`account.blood`](account.blood) |\n| `Password`, `SecretKey` | The two secrets. The caller wipes them. | [`password.blood`](password.blood), [`secret_key.blood`](secret_key.blood) |\n| `ItemContent`, `ItemVersion` | What an item holds | [`item_version.blood`](item_version.blood) |\n| `Field`, `Website`, `WebsiteMode` | One field of an item, and the [website](#websites) that a field of kind 3 holds | [`item_version.blood`](item_version.blood), [`website.blood`](website.blood) |\n| `Crypto` | The one interface to all cryptography, which includes signatures and X25519 agreement. `Native` implements it. | [`crypto.blood`](crypto.blood) |\n| `PageMatch`, `SearchResult` | What the [website index](#website-index) returns | [`website_index.blood`](website_index.blood) |\n| `SecretKeyStore` | Where the device keeps the Secret Key. `SecretKeyStore.File` implements it. | [`secret_key_store.blood`](secret_key_store.blood) |\n\nAn `Account` works like this:\n\n- `create` commits a new account with one vault. Call it only after the person has confirmed the Emergency Kit.\n- `open` fails with `SecretKeyNeeded` if the stored Secret Key is missing or damaged. Ask the person, and call it again with the typed key. `WrongSecretKey` and `WrongPassword` are different errors.\n- `add_item`, `update_item`, `delete_item`, and `add_vault` change memory only. `save` writes all changes in one commit.\n- `with_item` lends one item to a closure. A saved item stays encrypted on the disk, and its plaintext exists only during that call. Do not copy secrets out of the closure.\n- If an object is missing or damaged, the account opens read-only, and `damage` lists the objects.\n- `lock` wipes every key, every decrypted item, and the website index, and then releases the lock. It drops edits that are not saved.\n\n### Websites\n\nA login holds each of its websites in one field of kind 3, as the [vault format](../docs/specs/vault-format.md#website) defines it.\n\n- `Field.website(label, origin, mode)` makes the field. Without a `mode`, it is `SameSite`. It fails with the error of the format if the origin is not canonical, for example if it ends with a `/`.\n- `field.as_website()` lends the origin and the mode of a field that `with_item` shows. It returns `.None` for a field of another kind.\n- To add, change, or remove a website, pass the new content to `update_item`. `add_item` and `update_item` refuse a malformed website with `Rejected`, and then nothing changes.\n\n### Website index\n\n`Account` can hold an index of the titles and websites of all active items, so that the browser extension gets an answer without opening every item. [The specification](../docs/specs/browser-extension.md#index-of-websites) has the rules.\n\n- After an unlock, call `build_index(max_items)` until it returns 0. Each call reads at most `max_items` more items, so an app can run it on a worker thread and release its own lock on the account between two calls. An app that never calls it has no index and pays nothing for it.\n- `match_page(origin, shortcut)` returns at most 20 logins for a page. `search_items(text)` returns at most 20 items whose title or saved host contains the text. Neither can open an item, because neither has access to the disk or to cryptography. To show usernames, open the returned items with `with_item`.\n- Before the build is complete, both fail with `IndexNotReady`. They never return a part of the results. A page or a text that can never match gives an empty result at any time.\n- The index leaves out an item that the build could not read, and `unread_items` lists it. Call `build_index` again to try once more. It starts with the item that waited longest.\n- `add_item`, `update_item`, and `delete_item` update the index at once, also during the build. `save` does not change it, whatever its result is.\n- The results are in a `Secret`. The caller wipes them.\n- The websites come only from fields of kind 3. A title, a label, or a text that looks like a website never matches a page.\n\nThe [Public Suffix List](https://publicsuffix.org/) in [`public_suffix_list/`](public_suffix_list/public_suffix_list.dat) says which hosts belong to one site. It is a fixed copy, and nothing downloads it at runtime. That file and [`public_suffix_rules.blood`](public_suffix_rules.blood), which [`scripts/public-suffix-rules`](../scripts/public-suffix-rules) makes from it, are under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/), not under the license of this repository. To update the list, replace the file, run the script, and commit both.\n\nTwo results of a save need care:\n\n- After `Failed`, the edits that were not saved did not reach the disk. They are still in memory.\n- After `Unconfirmed`, the new state is visible, but a power loss can undo it. Call `save` again. If `create` ends this way, the account may exist in the accounts directory.\n\nA `for` loop over `fields` works only inside this package, because a `Field` cannot be cloned. Use an index or `view_of()`.\n\n## Choices that the specification leaves open\n\n- **Argon2id** comes from `crypto.awslc`. The archive that it pins by SHA-256 contains the reference library `phc-winner-argon2` `20190702`, commit `62358ba2123abd17fccf2a108a301d4b52c01a7c`. A second binding would link the same code twice. [R-009](../docs/empirical-research.md#r-009-which-argon2id-does-the-vault-core-use) has the evidence.\n- **Ed25519 results.** `ed25519_verify` returns `false` for malformed input of any length and never an error. `ed25519_sign` cannot see whether its message has a label, so the caller must make sure of that.\n- **X25519 errors.** An all-zero shared secret is `Error.Auth`, the `E_AUTH` of the format. A wrong length is `Error.Backend`, because a decoder must check it before.\n- **Every flush** is `F_FULLFSYNC` on macOS. The format allows `fsync` for some of them, but `std` does not offer it there. If a filesystem cannot flush a directory, a save fails.\n- **An account with a syncing vault** does not open. An edit here could not write the outbox in the same commit, so it could get lost.\n\nThese parts follow a proposal that is still open for Guilherme. Each one is in one place, so that the answer can change it:\n\n| Question | What the code assumes | Where |\n| --- | --- | --- |\n| [F2](../docs/specs/vault-format.md#open-questions-for-guilherme) | Each device has its own account key. | [`keyset.blood`](keyset.blood) |\n| F3 | The password belongs to one device. Nothing here tells another device about it. | [`keyset.blood`](keyset.blood) |\n| F5 | The Secret Key is in a file. | [`secret_key_store.blood`](secret_key_store.blood) |\n\nF6 is about backups, which do not exist here.\n\n## Limits\n\n- Wiping a secret does not prove that no copy remains. The format lists the [limits of BLOOD](../docs/specs/vault-format.md#secrets-in-memory). On Linux, a test searches the memory of its own process after a lock, and finds no planted title or website. It is a debug build, and it cannot see registers. On macOS it checks nothing and says so.\n- `open` does not check or repair the modes of existing files and directories.\n- `std` replaces `F_FULLFSYNC` with `fsync` on a filesystem that lacks it, and does not report this.\n- The checks for symbolic links look at each directory before its use. They do not stop a process of the same user that swaps a directory at the right moment. The [threat model](../docs/threat-model.md#malware-with-the-users-privileges) excludes such a process.\n- The tests have passed on macOS arm64 with BLOOD 0.0.28, and on Linux x86_64 with BLOOD 0.0.28, 0.0.29, and 0.0.30. They have not run on Linux arm64.\n\n## Tests\n\n[`scripts/checks/vault`](../scripts/checks/vault) checks, lints, and tests this package. It then builds [`smoke/`](smoke/main.blood) for release and runs it on a real disk.\n\n| Property | Test |\n| --- | --- |\n| The bytes match an independent implementation. | [`vector_tests.blood`](vector_tests.blood) runs every case of the 14 vault groups and of `ed25519-verify` in the [test vectors](../docs/specs/test-vectors/README.md). |\n| A power loss leaves the old or the new account. | [`crash_tests.blood`](crash_tests.blood) cuts the power before and after every write, flush, rename, and deletion, also during recovery. |\n| The parent of each new directory is flushed. The simulated disk cannot show this, so the test records the flushes. | [`crash_tests.blood`](crash_tests.blood) |\n| A failed call or a full disk loses no edit. | [`fault_tests.blood`](fault_tests.blood) fails each call of a save. |\n| Damage never passes unnoticed. | [`account_tests.blood`](account_tests.blood) flips one bit in every byte of every file, cuts each file at every length, and extends it. |\n| Decoders accept only what an encoder writes. | [`property_tests.blood`](property_tests.blood) uses generated, damaged, and random bytes. |\n| Wrong secrets, links, modes, and edits follow the rules. | [`account_tests.blood`](account_tests.blood), [`rules_tests.blood`](rules_tests.blood) |\n| Websites match as the rules say, and two sites never match. (BX-01) | [`match_reference_tests.blood`](match_reference_tests.blood) compares 100,000 generated origins and matches with a [second implementation](../scripts/website-match-cases), which uses the URL parser of Node. [`website_tests.blood`](website_tests.blood) has the cases of the specification. |\n| A website field holds exactly one canonical origin and one mode, and every other value has the error of the format. | [`website_field_tests.blood`](website_field_tests.blood) checks each rule byte by byte, and [`property_tests.blood`](property_tests.blood) uses generated, damaged, and random values. |\n| After a lock, no title and no website is in memory. (BX-24) | [`website_index_tests.blood`](website_index_tests.blood) searches the memory of the process for planted text, before and after `Account.lock`. |\n| The index answers within the limit of EB-23. | [`index_measurement_tests.blood`](index_measurement_tests.blood) prints the times of a small account. [R-016](../docs/empirical-research.md#r-016-do-stored-websites-keep-the-index-within-5-ms) has the numbers for 5,000 logins. |\n| The index gives the same results as a pass through all items, after every edit and every result of a save. (BX-24) | [`website_index_tests.blood`](website_index_tests.blood) runs random sequences of edits. |\n| AES-256-GCM, Ed25519, X25519, and Argon2id are correct. | [`wycheproof_tests.blood`](wycheproof_tests.blood), the vectors of RFC 8032 and RFC 7748 in [`crypto_tests.blood`](crypto_tests.blood), and the RFC 9106 vector in [`argon2_rfc/`](argon2_rfc/rfc9106_tests.blood) |\n| `Native` makes its own Ed25519 checks. | [`crypto_tests.blood`](crypto_tests.blood) puts a provider behind it that accepts every signature. |\n\nThe crash tests also run against commits that are wrong on purpose. One never flushes a file, one never flushes a directory, and one cleans up too early. Each must fail.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "seirei-app/seirei-pass/vault/smoke"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

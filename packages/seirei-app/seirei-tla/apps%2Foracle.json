@@ -1,0 +1,54 @@
+{
+  "key": "seirei-app/seirei-tla/apps/oracle",
+  "owner": "seirei-app",
+  "repo": "seirei-tla",
+  "path": "apps/oracle",
+  "repo_id": 1519938946,
+  "first_party": false,
+  "name": "oracle",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Process",
+    "Stdio"
+  ],
+  "entry": "oracle.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "checkout",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "TLA+ model checker written in BLOOD",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0cf1f9a28e8795592249294eb83a9b5e1338e7c5",
+  "latest_commit": 1798803899,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "apps/oracle/README.md",
+  "readme": "# oracle\n\n`oracle` runs a pinned TLC on the [TLA+ Examples](https://github.com/tlaplus/Examples) and compares\nother checkers with it, model by model.\n\n## Prerequisites\n\n- Java 21, as `java` on `PATH` or through `--java PATH`\n- `curl`, `tar` and `unzip`\n\n## Commands\n\nRun these from any folder of the repository.\n\n```sh\nblood run oracle.main -- fetch\nblood run oracle.main -- startup\nblood run oracle.main -- manifest\nblood run oracle.main -- compare --self\nblood run oracle.main -- compare -- CMD ARG...\n```\n\n| Command | What it does |\n| --- | --- |\n| `fetch` | Downloads the pinned inputs into `$XDG_CACHE_HOME/seirei-tla/oracle` (`~/.cache` by default). |\n| `startup` | Times sequential runs on a one-state spec. `--runs N` sets how many (10). |\n| `manifest` | Checks that the pinned TLC reproduces the Examples manifests. |\n| `compare` | Does the same, and compares TLC with a second command, or with itself for `--self`. |\n\n| Option | Meaning | Default |\n| --- | --- | --- |\n| `--only TEXT` | Only the models whose configuration path contains `TEXT` | all |\n| `--jobs N` | Checks that run at once | 4 |\n| `--timeout SECONDS` | Time limit of each check | 60 |\n| `--java PATH` | The Java launcher | `java` |\n| `--jar PATH` | Another path for the pinned jar. Its checksum must still match. | the cache |\n\nResults go to standard output and progress to standard error.\n\n| Exit status | Meaning |\n| --- | --- |\n| 0 | Everything agrees. |\n| 1 | A model differs from the manifest or between the two sides, or the startup spec failed. |\n| 2 | The run was refused: a wrong checksum, a missing input, another Java, or bad usage. |\n\nEvery command except `fetch` verifies all checksums before it starts any process. It then unpacks the inputs into a\nnew temporary directory, with one copy of the Examples for each side, and removes it at the end.\n\n## Models\n\nThe fast set is every model whose manifest entry has the mode `exhaustive search` and a runtime of\nat most five seconds. Each model gets one of these results against its manifest:\n\n- **Reproduced:** the result and the recorded state counts are equal.\n- **`listed`:** the manifest has no `distinctStates`. The line gives the expected result and what\n  was found.\n- **`MISMATCH`:** the result or a count differs, or there was no answer. This fails the run.\n\nA `note` line reports another state depth. It does not fail the run, because upstream recorded\ndepths with several workers, where they depend on timing\n([tlaplus issue 883](https://github.com/tlaplus/tlaplus/issues/883)).\n\n## Second command\n\n`oracle` appends the arguments that TLC gets to the words of the command:\n\n```text\nCMD ARG... -tool -workers 1 -noGenerateSpecTE -seed 1 -fp 0 -metadir DIR -config MODEL.cfg MODULE.tla\n```\n\n- The configuration and module paths are absolute. `DIR` is absolute, private to the check, and may\n  not exist yet.\n- The working directory is the root of the command's own copy of the Examples.\n- `TLA_LIBRARY` holds two directories, separated by a colon: the TLAPS library and the\n  CommunityModules.\n- The command must print TLC's `-tool` messages to standard output and exit with TLC's status.\n- A word of `CMD ARG...` that contains `/` and names an existing file is made absolute first.\n\n`fake/checker.sh` is a small second command for `DieHard.cfg`. It replays a recorded TLC run as it\nwas (`same`) or with a wrong count (`count`). It can also report success (`verdict`), crash (`crash`)\nor hang (`hang`). From the repository root:\n\n```sh\nblood run oracle.main -- compare --only DieHard/DieHard.cfg -- sh apps/oracle/fake/checker.sh count\n```\n\n## Differences\n\n| Kind | Reported when |\n| --- | --- |\n| `verdict` | The result or the violated properties differ. Counts and traces are then not compared. |\n| `count` | The generated states, distinct states or depth differ. |\n| `trace` | The counterexample has another length, or another ending: finite, stuttering, or back to a state. |\n| `timeout` | A side ran past the time limit. |\n| `crash` | A side was killed, did not start, exited with a status that states no verdict, or exited 0 without state counts or with an error message. |\n\nA crash or a timeout is reported for either side, also when both sides fail. `KNOWN_DIVERGENCES` in\n`classify.blood` lists the differences that are expected of any other checker. They are printed as\n`known divergence` with their reason and do not fail the run.\n\n## Pins\n\n`pins.blood` holds the name, checksum and source of each input.\n\n| Input | Version |\n| --- | --- |\n| TLA+ Tools | v1.8.0, revision `7695719` |\n| CommunityModules | `202612160103` |\n| TLA+ Examples | `edebd2a47f09eb49e8c5a2fe6ea02259bed252f2` |\n| tlapm, for its library | `7f1d135690205487eeeead1c26f71be25bc72eaa` |\n\nTo update one:\n\n1. Change its name, URL and SHA-256 in `pins.blood`, and `EXAMPLES_ROOT` or `TLAPM_ROOT` for an\n   archive.\n2. Run `fetch`, then `compare --self`.\n3. If TLC's output changed, record the files in `fixtures/` again.\n\n### When the TLA+ Tools download stops matching\n\nUpstream rebuilds the v1.8.0 asset in place. After a rebuild, `fetch` still gets the other inputs and\nthen refuses the new jar. Do one of these:\n\n- Copy `tla2tools-1.8.0-7695719.jar` from the cache of another computer, or pass it with `--jar`.\n- Move the pin to the new build, as described above.\n\nKeep a copy of the jar outside the cache.\n\n### Why the jar is not in this repository\n\nThe jar holds one file whose terms are unclear: `tla2tex/words.all`, a list of 38,639 English words\nwith no stated origin or license. The terms of the other contents are known. This table is for\nrevision `7695719`:\n\n| Contents | License | Notice in the jar |\n| --- | --- | --- |\n| TLA+ Tools, including the two `org/eclipse/xtext` stand-ins | MIT | `License.txt` |\n| `javax/activation`: Apache Geronimo Activation 1.1, from the Eclipse Orbit bundle `javax.activation_1.1.0.v201211130549` | Apache-2.0 | none; the bundle's `NOTICE.txt` was left out |\n| `javax/mail`, `com/sun/mail`: Jakarta Mail 1.6.8 | EPL-2.0, or GPL-2.0 with the Classpath Exception | `META-INF/LICENSE.md`; its `NOTICE.md` was left out |\n| `org/eclipse/lsp4j`: LSP4J 0.21.1 | EPL-2.0 or EDL-1.0 | none of its own |\n| `org/apache/commons/math3`: Commons Math, partly modified | Apache-2.0 | `CommonsMath-LICENSE.txt`, `CommonsMath-NOTICE.txt` |\n| `com/google/gson`: Gson 2.14.0 | Apache-2.0 | none of its own |\n| `com/opencastsoftware/prettier4j`: prettier4j 0.3.2 | Apache-2.0 | none of its own |\n| `org/jline`: JLine 3.25.0 | BSD-3-Clause | `jline-LICENSE.txt` |\n\nAnyone who redistributes the jar must at least add the two missing notices.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

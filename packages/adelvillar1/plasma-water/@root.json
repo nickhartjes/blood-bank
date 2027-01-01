@@ -1,0 +1,40 @@
+{
+  "key": "adelvillar1/plasma-water",
+  "owner": "adelvillar1",
+  "repo": "plasma-water",
+  "path": "",
+  "repo_id": 1519744144,
+  "first_party": false,
+  "name": "water",
+  "version": "0.3.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "230c52a37dd386882dbb25d710ae4d4f758c5cf4",
+  "latest_commit": 1798759633,
+  "versions": [
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# water\n\nUse when a Blood program needs a level water model for a terrain scene: water polygons with a\nfixed local datum, a bank strip, shallow/foam band parameters, containment and level queries,\nand boat-route polylines sampled by arc length inside water.\n\n## Status\n\nv0.3.0 — **hole-aware meshes + robust inset** (Wave 17 KI burndown: KI-W17-4, KI-W17-16):\n\n- `mesh.blood`: `surface_mesh` now bridges every polygon's `holes` into the exterior ring\n  (Eberly visibility bridge, `poly_ring`) and ear-clips the merged ring, so island / breakwater\n  holes are **not** water: a 100 × 100 polygon with a central 20 × 20 hole covers 9600 m², not\n  10000, and `surface_tris == 0` for a polygon that is entirely holes. `bank_strip_mesh` and\n  `foam_band_mesh` walk `shore_loops` (exterior + holes): the bank rises onto the island, the\n  foam band runs on the water side of the island rim.\n- `water.blood`: `loop_route` uses a robust offset (local folds dropped, self-intersections\n  pinched away) and falls back through 0.75 / 0.5 / 0.25 / 0.125 / 0.0625 / 0.03125 × the\n  requested inset, reporting the effective inset through the new `loop_route_inset`. Real\n  OSM shoreline rings that v0.2.0 refused at 12 m now return routes: DuSable Harbor at the full\n  12 m, Chicago River at the full 12 m, Monroe Harbor at 9 m.\n- v0.2.0 — `mesh.blood`: `WaterMesh` arrays (positions/normals/uvs/indices), `triangulate_ring`\n  (ear clipping for concave rings), `surface_mesh` (flat water at level, normals up, world-xz\n  UVs), `bank_strip_mesh` (per-edge quads from level−0.15 to the 0.65 m bank ring),\n  `foam_band_mesh` (annulus at level+0.02, v 0→1).\n- v0.1.0 — pure Blood package, no dependencies, no services, no filesystem access.\n\nDeterministic and total over its inputs (degenerate rings return empty results instead of\ntrapping). Known limitations and closed KI rows: `docs/known-issues.md`.\n\n## Contract\n\n### Constants\n\n- `BANK_STRIP_M = 0.65`, `SHALLOW_M = 6.0`, `FOAM_WIDTH_M = 1.6`, `FOAM_ALPHA = 0.55`,\n  `MIN_AREA_M2 = 4.0`, `BOAT_SPEED_MPS = 4.6`, `MITER_LIMIT = 2.0`,\n  `INSET_FALLBACK_STEPS = 7`.\n\n### Types\n\n- `Pt { x, z: f64 }` — local metres (x east, z south), y up.\n- `Poly { exterior: Vec<Pt>, holes: Vec<Vec<Pt>> }` — open rings.\n- `Kind { Lake, River, Pond, Pool, Sea, Canal, Reservoir, Unknown }`.\n- `Body { id: u64, kind: Kind, level_m: f64, polys: Vec<Poly> }`.\n- `Route { pts: Vec<Pt>, looped: bool, speed_mps: f64 }`.\n- `WaterMesh { positions: Vec<f32>, normals: Vec<f32>, uvs: Vec<f32>, indices: Vec<u32>, tris: u64 }`\n  — `.empty()`, `.is_empty(m)`.\n\n### Functions\n\n- `kind_from_class(raw) -> Kind` — OpenMapTiles `water.class` mapping.\n- `ring_signed_area(ring)`, `poly_area_m2(poly)`, `body_area_m2(body)`.\n- `point_in_ring`, `point_in_poly` (exterior minus holes), `body_contains`.\n- `water_at(bodies, x, z) -> Option<u64>` (first containing body index), `level_at`.\n- `filter_min_area(bodies, min_area_m2)` — drops tiny polygons/bodies.\n- `inset_ring(ring, inset_m) -> Vec<Pt>` — miter-limited inward offset (orientation auto).\n- `outset_ring(ring, outset_m) -> Vec<Pt>` — miter-limited outward offset (mirror of\n  `inset_ring`; used for the water side of an island rim).\n- `offset_loop(ring, d, outward) -> Vec<Pt>` — one call for either direction.\n- `bank_ring(poly, strip_m)` — bank top edge; `shore_loops(poly)` — exterior + holes.\n- `foam_factor(dist_m)`, `shallow_factor(dist_m)` — smoothstep bands 1→0.\n- `route_length_m(route)`, `route_at(route, s) -> Option<(Pt, heading_rad)>`.\n- `loop_route(poly, inset_m, speed_mps) -> Option<Route>` — closed boat loop inside the inset\n  ring (robust offset, effective inset not reported).\n- `loop_route_inset(poly, inset_m, speed_mps) -> Option<(Route, f64)>` — same, and reports the\n  inset actually used (m).\n- `route_in_water(bodies, route) -> bool`.\n\n### Mesh API (hole-aware, v0.3.0)\n\n- `triangulate_ring(ring: [Pt]) -> Vec<u32>` — ear clipping for concave rings, indices into\n  `ring`. Also accepts a hole-bridged ring: a point coincident with an ear corner never blocks\n  the ear, and a collinear vertex is dropped without emitting a triangle.\n- `poly_ring(p: Poly) -> Vec<Pt>` — the bridge-merged ring: exterior normalised to CCW, each\n  hole (CW) spliced in at its rightmost vertex through a visibility bridge to the reflex\n  exterior vertex with the smallest angle from the +x ray (Eberly). Holes are taken in\n  decreasing max-x order; two vertices are repeated per bridged hole.\n- `triangulate_poly(p: Poly) -> Vec<u32>` — ear clipping of `poly_ring(p)`, so hole interiors\n  stay uncovered. No triangles for a polygon whose net area is zero.\n- `surface_mesh(polys, level_m) -> WaterMesh` — flat water at `level_m` over `poly_ring` +\n  `triangulate_poly`, normals +Y, UVs = world xz. A triangulation that misses the polygon's\n  net area by more than 2 % (degenerate or overlapping holes) is dropped rather than drawn.\n- `bank_strip_mesh(polys, level_m, rim_m) -> WaterMesh` — per shore loop (exterior and every\n  hole), 2 tris per edge from `level_m - 0.15` up to the `inset_ring(loop, BANK_STRIP_M)` rim at\n  `rim_m`; the island loop's normals face the water.\n- `foam_band_mesh(polys, level_m, width_m) -> WaterMesh` — per shore loop, the annulus between\n  the shoreline and its water-side offset (`inset_ring` for the exterior, `outset_ring` for a\n  hole) at `level_m + 0.02`, 2 tris per edge, v 0 at the shoreline → 1 at the far edge.\n\n### Inset fallback rule (v0.3.0)\n\n`loop_route_inset` first rejects a request outright when the raw `inset_ring` reflects the\npolygon (edges reversed on a length-weighted majority, or the ring's orientation sign flips):\nthat means the inset is deeper than the polygon's half width — a collapse, not a local fold —\nso no fallback is tried and the result is `.None`. Otherwise, at each ratio\n`1, 0.75, 0.5, 0.25, 0.125, 0.0625, 0.03125` × `inset_m` the offset is cleaned:\n\n1. drop, repeatedly, the first vertex whose two incident edges reverse direction (unit-tangent\n   dot < 0) — the local fold a sharp concave corner makes;\n2. drop, repeatedly, the second vertex of the first pair of properly crossing ring edges, and\n   re-clean reversals after each drop — the bow-tie a neck narrower than 2 × inset makes.\n\nThe first cleaned ring that keeps the exterior's orientation, has ≥ 4 m² area, ≥ 4 m perimeter\nand every vertex inside the polygon wins and its inset is reported.\n\n## Build & test\n\n```bash\nblood check .\ncd tests && BLOOD_TEST_TIMEOUT_MS=60000 BLOOD_NO_VERDICT_CACHE=1 blood test . --release\n```\n\n10 tests. `tests/fixtures/chicago_rings.blood` embeds the Chicago shoreline rings (DuSable\nHarbor, Monroe Harbor, Chicago River, Lake Michigan, Ogden Slip) copied from the app\n`chicago_lake` water fixture so the real-ring tests run without it.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

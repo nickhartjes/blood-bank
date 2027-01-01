@@ -1,0 +1,61 @@
+{
+  "key": "raythurman2386/blood-landnav/packages/landnav-verify",
+  "owner": "raythurman2386",
+  "repo": "blood-landnav",
+  "path": "packages/landnav-verify",
+  "repo_id": 1508179892,
+  "first_party": false,
+  "name": "landnav-verify",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "landnav-build",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../landnav-build",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood geospatial field kit for landnav-maps",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "8e3aef0a58fbf2c1c90710092b2eaa2f689b1c36",
+  "latest_commit": 1798754614,
+  "versions": [],
+  "license": "MIT",
+  "stars": 4,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/landnav-verify/README.md",
+  "readme": "# landnav-verify\n\nPart of the [LandNav Field Kit documentation](../../docs/README.md); subsystem page in\n[`docs/VERIFY.md`](../../docs/VERIFY.md), parity gate in\n[`tools/verify/README.md`](../../tools/verify/README.md).\n\nPure-Blood (`caps: []`) verification, structural summary/diff, command-fixture gate and\n`.rgis` project portabilize for `landnav-maps`.\n\n- `verify.blood`: `audit_project` (every check in `src/verify.rs::audit`, plus Python\n  `scripts/verify_sheets.py`'s extra `raster overlay paths` root-relative existence check),\n  `dem_path_info`, `raster_refs`, `CheckResult`/`format_check`, base64 image decoding + SHA-256\n  for `summarize`, structural diff (`json_eq`, `structural_diff_keys`, `truncate_chars`),\n  fixture helpers (`split_lines`, `commands_match`, `fixture_text`, `unified_diff`) and POSIX\n  path helpers (`lexical_clean`, `relpath_posix`).\n- `portabilize.blood`: `strip_sources`, `portabilize_value`, `portabilize_text` matching\n  `src/build.rs::portabilize` (embedded vectors, dataset `source` → `null`, layer string\n  sources dropped, relief raster path `../data/<area>/dem_wgs84.tif`, absolute overlay rasters\n  relativized, missing overlay path filled from config filename, feature-array `source` fields\n  preserved).\n\nNo filesystem/stdio capability: `landnav-kit` owns reads/writes and passes JSON/text and path\nexistence flags in. The JSON parser in `landnav-build/json.blood` is a direct recursive\nbyte/string parser into the ordered `JValue` DOM (no intermediate `std.json.Value` copy),\npreserving `int`/`uint`/`float`, duplicate-key position rules and Python-compatible compact\nserialization.\n\n## Package API\n\n```blood\nlet checks: Vec<landnav_verify.CheckResult> = landnav_verify.audit_project(\n    project_value, cfg_value, layout_name, crs, scale, project_parent,\n    dem_exists, raster_exists_flags, dem_source_text, data_dir_path)?\n\nlet summary: landnav_build.JValue =\n    landnav_verify.summarize(project_value, Option.Some(layout_name))?\n\nlet portable: landnav_build.JValue =\n    landnav_verify.portabilize_value(project_value, cfg_value, abs_data_dir, abs_output_parent)\n\nlet out_text: str = landnav_verify.portabilize_text(\n    input_json_text, cfg_value, abs_data_dir, abs_output_parent)?\n```\n\n`audit_project` returns the same labels/order/details as Rust `verify.rs`, with\n`raster overlay paths` inserted immediately after `vector layers carry data` (Python order).\nStructure failures return a single failed `project structure` row. `summarize` mirrors\n`verify.rs::summarize`: layer config/count/sorted field names, dataset source/geometry type,\nraster path, layout names and layout elements with `image` replaced by `image_sha256` and\n`source` removed from the first kind payload.\n\n## CLI (`landnav-kit`)\n\n```sh\n# Official-compatible batch audit (official rows pass/fail identically; + raster row)\nlandnav-kit verify --root /mnt/development/landnav-maps [slug...] [--json]\n\n# Single project audit with an explicit area config (or --area <slug>)\nlandnav-kit verify projects/rapa_nui_landnav.rgis \\\n  --config areas/rapa_nui.json --root /mnt/development/landnav-maps --json\n\n# Structural summary JSON (compact; --pretty for Python-spaced one-line JSON)\nlandnav-kit summarize projects/rapa_nui_landnav.rgis [--layout NAME] [--pretty]\n\n# Rewrite/verify a portabilized project (input may be unportabilized or already portable)\nlandnav-kit portabilize in.rgis out.rgis --area rapa_nui \\\n  --root /mnt/development/landnav-maps [--data-dir DIR]\n# or: --config areas/rapa_nui.json instead of --area/--root\n\n# Golden command fixture gate and fixture regeneration\nlandnav-kit verify-pipeline --commands --root /mnt/development/landnav-maps\nlandnav-kit verify-pipeline --area rapa_nui --project out.rgis \\\n  --reference projects/rapa_nui_landnav.rgis --root /mnt/development/landnav-maps\nlandnav-kit fixture rapa_nui --root /mnt/development/landnav-maps --out /tmp/rapa.txt\n```\n\n`verify` exit code is 0 only when every audited (non-prototype) sheet passes; batch unknown\nslugs fail with `error: unknown area slug(s): ...`. Prototype notices are printed during\ncollection before sheet audits, matching `verify.rs::verify_sheets`. `--json` emits one compact\nobject: single `{slug,name,project,checks:[{label,ok,detail}],passed}`; batch\n`{sheets:[...],passed_count,total,passed[,skipped:[...]]}`.\n\n`verify-pipeline --area --project --reference` prints audit rows, then `structural diff vs\n<ref>: identical` or `differ in [...]` with `  key: new=... ref=...` lines (truncated to 160\ncharacters), matching `verify.rs`.\n\n## Parity (36 committed sheets)\n\n- `verify` audit: 36/36 PASS, every official check row (label, PASS/FAIL, detail) equal to\n  `target/release/landnav verify` (788 rows); prototype order equal; extra Python raster row\n  present and passing. Batch wall time ~5.3 s (release).\n- `verify-pipeline --commands`: 36/36 PASS, stdout and exit equal to official binary.\n- `summarize`: 36/36 JSON equal to `scripts/verify_pipeline.py::summarize` (checked with\n  `tools/verify/parity.py`).\n- `portabilize`: byte-idempotent on all 36 committed projects (output bytes equal input).\n- `fixture`: writes byte-identical golden commands for 36/36 areas.\n\nRun the reproducible gate:\n\n```sh\nblood build landnav_kit.main --release --opt 3 -o /tmp/opencode/verify-scratch/landnav-kit-release\npython3 tools/verify/parity.py \\\n  --kit /tmp/opencode/verify-scratch/landnav-kit-release \\\n  --root /mnt/development/landnav-maps\n```\n\n## Performance (largest project: `kansas_city_property.rgis`, 131.7 MiB)\n\nMeasured on this workspace (release, warm filesystem, `/usr/bin/time -f %M`):\n\n| operation | wall | peak RSS |\n|---|---:|---:|\n| direct JSON parse alone | ~0.9–1.1 s | ~1.2 GiB |\n| `verify kansas_city` | ~1.2 s | ~1178 MiB |\n| `summarize` (parse + summary) | ~1.6 s | ~1473 MiB |\n| `portabilize` (parse + transform + compact dump) | ~1.8 s | ~1499 MiB |\n| full `verify` batch (36 sheets) | ~5.3 s | process peak dominated by 131.7 MiB sheet |\n\nThe direct parser replaced the previous `std.json.Value` two-pass parse (`~1.9–2.1 s`,\n`~2.3 GiB` RSS on this file) and round-trips the file byte-exactly through\n`py_json_dumps(..., false)`.\n\n## Tests\n\n`landnav_verify_tests.blood` (12 tests) covers the passing minimal project, synthetic broken projects for\neach audit check (frame/grid/measured/MGRS/edges/CRS/GZD/hillshade/picture/grid-box/G-M/datum,\nvector source + data, packaged DEM/absolute/wrong name, raster overlay, legend/exclude/spot/\nclass labels, sidebar panel/content/legend-inside/ladder exclusion, detail/full profile,\ncorners, ticks, white-label/client imprint, Copernicus notice + family error, structure errors),\n`summarize` (fields order, counts, image SHA-256, errors), `json_eq`/structural diff/truncate/\nunified diff/line splitting/fixture text, `relpath_posix`/`lexical_clean`, and portabilize\n(source stripping, feature preservation, raster relativization/fallback, missing relief raster\ninsertion, idempotence, invalid JSON). `landnav-kit/kit_tests.blood` covers CLI parsing for the\nnew commands.\n\n## Limitations\n\n- `materialize` (embedded vectors → GeoJSON/GeoPackage) lives outside this package in\n  `landnav-kit materialize` + pure `landnav-ingest` (validated by `tools/parity/materialize.py`).\n- Error detail strings for malformed JSON/project decode use Blood messages (`invalid JSON`,\n  `invalid UTF-8`, I/O kind) rather than serde_json line/column text; valid projects and\n  structure messages match.\n- Two-digit grid-ladder detection matches ASCII `0-9` only (official regex accepts Unicode\n  decimal digits; no committed sheet uses non-ASCII digit text).\n- Base64 image decoding accepts canonical standard padded and unpadded forms (matching the\n  standard/no-pad fallback used by `verify.rs`); error text is generic.\n- `portabilize` computes relative raster paths from the output file's parent (the official\n  in-place build passes the saved project path); for an in-place or projects-dir output it is\n  byte-identical to official, and synthetic paths are covered by tests.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "raythurman2386/blood-landnav/packages/landnav-kit"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "key": "duozokker/hermes-agent-blood/packages/platforms/webhook",
+  "owner": "duozokker",
+  "repo": "hermes-agent-blood",
+  "path": "packages/platforms/webhook",
+  "repo_id": 1519245805,
+  "first_party": false,
+  "name": "hermes.platforms.webhook",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Env",
+    "Clock",
+    "Random",
+    "Net",
+    "Process",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "hermes.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Env",
+        "Clock",
+        "Random"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "hermes.platforms.kit",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Env",
+        "Clock",
+        "Random",
+        "Net",
+        "Process",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "jwt",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Unofficial rewrite of Hermes Agent (Nous Research) in Blood. One native binary. Work in progress.",
+  "topics": [
+    "ai-agent",
+    "blood",
+    "cli",
+    "hermes-agent",
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "a203ae7559c1b6270dc4334a2d4f71de33094dde",
+  "latest_commit": 1798806240,
+  "versions": [
+    "v0.2.0-blood",
+    "v0.1.1-blood",
+    "v0.1.0-blood"
+  ],
+  "license": null,
+  "stars": 47,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/platforms/webhook/README.md",
+  "readme": "# Webhook channels\n\nProvide one scope per account. Load the adapter config with its profile's\n`hermes.core.Settings` and `std.sys.Env`. Keep `kit.Inbox.Queue`,\n`webhook.State.Local` and `webhook.State.Persistent(receipts_path)` alive\nacross reconnects, in that order. Use a separate private receipt file per\naccount. Local state keeps the last 5,000 IDs for six minutes. The persistent\nlayer adds the kit's one-day receipt history. A disk failure sets\n`State.read(\"receipts_error\")` and leaves only the in-memory guarantee.\n\nSupply the host clock, network, poller, filesystem and randomness, plus\n`http.Client`. The app provides `std.Log.Null` with `ChannelWarnings` for\nchannel diagnostics. Cloud uses `std.sys.Process` for local MP3 voice notes.\nIt locates FFmpeg on the host and falls back to audio when unavailable. Use a single-hop client that denies private addresses for\nvendor APIs and attachment downloads. Scope any required LAN access to the\nconfigured BlueBubbles server. No product layer terminates TLS.\n\n| Layer | Listener | Additional wiring |\n| --- | --- | --- |\n| `whatsapp_cloud.WhatsAppCloud(whatsapp_cloud.load())` | `8090/whatsapp/webhook` | Set the verify token and app secret. Cloud reserves space for the configured prefix without prepending it. A button press gets a new confirmation. Meta cannot edit the prompt. |\n| `line.Line(line.load())` | `8646/line/webhook` | Reserve one listener per channel token. Supply `line.Postbacks.allowed(source)` from the current profile authorization check, or `line.Postbacks.Deny` without a gateway. Call `line.send_interim` for progress, `line.interrupt` on cancellation. Proxy `/line/media/` for outbound files. |\n| `bluebubbles.BlueBubbles(bluebubbles.load())` | `8645/bluebubbles-webhook` | Preserve the derived password query or authentication header. Use a fixed callback port. |\n| `teams.Teams(teams.load())` | `3978/api/messages` | Supply `webhook.Rsa`, `hermes.net.Targets` and `hermes.core.Front`. Use `teams.ask_approval` with the requester's AAD ID, session and request IDs. Resolve through `Adapter.settle` or call `teams.expire_approval` on timeout. |\n| `teams.Graph(teams.load_graph())` | `8646/msgraph/webhook` | Check `enabled` first. Change `MSGRAPH_WEBHOOK_PORT` when LINE uses 8646. Supply `teams.GraphPeer` for source addresses and `teams.GraphSink` for plugin selection and durable scheduling. |\n| `google_chat.GoogleChat(google_chat.load())` | `/api/platforms/google_chat/events` on an ephemeral port or Pub/Sub | Supply `webhook.Rsa` and `google_chat.Credentials`. See [Google Chat](../google_chat/README.md) for user OAuth. Call `finish_typing` on abandoned turns. |\n\nA listener binds 127.0.0.1 unless the channel's host setting names another\naddress: `WHATSAPP_CLOUD_WEBHOOK_HOST`, `TEAMS_HOST`, `LINE_HOST`,\n`BLUEBUBBLES_WEBHOOK_HOST`, or `host` for Graph. An address others can reach\nneeds the channel's secret, and Graph also its source networks; without them\nthe adapter refuses to start and says why. Only IPv4 is supported.\n\nFork `kit.Adapter.listen()`, consume `kit.InboxReader.next`, send with\n`kit.deliver`, then call `kit.Adapter.stop()` and join the listener.\nAfter `Connected`, `State.port()` gives the bound loopback port. Proxy\nonly the intended routes. Preserve raw request bodies and signature headers.\nEnforce external source CIDRs on the proxy. Graph checks the immediate peer\nof its IPv4 loopback listener against `MSGRAPH_WEBHOOK_ALLOWED_SOURCE_CIDRS`.\nThe host implements `teams.GraphPeer.address(fd)` with Blood's\n`std.os.peer_addr(fd)` in host byte order. Unknown or excluded peers are\ndisconnected before HTTP parsing. Do not derive a peer from forwarded headers.\nMounting `GraphRoutes` on another listener requires the same check there.\nGraph resource patterns match whole path segments even with a trailing\nasterisk. Both listeners reject literal and encoded dot segments before\nmatching. Never fetch the notification resource as a URL.\n\nProvide `hermes.net.GuardedLookup(false)` over DNS before building the Teams\nHTTP reactor. Teams wraps inbound file and summary requests in `hermes.net.Guarded`\nto recheck each redirect. Use `teams.standalone(config, chat, text)` for a\nsingle text activity without a listener. The Python senders read local files\nwithout a size limit. Here Teams inline files are capped at 25 MiB and\nBlueBubbles uploads at 100 MiB. Both use bounded no-follow reads.\n\nTeams and Google use `jwt.verify_with` and a pinned issuer/key endpoint.\nThe host supplies the RS256 public-key operation through\n`webhook.Rsa.verify_sha256`. The test implementation shows the interface.\nGoogle's bot access token is independent of the desktop OAuth client.\nThe application must load or refresh service-account credentials per profile.\n\n`GraphSink.Queue` sends accepted events to the kit inbox. A plugin-aware\nsink returns `Scheduled` after admission, `Retry` if admission failed, or\n`Unbound` for a selected but unloaded pipeline. The last case calls\n`warn_unbound` once and never enters the inbox. Use `teams.write_summary`\nwith `teams.delivery()` for outbound summaries. Graph sends its shared\nsecret inside every JSON notification. The handler reads the envelope,\nchecks each proof before routing and strips the proof from event content.\nMissing subscription expiration is malformed. Expired and repeated events\nare acknowledged without dispatch (202 for Graph, 200 elsewhere). Other\nchannels allow five minutes of age and one minute of future skew. Google\nrelay and add-on envelopes may omit timestamps. The bearer and receipt\nchecks still apply.\n\n## Setup and detached delivery\n\nThe host calls `setup()` in each adapter and `webhook.setup(home)` for\ngeneric webhooks. Persist the returned environment map in the selected\nprofile only on success. Supply `hermes.core.Front` and `std.sys.Env`.\nCloud also needs `std.sys.Random` and `std.sys.Stdio` to generate and show\nthe operator the verification token. As upstream, the Cloud wizard accepts\n13–20 digits for the phone number ID despite the 13–18 digit hint.\n\n`line.load()` resolves the channel lock directory from\n`HERMES_GATEWAY_LOCK_DIR` or the user's XDG state directory. Set `lock_dir`\nwhen constructing a config directly. Keep each token locked until disconnect.\nUse `line.standalone(config, chat, message, attachment_count)` for a push.\n`bluebubbles.standalone(config, chat, text)` probes the server and sends\nwithout replacing a running gateway's webhook. Use `whatsapp_cloud.send_sticker`\nfor an explicit sticker upload.\n\n## What remains open\n\nThe platform checklist tracks full rows. Some rows below have partial\nimplementations. Loopback coverage does not establish production delivery.\n\n| PLT rows | Remaining work or missing proof |\n| --- | --- |\n| 420 | LINE profile-prefixed ingress needs shared routing. |\n| 427 | BlueBubbles spoken wake-up requires profile-scoped speech recognition. |\n| 396–397 | Blood needs no Python SDK. Teams SDK-specific failure and admission limits under load remain unproved. |\n| 492 | The gateway can durably queue Graph events and handle an unbound pipeline. Selection of a loaded plugin scheduler remains open. |\n| 377, 386 | Google application default credentials and distinct credential errors remain open. The kit owns outbound backoff. |\n| 392–393 | Google Chat CLI file setup and debug-log redaction. |\n\nThe kit's final-edit rule takes precedence for Google Chat. A draft PATCH\ncan be truncated with an ellipsis. A final answer is split to preserve all\ntext. WhatsApp's contract test asserts the separate confirmation explicitly.\nAll other adapters must return an empty contract error list.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "duozokker/hermes-agent-blood/app",
+    "duozokker/hermes-agent-blood/packages/platforms/a2a",
+    "duozokker/hermes-agent-blood/packages/platforms/bluebubbles",
+    "duozokker/hermes-agent-blood/packages/platforms/google_chat",
+    "duozokker/hermes-agent-blood/packages/platforms/line",
+    "duozokker/hermes-agent-blood/packages/platforms/teams",
+    "duozokker/hermes-agent-blood/packages/platforms/whatsapp_cloud"
+  ],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

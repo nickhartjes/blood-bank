@@ -1,0 +1,37 @@
+{
+  "key": "zingzy/blood-fec",
+  "owner": "Zingzy",
+  "repo": "blood-fec",
+  "path": "",
+  "repo_id": 1519364684,
+  "first_party": false,
+  "name": "blood_fec",
+  "version": "0.1.0",
+  "toolchain": "0.0.28",
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure Blood (caps: []) GF(2^8) Cauchy MDS FEC, burst-aware adaptive controller, and zero-import WASM32 codec",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "25939d090be358039ca8d4e57f862966ec5ef0fa",
+  "latest_commit": 1798715081,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-fec\n\nPure `caps: []` forward error correction in Blood `v0.0.28`, with zero dependencies and a zero-import `wasm32-unknown-unknown` build. Extracted from [rhage](https://github.com/Zingzy/rhage).\n\n## Modules\n\n- `src/block_cauchy.blood`: GF(2^8) (`0x11d`) Cauchy MDS block codec with SIMD `u8x16` nibble tables, row-0 XOR fast path, stack-only Gauss-Jordan inversion (`@budget(max_heap_allocs: 0)`), and limits `k + m <= 32`, `m <= 16`.\n- `src/packetizer.blood`: Single-block and multi-block (up to 16 blocks) `0x53` shard packetizer sized for `<= 1150`-byte UDP and QUIC datagrams, paired with `StripeReassembler` (bounded to 32 inflight frames, wrapping `u32` stale-frame pruning, and raw `0x06` passthrough).\n- `src/adaptive.blood`: Gilbert-Elliott burst-aware `AdaptiveFecController` (64-frame sliding window, 1-frame loss attack, 30-clean-frame exponential decay across `Clean`, `Mild`, and `Bursty` regimes), `interleave_shards` across blocks, `plan_shard_schedule` transmit pacing, and `AdaptivePlayoutPacer` receiver dejitter smoother.\n- `src/wasm_abi.blood`: C and WASM32 ABI exports (`blood_cauchy_encode_parity`, `blood_cauchy_recover`, plus `pulse_cauchy_encode_parity` and `pulse_cauchy_recover` aliases).\n- `src/fec_tests.blood`: Unit, burst-loss, boundary, and zero-allocation tests.\n\n## Quickstart\n\nAdd `blood_fec` to a Blood package:\n\n```sh\nblood pkg add github:Zingzy/blood-fec@v0.1.0 --allow-ffi\n```\n\nOr declare it in `package.blood`:\n\n```blood\nDep {\n    name: \"blood_fec\"\n    source: .Git { url: \"https://github.com/Zingzy/blood-fec\", tag: \"v0.1.0\" }\n    caps: []\n    allow_ffi: true\n}\n```\n\nEncode and recover a frame across bursty loss:\n\n```blood\nnamespace example\n\npub fn roundtrip(frame: [u8]) -> Option<Vec<u8>> fails { blood_fec.FecError } {\n    let ctrl: blood_fec.AdaptiveFecController = blood_fec.AdaptiveFecController.new(\n        blood_fec.default_adaptive_fec_config(),\n    )\n    ctrl.record_nack(1u32, 10i32, 2i32, 2i32, 25.0f64)\n    let encoded: blood_fec.EncodedAdaptiveFrame = ctrl.encode_frame_interleaved(\n        frame,\n        1u32,\n        1u32,\n        .Idr,\n    )?\n\n    let reasm: blood_fec.StripeReassembler = blood_fec.StripeReassembler.new()\n    for i in 0u64..encoded.packets.len() {\n        if i == 1u64 || i == 2u64 { continue }\n        if reasm.ingest(encoded.packets[i].view_of())? is .Some(out) {\n            return .Some(out.data)\n        }\n    }\n    .None\n}\n```\n\n## Testing and verification\n\nRequires Blood `v0.0.28`. For the WASM32 build, install `clang`, `lld`, and Node 22+.\n\n```sh\nblood check --all-errors\nblood lint\nblood test\n```\n\n## WASM32 build\n\nCompile to a standalone 14,408-byte `wasm32-unknown-unknown` module with zero host imports:\n\n```sh\nmkdir -p dist\nblood build --emit cdylib --target wasm32-unknown-unknown --release -o dist/blood-fec.wasm\nnode verify_wasm.mjs\n```\n\nExported functions:\n\n- `blood_alloc(size, align) -> ptr` and `blood_free(ptr, size)`\n- `blood_cauchy_encode_parity(data_ptr, data_len, k, m, out_ptr, out_len) -> i64`\n- `blood_cauchy_recover(shards_ptr, shards_len, present_mask, shard_len, k, m, out_ptr, out_len) -> i64`\n- `pulse_cauchy_encode_parity` and `pulse_cauchy_recover` compatibility aliases\n\nReturn codes are bytes written on success, or negative values on error (`-1` truncated, `-2` rank deficient, `-3` buffer too small, `-4` invalid window).\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

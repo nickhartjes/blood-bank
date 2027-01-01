@@ -1,0 +1,44 @@
+{
+  "key": "kostyk348/bmuse",
+  "owner": "kostyk348",
+  "repo": "bmuse",
+  "path": "",
+  "repo_id": 1519592822,
+  "first_party": false,
+  "name": "bmuse",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bmuse.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Lost Tech Museum static site generator in Blood: data/*.json -> HTML + search index, zero Python, zero dependencies",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cli",
+    "museum",
+    "search",
+    "static-site-generator"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1966cbbe15bf439f26bcb89e104bee35e85a812e",
+  "latest_commit": 1798735487,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\"docs/icon.svg\" width=\"88\" height=\"88\" alt=\"bmuse icon\"></p>\n\n<p align=\"center\"><img src=\"docs/banner.svg\" alt=\"bmuse\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/badge-blood.svg\" alt=\"Blood 0.0.28\"> <img src=\"docs/badge-version.svg\" alt=\"version 0.1.0\"> <img src=\"docs/badge-license.svg\" alt=\"MIT\"> <img src=\"docs/badge-deps.svg\" alt=\"std only\"> <img src=\"docs/badge-tests.svg\" alt=\"tests green\"></p>\n\n# bmuse\n\n**Lost Tech Museum static site generator in Blood — data/*.json → HTML + search index. Zero Python, zero dependencies (std only).**\n\n`bmuse` is a single native binary (Blood 0.0.28) that reads the museum archive (`data/*.json`) and builds a complete static site: a hub page, one page per digest with every entry anchored at `#c-<id>`, and a search page with a prebuilt JSON index. It replaces the Python site build (`scripts/build.py` + `scripts/machine.py`) for the digest pages.\n\n## Demo\n\n<p align=\"center\"><img src=\"docs/demo.svg\" alt=\"bmuse terminal demo\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/flow.svg\" alt=\"bmuse pipeline\" width=\"100%\"></p>\n\n## Build\n\n```sh\nblood check .\nblood test\nblood build bmuse.main -o target/bmuse\n```\n\nNo dependencies: `package.blood` declares none — only Blood's `std` (`std.json`, `std.sys.Fs`, `std.text`).\n\n## Usage\n\n```sh\nbmuse build  [--museum DIR] [--out DIR] [--repo OWNER/NAME]    # generate the static site (default out: ./site)\nbmuse search QUERY [--museum DIR] [--digest SLUG] [--limit N]  # full-text search over the archive\nbmuse check  [--museum DIR]                                    # validate data/*.json\nbmuse help | --version\n```\n\n`--museum` defaults to `$MUSEUM_DIR`, else `~/.hermes/profiles/libraressa/workspace/lost-tech-museum`.\n\nOutput of `build`:\n\n| File | Content |\n| --- | --- |\n| `index.html` | hub: archive totals + one card per digest (title, subtitle, entries, pitches, date) |\n| `digests/<slug>/index.html` | digest page: pitches («Что вернуть»), then every entry as `<article class=\"card\" id=\"c-<id>\">` with what / why / death / now / pitch / quote / sources |\n| `search.html` | static search page (fetches `search.json`, filters client-side, links to `digests/<slug>/index.html#c-<id>`) |\n| `search.json` | `[{d, t, id, n, x, u}]` — digest slug/title, entry id/name, searchable text, relative URL |\n\n### Real output\n\n```sh\n$ bmuse check\nok: 3 digests, 83 entries, 0 problems\n\n$ bmuse build --out /tmp/bmuse-site\nbuilt 6 files, 83 entries -> /tmp/bmuse-site\n\n$ bmuse search multicast --limit 2\nipmulticast — IP multicast и MBone — групповая доставка [rfc-graveyard] (score 7, match: name)\n  IP multicast и MBone — групповая доставка\nrsvp — RSVP / IntServ — резервирование на каждый поток [rfc-graveyard] (score 2, match: why)\n  …ает получатель, а не отправитель — верная модель и для multicast, и для оплаты трафика.\n\n$ bmuse search \"документ\" --limit 2\npdf-translate — pdf-translate [portfolio-review] (score 6, match: why)\n  Ключевая проблема машинного перевода документов — не текст, а вёрстка: чертежи и техдокументация расползают…\ndoc-generator — doc-generator [portfolio-review] (score 4, match: what)\n  Офлайн-генератор официальных документов: исходящие письма, служебные записки и бланки по ГОСТ Р 7.0.97–2025 — ав…\n```\n\nThe build is deterministic: two runs over the same data produce byte-identical output (`diff -r` in `scripts/smoke.sh`), so it can run in CI without noise.\n\n## How it works\n\n```\nbmuse (one binary, std only)\n  ├─ data.blood    Entry/Digest/Src/Pitch as @derive(std.Json) structs; load_museum (data/*.json,\n  │                audit files skipped), validate (required fields, duplicate ids), search\n  │                (name 3, what/why/pitch/nature/missing 2, death/now/years/id/cluster 1; UTF-8-safe snippets)\n  ├─ render.blood  html_escape, Markdown subset (`code`, **bold**, paragraphs), built-in templates\n  │                (CSS inline), render_index / render_digest / render_search_page / search_json\n  └─ main.blood    build | search | check | help\n```\n\n- **Data is typed**: `@derive(std.Json)` decodes `data/*.json` into `Digest { slug, title, subtitle, generated, pitches, entries }`; entry fields cover both digest kinds (lost ideas: `what/why/death/now/pitch/quote`; portfolio: `value/ready/nature/missing/state/cluster/stars`); unknown fields are ignored, missing `Vec`/`Option` keys default to empty.\n- **Markdown**: the data currently contains plain text; the renderer supports paragraphs, `` `code` `` and `**bold**` and escapes HTML. Headings, lists, tables, links are not rendered (no entry in the archive uses them).\n- **Search index** is built at generation time; `search.html` is a 40-line vanilla JS page with no dependencies, works from any static server (or `file://` only if the browser allows `fetch` of local JSON — use a static server).\n\n## Limits and boundaries\n\n- This generator builds the **digest site** (hub, digest pages, search). It does not yet generate what `scripts/build.py` + `machine.py` also produce: `en/` translations, `stacks/` pages, `provenance/`, `docs/`, `feed.xml`, `sitemap.xml`, `robots.txt`, `api/entries.{json,csv}`, `museum.bib`. Those stay in the Python scripts until ported; `bmuse` does not overwrite them.\n- `bmuse` does not fetch or verify external links or quotes (that is `audit_links.py` / `quotes.py` work).\n- The hub lede and templates are built in (Russian UI); there is no template override yet.\n- 10 unit tests (`blood test`) + `scripts/smoke.sh` against the real museum checkout (check, build, anchors, search, deterministic rebuild, broken archive rejected).\n\n## Provenance\n\nGrew from the Lost Tech Museum archive (`kostyk348/lost-tech-museum`, data by Archivessa) and the standing rule of this workspace: no Python in the pipeline — a static site generator in Blood that turns the same `data/*.json` into pages without a runtime.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

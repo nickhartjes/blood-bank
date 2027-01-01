@@ -1,0 +1,77 @@
+{
+  "key": "bharathvaj-ganesan/stinger/packages/ai",
+  "owner": "bharathvaj-ganesan",
+  "repo": "stinger",
+  "path": "packages/ai",
+  "repo_id": 1520085116,
+  "first_party": false,
+  "name": "stinger.ai",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Web Framework for building fast web apps in🩸",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1e02b80c3954c85a420b295077f238fa0bbabd95",
+  "latest_commit": 1798804451,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/ai/README.md",
+  "readme": "# stinger.ai\n\nLanguage models from Blood: Anthropic, OpenAI, Gemini, any OpenAI-compatible endpoint, Cloudflare AI Gateway and\ntiny-ai-gateway, through `http.Client`. No database and no Node library.\n\n```blood\nlet account = stinger.ai.Account.new(.Anthropic, key)\nlet model = stinger.ai.Model.new(account, \"claude-sonnet-5-6\")\n\nlet text = stinger.ai.complete(model, \"Translate 'hello' to French.\")?\n```\n\nEverything asks the service `stinger.ai.Models`. A function that uses a model declares\n`needs { stinger.ai.Models } fails { stinger.ai.Failure }`, and the app provides it once:\n\n```blood\nprovide { std.sys.Host, std.tasks.PoolTasks } { provide {\n    tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Live, stinger.ai.Models.Live,\n} { ... } }\n```\n\n`Models.Live` needs `http.Client`, `std.sys.Clock` and `std.sys.Random`, and nothing else, so that a runtime with a\n`fetch` of its own can stand in. This package never provides TLS. Use `http.Client.Live` or `http.Client.Reactor`:\n`http.ClientFetch` holds an answer back until it is complete. Both refuse plain HTTP and private addresses. Keep it that way\nwhen users can type an address, and use `http.Client.Reactor` with `allow_http` and `allow_private_ips` for an Ollama or a\ntiny-ai-gateway of your own.\n\n## Accounts\n\n| Kind | API | Address when `base_url` is empty |\n| --- | --- | --- |\n| `Anthropic` | Messages | `https://api.anthropic.com` |\n| `OpenaiChat` | Chat Completions, for any compatible endpoint | `https://api.openai.com/v1` |\n| `OpenaiResponses` | Responses | `https://api.openai.com/v1` |\n| `Gemini` | Generative AI | Google's `v1beta` |\n| `CloudflareAiGateway` | By model, see `Settings` | `https://gateway.ai.cloudflare.com` |\n| `TinyAiGateway` | Messages for Claude, else Chat Completions | none |\n\nAn `Account` is a value: build it from settings, or from a row of your own when the owner manages several. Its key is a\n`std.Redacted`, which is never shown, and it is taken out of an error that repeats it. OpenAI repeats a few of its characters,\nwhich stay. `gateway_account`\npicks the gateway that an app's environment names. An account without a key sends no authentication header.\n\nOn Cloudflare only the gateway's own token is sent, so keep the providers' keys there. `anthropic/claude-...` goes to\nAnthropic's API, `gpt-...` to Responses, `custom-name/model` to a custom provider and everything else to the gateway's\nChat Completions.\n\n## Asking\n\n`reply` takes a whole conversation:\n\n```blood\nlet request = stinger.ai.Request {\n    system: \"Be brief.\",\n    messages: [.User { parts: [.Text { text: \"What is this?\" }, stinger.ai.Part.file(\"application/pdf\", bytes)] }],\n    effort: .Some(.High),\n    cache_key: conversation_id,\n}\nlet reply = stinger.ai.reply(model, request)?\nrequest.messages.push(reply.message())\n```\n\n`Message` is plain JSON, so a conversation can be stored and continued later, by another model too. A model gets its own\nthoughts back, and no other model does.\n\n`stream` gives out the pieces while they arrive. Return false to stop:\n\n```blood\nlet reply = stinger.ai.stream(model, request, |event| {\n    if event is .Text { delta } { send(delta) }\n    true\n})?\n```\n\nTools are described by a type, and called by you:\n\n```blood\n/// Where to look.\n@derive(std.Json, std.JsonSchema)\nstruct Place { city: str }\n\nlet request = stinger.ai.Request { tools: [stinger.ai.Tool.new<Place>(\"weather\", \"Looks up the weather\")], ..request }\nfor call in reply.calls() { results.push(call.result(weather(call.args<Place>()?.city))) }\nrequest.messages.push(.Tools { results })\n```\n\n`object` answers with a struct. Comments on its fields reach the model:\n\n```blood\nlet person = stinger.ai.object<Person>(model, stinger.ai.Request.ask(\"John Doe is a 30-year-old engineer.\"))?\n```\n\nThe model is made to answer through a tool where it allows that. An answer that does not fit is sent back once with what\nis wrong with it (`repairs`), and then fails with `InvalidOutput`. A prompt that is used in several places is a function.\n\n`embed` needs an OpenAI-style account or a gateway.\n\n## What goes wrong\n\n`Failure.kind` is for the program and `Failure.reason` for the owner: `Billing`, `Authentication`, `UnknownModel`,\n`RateLimited` (with `retry_after_ms`), `Overloaded`, `Network`, `TimedOut`, `Cancelled`, `Unreadable`, `TooLong`, `Refused`,\n`InvalidOutput` and `Rejected`. Do not show a reason to a stranger.\n\n`RateLimited`, `Overloaded` and `Network` are tried again, three times in all, waiting as long as the provider asks or half a\nsecond, then one. Nothing is repeated once a piece of a stream was given out. `Request.limits` sets the attempts, the time\nfor the whole call (ten minutes) and the longest silence (three). Cancelling the task ends the call and closes the\nconnection. An answer may weigh 64 MB, and one event of a stream 1 MB, which is `http.SseParser`'s limit.\n\n`with_fallback` asks models in order, on any accounts:\n\n```blood\nlet answer = stinger.ai.with_fallback([claude, backup], |model| try stinger.ai.object<Person>(model, request))?\n```\n\nThe next model is asked when the provider failed or the model cannot read a file. A wrong request, a refusal, a prompt that\nis too long or an unusable answer ends it at the first model. Log `answer.failures`: some last until the owner acts\n(`kind.needs_owner()`).\n\n## Files\n\nImages go to every model that reads them. PDFs go to Claude, Gemini, and GPT on OpenAI's own API. A file that the model\nwould not read fails with `Unreadable` before anything is sent. Say what you know better in the model:\n`Model { pdfs: .Some(true), ..model }`.\n\n## Facts about models\n\n`model.facts()` says how much a model holds, what it reads and how it thinks. The facts are in `catalog_data.blood`, which\n`update-catalog.sh` writes from [models.dev](https://models.dev) with the day it was read. Run it by hand and review the\ndiff. A model that is not there gets careful guesses, and no thinking unless it is Claude.\n\n`list_models` asks an account for its models, `detect` finds out what answers at an address, `templates` starts a form\nfor a new account, and `check` asks a model for one word. They need `http.Client` themselves, except `check`.\n\n## Accounts and models that an owner sets up\n\nAn app whose owner manages several accounts stores `AccountRow`, `ModelRow` and the model chosen for each role, all in one\n`ModelConfig`, which is plain JSON. Keys are stored elsewhere. `ModelCatalog` answers which model does which job:\n\n```blood\nlet roles = [\n    stinger.ai.RoleSpec { name: \"assistant\", fallback: [.First { need: .Chat }] },\n    stinger.ai.RoleSpec { name: \"title\", fallback: [.Context { name: \"bot\" }, .Role { role: \"assistant\" }] },\n    stinger.ai.RoleSpec { name: \"vision\", accepts: [.Vision], fallback: [.First { need: .Vision }] },\n]\nlet catalog = stinger.ai.ModelCatalog.new(config, roles)\nif catalog.for_role(\"title\", [(\"bot\", bot_model)]) is .Some(found) {\n    let model = catalog.model(found.model.id, |account| key_of(account))\n}\n```\n\nA model chosen for a role wins when it can be used. Otherwise its fallbacks are tried in order: the `First` model that is\ngood enough, one the caller names (`Context`), the `Setting` of another role, or whatever another `Role` comes to. An account\nwith `via` goes through a Cloudflare AI Gateway account and uses its key.\n\nAn app adds a kind of its own as a `KindSpec`, with an address and limits, and passes it to `ModelCatalog.new`.\n\nA prompt with a type going in and another coming out is a function that calls `object`:\n\n```blood\nfn extract_person(model: stinger.ai.Model, about: str) -> Person needs { stinger.ai.Models } fails { stinger.ai.Failure } {\n    stinger.ai.object<Person>(model, stinger.ai.Request { system: \"Extract the person.\", ..stinger.ai.Request.ask(about) })?\n}\n```\n\n## Classifiers\n\n`classify` puts questions to a classifier on Workers AI (`CLASSIFIERS`) and gets probabilities back. It needs a\n`CloudflareAiGateway` account whose token may also run Workers AI:\n\n```blood\nlet verdict = stinger.ai.classify(model, stinger.ai.Case {\n    state: message, questions: [(\"spam\", .YesNo { instructions: \"Is it spam?\", yes: \"It sells.\", no: \"It does not.\" })],\n})?\n```\n\n## A gateway on the tailnet\n\n`gateway_account_or_tailnet(env)` looks for a tiny-ai-gateway on the machine's own tailnet when the environment names no\ngateway, and uses one that wants no key. It asks the Tailscale CLI, and trusts only names of this tailnet at Tailscale\naddresses. It needs `std.sys.Process`, `http.HostLookup` and an `http.Client` that allows plain HTTP and private addresses.\nUse such a client only when no user can type an address. Between that check and a request the name is looked up again.\n\n## Tests of an app\n\n`Models.Scripted` answers without HTTP and remembers what it was asked:\n\n```blood\nprovide { stinger.ai.Models.Scripted([stinger.ai.Answered.object(Person { name: \"Jo\", age: 28 }), .Text { text: \"Hi\" }]) } {\n    ...\n    assert stinger.ai.Script.sent()[0].request.system.contains(\"Jo\")\n}\n```\n\n## Not verified against real providers\n\nThere were no keys. With a made-up one, all four APIs answered over TLS on 2027-01-01 that access is refused, and\nOpenRouter's list of models was read. The streams in the tests follow the providers' documentation and the behavior of pi-ai. Check with a\nreal key:\n\n- each kind: one answer, one stream, one tool call with a second turn, one image and one PDF;\n- thinking: Claude with a budget (Haiku 4.5) and with a level, GPT on Responses with its reasoning sent back, Gemini 3 and\n  later with the signature of a call, and Gemini after a turn of another model, whose calls have no signature;\n- `cache_read` above 0 on the second request;\n- `object` with a type that has optional fields and enums, on each API: providers take different parts of JSON Schema;\n- Cloudflare's three routes, and tiny-ai-gateway with and without a key;\n- an unknown model and an empty account on each;\n- a classifier of each family, and a gateway found on a real tailnet.\n\n## Credits\n\nThe behavior and much of the knowledge about providers is adapted from two MIT licensed projects, under the terms in this\nrepository's `LICENSE`:\n\n- [Groot](https://github.com/AshikNesin/groot), Copyright (c) Ashik Nesin\n- [pi-ai](https://github.com/earendil-works/pi), Copyright (c) 2026 Earendil Inc.\n\nThe facts about models come from [models.dev](https://github.com/anomalyco/models.dev), also MIT licensed.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

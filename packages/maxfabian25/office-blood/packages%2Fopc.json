@@ -1,0 +1,63 @@
+{
+  "key": "maxfabian25/office-blood/packages/opc",
+  "owner": "MaxFabian25",
+  "repo": "office-blood",
+  "path": "packages/opc",
+  "repo_id": 1520140969,
+  "first_party": false,
+  "name": "opc",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "xml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Read, change and write Excel and PowerPoint files in Blood and TypeScript, and keep everything else byte for byte",
+  "topics": [
+    "blood",
+    "effect",
+    "excel",
+    "ooxml",
+    "powerpoint",
+    "pptx",
+    "wasm",
+    "xlsx"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1bb6b844bb69dbcf8435efdc784204ebc60535e0",
+  "latest_commit": 1798803445,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/opc/README.md",
+  "readme": "# opc\n\nReads and changes the files of Office: `.xlsx`, `.pptx`, `.docx` and their relatives. Such a file is a ZIP archive of parts, most of them XML, with a list of their types and relations between them. The standard calls this the Open Packaging Conventions.\n\nThis package knows nothing about cells or slides. It is the base for packages that do.\n\n```blood\n/// The names of the sheets of a workbook, in their order.\nfn sheet_names(move file: Vec<u8>) -> Vec<str> fails { opc.Refused } {\n    let package = opc.Package.open(move file, opc.Limits {})?\n    let spaces = opc.Spaces.new()\n    let main = spaces.add(\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\")\n    let cursor = package.cursor(package.main_part()?, spaces)?\n    let names: Vec<str> = []\n    loop {\n        match cursor.next()? {\n            .Open { space, .. } => if space == main && cursor.name_is(\"sheet\") { names.push(cursor.attribute(\"name\") ?? \"\") },\n            .Text { .. } | .Close { .. } => {},\n            .End => return names,\n        }\n    }\n}\n```\n\n## What it gives you\n\n| Task                        | Start with                                                                                           |\n| --------------------------- | ---------------------------------------------------------------------------------------------------- |\n| Open and check a file       | `Package.open`, with `Limits`                                                                        |\n| Find a part                 | `Package.main_part`, `Package.relations`, `Package.parts`, `Package.content_type`                    |\n| Read a part                 | `Package.bytes` for all of it, `Package.xml` for its text in UTF-8, `Package.cursor` for its tags    |\n| Find your way in a part     | `Package.tree` or `Change.tree`, then `Tree.child`, `Tree.follow`, `Tree.attribute` and `Tree.text`  |\n| Change some of its XML      | `Cuts.new`, then `remove`, `append`, `replace` and `set_attribute`, and `Cuts.apply` for the result  |\n| Change a file               | `Change.of`, then `replace`, `add`, `remove`, `relate`, `relate_once`, `unrelate` and `finish`       |\n| Take away many at once      | `Change.remove_all` and `Change.unrelate_all`                                                        |\n| Say what you changed        | `Change.finish_with_names`, which gives the file and the names of the parts that are different in it |\n| Copy a part                 | `Change.free_name`, `packed`, `content_type`, `add_packed` and `copy_relations`                      |\n| Give a part another type    | `Change.retype`, as when a template becomes a presentation                                           |\n| Read what you changed       | `Change.bytes`, `Change.xml`, `Change.relations`, and `Change.before` for the old file               |\n| Write a new one             | `Change.fresh` or `Change.fresh_within`, and then the same                                           |\n| Reserve room for later      | `Change.reserve` and `most_packed`                                                                   |\n| Write a long part in pieces | `Packer`                                                                                             |\n| Put a text into XML         | `escape_text`, `push_text` and `escape_attribute`                                                    |\n\nEvery public function has a comment with an example. `blood show opc.Package.open` prints one.\n\n## What you can rely on\n\n- **What you don't change stays the same, byte for byte.** That goes for each record with its headers, the order of the parts, and the comment of the archive. A change that changes nothing gives back the same file.\n- **The lists stay right.** When you add, relate or remove a part, the package writes the list of types and the relations itself, and leaves the rest of both as it was.\n- **The same input gives the same bytes** on every processor and in WebAssembly. New parts are dated 1 January 1980, and the packer is part of this package.\n- **A file is never repaired silently.** What can't be read is refused with a sentence that names the part and the place, such as `xl/workbook.xml is damaged at byte 118: </row> closes <c>.` A relation that leads nowhere is refused only when you follow it, because Office opens such files. Line ends, spaces and zeros behind the end of the archive do no harm, up to 65,535 bytes together with the comment, and they stay. A comment that hides the end of a second archive is refused, because other programs would read that one. An entry whose name no part can have, such as `xl//a.bin`, is no part and stays as it is. The file is refused when another program could read that entry in place of a part or a list of relations, as LibreOffice reads `xl//a.xml` for `xl/a.xml`. It is refused too when the name has a control character, goes back a folder with `..` or isn't in UTF-8.\n- **Both forms of the standard are one.** Ask for the transitional name of a namespace or a relation, and the strict one is found too. XML that you write yourself needs the names of the form that the file uses, which `Package.is_strict` tells you. The XML can be in UTF-8, UTF-16 or ISO-8859-1.\n\n## Limits\n\n`Limits` has a value for each of these, and `Limits.worker` has smaller ones for a host with 128 MB.\n\n| Limit                                                             | Default   |\n| ----------------------------------------------------------------- | --------- |\n| The file                                                          | 512 MB    |\n| One part, unpacked                                                | 1 GB      |\n| All parts, unpacked                                               | 2 GB      |\n| All XML parts, unpacked                                           | 2 GB      |\n| All lists of relations, unpacked                                  | 2 GB      |\n| One list of types or relations                                    | 32 MB     |\n| Relations of one part                                             | 250,000   |\n| One tag or text                                                   | 16 MB     |\n| Parts                                                             | 65,534    |\n| Elements inside each other                                        | 256       |\n| Elements and attributes of one `Tree`                             | 2 million |\n| The lists that `Change.copy_relations` made, packed, all together | 64 MB     |\n\nThe type of a part, the kind of a relation and its ID can each have 255 bytes, because one of them can count for thousands of parts. RFC 6838 gives a type no more, and the longest one in 1,418 public files has 84. The longest kind has 92, and the longest ID 79.\n\nEvery limit in `Limits` is checked when a change is made, not only when opening a file. A call that would take the finished file past a reader limit (parts, file size, unpacked bytes, XML bytes, total relation bytes, list size, relation count, or tag length) is refused immediately and leaves the change untouched, so whatever `Change.finish` returns opens again under the same limits.\n\nFiles above 4 GB, archives in several pieces, and files with a password are refused. So is a DOCTYPE, which Office refuses too.\n\nBesides the packed bytes of its part, a `Cursor` holds one tag or text at a time, up to 1 MB of names, and less than 1 MB for itself, whatever the length of the part. The checksum of a part is known only at its end. So don't act on what a cursor gave before `Step.End`, or read the part with `Package.bytes`, which checks it first.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "maxfabian25/office-blood/checks",
+    "maxfabian25/office-blood/packages/pptx",
+    "maxfabian25/office-blood/packages/xlsx"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

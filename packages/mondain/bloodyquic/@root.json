@@ -1,0 +1,67 @@
+{
+  "key": "mondain/bloodyquic",
+  "owner": "mondain",
+  "repo": "bloodyquic",
+  "path": "",
+  "repo_id": 1520248316,
+  "first_party": false,
+  "name": "bloodyquic",
+  "version": "0.3.1",
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Net",
+    "Clock"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A QUIC and WebTransport client library written in the Blood programming language",
+  "topics": [
+    "aes",
+    "blood",
+    "blood-lang",
+    "quic"
+  ],
+  "default_branch": "main",
+  "latest_sha": "0889988dcdb2729813fc928f51cf9b7d1b0707ae",
+  "latest_commit": 1798785802,
+  "versions": [
+    "v0.3.1",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bloodyquic\n\nA QUIC client library written in the [Blood](https://github.com/anomalyco/blood) programming language, with a WebTransport client on top. It has no C and no foreign calls: packet protection, streams, flow control and loss recovery are all Blood, and TLS 1.3 builds on Blood's own `tls` package.\n\n> **Early and unaudited.** Nobody has reviewed the cryptography or the protocol code for security, and Blood itself is pre-alpha. Use it for experiments and media tests, not to protect anything that matters. Names may still change between versions.\n\n[bloodymoq](https://github.com/mondain/bloodymoq), a Media over QUIC player, is built on it.\n\n## What it does\n\n- QUIC version 1 (RFC 9000, 9001, 9002), as a client\n- Streams both ways, and datagrams (RFC 9221)\n- Loss recovery with NewReno\n- Retry, key updates, connection ID changes and stateless resets\n- Certificate and host name checks against the system's roots\n- Resets that still deliver the start of a stream (`RESET_STREAM_AT`, draft 11)\n- WebTransport over HTTP/3, draft 16, with one session per connection\n\nIt has been tried against picoquic and quicst servers.\n\n## Use it\n\nIt needs Blood 0.0.29. Add it to `package.blood`, with the newest [tag](https://github.com/mondain/bloodyquic/tags):\n\n```\ndeps: [\n    Dep { name: \"bloodyquic\", source: .Git { url: \"https://github.com/mondain/bloodyquic.git\", tag: \"v0.3.0\" }, caps: [.Fs, .Net, .Clock] }\n    Dep { name: \"tls\", source: .Blood, caps: [.Fs] }\n]\n```\n\nA `Connection` has no socket and no clock. You pass it datagrams and the time, and it gives back datagrams to send and events. `Link` is a small socket loop for programs that do not have their own. This connects, sends one message on a stream, prints what comes back and leaves:\n\n```\nnamespace hello.main\n\npub fn main() -> u8 {\n    provide { std.sys.Host } {\n        let roots = tls.TrustStore.system() catch { _ => return 1 }\n        let entropy = std.sys.Random.bytes(bloodyquic.ENTROPY_LEN) catch { _ => return 1 }\n        let config = bloodyquic.Config { name: \"example.org\", alpn: [\"echo\"], roots, wall: std.sys.Clock.wall() }\n        let c = bloodyquic.Connection.connect(move config, std.sys.Clock.now(), entropy)\n        let link = bloodyquic.Link.open(\"example.org\", 4433) catch { _ => return 1 }\n        while !c.is_over() {\n            link.turn(mut c, std.sys.Clock.now() + 1_000_000_000) catch { _ => break }\n            while c.next_event() is .Some(event) {\n                match event {\n                    .Connected { .. } => if c.open_bidi() is .Some(id) { let _ = c.write(id, b\"hello\", true) }\n                    .Readable { id } => {\n                        let bytes = std.bytes.Bytes.new()\n                        let got = c.read(id, 65536, mut bytes)\n                        std.sys.Stdio.eprintln(\"${got.count} bytes: ${std.text.from_utf8_lossy(bytes)}\")\n                        if got.finished { c.close(0, \"\", std.sys.Clock.now()) }\n                    }\n                    .Closed { why } => std.sys.Stdio.eprintln(\"closed: ${why}\")\n                    _ => {}\n                }\n            }\n        }\n        link.shut()\n    }\n    0\n}\n```\n\n`write` may take less than it is given, and `Writable` says when there is room again. Times are monotonic nanoseconds.\n\n### WebTransport\n\nCall `bloodyquic.wt.prepare(mut config)` before connecting, and make a `bloodyquic.wt.Session.new(authority, path, protocols)`. Then:\n\n- Take events from `session.next_event(mut c, now)` instead of from the connection. `Connected` now means that the server accepted the session.\n- Open streams, reset them, send datagrams and close through the session.\n- Read and write streams on the connection, as before.\n\nThe server must speak draft 16. Older drafts are refused with an error that says so.\n\n## Limits\n\n- Client only\n- X25519 key exchange, with AES-128-GCM or ChaCha20-Poly1305\n- No 0-RTT, session resumption or migration to another address\n- No session flow control in WebTransport\n\n## Tools\n\nSmall programs for trying a server by hand, in `tools/`. Each prints how to use it.\n\n| Program | Job |\n|---|---|\n| `probe` | Connects, says what happened and closes |\n| `echo` | Sends bytes to a server that echoes them, and checks what comes back |\n| `perf` | Times a download from a server that speaks the QUIC performance protocol |\n| `soak` | Asks for 50 short streams a second, to look for leaks |\n\n```sh\nblood build quictools.probe.main -o probe\n./probe example.org 4433 h3\n```\n\n## Tests\n\n```sh\nblood test --release\n```\n\nThey use the RFCs' own examples, and pairs of connections over a simulated link that loses, repeats and reorders packets. Without `--release` they also pass, but take longer.\n\n## Releasing\n\nRun the Release workflow from the Actions tab and choose which part of the version to raise. It tests, updates both `package.blood` files, tags and publishes. Tick \"dry run\" to stop before publishing.\n\n## License\n\n[Apache License 2.0](LICENSE). The RFCs and Internet-Drafts in `docs/` are not covered by it: they are unchanged copies for reference, under the IETF Trust's terms.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "mondain/bloodyquic/tools",
+    "mondain/bloodymoq"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

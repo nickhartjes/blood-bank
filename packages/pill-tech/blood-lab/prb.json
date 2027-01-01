@@ -1,0 +1,134 @@
+{
+  "key": "pill-tech/blood-lab/prb",
+  "owner": "pill-tech",
+  "repo": "blood-lab",
+  "path": "prb",
+  "repo_id": 1519990936,
+  "first_party": false,
+  "name": "prb",
+  "version": "0.1.0",
+  "toolchain": "0.0.28",
+  "caps": [
+    "Clock",
+    "Env",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": "prb.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "metrics",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "ratelimit",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.awslc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Four standalone open-source developer tools written in Blood v0.0.28, with reproducible benchmarks.",
+  "topics": [
+    "benchmark",
+    "blood",
+    "blood-lang",
+    "cli",
+    "developer-tools",
+    "markdown",
+    "mcp",
+    "open-source",
+    "proxy",
+    "sse"
+  ],
+  "default_branch": "main",
+  "latest_sha": "87cd15843cec119b60de3aaa77232053f60dcf75",
+  "latest_commit": 1798757492,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "prb/README.md",
+  "readme": "# prb\n\nA small SSE streaming proxy for LLM APIs with failover between commercial API keys, written in [Blood](https://blood-lang.org).\n\n> **Experimental · Blood v0.0.28 (pre-alpha, unaudited TLS/crypto — provided AS IS with no warranty; not for production use or live production API keys/credentials).**\n>\n> Independent experimental benchmark by Pill Technologies OÜ; not affiliated with or endorsed by Blood or any listed AI provider.\n\nPoint an OpenAI or Anthropic SDK at `prb`. It picks one of your API accounts by weight, signs the request with that account's key and streams the reply back event by event. If the account answers `429` or `5xx`, refuses the key or cannot be reached, the same request goes to the next one, and a circuit breaker rests accounts that keep failing. The client sees one ordinary reply.\n\nIt is meant for API keys issued for programmatic use. Whether you may spread traffic over several keys is up to your agreement with each provider.\n\n## Quick start\n\nYou need Linux x86-64 or arm64, or macOS on Apple silicon, with Clang 16 or newer.\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\nblood build prb.main -o prb\ncp prb.example.toml prb.toml           # then edit the accounts\n# use test keys, not production ones\nexport OPENAI_API_KEY=... OPENAI_BACKUP_API_KEY=... ANTHROPIC_API_KEY=...\n./prb --check                          # validates the file and prints the pool, keys redacted\n./prb\n```\n\n```sh\ncurl -N http://127.0.0.1:8787/v1/chat/completions \\\n  -d '{\"model\":\"gpt-4o-mini\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}'\n```\n\nEach stream uses two sockets. For a thousand of them, raise the limit first: `ulimit -n 65536`. `prb` warns at startup (on Linux) when the limit is too low for `max_connections`.\n\n## Endpoints\n\n| Route | |\n|---|---|\n| `POST /v1/chat/completions` | OpenAI chat completions, JSON or SSE, served by `provider = \"openai\"` accounts |\n| `POST /v1/messages` | Anthropic messages, JSON or SSE, served by `provider = \"anthropic\"` accounts |\n| `GET /v1/models` | Every model named in the configuration |\n| `GET /health` | State of every account (`active`, `cooling` or `auth_failed`) and uptime; `503` while each one rests after a `429` or a refused key |\n| `GET /metrics` | Prometheus text: requests, attempts, failovers, 429s, bytes, tokens, time to first byte |\n\nReplies carry `x-prb-account`, the name of the account that answered.\n\n## Configuration\n\n[`prb.example.toml`](prb.example.toml) lists every setting. The important ones:\n\n```toml\n[[accounts]]\nname = \"main\"\nprovider = \"openai\"\napi_key_env = \"OPENAI_API_KEY\"   # or api_key = \"...\"\nweight = 3                       # three times the traffic of a weight-1 account\nmodels = [\"gpt-4o\"]              # empty means any model\nrequests_per_minute = 500        # optional local budget\n```\n\n- **Choosing.** Smooth weighted round-robin over the accounts that serve the model, are not cooling and have local budget left.\n- **Rate limits.** After a `429` an account gets nothing until its wait is over: `retry-after-ms`, then `Retry-After` (seconds or a date), then 60 s. If every account that serves a model is limited, or has a refused key while the others are limited, callers get a `503` that says when to come back.\n- **The circuit breaker.** An account rests for 10 s after three `5xx` replies or dead connections in a row, or for as long as upstream asks. One bad request or a stray `500` does not trip it, and any proper answer resets it. Resting accounts are a last resort, not off limits: when no better one is left, the one due back soonest is tried, so errors alone never make `prb` refuse a request.\n- **Refused keys.** An account whose key gets a `401` rests for five minutes. A `403` may be about one request, so it takes three with no proper answer in between, counted apart from other errors. A resting account with a refused key is not asked while another account's key is good, so its `401` never hides a rate limit after the first. Once the rest is over it gets another try, and shows as `auth_failed` in `/health` until it answers properly. If every account refuses, the caller sees upstream's `401`; `x-prb-account` tells it apart from `prb`'s own.\n- **Retrying.** Each account is tried at most once per request, and only before any of the reply has reached the client. Once a reply has started, it is never restarted elsewhere. When every account has failed, the client gets the last upstream reply, or a `502`/`504` if there was none.\n- **During a total outage** that means one attempt per account for every request: four accounts turn 500 requests into 2,000 attempts. This is deliberate, since any of them may be the first to recover. Set `max_attempts` to cap it.\n- **Timeouts are not retried.** Upstream may still be working on a request it took, and may bill for it. After `headers_timeout_ms` (10 minutes) the client gets a `504`. With `retry_timeouts = true` the request goes to the next account instead. A connection that did not open within `connect_timeout_ms` (10 seconds) is safe to retry, and is, as long as `headers_timeout_ms` is `0` or at least twice as long. Any closer and `prb` cannot tell which of the two ran out, so it does not resend.\n- **A retry can still repeat work.** A `5xx` or a dropped connection does not prove that upstream did nothing, so a request may be billed once by each account it tried. Set `max_attempts = 1` to turn retries off.\n- **Client key.** Set `client_key_env` in `[server]` to require a key on every route but `/health`. Without it, anyone who can reach the port can spend your accounts, so keep it on loopback.\n\nKeys live in `std.Redacted`, which prints as `<REDACTED>`. Request headers go upstream only if they are on a short allowlist, so a caller's own credentials never do.\n\n## How it works\n\nBlood declares what a function touches (`needs`) and lets the caller supply it (`provide`). `prb` is a stack of such layers on the standard `http` package:\n\n```blood\nprovide {\n    Hub.Live(move accounts, move client_key, cooldown, timeouts),  // pool, keys, counters\n    Gateway,                                                       // routes and auth\n    http.PipeLane.Live(pipe),                                      // splices upstream to client\n    Failover,                                                      // wraps the lane above\n} { ... }\n```\n\n`http.PipeLane.Live` relays an upstream reply on the same `epoll` loop that serves the client. `Failover` wraps it and reads each reply's *head* first. A `429` never reaches the server; the wrapper closes that attempt and queues the next account. An accepted head passes through, and so does every chunk after it.\n\n| File | |\n|---|---|\n| [`src/pool.blood`](src/pool.blood) | Weights, cooldowns, `Retry-After`: a pure state machine over an explicit clock |\n| [`src/hub.blood`](src/hub.blood) | Which request is on which account, and what it has tried |\n| [`src/failover.blood`](src/failover.blood) | The `PipeLane` wrapper |\n| [`src/gateway.blood`](src/gateway.blood) | Routes, authentication, request building |\n| [`src/config.blood`](src/config.blood), [`src/usage.blood`](src/usage.blood), [`src/metrics.blood`](src/metrics.blood) | TOML, token counting across chunk boundaries, Prometheus |\n\n## Tests\n\n```sh\nblood check && blood lint && blood test\nbench/smoke.sh ./prb      # the built binary over real sockets; needs Go and curl\n```\n\n[`src/proxy_tests.blood`](src/proxy_tests.blood) runs the real server, HTTP client and failover layer over a simulated network and clock. One test plays both sides: the first account answers `429`, the second streams, and it checks that the first event is out before the second exists. No ports, threads or sleeps are involved.\n\n## Benchmarks\n\nMedian of 5 rounds against a mock upstream on the same 8-core cloud VM, 2026-12-31. Each stream carries 64 events, 15 ms apart. \"Event delay\" is the time from the mock sending an event to the client receiving it.\n\n| 1,000 concurrent streams | Streams/s | Event delay p50 | Event delay p99 | Added TTFB p50 | Peak RSS | CPU cores used |\n|---|---:|---:|---:|---:|---:|---:|\n| no proxy | 1,003 | 0.24 ms | 6.33 ms | - | - | - |\n| **prb (Blood), one thread** | 988 | 11.29 ms | 41.81 ms | 24.2 ms | 31.9 MB | 0.93 |\n| Rust proxy (1T) | 893 | 21.23 ms | 94.07 ms | 28.3 ms | 35.5 MB | 0.90 |\n| Rust proxy (4T) | 1,003 | 0.62 ms | 12.25 ms | -0.3 ms | 36.7 MB | 1.55 |\n| Node.js http | 685 | 11.75 ms | 60.44 ms | 57.6 ms | 262.2 MB | 1.07 |\n| FastAPI + httpx | 31 | 29.64 ms | 465.13 ms | 13,341 ms | 79.2 MB | 0.98 |\n\n| 100 concurrent streams | Streams/s | Event delay p50 | Event delay p99 | Added TTFB p50 | Peak RSS | Cold start |\n|---|---:|---:|---:|---:|---:|---:|\n| no proxy | 100 | 0.07 ms | 1.16 ms | - | - | - |\n| **prb (Blood), one thread** | 100 | 0.44 ms | 16.45 ms | 1.3 ms | 6.7 MB | 3.2 ms |\n| Rust proxy (1T) | 100 | 0.20 ms | 6.09 ms | 0.3 ms | 7.4 MB | 3.2 ms |\n| Rust proxy (4T) | 100 | 0.32 ms | 4.02 ms | 0.7 ms | 8.2 MB | 3.8 ms |\n| Node.js http | 100 | 0.88 ms | 21.58 ms | 3.4 ms | 103.8 MB | 68.8 ms |\n| FastAPI + httpx | 84 | 2.93 ms | 24.18 ms | 16.2 ms | 63.9 MB | 306.0 ms |\n| LiteLLM proxy, 1 worker | 20 | 586.37 ms | 1,460.01 ms | 2,340 ms | 590.5 MB | 8,095 ms |\n\n\nWhat this shows, and what it does not:\n\n- At 100 streams `prb` is a little slower than a one-thread Rust proxy, in every round: a median event delay of 0.44 ms against 0.20 ms. At 500 the two are too close to call.\n- At 1,000 neither one-thread proxy keeps the full rate, but `prb` finishes more streams than the Rust one in every round. Rust with four threads does keep it, with far lower delays, and has the lowest p99 event delay of all the proxies at 100, 500 and 1,000 streams.\n- An idle `prb` that meets a 429 answers from the next account in 51.6 ms, 50 ms of which is the mock's own wait. Both Rust proxies take about the same.\n- The cloud machine is shared. Delays, p99 above all, vary a lot between rounds, so small differences mean little.\n- The Rust, Node.js and FastAPI proxies are minimal ones written for this test. LiteLLM is a full product that does much more per event.\n- The upstream is a plain-HTTP mock on loopback, so TLS cost is not included.\n- MB is 1,000,000 bytes. The `prb` binary is 5.8 MB.\n\nFull tables, method and caveats: [`bench/RESULTS.md`](bench/RESULTS.md). To reproduce on an 8-core Linux machine: `bench/run.sh`.\n\n> *Reproducible point-in-time benchmarks on documented hardware/versions; results vary by workload and environment. Independent benchmark by Pill Technologies OÜ — not affiliated with or endorsed by Blood or any third-party project/provider.*\n\n## Limits\n\n- One thread. It does not use a second core.\n- No cap on total memory. A request body is held until its reply starts, and copied while another account could still take it over. `max_connections` × `max_body_bytes` × 2 is the worst case, which the defaults put at 256 GiB (4,096 × 32 MiB × 2). Lower both if callers are not trusted.\n- HTTP/1.1 on both sides, IPv4 listeners, TLS 1.3 upstreams only, no TLS on the listener.\n- No translation between the OpenAI and Anthropic formats, and no request logging, budgets or persistence. A restart forgets cooldowns.\n- Host names are looked up on the serving thread and cached for 60 seconds, so a slow resolver can briefly stall other streams.\n\n## License\n\n[MIT](LICENSE). A built `prb` also contains Blood's standard packages and AWS-LC: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

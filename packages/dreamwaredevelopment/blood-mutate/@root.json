@@ -1,0 +1,81 @@
+{
+  "key": "dreamwaredevelopment/blood-mutate",
+  "owner": "DreamwareDevelopment",
+  "repo": "blood-mutate",
+  "path": "",
+  "repo_id": 1519633685,
+  "first_party": false,
+  "name": "blood_mutate",
+  "version": "0.1.0",
+  "toolchain": "0.0.28",
+  "caps": null,
+  "entry": "blood_mutate.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp.stdio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood mutation testing CLI and confined stdio MCP server for Blood 0.0.28 and AI coding agents",
+  "topics": [
+    "ai-agents",
+    "blood-lang",
+    "cli",
+    "mcp",
+    "mutation-testing",
+    "sarif"
+  ],
+  "default_branch": "main",
+  "latest_sha": "6391beb213e88644bb5e619952aa0136b23f05a5",
+  "latest_commit": 1798738844,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-mutate\n\n**Mutation testing CLI and confined stdio MCP server for Blood `0.0.28` and AI coding agents.**\n\n100% green tests can still pass when production logic breaks. `blood-mutate` introduces small, Blood-aware single-site mutations into **disposable scratch copies** outside your repository, runs your tests against each mutant with Blood's VM-first engine, and reports every surviving mutant with exact unified diffs, JSON, SARIF 2.1.0, and Markdown PR summaries.\n\n- **Pure Blood `0.0.28`:** zero `unsafe`, zero C FFI, zero network capabilities, MIT licensed.\n- **Zero live-tree mutation:** runs a green control baseline first, mutates only isolated scratch copies with per-worker `--db` directories, and restores single files atomically between mutants.\n- **Strict outcome taxonomy:** compile/typecheck failures (`unviable`) and hangs (`timeout`, including native `Timeout` and VM `step_budget_exceeded`) never inflate kill rates.\n- **Fast local & PR workflows:** VM-first `--engine auto` with automatic native fallback on host-effectful tests, `--diff [BASE]` changed-line scoping, `--jobs N` wave parallelism, `--all-reaching` test targeting, `-x` fail-fast, and deterministic `--sample`/`--seed`/`--shard`.\n- **AI-agent native:** built-in 4-tool confined stdio MCP server (`blood-mutate mcp --mcp-root DIR`) + [SKILL.md](SKILL.md).\n\n## Install\n\n### Homebrew (macOS arm64 & Linux)\n\n```sh\nbrew install DreamwareDevelopment/tap/blood-mutate\n```\n\n### Verified release installer or source build\n\n```sh\n# From a local checkout (requires Blood 0.0.28+)\n./install.sh --from-source\n\n# Or build directly with Blood 0.0.28\nblood build --release blood_mutate.main -o blood-mutate\n```\n\n## Quick Start\n\n```sh\n# Inspect candidate mutation sites without running tests\nblood-mutate plan .\n\n# Run mutation testing across the package (VM-first auto engine, 2 workers)\nblood-mutate run . --jobs 2\n\n# Fast PR diff gate with SARIF 2.1.0 + Markdown summary\nblood-mutate run . \\\n  --diff origin/main \\\n  --jobs 2 \\\n  --min-kill-rate 80 \\\n  --json mutation-report.json \\\n  --sarif mutation-report.sarif \\\n  --markdown mutation-summary.md\n\n# Re-render an existing JSON report\nblood-mutate report mutation-report.json --format markdown\n```\n\n## Mutation Operators (`--op`)\n\n| Code | Replacements | Built-in Noise Guards |\n|---|---|---|\n| `rel` | `<` -> `<=`, `<=` -> `<`, `>` -> `>=`, `>=` -> `>`, `==` -> `!=`, `!=` -> `==` | Disambiguates generic `<...>` type arguments (`Vec<Option<T>>`, `decode<T>()`) |\n| `bool` | `&&` <-> `\\|\\|`, `true` <-> `false` | Skips `match` patterns, comments, strings, attributes |\n| `neg` | Prefix `!expr` -> `expr` | Prefix position only |\n| `arith` | `+` <-> `-`, `*` <-> `/`, `%` -> `*`, `+=` <-> `-=` | Skips unary `-x` and `->` return arrows |\n| `lit` | Standalone `0` <-> `1` | Skips `.0`/`.1` tuple indices, `[T; 1]` array lengths, `match` patterns, suffixed/hex/float literals |\n| `ret` | Type-guided `return` or body swap (`.None`, `false`/`true`, `0`/`1`, `\"\"`) | Bounded to 1 swap per return statement or returnless function |\n\nSuppress intentional equivalent mutants inline or on the line above with `// blood-mutate: skip`.\n\n## Strict Outcome Taxonomy\n\n`blood-mutate` evaluates `blood test --json` output in strict precedence order:\n\n1. **Process wall timeout** -> `timeout`\n2. **Native per-test `Timeout`** (`exit_code: 1`, `observation.stop: \"Timeout\"`) -> `timeout`\n3. **VM infinite-loop step budget** (`exit_code: 2`, `stop: \"Gap\"`, `step_budget_exceeded`) -> `timeout`\n4. **Runtime assertion/trap failure** (`observation.stop: \"Failed\"`) -> `killed`\n5. **Non-budget VM `Gap` under `--engine auto`** -> automatic single-mutant re-run on `--engine native`\n6. **Load/check/lower/emit refusal** (`refused > 0`) -> `unviable` (never counts as killed)\n7. **Zero matching tests** -> `survived` with `untested: true`\n8. **All reaching tests passed** -> `survived`\n\nKill rate formula: `killed / (killed + survived)` (`timeout` excluded by default; opt in with `--timeout-as-killed`).\n\n## Confined Stdio MCP Server\n\n```sh\nblood-mutate mcp --mcp-root /path/to/workspace --max-jobs 2\n```\n\nExposes 4 tools over newline-delimited JSON-RPC stdio (`pkg/mcp` + `pkg/mcp/stdio`):\n- `blood_mutate_plan`: discover and filter candidate mutation sites\n- `blood_mutate_run`: run isolated scratch-copy mutation testing (never edits live files)\n- `blood_mutate_diff`: inspect unified diff & metadata for a single `mutant_id`\n- `blood_mutate_report`: re-render or status-filter a saved JSON report\n\nEvery input and output path is normalized and symlink-resolved against `--mcp-root`. See [SKILL.md](SKILL.md) and [SECURITY.md](SECURITY.md).\n\n## Proving Ground: Dogfooding on Bleeding Frog\n\nOn `DreamwareDevelopment/BleedingFrog` (82 passing Blood `0.0.28` tests across 36 source files, 5,473 discovered mutation sites), a 24-mutant sample across `parse/url.blood`, `parse/robots.blood`, and `parse/simhash.blood` ran with **0 unviable mutants** (100% clean compilation via hybrid `BLOOD_TEST_VM=1`) and immediately surfaced **11 genuine surviving mutants** (54.2% kill rate), including:\n\n- `parse/url.blood:182` (`host_in_scope`): flipping `if s.is_empty() || c.is_empty() { return false }` to `return true` survived all 82 tests.\n- `parse/url.blood:150` (`url_origin`): inverting `u.scheme == \"https\" && p == 443u16` to `p != 443u16` survived.\n- `parse/url.blood:222` (`is_hex_or_uuid`): changing `b <= 'F'` to `b < 'F'` survived (uppercase `'F'` never exercised).\n- `parse/robots.blood:68` (`parse_delay_ms`): changing `f < 0.0 || f > 600.0` to `&&` survived (negative and >600s crawl delays untested).\n- `parse/robots.blood:160` (`robots_pattern_matches`): slicing `pattern[1..(plen - 1)]` instead of `pattern[0..(plen - 1)]` on `$`-anchored rules survived.\n- `parse/simhash.blood:54` (`compute_exact_text_hash`): changing `words.len == 0` to `words.len == 1` survived.\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

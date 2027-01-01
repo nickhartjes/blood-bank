@@ -1,0 +1,47 @@
+{
+  "key": "metruzanca/sanguine",
+  "owner": "metruzanca",
+  "repo": "sanguine",
+  "path": "",
+  "repo_id": 1515550812,
+  "first_party": false,
+  "name": "sanguine",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Sanguine, a blood web framework with a javascript backend, SSR, Hydration, RPC",
+  "topics": [
+    "blood-lang",
+    "hydration",
+    "ssr",
+    "web-framework"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d915fd3f2feb47708e0baedc0353012a23963e5a",
+  "latest_commit": 1798797533,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Sanguine, written in Blood\n\nSanguine is an experiment in building a web UI layer in Blood while delegating\nlanguage compilation to Blood itself. Page code is normal Blood: state, update,\ndraw, effects, JSON decoders and server state. A small JavaScript runtime owns\nDOM hydration, reconciliation, timers and server procedure calls.\n\nThere is no custom compiler, no Go, no WebAssembly and no npm dependency graph\non the happy path.\n\n```\npage.blood (ordinary Blood)\n   |\n   |-- jfrolich/blood --emit js -----> ES modules + source maps + .d.ts\n   |                                      |\n   |                                      `--> sanguine runtime (hydration, effects, RPC)\n   |\n   `-- Blood 0.0.25 native ------------> server binary (SSR, state, procedures)\n```\n\n## Try it\n\nRequirements: Blood 0.0.25 on `PATH`, Clang, Node and Chrome or Chromium. The\nJavaScript compiler is a pinned build of\n[`jfrolich/blood`](https://github.com/jfrolich/blood/tree/35bed0d302a8975ebe2e26604895426f49f958d7)\nat commit `35bed0d`; build it into this project's `.tools` directory once:\n\n```sh\nmise run toolchain\nmise run build\nmise run serve:site      # http://localhost:8083\nmise run serve:counter   # http://localhost:8080\nmise run serve:todo      # http://localhost:8081\nmise run serve:greet     # http://localhost:8082\nmise run ci              # toolchain, checks, Blood tests, build, browser tests\n```\n\nSee [`docs/TOOLCHAIN.md`](docs/TOOLCHAIN.md) for the compiler split, vendored\nbuild, JS backend conventions, page/server layout, and design decisions.\n\nAll example servers bind to `0.0.0.0`.\n\nThe fork's native backend currently rejects the generic view API, so its\ncompiler is used for `--emit js` page builds, while server binaries and Blood\ntests use the installed Blood 0.0.25 toolchain. Both check the same page code.\n\n## The runtime API\n\nSanguine follows the `ui` package's model-view-update shape:\n\n```blood\npub fn update(mut m: Model, move msg: Msg, mut cmds: sanguine.Cmds<Msg>) {\n    match msg {\n        .Inc => {\n            m.count += 1\n            cmds.call(\"change\", std.json.encode(ChangeArgs { delta: 1 }), on_change, on_failure)\n        }\n        .Synced { count } => m.count = count\n        .Failed => {}\n    }\n}\n\npub fn draw(m: Model) -> sanguine.View<Msg> {\n    sanguine.el(\n        \"main\",\n        [sanguine.class(\"counter\")],\n        [\n            sanguine.el(\"h1\", [], [sanguine.text(\"Counter\")]),\n            sanguine.el(\"p\", [], [sanguine.text(std.text.show(m.count))]),\n            sanguine.el(\"button\", [sanguine.on_click(Msg.Inc)], [sanguine.text(\"+\")]),\n        ],\n    )\n}\n\npub fn app() -> sanguine.App<Model, Msg> {\n    sanguine.App { init: init, draw: draw, update: update }\n}\n```\n\n- `Effect<Msg>` values describe `Send`, `After` and `Call`. Update pushes them\n  into `Cmds`, and the runtime performs them after the update returns.\n- `View<Msg>` is ordinary data: text and elements with static attributes,\n  click messages and typed input mappings. The runtime hydrates server DOM and\n  reconciles later draws.\n- No compiler recognizes Sanguine APIs. They are normal Blood declarations that\n  the JavaScript backend emits like any other library.\n- See [`docs/RUNTIME_API.md`](docs/RUNTIME_API.md) for the complete API.\n\n## Server rendering and state\n\nThe server runs the same `draw` function natively. It renders HTML with\n`sanguine.render`, embeds current state as JSON, and the browser runtime hydrates\nthat DOM. `CounterStore` and `TodoStore` are Blood services backed by\n`Shared<Mutex<...>>`; RPC handlers mutate them, and every subsequent page request\nrenders the updated state.\n\nThe browser tests verify that:\n\n- a counter change survives a reload and appears in the server HTML\n- a todo added and toggled on the server is rendered into a fresh page and\n  hydrated with the populated list\n- a typed procedure round trip works\n- `/` loads `counter.js` without `todo.js`, `/tasks` loads `todo.js` without\n  `counter.js`, and no `.wasm` is requested\n\n## Repository map\n\n- `effect.blood`: `sanguine.Effect`, `Cmds` and `RpcError`\n- `html.blood`: `View`, `Attr`, builders and the native HTML renderer\n- `app.blood`: `sanguine.App`\n- `runtime.js`: browser hydration, reconciliation, effects and RPC\n- `server.blood`: small native HTTP/1.1 server for pages, nested assets and RPC\n- `examples/counter`: server-state counter page and store\n- `examples/counter_server`: native server binary for counter\n- `examples/todo`: server-state task list and store\n- `examples/todo_server`: native server binary for todo\n- `examples/greet`: typed RPC round trip\n- `examples/site`: two routes, separate client module graphs, shared stores\n- `scripts/toolchain.sh`: builds and stamps the pinned JS compiler in `.tools/blood`\n- `docs/TOOLCHAIN.md`: compilers, vendored build, conventions and decisions\n- `tests/browser.mjs`: headless Chrome checks\n\n## Limits\n\n- The JS compiler is experimental and pinned to one commit. Updating it is a\n  deliberate toolchain change.\n- Native server builds use Blood 0.0.25 because the fork's native backend cannot\n  yet compile the generic view API.\n- The runtime uses a small keyed virtual DOM rather than generated DOM bindings.\n- Lists can be keyed with `sanguine.keyed`; the example todo rows rely on stable\n  order and use positional reconciliation.\n- The native server reads one request buffer, serves requests sequentially and\n  has no TLS. It is for demos and tests, not production serving.\n- Streaming procedures, subscriptions, client-side routing and minification are\n  not implemented yet.\n",
+  "claim_file": null,
+  "first_seen": 1798618720,
+  "dependents": [
+    "metruzanca/sanguine/examples/counter_server",
+    "metruzanca/sanguine/examples/greet",
+    "metruzanca/sanguine/examples/site",
+    "metruzanca/sanguine/examples/todo",
+    "metruzanca/sanguine/examples/todo_server"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

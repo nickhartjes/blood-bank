@@ -1,0 +1,89 @@
+{
+  "key": "kevmok/myaku/pkg/cam",
+  "owner": "kevmok",
+  "repo": "myaku",
+  "path": "pkg/cam",
+  "repo_id": 1514173409,
+  "first_party": false,
+  "name": "myaku_cam",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "core",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../core",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "phys3",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../phys3",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Open-source 2D & 3D native game engine written 100% in Blood on SDL3 GPU, built for coding agents over 3-tool Code Mode MCP.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "ed564c7d68e1c52e937334eb1f62b9ffedd180e2",
+  "latest_commit": 1798787746,
+  "versions": [
+    "v0.3.8",
+    "v0.3.7",
+    "v0.3.6",
+    "v0.3.5",
+    "v0.3.4",
+    "v0.3.3",
+    "v0.3.2",
+    "v0.3.1",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/cam/README.md",
+  "readme": "# Gameplay cameras\n\nKeep one set of state per viewport. Advance it once per fixed tick, after physics. A\n`CameraSample` uses the same eye, target, up, projection and cut fields as a timeline.\n\n## Platformer\n\nThe defaults assume a 320 × 180 logical-pixel viewport with Y increasing downwards.\nSet `half_view` in world units at the current zoom. Use a stable foot or body anchor.\nThe tracker ignores small corrections, holds the takeoff height through short jumps,\nand commits a reversal only after the subject travels far enough.\n\n```blood\n// Keep tracking and trauma between ticks.\nlet tracking = myaku_cam.FramingState2D {}\nlet trauma = myaku_cam.TraumaState.new(42)\nlet shake = myaku_cam.TraumaConfig.action()\nlet zone = myaku_cam.FramingZone2D {}\n\n// Per tick. Add trauma from an impact event once.\nlet centre = tracking.step(zone, myaku_cam.Point2.new(x, y), vx, grounded, hz)\ntrauma.step(1.0 / hz.to_f32(), shake)\nlet clean = myaku_cam.CameraSample.gameplay_2d(centre, 1.0)\nlet view = clean.with_trauma(trauma, shake)\nlet pixels = myaku_cam.Point2.new(view.eye.x, view.eye.y).pixel_snap(1.0)\n```\n\nThe result is a centre. Subtract the half-view to obtain the top-left origin. Apply\nlevel bounds and pixel rounding at presentation time. Keep the full precision state\nfor the next tick. Reset `tracking` on a teleport that should cut instantly.\n\n## Free orbit, lock-on and obstruction\n\nSupply a chest anchor, an input-derived direction **from anchor to eye**, and an\noptional opponent position. Pass `.None` when a target disappears or the game\ndecides to break line of sight. The lock holds short dropouts, then eases back.\nThe default perspective is 55 degrees vertical at 16:9. For another lens, set the\nsample's FOV and pass `perspective_gate(fov_deg, aspect)` to both configs on setup\nor resize.\n\n```blood\nlet arm = myaku_cam.SpringArmState {}\nlet preview = myaku_cam.ArmPreview {}\nlet lock = myaku_cam.LockOnState {}\nlet cfg = myaku_cam.SpringArmConfig {}\nlet aim = myaku_cam.LockOnConfig {}\n\n// Per tick. Use core.EntityId.invalid() if the layer mask already excludes the hero.\nlet free = cfg.view(chest, boom)\nlet desired = lock.step(aim, free, opponent, hz)\nlet _ = preview.approach(mut arm, world, cfg, desired, hero_id, anchor_velocity, hz)\nlet result = arm.step_world(world, cfg, desired, hero_id, hz)\nlet view = result.with_trauma(trauma, shake)\n```\n\nCollision takes priority over ideal framing. `result.distance` can be zero. Use\n`result.fade` to fade the near subject. When `result.resolved` is false even the\nnear plane could not fit. Hide the view or choose a fallback camera. The result's\n`with_trauma` limits displacement to the clearance left around the near plane.\nFor a different physics backend, `arm.step` takes two borrowed query callbacks.\n\nThe optional preview costs an extra set of probes when moving. Supply the anchor\nvelocity in world units per second, or zero it during a cut or a change of rig.\nIt can only shorten the boom. Always run the current tick's obstruction check\nafterwards. The probe radius covers the near plane. Extra padding is measured\nalong the cast to keep a grazing contact from collapsing the boom.\n\n## Interruptible priorities\n\nThe highest priority wins. Equal priorities prefer the latest activation tick, then\nthe lowest stable ID. A zero-duration blend cuts. No active camera gives `.None`\nand the next acquisition cuts. Keep `CameraBrain` and `CameraBlend` between ticks.\n\n```blood\nlet brain = myaku_cam.CameraBrain {}\nlet blend = myaku_cam.CameraBlend.new()\n\n// Per tick, between rig evaluation and arm.step_world.\nlet cameras = [\n    myaku_cam.VirtualCamera { id: 1 }\n    myaku_cam.VirtualCamera {\n        id: 2, priority: 10, active: lock.locked, activated_tick: lock_start\n        transition: .Blend { duration_ticks: 16, ease: .EaseOut }\n    }\n]\nlet active = brain.step(cameras)\nlet frame = blend.step(brain, if active == .Some(2) { desired } else { free })\nlet safe = arm.step_world(world, cfg, frame, hero_id, hz)\n```\n\nUse a single arm step for the chosen view. For optional free-follow smoothing,\nrun `CameraRigState.follow` with `RigDamping.action()` before collision.\n\nThe selector, framing, lock and arm kernels use fixed-step arithmetic. Angular\nswing and shake belong to presentation. Keep rendered samples out of gameplay.\nEach state supports copying, JSON checkpoints and allocation-free `state_hash()`.\nFor a camera replay include blend history, trauma and the arm that processed\nthe blended frame in the presentation checkpoint.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "kevmok/myaku/apps/lab",
+    "kevmok/myaku/pkg/feel/impact",
+    "kevmok/myaku/pkg/greybox",
+    "kevmok/myaku/pkg/kits",
+    "kevmok/myaku/pkg/lab",
+    "kevmok/myaku/pkg/myaku_mcp",
+    "kevmok/myaku/pkg/studio"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

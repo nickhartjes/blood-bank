@@ -1,0 +1,80 @@
+{
+  "key": "raythurman2386/blood-landnav/adapters/landnav-kit-wasm",
+  "owner": "raythurman2386",
+  "repo": "blood-landnav",
+  "path": "adapters/landnav-kit-wasm",
+  "repo_id": 1508179892,
+  "first_party": false,
+  "name": "landnav-kit-wasm",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "landnav-geo",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../../packages/landnav-geo",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "landnav-raster",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../../packages/landnav-raster",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "landnav-terrain",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../../packages/landnav-terrain",
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "landnav-viewshed",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../../packages/landnav-viewshed",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Pure-Blood geospatial field kit for landnav-maps",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "8e3aef0a58fbf2c1c90710092b2eaa2f689b1c36",
+  "latest_commit": 1798754614,
+  "versions": [],
+  "license": "MIT",
+  "stars": 4,
+  "archived": false,
+  "fork": false,
+  "readme_path": "adapters/landnav-kit-wasm/README.md",
+  "readme": "# landnav-kit-wasm\n\nThin C-ABI / WebAssembly adapter over the pure kernels `landnav-raster`, `landnav-terrain`,\n`landnav-viewshed` and `landnav-geo` metadata helpers. Package manifest: `caps: []`,\n`ffi: Ffi { symbols: [\"lk_*\"] }`. This package (together with `adapters/landnav-geo-wasm` and the RustGIS plugin adapter)\nis one of the only FFI packages in the workspace; the core packages remain `caps: []`\nand FFI-free. It has no filesystem/stdio capability: TIFF bytes go in and GeoTIFF bytes\ncome out in caller-owned memory.\n\n## Exports (`exports.blood`)\n\n```text\nlk_abi_version() -> u32\nlk_terrain(input, mode, flags, az, alt, z_factor, scale, radius, out) -> i32\nlk_hillshade(input, az, alt, z_factor, scale, flags, out) -> i32\nlk_slope(input, scale, flags, out) -> i32\nlk_aspect(input, flags, out) -> i32\nlk_tri(input, flags, out) -> i32\nlk_tpi(input, radius, out) -> i32\nlk_roughness(input, out) -> i32\nlk_viewshed(input, ox, oy, oz, tz, md, out) -> i32\nlk_info(input, out) -> i32\n```\n\n- `lk_terrain` modes: `0` hillshade, `1` slope, `2` aspect, `3` TRI, `4` TPI, `5` roughness.\n- `flags`: bit 0 compute edges (hillshade/slope/aspect/TRI), bit 1 slope percent, bit 2 aspect\n  trigonometric, bit 3 aspect zero-for-flat, bit 4 ZevenbergenThorne gradient, bit 5 TRI\n  Wilson, bit 6 hillshade combined.\n- `scale = 0` derives horizontal scale automatically: WGS 84 ellipsoid at centre latitude for\n  geographic EPSG 4000..4999, 1 for projected rasters.\n- `lk_viewshed` is NORMAL mode only; world observer coordinates; when `md > 0` it reproduces\n  terrio's maximum-distance crop rectangle and shifted geotransform.\n- Status codes: `-1` invalid input TIFF/raster, `-2` output buffer too small, `-3` bad\n  mode/flags/options, `-4` unsupported CRS or rotated/south-up geometry, `-5` computation\n  failed. Success returns the output byte count.\n- Outputs preserve input CRS/geotransform and use terrio nodata conventions (hillshade Byte\n  nodata 0; slope/TRI/TPI/roughness/Aspect Float32 nodata -9999, except Aspect zero-for-flat\n  has no nodata; viewshed Byte no nodata) and are **uncompressed** classic GeoTIFFs so the\n  offline browser demo can render them without inflate code.\n\nThe committed `demo/landnav_kit.wasm` is **334,201 bytes**, **0 imports**, exports\n`memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`, and the\n10 `lk_*` functions above. (`adapters/landnav-geo-wasm` separately exports 28 `lg_*` geodetic functions; see\n[`docs/GEODETIC.md`](../../docs/GEODETIC.md).)\n\n## Build\n\n```sh\nexport PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:$PATH\nexport LD_LIBRARY_PATH=/tmp/opencode/clang-root/usr/lib64\nexport BLOOD_CC=/tmp/opencode/clang-root/bin/clang\nexport HOME=/tmp/opencode/blood-home\n\nblood build adapters/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdylib \\\n  -o demo/landnav_kit.wasm\n```\n\nThe JS glue is [`demo/landnav_kit.js`](../../demo/landnav_kit.js) (classic script exposing\n`window.LandnavKitWasm.create`); see [`demo/README.md`](../../demo/README.md) for the JS API\nand the offline demo.\n\n## Tests and parity\n\n- `landnav_kit_wasm_tests.blood` (4 tests): ABI version/info, terrain metadata/nodata output\n  conventions, zero-for-flat nodata removal + status codes, viewshed crop/visibility.\n- `node demo/smoke.js --strict` loads the committed module, verifies glue behavior and\n  generates all **45/45** terrio parity outputs with strict comparison. Both the native CLI\n  and this WASM adapter pass 45/45.\n\n## Limitations\n\n- Only terrain/viewshed/info exports are in this adapter; geodetic math is in `adapters/landnav-geo-wasm/`\n  (`landnav_geo.wasm`, 28 `lg_*` exports), and build/vector/OSM/hydro/verify are native-host\n  only (no WASM exports yet).\n- Input parsing is classic single-band GeoTIFF through `landnav-raster`; output is always\n  uncompressed classic GeoTIFF. BigTIFF/multi-band/compressed output is not available.\n- `lk_viewshed` is NORMAL single-observer only (not DEM/GROUND/ACCUM) and rejects geographic,\n  rotated or south-up rasters with `-4`.\n- `lk_terrain` arithmetic is the GDAL 3.12 kernel; `--kernel-version 3.13` is not exposed.\n\n```sh\nblood test .               # workspace: 295 tests (this package: 4)\nblood lint landnav-kit-wasm\n```\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "key": "k-mistele/bloodcat",
+  "owner": "K-Mistele",
+  "repo": "bloodcat",
+  "path": "",
+  "repo_id": 1520007092,
+  "first_party": false,
+  "name": "bloodcat",
+  "version": "0.1.0",
+  "toolchain": "0.0.29",
+  "caps": [
+    "Env",
+    "Net",
+    "Stdio",
+    "Fs",
+    "Clock",
+    "Random",
+    "Tty"
+  ],
+  "entry": "bloodcat.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "dde38a839aec6465f8eef7ae877f1a5a27d0dd83",
+  "latest_commit": 1798763905,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Bloodcat\n\nBloodcat is a Netcat implementation in [Blood](https://github.com/anomalyco/blood) for Linux and macOS. It targets the CLI of [Debian 13 netcat-openbsd 1.229-1](https://manpages.debian.org/trixie/netcat-openbsd/nc.openbsd.1.en.html), not traditional Netcat or Ncat. It does not execute commands or provide TLS.\n\n## Download\n\nChoose an archive from [Releases](https://github.com/K-Mistele/bloodcat/releases) using `uname -sm`. Download `SHA256SUMS` from the same release.\n\n| Host | Archive suffix |\n| --- | --- |\n| Linux x86-64 | `linux-x86_64.tar.gz` |\n| Linux ARM64 (`aarch64`) | `linux-arm64.tar.gz` |\n| macOS 15+ Apple Silicon | `macos-arm64.tar.gz` |\n| macOS 15+ Intel | `macos-x86_64.tar.gz` |\n\nFor example, to verify and unpack the Linux x86-64 archive in an empty directory:\n\n```sh\narchive=bloodcat-v0.1.0-linux-x86_64.tar.gz\nawk -v file=\"$archive\" '$2 == file' SHA256SUMS | shasum -a 256 -c -\ngh attestation verify \"$archive\" --repo K-Mistele/bloodcat\ntar -xzf \"$archive\"\n./bloodcat -h\n```\n\nThe attestation check uses the GitHub CLI. Archives contain `bloodcat`, `LICENSE`, and this README. The Linux builds use glibc on Ubuntu 24.04 and request generic CPU code generation. The macOS builds are ad-hoc signed, not notarized.\n\n## Build\n\nUse Blood 0.0.29 and Clang 16+ on Linux or the Xcode Command Line Tools on an Apple Silicon Mac. The official Linux x86-64 **compiler** requires x86-64-v3. Blood does not ship an Intel Mac compiler: cross-build with `blood build --target x86_64-apple-darwin -o ./bloodcat` on Apple Silicon instead. From the checkout root on a native build host:\n\n```sh\nblood test\nblood check\nblood lint\nblood build -o ./bloodcat\n./bloodcat -h\n```\n\nHelp and diagnostics go to stderr. Stdout carries received bytes, except with `-F`, which passes a connected descriptor over a Unix socket.\n\nOn macOS, collect the descriptor with `recvmsg` before closing the last copy of the sending control socket. Darwin can otherwise flush a socket that is still in transit. After collection, both directions of the transferred socket work independently of the Bloodcat process.\n\n## Try it on loopback\n\nIn one terminal, listen for a single TCP connection:\n\n```sh\nprintf 'from listener\\n' | ./bloodcat -lN 127.0.0.1 45454\n```\n\nIn a second terminal:\n\n```sh\nprintf 'from client\\n' | ./bloodcat -N 127.0.0.1 45454\n```\n\nEach terminal prints the other side's message and exits. By default, stdin EOF alone does **not** shut down the connection. Use `-N` when the peer needs EOF before it replies. For interactive input, end stdin with Ctrl+D on an empty line.\n\nFor UDP, start the receiver first:\n\n```sh\n./bloodcat -nuldW1 127.0.0.1 45455\n```\n\nThen send one datagram:\n\n```sh\nprintf 'hello\\n' | ./bloodcat -nu -q0 127.0.0.1 45455\n```\n\n**Specify a loopback address for local tests.** Like Debian Netcat, `-l PORT` listens on a wildcard address. Traffic is plaintext. Only connect to systems you are authorized to use. HTTP CONNECT proxy credentials use Basic authentication, not encryption.\n\n## Options\n\n| Flags | Behavior |\n| --- | --- |\n| `-4`, `-6`, `-u`, `-U`, `-Z` | IPv4 or IPv6, datagrams, Unix sockets (including Linux `@` abstract names), or kernel DCCP |\n| `-l`, `-k`, `-s`, `-p` | Listen, accept repeatedly, or set source address and port |\n| `-n`, `-v`, `-r`, `-z` | Numeric addresses, verbose output, shuffle destination ports, or check ports without a relay |\n| `-N`, `-q`, `-d`, `-w`, `-W`, `-i` | Half-close on EOF, quit delay, ignore stdin, timeout, receive limit, or line interval |\n| `-C`, `-t` | Translate outgoing bare LF to CRLF or reject Telnet option negotiation |\n| `-I`, `-O`, `-M`, `-m`, `-T`, `-b`, `-D` | Buffer sizes, TTL/hop limits, traffic class, broadcast permission, or socket debugging |\n| `-X`, `-x`, `-P` | SOCKS4, SOCKS5 (default), or HTTP CONNECT proxy, address and optional HTTP user |\n| `-S`, `-F`, `-V`, `-h` | Kernel TCP MD5 option, descriptor passing, alternate routing table (unsupported on Debian), or help |\n\nUse a numeric port, a service name from `/etc/services`, or a list of ports and inclusive ranges. `-w` does not time out a TCP listener waiting to accept. It applies to the outbound connection and idle relay, not proxy negotiation. `-k -u` accepts datagrams from multiple senders without choosing a single reply address.\n\n## Checks\n\nThe [build workflow](.github/workflows/release.yml) runs on pull requests, pushes to main and version tags. It tests the extracted binary on each matching OS and architecture, including Intel macOS. To repeat the native socket tests locally:\n\n```sh\npython3 tests/release_smoke.py ./bloodcat\nBLOODCAT=\"$PWD/bloodcat\" python3 tests/fdpass.py\n```\n\nThe standalone tests use Python 3.10+ and local peers. The differential suite takes a Debian `nc.openbsd` executable as its first argument. On Debian 13 with `netcat-openbsd` installed:\n\n```sh\npython3 tests/loopback.py\npython3 tests/proxy.py\npython3 tests/fdpass.py\npython3 tests/debian_compat.py /usr/bin/nc.openbsd ./bloodcat\n```\n\nThe suite starts both programs as `nc`, compares exit codes, bytes, error messages and timing, and uses synthetic data in private pseudo-terminals for credential prompts. Help must cover the same switches and usage and use the same stream and exit status. `STRICT_HELP=1` also compares the full help text and will report the intentional Bloodcat branding and wording difference.\n\n## Compatibility limits\n\n- macOS rejects Linux abstract Unix names (`@name`), DCCP (`-Z`), TCP MD5 (`-S`) and minimum TTL (`-m`). On Linux these features and socket debugging depend on the host kernel and permissions. Descriptor transfer (`-F`) uses platform-specific 64-bit `sendmsg` layouts.\n- The tests exercise loopback, not live infrastructure. DNS order, configured service databases, arbitrary option combinations, privileged settings, and timing under load can differ. `-r` shuffles remote ports, not a range of local bind ports.\n- Bloodcat does not echo an HTTP proxy's status line after sending credentials. A malicious proxy could otherwise reflect them into stderr.\n- Unix socket files are not unlinked before binding. Remove a stale socket you own before reusing its name.\n\n## License\n\n[MIT](LICENSE) © 2026 k-mistele.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

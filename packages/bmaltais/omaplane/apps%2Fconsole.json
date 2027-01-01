@@ -1,0 +1,68 @@
+{
+  "key": "bmaltais/omaplane/apps/console",
+  "owner": "bmaltais",
+  "repo": "omaplane",
+  "path": "apps/console",
+  "repo_id": 1514082876,
+  "first_party": false,
+  "name": "console",
+  "version": "0.4.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "bus",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../../bus",
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "3D desktop environment for Omarchy (Linux, Hyprland) users: run your everyday apps on an infinite plane. A GUI application with its own Vulkan graphics engine, written in Blood",
+  "topics": [
+    "3d",
+    "blood",
+    "desktop-environment",
+    "graphics",
+    "gui",
+    "hyprland",
+    "linux",
+    "omarchy",
+    "vulkan",
+    "wayland"
+  ],
+  "default_branch": "main",
+  "latest_sha": "0c12d23c7946ff7173c831f5af9c2f2491775974",
+  "latest_commit": 1798806820,
+  "versions": [
+    "v0.4.0",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "apps/console/README.md",
+  "readme": "# console\n\nThe mixer of what runs on the plane (issue #38). An app of its own (owner, 2026-12-28: apps are separate, omaplane\ncovers the desktop and what apps need); linked into the desk's binary until there is an interface between\nprocesses. Version in `package.blood`.\n\n## Columns (`console.mix`)\n\nSpeakers and Microphone are always there; an app on the plane gets a column when it first makes sound, named as on\nits title bar, and loses it when it ends (or the sound system does). The computer's two stand in the middle and\nnever move; an app's column goes to the side with fewer, the left one first. Where a side has no room (a window is\nthere) it takes the other, and with none the column silent longest gives way; while all are sounding, the newcomer\nwaits. An app between two sounds keeps its column and what was set on it. Volume above 100 % shows as 100.\n\n## Sound (`console.sound`)\n\nWhat plays, the computer's output and input: name, process, volume, mute, level. PulseAudio's native protocol\nover its socket, in Blood (PipeWire answers it too): no library, no thread, one descriptor. The sound system is\nthe truth; nothing is kept here. No drawing is known here, so a remote app's three values can come the same way.\n\n| Call | |\n|---|---|\n| `open() -> Sound` | without a sound system: no sources, `fd` is -1 |\n| `fd() -> i32` | wait on it; when readable, `read` |\n| `read() -> Changed` | never waits; says whether sources or only levels changed |\n| `sources() -> Vec<Source>` | output, input, then every stream |\n| `set_volume(what, id, percent)`, `set_mute(what, id, on)` | answered later through `read` |\n| `meter(on)` | read levels (30 a second, peaks) while it is on |\n\nLevels are read only of what sounds: a paused stream has no meter, the output's only while something plays, and\nthe input's only while another program records, so that a meter never turns the microphone on.\n\nOnce the server is gone there are no sources; the desk dials again every 2 s.\n\nOur own meters are marked (`omaplane.meter`) and do not count as \"another program records\": two desks would else\nhold each other's microphone open.\n\n`play(server, title, app, rate)` (`play.blood`) is the other way: a stream of our own, two channels of floats,\nmarked with the app's number (`omaplane.app`), which `sources()` gives back as `Source.app`. The desk plays its\napps' sounds through it (`../../desk/src/ambient.blood`). `server()` reads where the sound system is, for a thread\nthat may not read the environment.\n\n## Players (`console.player`)\n\nThe three transport keys work the media player used last: the one that plays (of several, the one begun last), else\nthe one that started or stopped last, as seen since the console was opened; before any has, a paused one. MPRIS on the\nsession bus, spoken in D-Bus's own protocol in Blood (`dbus.blood`): `ListNames`, `NameOwnerChanged`, `GetAll` and\n`PropertiesChanged` of the players, `Previous`, `PlayPause`, `Next` (`Play` for one that cannot pause). The address\nis `DBUS_SESSION_BUS_ADDRESS` (`unix:path=` or `unix:abstract=`; the latter needs libc's `socket` and `connect`, as\nthe standard library has only paths). One descriptor, nothing waits. Nothing of a track is read, so none is shown\nor logged. Messages over 4 MiB are passed over unread. The bus is tried once each time the console is opened.\n\n| Call | |\n|---|---|\n| `connect()`, `close()`, `fd()` | as the sound's; `fd` is -1 without a bus |\n| `read() -> bool` | never waits; true when the keys show something else |\n| `keys() -> Keys` | which of the three can be done, and whether something plays |\n| `press(Key)` | asks the chosen player; `flush` sends it |\n\n## The interface to the desk\n\nPlain values only; no callbacks, no pointers into the desk, so that it can become a protocol.\n\n- `elements()`: what there is, each with a role, the column's word (`speakers`, `microphone`, a number), name, value,\n  state, the face it sits on (level panel, leaning one, floor) and its place. `width()` with them.\n- `take(Message)`: the apps on the plane and which of them each sounding process belongs to (the desk's knowledge),\n  the room left and right, a volume, a mute, a transport key.\n- `fd`, `player_fd`, `read`, `flush`, `meter(on)`: the desk waits on the descriptors and says when levels are wanted.\n  `keys()`: what the transport keys can do.\n\nThe desk's side is `../../desk/src/desk.blood` (elements to parts) and `sounding.blood` (the rest). The actions\n`sound.volume` and `sound.mute` are in the desk's table. `shut()`: the console is closed, so the sound system and\nthe bus are let go of and only the computer's two columns are left.\n\n## The console as an app\n\nIt is selected, moved, lifted, closed, found and remembered as an app of the plane: `../../desk/src/console_app.blood`,\nwhich this package knows nothing of. That file is written for this one app. An interface for apps that bring their\nown scene, as this one does, would need:\n\n- **Scene:** elements with a role, a name, a value and a state, each on a named face, and the faces' shapes (here:\n  a level panel and one leaning from it). A role the desk does not know would need a way to bring its own solid.\n- **Solid:** its outline, and how high its top is as built (`space.Piece`), so that others clear it.\n- **Place and size:** where it stands, how wide it is, which way it may grow, and whether it floats.\n- **Events back:** a key pressed, a dial turned to a value; never raw pointer positions.\n- **Menu rows and actions:** named calls with typed arguments, so that the menu, the search and `--do` share them.\n- **Undo:** its values as plain states that can be set again, and which of them a hand changed.\n- **Its own work:** one descriptor for the desk's loop to wait on, and `read`, `flush` and \"are you seen\".\n\n## Check\n\n    tools/sound.sh            # about 10 s: the module against a private PipeWire with null devices (bwrap hides /dev/snd)\n    tools/player.sh           # about 2 s: the keys' client against a private dbus-daemon and made-up players\n    blood test                # both protocols' words, the columns, which player\n    ../../desk/tools/sound.sh   # about 20 s: the console in the desk, against a server of its own\n\n`build/probe list | volume WHAT ID PERCENT | mute WHAT ID on|off | watch MS | player ORDERS MS` uses the sound\nsystem and the bus of the environment it is run in: the real ones outside the checks.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "bmaltais/omaplane/desk",
+    "bmaltais/omaplane/programs"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

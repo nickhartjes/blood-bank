@@ -1,0 +1,67 @@
+{
+  "key": "siddicky/codex-video-api",
+  "owner": "siddicky",
+  "repo": "codex-video-api",
+  "path": "",
+  "repo_id": 1518978811,
+  "first_party": false,
+  "name": "codex_video_api",
+  "version": "0.1.0",
+  "toolchain": "0.0.28",
+  "caps": null,
+  "entry": "codex_video_api.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "8ff01b3807b779b59c5f2d7ffaac79ba48a0455a",
+  "latest_commit": 1798713862,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# codex-video-api\n\nChatGPT's [Video Understanding](https://help.openai.com/en/articles/20001708-analyze-uploaded-videos-with-video-understanding) as an API.\n\nIn ChatGPT Work and Codex you can attach a video and ask what happens in it. This server lets your own code do that: send a video and a question to `POST /v1/responses` with an OpenAI SDK or plain HTTP, and get the answer in the shape of the OpenAI Responses API. It uses your ChatGPT login, not an OpenAI API key.\n\nFor example, you can ask:\n\n- \"Summarize what happens and include timestamps for the key moments.\"\n- \"What changes on screen between 00:10 and 00:20?\"\n\nIt does not call OpenAI's own video feature. The server takes still frames from the video with ffmpeg and sends them to the Codex backend, the same way `codex exec --image` does. That makes it different in three ways:\n\n- There is no audio, so it cannot tell you what is said.\n- The model sees about 2 frames per second, and fewer for clips longer than 32 seconds, so it can miss brief events.\n- A video can be about 95 MB. In ChatGPT the limit is 512 MB.\n\n## Requirements\n\n- Blood toolchain 0.0.28 (`blood`) and `make`, to build the program\n- `ffmpeg` and `ffprobe` on the server's `PATH`\n- On Linux, `clang` and `lld`\n- A ChatGPT plan with Codex access. This was tested on a Pro plan.\n\n## Quick start\n\n```sh\nmake build                   # compiles bin/codex-video-api\nbin/codex-video-api login    # prints a URL to open in a browser on this machine\nbin/codex-video-api status   # shows how long the saved login is valid\nbin/codex-video-api serve    # listens on 127.0.0.1:54650\n```\n\nThe program is one file. You can copy it to a folder on your `PATH` and run `codex-video-api` from anywhere.\n\nA failed login can still exit with status 0, so read what it prints.\n\nClients of the `/v1` routes need the server's API key. If there is none, `serve`, `login` or `status` creates it, by default in `~/.codex-video-api/api_key`, and does not print it. Send it as `x-api-key` or as `Authorization: Bearer`.\n\n## Use it from an SDK\n\nAny SDK that supports the Responses API and a custom base URL should work. One that only uses `/v1/chat/completions` does not, because the server has no such route. With the OpenAI SDK for Python:\n\n```python\nimport base64\nfrom pathlib import Path\nfrom openai import OpenAI\n\nkey = (Path.home() / \".codex-video-api/api_key\").read_text().strip()\nclient = OpenAI(base_url=\"http://127.0.0.1:54650/v1\", api_key=key)\nclip = base64.b64encode(Path(\"clip.mp4\").read_bytes()).decode()\nresponse = client.responses.create(\n    model=\"gpt-6.3-astra\",\n    store=False,  # required\n    input=[{\"role\": \"user\", \"content\": [  # has to be a list, not a string\n        {\"type\": \"input_file\", \"filename\": \"clip.mp4\", \"file_data\": f\"data:video/mp4;base64,{clip}\"},\n        {\"type\": \"input_text\", \"text\": \"Describe what happens in this video.\"},\n    ]}],\n)\nprint(response.output_text)\n```\n\n## Example\n\nThe same request over HTTP, with curl. The body goes through a pipe because a video can be too large for a command-line argument.\n\n```sh\n{\n  printf '{\"model\":\"gpt-6.3-astra\",\"store\":false,\"input\":[{\"role\":\"user\",\"content\":['\n  printf '{\"type\":\"input_file\",\"filename\":\"clip.mp4\",\"file_data\":\"data:video/mp4;base64,'\n  base64 < clip.mp4 | tr -d '\\n'\n  printf '\"},{\"type\":\"input_text\",\"text\":\"Describe what happens in this video.\"}]}]}'\n} | curl -q -s --noproxy 127.0.0.1 http://127.0.0.1:54650/v1/responses \\\n  -H @/dev/fd/3 \\\n  -H \"content-type: application/json\" \\\n  --data-binary @- 3<<KEY\nx-api-key: $(cat ~/.codex-video-api/api_key)\nKEY\n```\n\nThe key header goes to curl on file descriptor 3, so the key stays out of the process list, and the request does not go through a proxy.\n\nWithout `\"stream\": true` a successful reply is the JSON `response` that Codex produced. If the server cannot take it out of what Codex sent, you get the SSE text as it is.\n\nWith `\"stream\": true` a successful reply is SSE, and all of it arrives only once the model has finished. The server passes on what Codex sent and does not check that it is SSE. Either way, give your client a timeout of several minutes.\n\nThe server's errors that [docs/api.md](docs/api.md#errors) lists in its table are JSON. A reply from Codex that is not 200 is [passed on](docs/api.md#replies).\n\n## Documentation\n\n- [API](docs/api.md): routes, what the server changes in a request, errors and limits\n- [Configuration](docs/configuration.md): variables, files and security notes\n- [Architecture](docs/architecture.md): request path and module map\n- [Contributing](CONTRIBUTING.md): setup, make targets and tests\n- [Changelog](CHANGELOG.md)\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

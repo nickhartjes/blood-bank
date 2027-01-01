@@ -1,0 +1,40 @@
+{
+  "key": "adelvillar1/plasma-vectile",
+  "owner": "adelvillar1",
+  "repo": "plasma-vectile",
+  "path": "",
+  "repo_id": 1519663806,
+  "first_party": false,
+  "name": "vectile",
+  "version": "0.1.2",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "plasma-vectile: Mapbox Vector Tile (MVT 2.x) decoder + tile seam join/clip helpers in Blood (L1 pure)",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "aa8476c200a506e6e1f63bb703c16efdc9a3684c",
+  "latest_commit": 1798733661,
+  "versions": [
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# vectile\n\nUse when a Blood program needs to decode Mapbox Vector Tiles (MVT 2.x, e.g. OpenFreeMap /\nOpenMapTiles) into layers, typed property values and integer tile-coordinate polygons, lines and\npoints — plus the tile-boundary helpers (rectangle clipping, border seam extraction, cross-tile\npiece grouping) that stitching multiple tiles needs.\n\n## Status\n\nv0.1.2 — adds `clip_ring` (Sutherland-Hodgman polygon clipping against a `Rect`; drop tile buffer overlaps so buildings clipped per tile never duplicate across neighbouring tiles). v0.1.1 — `prop_bool` also treats `.Sint` values (OpenMapTiles `oneway` is encoded as a signed int in some tiles). v0.1.0 — pure Blood package, no dependencies, no services, no filesystem access. Every function\nis deterministic and total over its inputs; malformed tile bytes fail with a typed `Error`.\n\n## Contract\n\n### Public types\n\n- `Pt { x: i32, y: i32 }` — tile-coordinate point (units of the layer `extent`, y grows downward\n  per the MVT spec).\n- `Poly { exterior: Vec<Pt>, holes: Vec<Vec<Pt>> }` — one closed exterior ring plus closed holes.\n  Closed rings repeat their first point at the end.\n- `Geometry` — `.Unknown` | `.Points { pts }` | `.Lines { lines }` | `.Polygons { polys }`.\n- `Value` — `.Unset` | `.Str { text }` | `.Float { v: f64 }` (f32 widened) | `.Double { v: f64 }`\n  | `.Int { v: i64 }` | `.Uint { v: u64 }` | `.Sint { v: i64 }` | `.Bool { v: bool }`.\n- `Prop { key: str, value: Value }`, `Feature { id: u64, geometry: Geometry, props: Vec<Prop> }`,\n  `Layer { name: str, version: u64, extent: u64, features: Vec<Feature> }`,\n  `Tile { layers: Vec<Layer> }`.\n- `Error` — `.Truncated { at }`, `.BadVarint { at }`, `.BadKey { at }`, `.BadWire { field, wire }`,\n  `.BadUtf8 { at }`, `.BadGeometry { at }`.\n- `Rect { x0, y0, x1, y1: f64 }`, `Fpt { x, y: f64 }`,\n  `Seam { piece: u64, line: i64, from: i64, to: i64, forward: bool }`,\n  `JoinPiece { height: i64, min_height: i64, guessed: bool }`.\n\n### Public functions\n\nDecoder:\n\n- `decode(bytes: [u8]) -> Tile fails { Error }` — every layer of one MVT tile.\n- `decode_selected(bytes: [u8], names: [str]) -> Tile fails { Error }` — only the named layers;\n  other layers are skipped after reading their name (property/POI layers dominate decode cost).\n- `Feature.prop(f, key) -> Option<Value>`, `Feature.prop_str(f, key) -> Option<str>`,\n  `Feature.prop_f64(f, key) -> Option<f64>` (numeric and bool values convert),\n  `Feature.prop_bool(f, key) -> Option<bool>`.\n- `Tile.layer(t, name) -> Option<Layer>` — cloned matching layer.\n- `ring_area2(pts: [Pt]) -> f64` — signed double area in tile units; positive = MVT exterior ring\n  (clockwise in y-down coordinates), negative = hole.\n\nWire primitives (public so callers can decode other protobuf fields):\n\n- `read_varint(bytes, pos) -> Option<(u64, u64)>`, `read_key(bytes, pos) -> Option<(u64, u64, u64)>`,\n  `zigzag(v: u64) -> i64`, `skip_value(bytes, wire, pos) -> Option<u64>`,\n  `WIRE_VARINT / WIRE_I64 / WIRE_LEN / WIRE_I32`.\n\nTile-boundary helpers (ported from city-3d's `join()` / `slice()` approach, MIT):\n\n- `clip_segment(ax, ay, bx, by, r: Rect) -> Option<(Fpt, Fpt)>` — Liang-Barsky clip.\n- `clip_polyline(pts: [Pt], r: Rect) -> Vec<Vec<Fpt>>` — clipped runs of an open polyline.\n- `clip_ring(ring: [Pt], r: Rect) -> Vec<Fpt>` — Sutherland-Hodgman clip of a polygonal ring against `r`; empty/fewer than 3 points when clipped away.\n- `ring_seams(ring: [Pt], tx, ty, extent, piece) -> Vec<Seam>` — building edges lying on the\n  borders of tile (tx, ty). `Seam.line` is `2*globalX` for vertical borders and `2*globalY + 1`\n  for horizontal borders in global extent units; `from`/`to` are the covered interval and\n  `forward` the edge direction along the increasing axis.\n- `join_groups(pieces: [JoinPiece], seams: [Seam]) -> Vec<u64>` — union-find grouping of pieces\n  that meet across the same border with opposite edge direction, >70 % interval overlap and\n  compatible heights (same base, same guessed flag; both guessed always compatible, both tagged\n  require equal height). Returns the group leader index per piece.\n\n### Guarantees\n\n- MVT 2.x geometry commands: MoveTo (1), LineTo (2), ClosePath (7); multi-point MoveTo, multi-line\n  and multi-polygon features; zigzag delta coordinates.\n- Exterior rings are returned with `ring_area2 > 0`, holes `< 0`; rings are closed.\n- Packed and un-packed repeated `uint32` fields (tags, geometry) are both accepted.\n- Unknown fields and wire types are skipped; unsupported wire types (groups) fail `.BadWire`.\n- No allocation beyond the returned structures (plus transient tag/command vectors per feature).\n\n### Limits\n\n- Coordinates are stored as `i32` (MVT clips to the tile with a small buffer; no real tile\n  overflows). `extent == 0` is treated as 4096.\n- MVT **version 1** rings (opposite winding) are not detected; OpenMapTiles tiles are version 2.\n- `join_groups` compares every pair of seams that share a border line: O(S²) in seam count,\n  fine for the handful of building pieces that touch tile borders (thousands would need sorting).\n\n## Consumers\n\n- `maptile` (planned v0.3.0) — OpenMapTiles layer → neutral `CityTile` mapping and tile plan.\n- Skies Above city-tile streaming (planned app 1.7.0).\n- `_smoke` workspace smoke package.\n\n## Testing\n\n```bash\nblood check .\nBLOOD_TEST_TIMEOUT_MS=60000 blood test . --release\n```\n\nGolden fixture: `tests/fixtures/chicago_z14_4203_6089.pbf` (OpenFreeMap edition\n`20261227_080001_pt`, z14 x=4203 y=6089, Chicago Loop; 535,817 bytes, sha256\n`c12d558d…fe1833`). It is **local-only** (excluded via `.git/info/exclude`); regenerate it with\n`python3 scripts/gen_fixtures.py`, which verifies the pinned SHA-256. The tests assert the golden\ncounts: 13 layers (boundary 1, building 319, housenumber 533, landcover 906, landuse 266, park 4,\nplace 29, poi 6568, transportation 1659, transportation_name 205, water 34, water_name 23,\nwaterway 1), 54 `hide_3d` buildings, max `render_height` 527 m, and sample feature 407854230\n(2 polygons, colour `#d3c2b0`, height 11).\n\n## Attribution\n\n`src/join.blood` re-expresses the seam-joining and border-clipping algorithms from\n[danimarindev/city-3d](https://github.com/danimarindev/city-3d) (`src/lib/city-maker/tiles.ts`,\nMIT licence).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

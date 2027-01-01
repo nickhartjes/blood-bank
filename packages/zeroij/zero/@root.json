@@ -1,0 +1,106 @@
+{
+  "key": "zeroij/zero",
+  "owner": "ZeroiJ",
+  "repo": "zero",
+  "path": "",
+  "repo_id": 1520228590,
+  "first_party": false,
+  "name": "zero_core",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "zero_core.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "yaml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ansi",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "c888f9e94800c0fe469bf601dd2b625ea765a7e5",
+  "latest_commit": 1798789341,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"assets/brand/zero-mark-ruby-256.png\" width=\"128\" alt=\"Zero logo\">\n</p>\n\n# Zero\n\n**A local-first Agentic Development Environment (ADE) and software factory, written in [Blood](https://blood-lang.org/).**\n\nZero takes a task for a git repository, runs a headless coding agent inside a sandboxed worktree, enforces the repository's verification gate, retries with feedback, and stops for a human `approve` or `reject`. State lives locally in SQLite; project memory lives in [Etch](https://tryetch.site). No cloud telemetry, no paid-only dependencies, no Chromium.\n\n> **Status:** `zero-core` v0, v0.1a (planner + read-only explorer), and v0.1b (`zero daemon` + authenticated loopback HTTP API) are implemented and verified. Live `opencode` (`opencode/deepseek-v4.1-flash-free`) passed both the v0 smoke test and the v0.1a planner smoke test (`plan_ready`); `agy` requires `agy login` before it can act as a fallback.\n\n## What v0 does\n\n```text\nzero run <repo> \"<task>\"\n  1. Validate .zero/factory.yaml\n  2. Pre-flight: search Etch for relevant project memories and inject them (6 KiB cap)\n  3. Create an isolated git worktree + branch zero/<task-id>\n  4. Planning (`planning`): ask the configured provider chain (read-only) for strict JSON subtasks; on invalid JSON, timeout, empty subtasks, unknown role, or zero implementers, log `plan_degraded` and downgrade to one implementer with the original prompt\n  5. Run any read-only explorer subtasks sequentially (`--ro-bind` worktree + `zero-explorer`/`--mode plan`); inject combined reports (capped at 8 KiB) into implementer prompts\n  6. Run implementer subtask(s) sequentially inside the same rw `bwrap` worktree with a read-only Blood Browser CLI\n  7. Run the repo's verify commands once per attempt in the worktree\n  8. On gate failure: feed back the last 8 KiB of output and retry in the same worktree\n  9. On gate pass: write diff.patch + deterministic retro + Etch save, then wait at review_ready\n  10. Human runs zero approve (merge --no-ff + cleanup) or zero reject [--cleanup]\n```\n\nIf all providers are rate-limited/unavailable the task becomes `blocked`; infra failures fall back within the same attempt. If the process dies mid-task, boot recovery requeues interrupted work from the write-ahead `task_events` log.\n\n## Scope\n\n| Included in v0 (`zero-core`) | Deferred |\n|---|---|\n| `planning` state + strict JSON planner (downgrades on bad output) | v0.1: `ntfy`, `zero init`/lesson promotion, browser evidence config |\n| Sequential read-only explorer (`--ro-bind` worktree) + sequential implementers (single gate) | v0.2: parallel implementers, Ollama adapter, egress-restricted sandbox |\n| `zero daemon` + authenticated loopback HTTP API + CLI daemon routing | Later: mobile PWA, analytics/dashboard, multi-user |\n| `opencode` → `agy` fallback with backoff | |\n| Verification gate + retry-with-feedback | |\n| Etch pre-flight injection + deterministic post-flight save + lessons | |\n| SQLite state, write-ahead events, crash recovery, single-instance lock | |\n| Approve/reject/cleanup CLI, artifacts, bwrap sandbox, Blood Browser CLI | |\n\nDesign contracts live in [`docs/zero_ade_solutions.md`](docs/zero_ade_solutions.md) (v0 companion; wins on conflict) and [`docs/zero_ade_specification.md`](docs/zero_ade_specification.md) (base spec).\n\n## Prerequisites\n\n| Tool | Version / notes |\n|---|---|\n| **Blood** | `0.0.30` pinned (see `package.lock`) |\n| **Clang** | 16+ (arm64: 18+). Clang `23.1.5` prints a known O2 loop-vectorization warning; upgrade to `23.1.8+` or set `BLOOD_CC` if builds misbehave |\n| **git** | required |\n| **bubblewrap** (`bwrap`) | tested on `0.13.1`; required unless `ZERO_UNSANDBOXED=1` for development |\n| **Etch** | tested on `0.1.1`; required for pre-flight search and post-flight save |\n| **Workers** | `opencode` (`v2.6.7`) and/or `agy` (`1.6.1`, needs login); at least one for live runs |\n| **blood-browser** | `0.1.14`; optional worker tool, mounted read-only into the sandbox |\n| **SQLite** | via official Blood `bsqlite` package; no system CLI required |\n\n## Quickstart\n\n```sh\ngit clone https://github.com/ZeroiJ/zero.git\ncd zero\n\nblood check\nblood lint\nblood test --show-output\nblood build -o ~/.local/bin/zero\n```\n\nRun from a repository that has a `.zero/factory.yaml`:\n\n```sh\nzero run /path/to/repo \"Add input validation to the config loader\"\nzero list\nzero status <task-id>\nzero diff <task-id>\nzero logs <task-id>\nzero approve <task-id>\n# or\nzero reject <task-id> [--cleanup]\n```\n\n### Configuration\n\nPer-repo `.zero/factory.yaml` (required; missing or invalid exits `3`):\n\n```yaml\nversion: 1\nverify:\n  - name: build\n    run: \"make build\"\n    timeout_sec: 300\n  - name: test\n    run: \"make test\"\n    timeout_sec: 300\nretry:\n  max_attempts: 2\nworkers: [opencode, agy]\n```\n\nOptional user config `~/.config/zero/config.yaml` (mode `0600`; required `api.token` for `zero daemon`):\n\n```sh\nmkdir -p ~/.config/zero\nopenssl rand -hex 32\nchmod 600 ~/.config/zero/config.yaml\n```\n\n```yaml\ndata_dir: /home/<user>/.local/share/zero\nworkers: [opencode, agy]\nworker_timeout_sec: 900\ntask_timeout_sec: 1800\nmodels:\n  opencode: \"\"\n  agy: \"\"\napi:\n  port: 7777\n  token: \"<paste openssl rand -hex 32 output>\"\n```\n\nEnvironment overrides (development/tests): `ZERO_CONFIG`, `ZERO_DATA_DIR`, `ZERO_API_PORT`, `ZERO_API_TOKEN`, `ZERO_ETCH_BIN`, `ZERO_ETCH_DB`, `ZERO_OPENCODE_BIN`, `ZERO_AGY_BIN`, `ZERO_FAKE_WORKER_BIN`, `ZERO_BLOOD_BROWSER_BIN`, `ZERO_UNSANDBOXED=1` (loudly disables `bwrap`).\n\n## Daemon & HTTP API (v0.1b)\n\nStart the foreground daemon (requires `api.token` or `ZERO_API_TOKEN`; exits `3` if missing):\n\n```sh\nzero daemon\n```\n\nWhen `zero daemon` is reachable on `http://127.0.0.1:<port>`, `zero run`, `zero run --detach`, `zero approve`, `zero reject`, and `zero cancel` automatically route through the API. When no daemon is running, synchronous local CLI behavior stays unchanged. `list`, `status`, `diff`, and `logs` read SQLite (WAL) / artifacts directly.\n\nThe daemon binds **only `127.0.0.1`**, rejects non-loopback `Host` headers (`403`), caps request bodies at `64 KiB` (`413`), returns JSON only, and requires `Authorization: Bearer <token>` on every `/api/*` route (`401`, constant-time comparison).\n\n```sh\nTOKEN=\"<your token>\"\ncurl -H \"Authorization: Bearer $TOKEN\" http://127.0.0.1:7777/api/health\ncurl -H \"Authorization: Bearer $TOKEN\" http://127.0.0.1:7777/api/tasks\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" \\\n  -d '{\"repo\":\"/path/to/repo\",\"prompt\":\"Fix the failing test\"}' \\\n  http://127.0.0.1:7777/api/tasks\ncurl -H \"Authorization: Bearer $TOKEN\" http://127.0.0.1:7777/api/tasks/<id>\ncurl -H \"Authorization: Bearer $TOKEN\" http://127.0.0.1:7777/api/tasks/<id>/diff\ncurl -H \"Authorization: Bearer $TOKEN\" http://127.0.0.1:7777/api/tasks/<id>/logs\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" http://127.0.0.1:7777/api/tasks/<id>/approve\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" -H \"Content-Type: application/json\" \\\n  -d '{\"cleanup\":false}' http://127.0.0.1:7777/api/tasks/<id>/reject\ncurl -X POST -H \"Authorization: Bearer $TOKEN\" http://127.0.0.1:7777/api/tasks/<id>/cancel\n```\n\nExpose over Tailscale (when installed; tailnet-only TLS):\n\n```sh\ntailscale serve --bg http://127.0.0.1:7777\n```\n\n### Exit codes\n\n| Code | Meaning |\n|---|---|\n| `0` | `review_ready` / success |\n| `1` | `failed` (attempts exhausted, Etch post-flight failure, git/worktree failure, cancelled) |\n| `2` | `blocked` (all providers rate-limited/unavailable) |\n| `3` | usage, config, or environment error |\n\n### State & artifacts\n\n- SQLite DB + lock: `~/.local/share/zero/zero.db`, `~/.local/share/zero/daemon.lock`\n- Task artifacts: `~/.local/share/zero/tasks/<task-id>/` — `prompt.md`, `attempt-<n>-<provider>.jsonl|log`, `verify-<n>-<name>.log`, `diff.patch`, `retro.md`\n- Worktrees: `~/.local/share/zero/worktrees/<repo-name>-<hash8>/<task-id>` on branch `zero/<task-id>`\n- Lessons: `~/.local/share/zero/repos/<hash8>/lessons.md` (Zero never edits a managed repo's `AGENTS.md`/`SKILL.md`)\n\n`zero approve <id>` refuses if the checkout is dirty, on a different branch, or the base branch moved since `base_commit`. `zero reject <id>` removes the worktree and keeps the branch unless `--cleanup` is passed.\n\n## How it works\n\n- **Language:** all orchestration code is Blood (`zero_core` package; official deps `yaml`, `ansi`, `bsqlite`).\n- **Workers are untrusted:** launched inside `bwrap` with a minimal mount set, `--clearenv`, and no `~/.ssh`, `~/.gnupg`, `~/.etch`, or `~/.config/zero`. Verification commands are trusted and run unsandboxed.\n- **Etch:** worker-side hooks are disabled in the sandbox; Zero runs deterministic `etch search` / `etch save --project <realpath(repo)>` itself and stores lessons outside the repo.\n- **Blood Browser:** the CLI is mounted read-only into the worker sandbox. Browser evidence config and a managed CDP service are v0.1.\n- **Single instance & per-repo locking:** one active task per repo in v0; a second daemon instance exits `3`.\n\nSee [`docs/zero_ade_solutions.md`](docs/zero_ade_solutions.md) for the full state machine, retry loop, adapter contracts, and §13 spike findings.\n\n## Documentation\n\n- [docs/ONBOARDING.md](docs/ONBOARDING.md) — start here: mental model, repo map, setup, first tasks\n- [CONTRIBUTING.md](CONTRIBUTING.md) — workflow, coding rules, tests, PR checklist\n- [docs/zero_ade_specification.md](docs/zero_ade_specification.md) — mission, constraints, pillars, rules\n- [docs/zero_ade_solutions.md](docs/zero_ade_solutions.md) — v0 contracts and spike results\n- [assets/brand/README.md](assets/brand/README.md) — official mark, palette, usage rules\n- [ui/analytics/README.md](ui/analytics/README.md) — design-only analytics dashboard prototype (sample data, not wired)\n\n## Repository layout\n\n```text\nsrc/                 Blood package source (CLI, config, store, adapters, pipeline)\ntests/               Unit + integration tests (`blood test`)\ndocs/                Spec, v0 contracts, onboarding\nassets/brand/        Official logo files and brand usage rules\nui/analytics/        Design-only analytics dashboard prototype (sample data, not wired)\nops/                 Reference systemd user unit and logind drop-in (not auto-installed)\npackage.blood        Blood package manifest (entry point, deps, src root)\npackage.lock         Locked official dependency versions\n```\n\n## Ops Reference (v0.1 Daemon Preparation)\n\nReference unit and lid-closed drop-in live in [`ops/zero-daemon.service`](ops/zero-daemon.service) and [`ops/logind-zero.conf`](ops/logind-zero.conf) (not installed automatically).\n\n```ini\n# ~/.config/systemd/user/zero-daemon.service\n[Unit]\nDescription=Zero daemon\n[Service]\nExecStart=%h/.local/bin/zero daemon\nRestart=always\nRestartSec=5\n[Install]\nWantedBy=default.target\n```\n\nEnable lingering so the user manager stays alive after logout:\n\n```sh\nloginctl enable-linger \"$USER\"\n```\n\nLid-closed survival (`/etc/systemd/logind.conf.d/zero.conf`, requires sudo):\n\n```ini\n[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\nHandleLidSwitchDocked=ignore\n```\n\nReload `systemd-logind` (`sudo systemctl restart systemd-logind`) after editing.\n\n## Known v0 limits\n\n- Live `opencode` runs are smoke-tested manually (not part of `blood test`, which uses fakes); `agy` is unauthenticated on a fresh host until `agy login` is run (its auth failure is classified as `auth` and blocks the provider for 1 hour without consuming an attempt).\n- `zero cancel` records `cancel_requested`, signals the active worker process group (`-pid`), and `run_proc_tracked` polls SQLite every ~250 ms to abort resistant children; a worker that ignores `SIGTERM` inside a short window waits up to ~250 ms for `abort()`.\n- The sandbox has unrestricted network access in v0 (egress restriction is v0.2).\n- No `zero daemon`, HTTP API, Tailscale serve, or analytics dashboard yet.\n\n## License\n\nNo license file has been added yet; treat the repository as private/all-rights-reserved until one is chosen.\n\n*Built with [Blood](https://blood-lang.org/).*\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

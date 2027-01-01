@@ -1,0 +1,76 @@
+{
+  "key": "tapsilat/tapsilat-blood",
+  "owner": "tapsilat",
+  "repo": "tapsilat-blood",
+  "path": "",
+  "repo_id": 1515628760,
+  "first_party": false,
+  "name": "tapsilat",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "crypto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Tapsilat payment API client for the Blood language",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "3c48ece7719c90220bac9170410c65f80edb6475",
+  "latest_commit": 1798748723,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "![A red Tapsilat payment card melting into drips of blood over a dark pool](.github/hero.webp)\n\n# tapsilat-blood\n\nA Tapsilat API client for the [Blood](https://blood-lang.org) language: orders, payments, refunds, installments, subscriptions, saved cards, Tapsilat Elements, marketplace sellers and payouts, car loans and signed callbacks. It covers every method of [tapsilat-go](https://github.com/tapsilat/tapsilat-go).\n\n> **Not for production yet.** Blood is pre-alpha: each release can break the last one, and its TLS and cryptography are unaudited, including the bindings to AWS-LC used below. Try this package with a test organization, and use one of the other Tapsilat SDKs for real payments.\n\nIt needs Blood 0.0.28 on macOS arm64 or Linux x86-64. Linux also needs Clang 16 or later.\n\n## Install\n\nBlood has no package registry, so packages are added from Git:\n\n```bash\nblood pkg add github:tapsilat/tapsilat-blood@v0.1.0 --name tapsilat\n```\n\nBlood asks you to approve what each package may access before it changes anything. This `package.blood` has everything a program needs to call the API, so you can also copy it and run `blood pkg lock`:\n\n```blood\nPackage {\n    name: \"shop\"\n    entry: \"shop.main\"\n    toolchain: \"0.0.28\"\n    deps: [\n        Dep {\n            name: \"tapsilat\"\n            source: .Git { url: \"https://github.com/tapsilat/tapsilat-blood.git\", tag: \"v0.1.0\" }\n            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]\n        }\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Dep { name: \"crypto.awslc\", source: .Blood, allow_ffi: true }\n        Dep { name: \"tls.awslc\", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }\n    ]\n    grants: [\n        Grant { via: [\"http\", \"schedule\"], source: .Blood, caps: [.Clock] }\n        Grant { via: [\"http\", \"tls\"], source: .Blood, caps: [.Fs] }\n        Grant { via: [\"http\", \"tls.io\"], source: .Blood, caps: [.Fs, .Net] }\n    ]\n}\n```\n\nThe long lists come from Blood's own `http` package. This one only builds requests and reads answers.\n\n## Create an order\n\n```blood\nnamespace shop\n\npub fn main() -> u8 {\n    provide { http.Client.Host, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {\n        let token = std.sys.Env.var(\"TAPSILAT_TOKEN\") ?? \"\"\n        let order = pay(tapsilat.Client.new(token)) catch {\n            err => {\n                std.sys.Stdio.eprintln(\"$err\")\n                return 1\n            },\n        }\n        // Send the buyer to this page.\n        std.sys.Stdio.eprintln(order.checkout_url ?? \"\")\n        0\n    }\n}\n\nfn pay(client: tapsilat.Client) -> tapsilat.OrderResponse needs { http.Client } fails { tapsilat.Error } {\n    client.create_order(tapsilat.Order {\n        locale: \"tr\"\n        amount: 149.99\n        currency: \"TRY\"\n        buyer: .Some(tapsilat.OrderBuyer { name: \"Ada\", surname: \"Yılmaz\", email: \"ada@example.com\" })\n    })?\n}\n```\n\n`main` picks the HTTP and TLS layers once; everything else only declares `needs { http.Client }`.\n\n- `Client.with_base_url(url, token)` calls another base URL, which includes the version, such as `https://panel.tapsilat.dev/api/v1`. `http.Client.Host` refuses plain `http://`. Marketplace methods switch to `/api/v2` themselves.\n- A call may take 30 seconds. `client.with_timeout(http.ClientTimeout { total_ms: 10_000 })` changes that.\n- The token prints as `<REDACTED>`. So does the client secret of an Elements session.\n\n[examples](examples) has three programs: `settings` (read-only, a safe way to check a token), `create_order` and `verify_webhook`.\n\n```bash\nblood run examples.settings.main\n```\n\n## Requests and answers\n\nFields such as an order's `amount` have no default, so leaving one out doesn't compile. Every field of an answer is an `Option`, so a field the API leaves out is `.None` instead of an error. Amounts are `f64` in requests, and `str` where the API returns them as text. Answers without a fixed shape, such as the rows of an order list, are `std.json.Value`.\n\nMoney can move even when an answer never arrives. Give each order its own `conversation_id`, and after a timeout look it up with `get_order_by_conversation_id` before you create or charge it again. The client never retries or follows redirects on its own; add Blood's `http.Client.Retry` layer if you want retries.\n\n## Errors\n\n```blood\nfn status(client: tapsilat.Client, reference_id: str) -> str needs { http.Client } {\n    let answer = client.get_order_status(reference_id) catch {\n        tapsilat.Error.Api { error } => return \"refused: ${error.status_code} ${error.code} ${error.message}\",\n        tapsilat.Error.Http { error } => return \"not reached: $error\",\n        other => return \"$other\",\n    }\n    answer.status ?? \"unknown\"\n}\n```\n\n| Error | When |\n|---|---|\n| `Api` | The API answered with a status of 400 or more, or with a web page. `error` has `status_code`, `code`, `message`, `errors`, `retryable` and `raw_body` |\n| `Http` | The request got no answer: connection, TLS, timeout, or a token that can't be a header |\n| `Decode` | The answer isn't the JSON the method expects. `body` has the text |\n| `Validation` | A value was refused before anything was sent, such as a phone number |\n| `OrderIdNotFound` | `get_order_id` found no matching order |\n\n## Callbacks\n\nTapsilat signs every callback with the webhook secret from the panel's callback settings, in the `Tapsilat-Signature` header. Check the raw body before you decode it:\n\n```blood\nfn handle(body: [u8], signature: str, secret: str) -> bool\n    needs { crypto.Crypto, std.sys.Clock } fails { crypto.Error, tapsilat.BadWebhookPayload }\n{\n    if !tapsilat.verify_webhook(body, signature, secret)? { return false }\n    let event = tapsilat.WebhookEvent.parse(body)?\n    let paid = if event.status() is .Some(status) { status.is_paid() } else { false }\n    if paid { fulfil(event.reference_id() ?? \"\") }\n    true\n}\n```\n\nAdd `Dep { name: \"crypto\", source: .Blood }` for this. A timestamp more than 5 minutes from the clock is refused, so a captured callback can't be replayed. `verify_webhook_at` takes another tolerance and time.\n\n## Order status\n\nUse the helpers instead of comparing numbers. `OrderStatus.from_code(3)` and `OrderStatus.parse(\"Paid\")` give an `Option<OrderStatus>`:\n\n| Helper | True for |\n|---|---|\n| `is_paid` | Settled: Paid, Completed, or Sub merchant payment approved |\n| `is_direct_captured` | A normal card capture: Paid or Completed |\n| `is_marketplace_captured` | The buyer's payment is captured, whatever the sellers' payout state is |\n| `is_failed` | Cancelled, fraud, rejected, failure, expired or terminated |\n| `is_refunded` | Refunded, fully or partly |\n\n## Fraud screening\n\n`fraud_metadata` adds the `fraud.` prefix that card screening reads, and `fraud_item_data` holds one basket item's own data. While `get_order_status` returns `FRAUD_REVIEW_PENDING`, payments are refused. `FRAUD_REVIEW_APPROVED` allows one more attempt with the same card, customer, amount and metadata.\n\n## Tests without a network\n\n```blood\ntest \"pay creates an order\" {\n    provide { http.Client.Stub(.empty()) } {\n        http.ClientStubCtrl.on_post(\"/api/v1/order/create\", 200, r#\"{\"order_id\":\"o-1\"}\"#)\n        assert pay(tapsilat.Client.new(\"test-token\"))?.order_id == .Some(\"o-1\")\n    }\n}\n```\n\n## Methods\n\nAll are methods of `Client`. `blood show --docs tapsilat.Client.create_order` prints one of them.\n\n| Area | Methods |\n|---|---|\n| [Orders](src/orders.blood) | `create_order`, `get_order`, `get_order_by_conversation_id`, `get_orders`, `get_order_list`, `get_order_list_with_filter`, `get_order_submerchants`, `get_checkout_url`, `get_order_status`, `get_order_payment_details`, `get_order_payment_details_by_conversation_id`, `get_order_transactions`, `get_order_id`, `order_terminate`, `order_manual_callback`, `order_related_update` |\n| [Payments](src/payments.blood) | `get_order_payments`, `charge_order`, `cancel_order`, `refund_order`, `refund_all_order`, `add_order_oip` |\n| [Payment terms](src/terms.blood) | `get_order_term`, `create_order_term`, `update_order_term`, `delete_order_term`, `refund_order_term` |\n| [Subscriptions](src/subscriptions.blood) | `create_subscription`, `get_subscription`, `list_subscriptions`, `cancel_subscription`, `redirect_subscription` |\n| [Saved cards](src/cards.blood) | `tokenize_card`, `list_saved_cards`, `delete_saved_card` |\n| [Installments](src/installments.blood) | `get_card_installments`, `get_installment_table` |\n| [Elements](src/elements.blood) | `create_elements_session`, `get_elements_session`, `cancel_elements_session` |\n| [Organization](src/organization.blood) | `get_organization_settings`, `get_organization_currencies`, `list_organization_currency_presets`, `create_organization_currency`, `create_organization_user`, `create_organization_user_token`, `currency_ids`, `resolve_currency_id` |\n| [Submerchants](src/submerchants.blood) | `create_submerchant`, `get_submerchant`, `list_submerchants`, `update_submerchant`, `delete_submerchant`, `get_suborganizations`, `get_suborganization`, `get_suborganization_detail`, `get_suborganization_by_submerchant`, `get_submerchant_by_suborganization`, `approve_submerchant_payment`, `disapprove_submerchant_payment`, `update_submerchant_payment_item`, `record_submerchant_payout_event` |\n| [VPOS](src/vpos.blood) | `list_vpos`, `list_vpos_with_filter`, `create_vpos`, `get_vpos`, `update_vpos`, `delete_vpos`, `list_vpos_acquirers`, `list_card_schemes`, `list_vpos_acquirer_templates`, `list_vpos_submerchants`, `create_vpos_submerchant`, `get_vpos_submerchant`, `update_vpos_submerchant`, `delete_vpos_submerchant` |\n| [Car loans](src/car_loan.blood) | `car_loan_providers`, `car_loan_check_limit`, `car_loan_payment_plan`, `car_loan_apply`, `car_loan_status` |\n| [Marketplace sellers](src/marketplace.blood) | `create_marketplace_submerchant`, `list_marketplace_submerchants`, `list_marketplace_submerchants_by_external_id`, `get_marketplace_submerchant`, `update_marketplace_submerchant`, `get_marketplace_seller_contracts`, `get_marketplace_seller_accounts`, `run_marketplace_seller_account_action` |\n| [Marketplace payouts](src/payouts.blood) | `list_marketplace_payouts`, `get_marketplace_payout`, `approve_marketplace_payouts`, `run_marketplace_payout_operation`, `get_marketplace_payout_operation`, `reconcile_marketplace_payout_operation`, `retry_marketplace_payout_operation`, `get_marketplace_approval_settings`, `update_marketplace_approval_settings`, `list_marketplace_approval_policies`, `get_marketplace_approval_policy`, `create_marketplace_approval_policy`, `update_marketplace_approval_policy`, `delete_marketplace_approval_policy`, `list_marketplace_release_policies`, `get_marketplace_release_policy`, `create_marketplace_release_policy`, `update_marketplace_release_policy`, `delete_marketplace_release_policy` |\n\nOther functions: `verify_webhook`, `verify_webhook_at`, `fraud_metadata`, `fraud_item_data`, `parse_installments`, `clean_gsm_number`.\n\n## Coming from tapsilat-go\n\nNames are the Go names in snake_case, and requests are the same. What differs:\n\n- `resolve_currency_id` looks a unit up on every call. To resolve several, keep the map from `currency_ids()`.\n- Fields the API ignores or never returns are left out, for example `OrderDetail.submerchants` and `SubscriptionCreateRequest.payment_date`.\n- `OrderPaymentTermCreateDTO`, `OrderPaymentTermUpdateDTO` and `OrderPaymentTermDTO` are `OrderTermCreateRequest`, `OrderTermUpdateRequest` and `OrderPaymentTermDetail`. The Go struct `OrderStatus` is `OrderStatusResponse`.\n\n## Development\n\n```bash\nblood check\nblood lint\nblood test\n```\n\nThe tests need no network or token.\n\n## License\n\n[Apache-2.0](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "tapsilat/tapsilat-blood/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

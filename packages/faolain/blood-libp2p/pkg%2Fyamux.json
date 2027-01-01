@@ -1,0 +1,40 @@
+{
+  "key": "faolain/blood-libp2p/pkg/yamux",
+  "owner": "Faolain",
+  "repo": "blood-libp2p",
+  "path": "pkg/yamux",
+  "repo_id": 1517378521,
+  "first_party": false,
+  "name": "p2p.yamux",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "libp2p in Blood, tested against go-libp2p, rust-libp2p and js-libp2p",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "22b359f64dfbac7bf3e9743c0d4825b2507c43ac",
+  "latest_commit": 1798708191,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/yamux/README.md",
+  "readme": "# p2p.yamux\n\n`/yamux/1.0.0` as a sans-I/O state machine, for both ends of a connection (specs/yamux/README.md).\n\n```blood\nlet s = p2p.yamux.Session.new(.Dialer, p2p.yamux.Config.default())\ns.tick(now_ns, mut tx)?          // before receive, and at s.deadline()\ns.receive(mut rx, mut tx)?       // then drain s.poll()\nlet id = s.open(mut tx)?\nlet n = s.write(id, bytes, mut tx)?\n```\n\n## Rules for the caller\n\n- **`tx` is yours to bound.** Stop calling `write`, and stop calling `receive`, while a lot of `tx`\n  is unsent. Each ping or refused stream from the peer adds 12 bytes to it.\n- **Credit follows reads.** A peer gets room to send only when `read` takes data out. A partial read\n  brings another `Readable`; a stream you never read just stops.\n- **`RemoteClosed` is end of stream**, reported after the last byte has been read. A stream is freed\n  once that has happened and `close_write` was called. After that its ID gives `NoStream`.\n- **Accepting.** An inbound stream is acknowledged by its first `read`, `write` or `close_write`, or\n  by `accept`. Until then it counts against the peer's ACK backlog.\n- **After any failure of `receive` or `tick`** the session is dead: flush `tx` and close.\n- **After `GoAway`** close the connection too. Both go and rust end the session there.\n- Without `tick` there are no keepalives, no round-trip time and no window growth.\n\n## Limits\n\n`Config` bounds streams per direction, unacknowledged streams, the window per stream and the sum of\nall windows. That sum is the most unread data a peer can make the session hold.\n\n`peer_max_streams` (512) is what we assume the peer allows in all. rust-yamux counts streams of both\ndirections, half-closed ones too, and answers one too many with a go-away for the whole connection\n(connection.rs:669, 771; lib.rs:90). `open` therefore leaves room for the 256 streams the peer may\nhave in flight unseen, so by default at most 256 streams are open when we start one. Raise it with\n`set_peer_max_streams` once the peer is known not to be rust. It isn't watertight: rust's backlog\ndoesn't count streams it has already half-closed (stream.rs:551-558), so more than 256 can be unseen.\n\n## Choices where implementations differ\n\nRead in go-yamux, rust-yamux (`yamux/src/`) and js-libp2p (`packages/stream-multiplexer-yamux/src/`,\n`packages/utils/src/abstract-message-stream.ts` as \"ams\"), not observed on the wire.\n\n| Case | Here | go | rust | js |\n|---|---|---|---|---|\n| Inbound stream over the limit | reset the stream | same (session.go:879-885) | go-away (connection.rs:669, 771) | same (muxer.ts:449) |\n| Frame for an unknown stream | ignored | same (session.go:769-778) | same (connection.rs:613-624) | same (muxer.ts:409) |\n| SYN for a live stream | protocol error | same (session.go:869-877) | same (connection.rs:665, 767) | SYN ignored (muxer.ts:431) |\n| SYN reusing a finished ID | accepted | same; can also send SYNs out of order (session.go:222-241) | same | same |\n| SYN with RST | nothing opens | opens, then resets | same (connection.rs:638, 738) | opens, then resets |\n| Pong nobody asked for | ignored | same (session.go:812-825) | go-away (rtt.rs:67-81) | error (muxer.ts:375-383) |\n| Peer silent after a ping | session error | same (session.go:459-470) | carries on | carries on |\n| Data after FIN | kept until the end was reported, then dropped | kept (stream.go:469-486) | kept (connection.rs:702-725) | kept unless the read side closed (ams:362) |\n| RST after FIN, data unread | data stays readable | same (stream.go:439) | same (stream.rs:348-368) | same (ams:400) |\n| RST without FIN, data unread | data dropped | same (stream.go:105) | data delivered first | data delivered first |\n| ACK of an inbound stream | first frame, or `accept` | on accept (session.go:269) | first frame (stream.rs:222-259) | first frame (stream.ts:263) |\n| Window exceeded | protocol error | same | same | same (stream.ts:227) |\n| Stream frame on stream 0 | protocol error | even like any other, so a client accepts SYN (session.go:847) | same (header.rs:302, connection.rs:925) | same as here (muxer.ts:339) |\n\nData after FIN is something an ordinary go peer can send: `Stream.write` checks the state\n(stream.go:149-164) and queues its frame later (185), so a concurrent close can overtake it. A stream\nframe on stream 0 is not: every implementation starts IDs at 1 or 2 and stops before they wrap.\n\nA peer that stops reading may never say so. rust-yamux sends nothing when a stream is dropped after\nits write side was closed (connection.rs:572-580), and go's `Close` only sends FIN. If `RemoteClosed`\narrives while a write is waiting for `Writable`, put a timeout on it and `reset`.\n\n## Known gaps\n\n- No way to stop reading while still writing: read and discard, or reset.\n- Not run against another implementation from this package. That is the interop suite's job.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "faolain/blood-libp2p/pkg/peerd",
+    "faolain/blood-libp2p/pkg/web",
+    "faolain/blood-libp2p/pkg/swarm",
+    "faolain/blood-libp2p/pkg/web_smoke"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

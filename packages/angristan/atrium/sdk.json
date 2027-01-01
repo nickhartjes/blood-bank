@@ -1,0 +1,125 @@
+{
+  "key": "angristan/atrium/sdk",
+  "owner": "angristan",
+  "repo": "atrium",
+  "path": "sdk",
+  "repo_id": 1519353921,
+  "first_party": false,
+  "name": "matrix",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler",
+    "Stdio"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "fuzzy",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Native macOS Matrix client and pure-Blood Matrix SDK, rendered directly on Metal",
+  "topics": [
+    "blood",
+    "e2ee",
+    "macos",
+    "matrix",
+    "matrix-client",
+    "metal"
+  ],
+  "default_branch": "main",
+  "latest_sha": "82e669ca61e84f5ed3b5a1d3340dde0db7bae2ff",
+  "latest_commit": 1798806478,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "sdk/README.md",
+  "readme": "# matrix\n\nA [Matrix Client-Server SDK](https://spec.matrix.org/v1.20/client-server-api/) written in [Blood](https://github.com/anomalyco/blood). It runs independently of [Atrium](../README.md), with no UI or macOS dependencies.\n\n[HTTP API](api.blood) · [Event types](types.blood) · [Formatting](format.blood) · [Emoji packs](emote_registry.blood) · [Store](store.blood) · [Encryption](crypto_megolm.blood)\n\n> **Security:** Blood’s cryptography and TLS libraries are pre-alpha and unaudited. Don’t use this SDK for sensitive conversations.\n\n[Get started offline: sync a room, reopen the cache and search messages](../docs/sdk-getting-started.md)\n\nFor OAuth sessions, save the replacement from [`matrix.api.rotate_oauth`](oauth_tokens.blood) in protected storage before calling `matrix.api.verify_oauth`. Wait for verification before using the bearer for sync or other requests. After a temporary network failure, retry verification with the saved grant.\n\n## Sync\n\nBoth examples omit end-to-end encryption. For encrypted sessions, [process `to_device_events` and decrypt the timeline](../app/worker.blood#L1925-L1972) before [calling `apply_sync`](../app/worker.blood#L4990-L5007). [Save key changes](../app/device_storage.blood#L61-L73) before persisting `next_batch`.\n\nCreate a store with `matrix.store.MatrixStore.new(session.user_id)`. Set `homeserver` and `access_token` on [`ClientConfig`](api.blood). The first request uses an empty `next_batch`; `apply_sync` sets it for the next one.\n\n```blood\npub fn sync_once(mut store: matrix.store.MatrixStore, client: matrix.api.ClientConfig)\n    needs { http.Client } fails { matrix.types.MatrixError } {\n    let batch = matrix.sync(client, store.next_batch, 30_000u64, \"\")?\n    store.apply_sync(batch)\n}\n```\n\nFor continuous polling use [`matrix.SyncLoop`](sync_loop.blood). Process and save each batch before returning `.Continue` or `.Stop`. A failed callback leaves that batch available for replay. See the [stop and resume example](../app/synapse.blood) and [retry tests](sync_loop_tests.blood).\n\nFor [sticky events](../docs/matrix-store.md#sticky-events), pass the receipt time in milliseconds as the second argument to `apply_sync`. Use the same clock for expiry and late decryption.\n\nTo try [Simplified Sliding Sync](../docs/sliding-sync.md), use a separate device. `matrix.api.open_sliding_sync` checks the homeserver’s experimental API. Pages contain partial room state. Keep them separate from `MatrixStore.apply_sync` and save device messages before accepting a page.\n\n## Media downloads\n\nUse [`matrix.api.download_media_to`](media_stream.blood) to receive chunks and cumulative byte counts. `total` is optional. [Stage file writes](media_stream_tests.blood#L143-L174) and commit only after `.Some(progress)`. Discard partial data on cancellation (`.None`) or error.\n\nBlood’s `Client.Reactor` streams as data arrives. `ClientFetch` buffers the response first. Cancellation is cooperative and cannot interrupt blocked I/O. Encrypted attachments still require authentication and decryption before use.\n\n## Protected SQLite storage\n\nKeep a separate [32-byte random key](vault.blood) in each device’s credential store. Reopen the cache with the same key and authenticated user ID. The loop saves each processed sync response in `updates`.\n\n```blood\nlet key = matrix.vault.Key.from_bytes(key_bytes)?\nlet store = matrix.store.load_protected_sqlite(path, user_id, key)?\nlet writer = matrix.store.ProtectedWriter.new()\ndefer writer.close()\nfor batch in updates {\n    store.apply_sync(batch)\n    writer.save(mut store, path, key)?\n}\n```\n\n[Reuse the writer](../docs/benchmarks.md#protected-sqlite-writes) across batches. A failed save leaves changes available for retry. Call `writer.reset()` before moving or deleting the database.\n\nThe [v3 store](secure_store.blood) encrypts records before they reach SQLite or its write-ahead log. Row counts, positions and ciphertext lengths remain visible. Restoring an older valid database can roll back state undetected.\n\nThe v2 store writes plaintext. [Migrate to a new file](../docs/matrix-store.md#saving-and-reopening) and reopen it before deleting the original.\n\nFor offline text and drafts, use [one protected queue per device](../docs/matrix-store.md#durable-text-queue). To speed up repeated searches of decrypted messages, [prepare the local index](../docs/benchmarks.md#repeated-local-searches).\n\n## Development\n\nFrom the workspace root with [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28):\n\n```sh\nblood pkg fetch\nblood --frozen check sdk\nblood --frozen lint sdk\nblood --frozen test sdk\n```\n\n[Timeline order](../docs/matrix-store.md#timeline-order) · [Synapse tests](../docs/development.md#test-against-synapse) · [Benchmarks](../docs/benchmarks.md) · [Matrix v1.20 coverage](../docs/matrix-coverage.md)\n\n<a name=\"matrix-feature-coverage\"></a>\n\n## SDK comparison\n\n[Blood: `matrix`](package.blood) · [Rust: `matrix-rust-sdk`](https://github.com/matrix-org/matrix-rust-sdk/tree/760b18645c2f97d95d2c878ecf7e2cdea8ce04bc) · [JS: `matrix-js-sdk`](https://github.com/matrix-org/matrix-js-sdk/tree/2675f8248baa189c245cf624463ac98398856a5d)\n\n✅ Supported · 🧪 Experimental · ❌ No dedicated API · [Sources and options](../docs/comparisons.md)\n\n| [Sign-in and devices][auth]            | Blood | Rust  |  JS   |\n| :------------------------------------- | :---: | :---: | :---: |\n| Discover a homeserver                  |  ✅   |  ✅   |  ✅   |\n| Register an account                    |  ✅   |  ✅   |  ✅   |\n| Sign in with a password                |  ✅   |  ✅   |  ✅   |\n| Exchange a login token                 |  ✅   |  ✅   |  ✅   |\n| Build an SSO redirect URL              |  ✅   |  ✅   |  ✅   |\n| OAuth authorization code flow          |  ✅   |  ✅   |  ✅   |\n| Refresh an access token                |  ✅   |  ✅   |  ✅   |\n| Sign out of the current session        |  ✅   |  ✅   |  ✅   |\n| Request an OpenID token                |  ✅   |  ✅   |  ✅   |\n| List devices                           |  ✅   |  ✅   |  ✅   |\n| Rename a device                        |  ✅   |  ✅   |  ✅   |\n| Delete a device                        |  ✅   |  ✅   |  ✅   |\n\n| [Sync and search][sync]                | Blood | Rust  |  JS   |\n| :------------------------------------- | :---: | :---: | :---: |\n| Classic `/sync`                        |  ✅   |  ✅   |  ✅   |\n| Managed sync loop                      |  ✅   |  ✅   |  ✅   |\n| Upload a sync filter                   |  ✅   |  ✅   |  ✅   |\n| Sliding Sync                           |  🧪   |  ✅   |  🧪   |\n| Paginate room history                  |  ✅   |  ✅   |  ✅   |\n| Fetch an event by ID                   |  ✅   |  ✅   |  ✅   |\n| Load surrounding events                |  ✅   |  ✅   |  ✅   |\n| Fetch related events                   |  ✅   |  ✅   |  ✅   |\n| Find an event by timestamp             |  ✅   |  ❌   |  ✅   |\n| Search messages locally                |  ✅   |  🧪   |  ❌   |\n| Search messages on the server          |  ✅   |  ❌   |  ✅   |\n\n| [Rooms and spaces][rooms]              | Blood | Rust  |  JS   |\n| :------------------------------------- | :---: | :---: | :---: |\n| Search public rooms                    |  ✅   |  ✅   |  ✅   |\n| Create a direct message room           |  ✅   |  ✅   |  ✅   |\n| Add an alias to an existing room       |  ✅   |  ✅   |  ✅   |\n| Send a room state event                |  ✅   |  ✅   |  ✅   |\n| List child rooms in a Space            |  ✅   |  ✅   |  ✅   |\n| Set room tags                          |  ✅   |  ✅   |  ✅   |\n| Read the replacement room ID           |  ✅   |  ✅   |  ✅   |\n| Upgrade a room to a new version        |  ✅   |  ❌   |  ✅   |\n| Read room history visibility           |  ✅   |  ✅   |  ✅   |\n\n| [Membership and moderation][members]   | Blood | Rust  |  JS   |\n| :------------------------------------- | :---: | :---: | :---: |\n| Search the user directory              |  ✅   |  ✅   |  ✅   |\n| List room members                      |  ✅   |  ✅   |  ✅   |\n| Join a room by alias                   |  ✅   |  ✅   |  ✅   |\n| Knock to join                          |  ✅   |  ✅   |  ✅   |\n| Leave a room                           |  ✅   |  ✅   |  ✅   |\n| Forget a room after leaving            |  ✅   |  ✅   |  ✅   |\n| Invite by Matrix ID                    |  ✅   |  ✅   |  ✅   |\n| Invite by email                        |  ✅   |  ✅   |  ✅   |\n| Kick a member                          |  ✅   |  ✅   |  ✅   |\n| Ban a user                             |  ✅   |  ✅   |  ✅   |\n| Unban a user                           |  ✅   |  ✅   |  ✅   |\n| Change a member’s power level          |  ✅   |  ✅   |  ✅   |\n| Report an event                        |  ✅   |  ✅   |  ✅   |\n\n| [Messages and calls][messages]         | Blood | Rust  |  JS   |\n| :------------------------------------- | :---: | :---: | :---: |\n| Convert Markdown to Matrix HTML        |  ✅   |  ✅   |  ❌   |\n| Reply to a message                     |  ✅   |  ✅   |  ✅   |\n| Reply in a thread                      |  ✅   |  ✅   |  ✅   |\n| List thread roots                      |  ✅   |  ✅   |  ✅   |\n| Subscribe to a thread                  |  🧪   |  🧪   |  ❌   |\n| Edit a message                         |  ✅   |  ✅   |  ✅   |\n| Send a reaction                        |  ✅   |  ✅   |  ✅   |\n| Redact an event                        |  ✅   |  ✅   |  ✅   |\n| Send structured `m.mentions`           |  ✅   |  ✅   |  ✅   |\n| Read poll responses                    |  🧪   |  🧪   |  🧪   |\n| Schedule a delayed message             |  ✅   |  🧪   |  🧪   |\n| Cancel a delayed message               |  ✅   |  🧪   |  🧪   |\n| Detect an active MatrixRTC call        |  ✅   |  🧪   |  🧪   |\n| Place a VoIP call (`m.call.invite`)    |  ❌   |  ❌   |  ✅   |\n\n| [Receipts and presence][receipts]      | Blood | Rust  |  JS   |\n| :------------------------------------- | :---: | :---: | :---: |\n| Send typing notifications              |  ✅   |  ✅   |  ✅   |\n| Read presence from sync                |  ✅   |  ✅   |  ✅   |\n| Set presence                           |  ✅   |  ✅   |  ✅   |\n| Send public read receipts              |  ✅   |  ✅   |  ✅   |\n| Send private read receipts             |  ✅   |  ✅   |  🧪   |\n| Send threaded read receipts            |  ✅   |  ✅   |  ✅   |\n| Set the fully read marker              |  ✅   |  ✅   |  ✅   |\n| Set the room’s unread flag             |  ✅   |  ✅   |  ✅   |\n| Check whether a user is ignored        |  ✅   |  ✅   |  ✅   |\n| Update the account’s ignore list       |  ✅   |  ✅   |  ✅   |\n| Evaluate push rules                    |  ✅   |  ✅   |  ✅   |\n| Register a pusher                      |  ✅   |  ✅   |  ✅   |\n\n| [Media and emoji][media]               | Blood | Rust  |  JS   |\n| :------------------------------------- | :---: | :---: | :---: |\n| Upload media                           |  ✅   |  ✅   |  ✅   |\n| Download authenticated media           |  ✅   |  ✅   |  ❌   |\n| Download thumbnails                    |  ✅   |  ✅   |  ❌   |\n| Encrypt attachment bytes               |  ✅   |  ✅   |  ❌   |\n| Decrypt attachment bytes               |  ✅   |  ✅   |  ❌   |\n| Send a sticker                         |  ✅   |  ✅   |  ✅   |\n| Expand custom emoji shortcodes         |  ✅   |  ❌   |  ❌   |\n| Read `im.ponies.*` emoji packs         |  ✅   |  ❌   |  ❌   |\n| Read `m.room.image_pack`               |  ✅   |  ✅   |  ❌   |\n| Save `m.recent_emoji` to account data  |  ✅   |  ✅   |  ✅   |\n\n| [Delivery and storage][delivery]       | Blood | Rust  |  JS   |\n| :------------------------------------- | :---: | :---: | :---: |\n| Local echo                             |  ✅   |  ✅   |  ✅   |\n| Match echoes by transaction ID         |  ✅   |  ✅   |  ✅   |\n| Retry sends after network errors       |  ✅   |  ✅   |  ✅   |\n| Cancel a queued message                |  ✅   |  ✅   |  ✅   |\n| Save unsent messages for retry         |  ✅   |  ✅   |  ✅   |\n| Resume a send queue after restart      |  ✅   |  ✅   |  ❌   |\n| Save room drafts                       |  ✅   |  ✅   |  ❌   |\n| SQLite store                           |  ✅   |  ✅   |  ❌   |\n| Encrypt SQLite records                 |  ✅   |  ✅   |  ❌   |\n| IndexedDB store                        |  ❌   |  ✅   |  ✅   |\n\n| [Encryption and recovery][crypto]      | Blood | Rust  |  JS   |\n| :------------------------------------- | :---: | :---: | :---: |\n| Encrypt room messages (Megolm)         |  ✅   |  ✅   |  ✅   |\n| Send custom Olm to-device events       |  ✅   |  🧪   |  ✅   |\n| Set up cross-signing                   |  ✅   |  ✅   |  ✅   |\n| Verify a device with SAS               |  ✅   |  ✅   |  ✅   |\n| Verify a device by QR code             |  ✅   |  ✅   |  ✅   |\n| Matrix secret storage                  |  ✅   |  ✅   |  ✅   |\n| Back up room keys to the server        |  ✅   |  ✅   |  ✅   |\n| Restore room keys from a backup        |  ✅   |  ✅   |  ✅   |\n| Import an encrypted key file           |  ✅   |  ✅   |  ❌   |\n\nSAS and [QR verification](qr_verification.blood) compare devices on one account. The caller handles QR display or scanning. Use [`verify_recovery`](verified_recovery.blood) to authenticate the signing identity with a saved recovery key or passphrase. [`PeerTrust`](peer_trust.blood) records comparisons separately from cross-signing trust.\n\nThe SDK can [recover keys](recovery.blood) from secret storage, a downloaded backup or an encrypted export. For [backup-key sharing](../docs/comparisons.md#encryption-and-recovery), save the updated Olm state before sending an approved reply and store the verified key before accepting it.\n\n[auth]: ../docs/comparisons.md#sign-in-and-devices\n[sync]: ../docs/comparisons.md#sync-and-search\n[rooms]: ../docs/comparisons.md#rooms-and-spaces\n[members]: ../docs/comparisons.md#membership-and-moderation\n[messages]: ../docs/comparisons.md#messages-and-calls\n[receipts]: ../docs/comparisons.md#receipts-and-presence\n[media]: ../docs/comparisons.md#media-and-emoji\n[delivery]: ../docs/comparisons.md#delivery-and-storage\n[crypto]: ../docs/comparisons.md#encryption-and-recovery\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "angristan/atrium/bench",
+    "angristan/atrium/app"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

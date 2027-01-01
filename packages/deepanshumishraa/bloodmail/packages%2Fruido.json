@@ -1,0 +1,61 @@
+{
+  "key": "deepanshumishraa/bloodmail/packages/ruido",
+  "owner": "DeepanshuMishraa",
+  "repo": "bloodmail",
+  "path": "packages/ruido",
+  "repo_id": 1512272264,
+  "first_party": false,
+  "name": "ruido",
+  "version": "0.1.0",
+  "toolchain": "0.0.23",
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "audio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A local-first native desktop mail and calendar client for Gmail, Outlook, Fastmail, and custom IMAP/SMTP/DAV, written in Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "81a88e46bfa6e186e644ac52490bc0ca1ce1efbb",
+  "latest_commit": 1798796519,
+  "versions": [
+    "v1.0.5",
+    "v1.0.4",
+    "v1.0.3",
+    "v1.0.2",
+    "v1.0.1",
+    "v1.0.0"
+  ],
+  "license": null,
+  "stars": 41,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/ruido/README.md",
+  "readme": "# Ruido for Blood\n\nA standalone interaction sound library for native Blood apps. Play a tap, hold\na loading sound until work finishes, or design a theme from individual voices.\nThe mixer generates stereo samples in Blood. It needs no browser, JavaScript,\nsample files, or Bloodmail code.\n\n## Credits\n\nThis is a Blood fork of [Ruido](https://github.com/AnaArsonist/ruido) by\n[Ana (@AnaArsonist)](https://github.com/AnaArsonist).\n**All credit for the original library, cues, and sound designs goes to Ana.**\nThe port follows [@anaarsonist/ruido 0.2.4 at c6629f1](https://github.com/AnaArsonist/ruido/tree/c6629f19256d353865027c8617c33723b8f55fd0/packages/ruido)\nand retains the [MIT license](LICENSE). Ana credits\n[torph](https://github.com/lochie/torph) for the library structure and\n[Cuelume](https://github.com/danielwh2/cuelume) for sound design techniques.\n\n## Use it in another app\n\nThe core package is `packages/ruido`. The [example manifest](example/package.blood)\nshows a working consumer pinned to a Git revision of this private repository.\nWith Blood 0.0.23 and Git read access, copy the `ruido` dependency and the\n`grants` entry into your app's manifest, then run `blood pkg lock`. Put grants\nin the workspace manifest if your app uses a workspace.\n\nThe only core dependency is Blood's [audio](https://github.com/anomalyco/blood/tree/v0.0.23/pkg/audio)\npackage. Blood requires the `.Fs` grant for that package's WAV file helpers.\nMixing uses memory only. If your app already depends directly on `audio` with\n`.Fs`, keep that direct dependency and omit the transitive grant.\n\n### Apps with an audio stream\n\nCreate one engine per stream and keep it across interactions. The default is\n48 kHz. Use `ruido.Engine.with_rate(rate, seed)?` for another rate or a\nrepeatable variation sequence.\n\n```blood\nlet sounds = ruido.Engine.new()\nsounds.themes.set_theme(\"wood\")\nsounds.unlock()\nlet _ = sounds.play(\"tap\")\nlet busy = sounds.start(\"loading\")\n\n// Pull interleaved left/right float samples on each audio tick.\nlet samples: Vec<f32> = Vec.filled(2 * ruido.BLOCK, 0.0)\nsounds.mix(mut samples)\n\n// When work completes, continue pulling through the release and effect tails.\nsounds.release(busy)\nlet _ = sounds.play(\"success\", ruido.Play { emphasis: .Strong })\n```\n\n- `play` schedules a one-shot. `start` holds sustained layers until `release`.\n  Use `playing(handle)`, `stop(handle)` or `stop_all()` to manage playback.\n  Unknown cues and throttled plays return silent handles.\n- `mix` fills the supplied buffer. Pass two samples per frame, in any whole\n  number of frames. The mixer preserves unused samples across calls. Add this\n  buffer to your app's stream or queue it to an output device.\n- The clock advances as the host pulls samples. Send UI commands to the thread\n  that owns the engine. Scheduling can allocate and prepare convolvers, so use\n  a worker to feed a real-time device. Optional `unlock()` warms the current\n  space and noise tables. A host can pause when `idle()` and its queue is empty.\n- `set_enabled(false)` stops voices. `set_volume(0.5)` applies master gain\n  after compression and soft clipping. Settings belong to this engine.\n- Repeated cues replace the previous voice unless configured to stack. The\n  engine fades the oldest voice at 32 concurrent plays. Active voices share\n  matching sends, which expire after their tails and a short idle period.\n\n### Apps that need device playback\n\nThe optional [ruido_sdl](sdl/device.blood) package queues floating-point\nstereo PCM to SDL2. Include its dependency with `allow_ffi: true` only if you\nwant this output path. Install the SDL2 development library for your target\nand make it available to the linker. The adapter uses SDL2's 64-bit\nlittle-endian desktop ABI.\n\nThe [standalone example](example/main.blood) opens the default device, queues\na few blocks at a time, and closes it after playback. Run from this folder\nwith a theme and cue. It fetches the pinned packages like a separate app.\n\n```sh\ncd example\nblood pkg fetch\nblood run -- glass tap\nblood run -- wood success\nblood run -- synth notify\n```\n\nFor a headless device check, prefix the run command with\n`SDL_AUDIODRIVER=dummy`. Apps with their own stream can omit SDL2 entirely.\n\n## Sounds and themes\n\n| Theme | Character |\n| --- | --- |\n| [glass](src/themes/glass.blood) | Default. Glass bars, small knocks and air |\n| [wood](src/themes/wood.blood) | Marimba, wooden blocks and a damped room |\n| [synth](src/themes/synth.blood) | FM bells, filtered sweeps, echo and saturation |\n\nEvery theme provides `tap`, `type`, `select`, `toggle`, `open`, `close`,\n`success`, `warning`, `error`, `notify` and `loading`. All three themes are\nregistered on startup. A `Play` can override the theme, emphasis, volume,\npitch in semitones, pan, delay in seconds and stretch. Subtle emphasis omits\nornaments and strong emphasis adds accents.\n\n### Custom cues\n\n```blood\nlet sounds = ruido.Engine.new()\nlet mine = ruido.glass().extend(\"desk\")\nmine.define(\"notify\", ruido.Cue {\n    layers: [\n        ruido.fm(660.0, ruido.Fm { ratio: 3.5, index: 3.5, index_to: 0.2 },\n            ruido.Options { decay: 1.6, peak: 0.06 })\n        ruido.struck(1320.0, ruido.Strike { material: .Bell },\n            ruido.Options { decay: 1.4, peak: 0.04, minimum: .Normal })\n    ]\n    effects: [ruido.hall()]\n})\nsounds.themes.register(move mine)\nlet _ = sounds.play(\"notify\", ruido.Play { theme: \"desk\" })\n```\n\nUse `play_cue(key, cue)` to play a cue directly. The key controls throttling\nand replacement. [Layer helpers](src/layers.blood) include `tone`, `fm`,\n`noise`, `struck`, `knock`, `tick`, `click`, `air` and `thud`. Options cover\nattack, decay, sustain, release, hold, peak, offset, pan, glide, vibrato,\ntremolo and filtering. Supply custom ratio/level pairs in `Strike.modes` or\na stateful sample function in `Generator` for a new source.\n\n[Effects](src/effects.blood) run in list order. Saturation is an insert.\nEcho and reverb tap the signal at their positions. All partials from a single\nlayer helper share its chain before the cue chain. A theme's space receives\nthe final signal scaled by the cue and theme room amounts. Use `space: .None`\nfor a dry theme. Custom effects use `define_effect` with per-instance state.\nGive each distinct custom send configuration a unique key.\n\n## Native controls\n\n[Bindings](src/bind.blood) take native events and stable control IDs. Keep one\nset per event root and dispatch each accepted event once, passing the path\nfrom the target to its ancestors. Bindings inherit emphasis and theme.\nAttaching the same ID again updates it.\n\n```blood\nlet sounds = ruido.Engine.new()\nlet controls = ruido.bind()\ncontrols.attach(1, ruido.Binding { control: .Container, theme: \"wood\" })\ncontrols.attach(2, ruido.Binding { release: .Some(\"\") })\nlet _ = controls.dispatch(mut sounds, [2, 1], ruido.Event { action: .Down, pointer: 7 })\nlet _ = controls.dispatch(mut sounds, [], ruido.Event { action: .Up, pointer: 7 })\ncontrols.clear(mut sounds)\n```\n\nButtons default to click, choices to change and text fields to editing keys.\nA bare release gives a lower press and lighter release. Supply a cue name\nfor a distinct release sound. Forward pointer and key endings even outside the\ncontrol. Use `.Hold` for a sustained sound that releases on up, leave, cancel\nor detach. Password fields and disabled paths stay silent. Classify keys in\nthe host so no typed text passes into Ruido.\n\n## Offline rendering and verification\n\n`ruido.Registry.new().render(\"success\", ruido.RenderOptions {})?` returns an\n`audio.Buffer` with interleaved float samples. For an unregistered cue call\n`ruido.render_to_buffer(cue, theme, options)?`. Choose a seed to repeat a\nwaveform or set `tail: false` to trim the effect tail from the buffer length.\nLive and offline rendering use the same DSP. Web Audio implementations vary\nin oscillator, compressor and resampling behavior, so samples can differ\nfrom a browser render.\n\nRun the core tests from this directory. They include all 99 upstream duration\nsnapshots, rendered signal checks, effect routing, held sounds, voice limits\nand control bindings. The SDL2 adapter and example are separate packages.\n\n```sh\nblood pkg fetch\nblood test --release\nblood check\nblood lint\n(cd sdl && SDL_AUDIODRIVER=dummy blood test)\n```\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "deepanshumishraa/bloodmail/packages/ruido/example"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

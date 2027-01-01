@@ -1,0 +1,65 @@
+{
+  "key": "raythurman2386/blood-landnav/packages/landnav-terrain",
+  "owner": "raythurman2386",
+  "repo": "blood-landnav",
+  "path": "packages/landnav-terrain",
+  "repo_id": 1508179892,
+  "first_party": false,
+  "name": "landnav-terrain",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "landnav-raster",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../landnav-raster",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood geospatial field kit for landnav-maps",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "8e3aef0a58fbf2c1c90710092b2eaa2f689b1c36",
+  "latest_commit": 1798754614,
+  "versions": [],
+  "license": "MIT",
+  "stars": 4,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/landnav-terrain/README.md",
+  "readme": "# landnav-terrain\n\nPure-Blood (`caps: []`, no FFI, no runtime dependencies) DEM terrain analysis matching\nterrio 0.15.0 / GDAL `gdaldem` semantics, plus the official terrain-science pack and\nDemGrid warp helpers. All functions operate on owned values (`DemGrid`) and do no I/O.\n\n## Layout\n\n| File | Contents |\n|---|---|\n| `types.blood` | `DemGrid` (`cols`, `rows`, `cell_x`, `cell_y`, `values`, `nodata`, optional `mask`), `TerrainError` (`BadGrid`, `EmptyGrid`, `TooSmall`, `NonFinite`, `BadOptions`, `NoValidCells`), `is_valid`, `cell_valid`, `check_grid`, `grid`, `index`, `at` |\n| `dem.blood` | `GradientAlg` (`Horn`, `ZevenbergenThorne`), `TriAlg` (`Riley`, `Wilson`), option structs with `default()` (`HillshadeOptions`, `SlopeOptions`, `AspectOptions`, `TriOptions`), and `hillshade`, `slope`, `aspect`, `aspect_f32`, `slope_f32`, `tri_f32`, `tri`, `tpi`, `roughness` |\n| `science.blood` | Official science pack: `science_pack`, `science_hillshade`, `science_curvature`, `science_tpi` / `science_tpi_radius`, `priority_flood` / `priority_flood_flat`, `condition`, `d8_receivers`, `sorted_descending`, `flow_accumulation`, `wetness_from_filled`, `wetness_indices`, `science_spi`, `science_cti`, `fill_depth_from_values`, `fill_depth`, `fill_depth_stats*`, `depression_components`, `depressions`, `depression_stats`, `raster_summary`, `percentile_sorted`; result/stat structs (`ScienceResult`, `ConditionedGrid`, `WetnessGrids`, `RasterSummary`, `FillDepthStats`, `Depression`, `DepressionResult`, `DepressionStats`, `DepressionOptions`) |\n| `warp.blood` | `warp_dem_to_utm`, `resample_dem_nearest`, `resample_dem_bilinear` over `landnav_raster.warp_geographic_to_utm` |\n| Tests | `dem_tests.blood` (13), `dem_property_tests.blood` (2), `science_tests.blood` (9), `warp_tests.blood` (2), `mask_tests.blood` (2): 28 tests total |\n\n## Semantics and parity\n\n- Terrain options mirror terrio `DemOptions`: Horn gradients by default, hillshade azimuth\n  315°/altitude 45°/z-factor 1, slope degrees unless `percent`, aspect azimuth clockwise from\n  north, flat cells nodata unless `zero_for_flat`, Riley TRI default, TPI taking an explicit\n  radius (the CLI default is 1; the WASM adapter maps 0 to 1), and `compute_edges` controlling\n  border/nodata-adjacent cells for all six modes (including `tpi_with_edges` and\n  `roughness_with_edges`). Uncomputed cells carry the input nodata sentinel or NaN when\n  none is set. Explicit `mask` holes, numeric nodata and NaN are invalid cells whose stored\n  values are never read as neighbours: without `compute_edges` any window touching a hole\n  is nodata; with `compute_edges` invalid taps use the existing GDAL/terrio centre-value\n  replacement rule (mask-independent, parity-preserving). Output `DemGrid.mask` propagates\n  the input mask.\n- `aspect_f32` / `slope_f32` / `tri_f32` use terrio's Float32 window sums and angle\n  adjustments; the kit's `aspect` path uses `aspect_f32`, making all 10 committed aspect\n  fixtures bit-identical to terrio 0.15.0.\n- Science results are stored as f32-rounded values widened to f64 in `DemGrid.values`.\n  Science inputs allow invalid holes (mask/nodata/non-finite) when at least one valid cell\n  remains; all-non-finite stays `NonFinite`, all-nodata/masked stays `NoValidCells`.\n  Hillshade uses Horn 315/45 with linear edge extrapolation; curvature is\n  Zevenbergen–Thorne; TPI is Weiss radius 5/default; SPI/CTI use D8 flow accumulation on the\n  Priority-Flood surface (flat epsilon 1e-4 m); depression components are 8-connected with\n  deterministic row-major scan order. Holes never act as neighbours: hillshade/curvature/TPI\n  output nodata for windows touching holes; Priority-Flood excludes holes and seeds valid\n  cells adjacent to holes as open-drain boundary cells (no barriers/fake depressions);\n  `d8_receivers`/`flow_accumulation_masked` pass no flow through holes; fill-depth/depression\n  stats and summaries skip invalid cells (`flow_accumulation_masked`, `cell_valid` added;\n  `priority_flood`/`priority_flood_flat` return NaN at holes).\n- Verified parity (see [`docs/TERRAIN.md`](../../docs/TERRAIN.md) and\n  [`packages/landnav-kit/README.md`](../landnav-kit/README.md)):\n  - 45/45 `tools/terrio-parity` cases pass strict mode via the native CLI and WASM demo\n    (Byte outputs exact; Float32 tolerance abs 1e-3 / rel 1e-5).\n  - Full-map `tools/map-run` preflight: `rapa_nui` all six modes exact (0 mismatches across\n    173,489 cells); `stone_mountain` aspect/TRI/roughness exact, slope/TPI within Float32\n    tolerance, hillshade 287/2,254,068 cells ±1 LSB with default `--byte-abs 1`.\n  - Science prep parity via committed `tools/parity/analyses.py` (fresh official Rust):\n    `rapa_nui` rasters exact; `stone_mountain` within Float32 tolerance (TPI 227 cells max\n    3.05e-5); see [`packages/landnav-analysis/README.md`](../landnav-analysis/README.md).\n\n## Limitations\n\n- The pure kernel implements the GDAL 3.12 arithmetic profile only; `--kernel-version 3.13`\n  is accepted by the CLI but uses the 3.12 kernel, and `--multidirectional`/`--igor` are not\n  exposed.\n- Terrain functions need at least a 3×3 grid and positive finite cell spacing; degenerate\n  grids are refused with typed errors.\n- Science helpers support invalid holes conservatively (any window touching a hole is\n  invalid; no gap-filling/interpolation) and are pure value transforms; raster/GeoJSON/stats\n  file writing lives in `landnav-analysis` and `landnav-kit`.\n\n## Tests and lints\n\n```sh\nblood test .               # workspace: 295 tests (this package: 28)\nblood lint landnav-terrain\n```\n\n0 lint findings.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "raythurman2386/blood-landnav/adapters/landnav-kit-wasm",
+    "raythurman2386/blood-landnav/packages/landnav-hydro",
+    "raythurman2386/blood-landnav/packages/landnav-kit",
+    "raythurman2386/blood-landnav/packages/landnav-vector",
+    "raythurman2386/blood-landnav/plugins/rustgis"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

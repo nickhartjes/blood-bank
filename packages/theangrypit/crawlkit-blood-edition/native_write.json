@@ -1,0 +1,52 @@
+{
+  "key": "theangrypit/crawlkit-blood-edition/native_write",
+  "owner": "TheAngryPit",
+  "repo": "crawlkit-blood-edition",
+  "path": "native_write",
+  "repo_id": 1519802714,
+  "first_party": false,
+  "name": "crawlkit_native_write",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "crawlkit",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "..",
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "An independent Blood implementation of CrawlKit for local crawlers, SQLite storage, ranked search and incremental snapshots.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a494ca49b2be9c69ba501cfa4326007be95f2612",
+  "latest_commit": 1798740822,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "native_write/README.md",
+  "readme": "# Native TOML writing\n\n`write_toml` encodes an explicitly opted-in `@derive(std.Json)` model without a caller-written serializer, then delegates filesystem operations to `write_toml_with`. Implement `crawlkit.config.JsonTomlCompatible` on the model. The trait asserts that its JSON field names and structure match the intended Go TOML model; it is not runtime reflection.\n\nThe typed adapter supports JSON-shaped struct fields, nested structs, arrays, strings, booleans, signed-range integers, and finite floats. It preserves supplied defaults for omitted object fields by merging the input into their encoded representation. An array is replaced, and omitted fields in newly decoded array elements use Blood's declared defaults; for Go parity those must match the corresponding Go zero values. Configure `@std.Json` names to match Go's `toml` tags.\n\nFor Go-style struct field matching, opt in with `struct_shapes`. Each `TomlStructShape` names a struct path and lists its JSON/TOML field names in the Go declaration order. At that path, exact names take precedence, then Unicode simple lowercase matches use the first declared field; unknown fields, including temporal values, are ignored. For example:\n\n```blood\n@derive(std.Json)\nstruct Child { pub value:str = \"\" }\n@derive(std.Json)\nstruct Settings { pub title:str = \"\", pub child:Child = Child {} }\nimpl crawlkit.config.JsonTomlCompatible for Settings {\n fn struct_shapes(_value:Settings) -> Vec<crawlkit.config.TomlStructShape> {\n  [crawlkit.config.TomlStructShape {path:[],fields:[\"title\",\"child\"]},\n   crawlkit.config.TomlStructShape {path:[.Field {name:\"child\"}],fields:[\"value\"]}]\n }\n}\n```\n\n`.Element` traverses arrays; `.MapValue` traverses each value of an open map without changing its keys. Add shapes only for structs, never for a map itself: metadata is an explicit caller assertion, not reflection. Without a shape the previous exact-name behavior remains. When a struct has an object-shaped default, its declared field list must match that default; overlapping shape paths and duplicate names are rejected. Repeated aliases for scalars, arrays and declared structs apply in input order. Each overwritten value is checked against the full declared model, so a later value cannot hide an earlier type or narrow-integer overflow error. A checkpoint that cannot be reconstructed, or whose reconstruction exceeds 4,096 steps, is rejected. Unicode lowercase uses Blood's installed Unicode tables; exact parity with a differently versioned Go Unicode table has not been established.\n\nTo match Go when a map itself is assigned through aliases, also declare its path with `map_shapes`, returning a `TomlMapShape`. The adapter uses the official TOML concrete syntax tree to distinguish an inline table, which replaces that map, from a table header or dotted key, which updates it. For example, a root `dict` map uses `TomlMapShape {path:[.Field {name:\"dict\"}]}`. Paths may include `.Element` and `.MapValue`. Without a map or struct declaration, a repeated table alias is rejected rather than silently guessing whether to replace or merge it. The extra concrete-syntax pass runs only when map metadata is present.\n\nFor typed temporal fields use the distinct `TomlOffsetDateTime`, `TomlLocalDateTime`, `TomlLocalDate`, or `TomlLocalTime` wrappers. Construct each with its checked `new` method and provide a valid default. Override the trait's `temporal_fields` method with a `TomlTemporalField` for each path. Each path is a vector of `.Field {name: ...}` segments using JSON/TOML names; `.Element` traverses arrays. Declare the matching `toml.DateKind`. For a temporal field inside values of a map with dynamic keys, use `mapped_temporal_fields` and `TomlMappedTemporalField` with a `.MapValue` path segment; the original `temporal_fields` API remains unchanged. For example:\n\n```blood\n@derive(std.Json)\nstruct Event { pub when: crawlkit.config.TomlLocalDate }\nimpl crawlkit.config.JsonTomlCompatible for Event {\n fn temporal_fields(_value:Event) -> Vec<crawlkit.config.TomlTemporalField> {\n  [crawlkit.config.TomlTemporalField {path:[.Field {name:\"when\"}],kind:.LocalDate}]\n }\n}\n```\n\nThe typed reader accepts an appropriately typed TOML temporal value or valid quoted text at a declared path, matching Go's corresponding `time.Time` or `toml.Local*` types. It normalizes precision to Go's nanosecond representation; an offset timestamp uses RFC3339Nano formatting. The writer checks the wrapper kind and value and emits an unquoted temporal value. A bare temporal value never becomes a plain string. A wrapper's JSON representation is an implementation detail: constructing it through arbitrary JSON does not validate it; the typed writer checks it again. A mismatched schema fails rather than turning one wrapper into another. The offset wrapper currently accepts only offset date-times; Go also accepts local values into `time.Time` using the process local timezone, which this adapter does not emulate.\n\nWithout struct metadata, unknown-field and case-matching behavior can differ from Go; in particular, an unknown temporal value is rejected. Custom JSON encodings, enums, null-bearing values and non-finite floats are outside the JSON adapter's contract. The parser rejects integer literals outside the signed 64-bit range even where Go accepts one into a float. The writer rejects JSON null and out-of-range signed integers. Failed encoding happens before the destination is opened or truncated, though its parent directory can already have been created.\n\nFor typed values that JSON cannot represent, implement `TomlValueCodec` with explicit `from_toml` and `to_toml` methods. `decode_toml_value_typed` and `encode_toml_value_typed` pass the actual TOML value tree to that codec, so a validated codec can roundtrip infinities, NaN and signed zero without a JSON conversion. Pass `encode_toml_value_typed` as the encoder to `write_toml_with` for protected native writes. The synthetic `DirectFloat` consumer in `fixtures/config-toml-typed-consumer/main.blood` is an example. The codec owns validation and default semantics; generic TOML parsing limits still apply.\n\nFor untyped TOML date/time values use `crawlkit.config.load_toml_document` and `write_toml_document`. The document contains the official `toml.Value` tree with a distinct `DateTime` variant, its `DateKind`, and the raw value supplied by that parser. The writer validates that each raw date/time agrees with its kind, emits it unquoted, validates the finished TOML, and preserves the parser's date/time value and spelling through this path. It supports all four date/time kinds, including values nested in arrays and tables. It emits inline tables and normalizes formatting and comments; it is not a byte-preserving editor. Go's date/time representations, unsupported TOML versions, out-of-range years and exact wrapped errors are not promised by this API.\n\nThe writer follows the existing POSIX-only `write_toml_with` rules, including its native-descriptor requirement, permission-before-truncation behavior, and symlink and hard-link behavior. A later write failure can leave a truncated or partially written file; the write is not atomic. Use `./verify-config-toml-typed.sh` with the locked official TOML package and pinned Go modules available locally. It uses synthetic files only and cross-reads both implementations' output.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "theangrypit/crawlkit-blood-edition/cmd/crawlctl",
+    "theangrypit/crawlkit-blood-edition/fixtures/config-toml-typed-consumer",
+    "theangrypit/crawlkit-blood-edition/fixtures/config-write-consumer",
+    "theangrypit/crawlkit-blood-edition/scheduler_config"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

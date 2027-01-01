@@ -1,0 +1,52 @@
+{
+  "key": "drakestapleton/cuda.blood/gpu/primitives",
+  "owner": "drakestapleton",
+  "repo": "cuda.blood",
+  "path": "gpu/primitives",
+  "repo_id": 1514031690,
+  "first_party": false,
+  "name": "primitives",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Env",
+    "Stdio"
+  ],
+  "entry": "primitives.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "bloodgpu",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "LLM serving on NVIDIA GPUs, compiled by Omega",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "69563a9cbd2fad30bd7c45982f577fce7d953a4c",
+  "latest_commit": 1798786537,
+  "versions": [],
+  "license": "MIT",
+  "stars": 13,
+  "archived": false,
+  "fork": false,
+  "readme_path": "gpu/primitives/README.md",
+  "readme": "<!-- SPDX-License-Identifier: MIT -->\n# bloodgpu: GPU array operations for Blood programs\n\n[bloodgpu](../bloodgpu) is a local Blood package with reductions, extrema with their positions, prefix sums and a histogram over `std.gpu.Buf<f64>`. The program in this folder runs every operation and compares the bytes with [oracle.om](oracle.om), a CPU reference written in Omega from the rules below.\n\n## Use it from your program\n\nBoth packages must be members of one workspace ([../workspace.blood](../workspace.blood)). In your `package.blood`:\n\n```blood\ndeps: [Dep { name: \"bloodgpu\", allow_ffi: true }]\nffi: Ffi {}\n```\n\nThe library needs a compiler that has `std.gpu.atomic_add_g_u64`.\n\n```blood\nlet ws = bloodgpu.Workspace.new()\nlet total = bloodgpu.reduce_sum(d, mut ws, x)?\nlet top = bloodgpu.argmax(d, mut ws, x)?          // top.value, top.index\nbloodgpu.inclusive_scan(d, mut ws, x, out)?       // out may be x\nlet missed = bloodgpu.histogram(d, mut ws, x, 0.0, 1.0, counts)?\nws.release(d)?\n```\n\n| Function | Result |\n|---|---|\n| `reduce_sum`, `reduce_max`, `reduce_min` | one `f64` |\n| `dot_product` | sum of the rounded products |\n| `argmin`, `argmax` | `Extremum { value: f64, index: u64 }` |\n| `inclusive_scan`, `exclusive_scan` | `f64` prefix sums in your buffer |\n| `histogram` | `u64` counts in your buffer, `counts.len` bins; returns `Outside { below, above, nan }` |\n\nEach call returns after the GPU has finished. A `Workspace` keeps the temporary device buffers and allocates again only when a call needs more. `ws.allocations()` and `ws.bytes()` report what it holds. A failed operation releases those buffers before it returns the `std.gpu.Error`.\n\nThese are refused with `InvalidArg` before anything is launched: a zero length, a length over `MAX_LEN` (0xffffff00, because kernels index with `u32`), a null buffer, different lengths, a scan output that partly overlaps its input, zero bins, bounds that are not finite with `lo < hi`, a range wider than `f64`, counts over the input and a Workspace holding another device's buffers.\n\n## Exact results\n\nFloating point addition depends on grouping, so the grouping is part of the result.\n\n**Reductions.** Blocks of 256 consecutive elements are reduced by a tree: at distances 128, 64, 32, 16, 8, 4, 2 and 1, lane `t` combines with lane `t + distance`. The block results are reduced the same way until one is left. No fused multiply-add is used.\n\n**Scans.** Each block of 256 is scanned in shared memory: at distances 1, 2, 4, ... 128, every lane `t >= distance` becomes `s[t - distance] + s[t]`. The block totals are scanned by the same whole procedure. In block `b >= 1` each element is then `scanned_total[b - 1] + local_sum`; block 0 gets no addition. The exclusive scan is the inclusive one moved up by one, bit for bit, with `+0.0` first.\n\nThe two groupings differ. For 256 elements that are zero except `2^54, 1` at positions 0 and 1 and `-2^54` at position 128, `reduce_sum` gives 1 and the last prefix sum gives 0. Neither is a left to right sum.\n\n**NaN from arithmetic.** `reduce_sum`, `dot_product` and both scans return every NaN as `0x7ff8000000000000`. IEEE 754 leaves those bits open, and the GPU and the Arm CPU choose differently (payload when two NaNs meet, sign of the NaN made from opposite infinities).\n\n**Maximum and minimum.** A NaN anywhere gives a NaN, with the bits of one of the input NaNs. `-0.0` equals `+0.0`, and the left side of the tree is kept, which is not always the lower index.\n\n**Positions.** `argmin` and `argmax` return the lowest index among the winners, whatever order the GPU compares in. If any element is NaN, the first NaN wins. `-0.0` and `+0.0` tie. The value is `x[index]` bit for bit. So with both zero signs at the maximum, `argmax(x).value` can differ in sign from `reduce_max(x)`.\n\n**Histogram.** A value with `lo <= v <= hi` goes to bin `trunc(((v - lo) / (hi - lo)) * bins)`, each step rounded to nearest. `v == hi` is counted in the last bin. A value on an inner edge goes to the upper bin when that arithmetic is exact; otherwise rounding decides, the same way every run. Values below `lo` or above `hi` (infinities included) and NaNs go in no bin. Counts plus `Outside` equal the input length.\n\n## Check it\n\nFrom the repository root, with the compiler that has the atomic add and with `OMC` set to a verified Omega compiler:\n\n```sh\nM=\"make -C gpu BLOOD=$BLOOD OMC=$OMC\"\n$M primitives-check        # host only: generated code and input refusals\n$M primitives-test         # GPU: results, refusals and the controls\n$M primitives-memcheck\n$M primitives-racecheck\n$M primitives-synccheck\n$M primitives-check ARCH=sm_90a   # code generation only\n```\n\nThe cases cover lengths 1, 2, 3, 255, 256, 257, 600, 1000, 65536, 65537 and 16777217 (four passes), repeated extrema in different blocks, signed zeros, NaN and infinities, cancellation, histogram edges and a histogram where almost every value lands in one bin. All files run in one process with one Workspace, sizes going up and down, and every case runs twice: the second run must return the same bytes without allocating. The sanitizers and controls leave out the 16,777,217 case.\n\nThe controls each break one rule in a copy of the sources and require a failure: a scan block offset that is one block early, the last index instead of the first on a tie, a plain load and store in place of the atomic add, NaN bits left as computed, a Workspace that reallocates on every call and a histogram that accepts `lo == hi`.\n\n## Run your own data\n\n`./primitives first.bin second.bin > results.bin`. A file is little-endian `u32 n`, `u32 bins`, `f64 lo`, `f64 hi`, then `n` doubles of x and `n` of y. For each file the output is: sum, max, min, dot (`f64`); argmin value and index, argmax value and index (`f64`, `u64`); the inclusive scan and the exclusive scan (`n` doubles each); `bins` counts, then below, above and nan (`u64`). `./primitives --refusals` runs the bad input calls.\n\n## Not covered\n\nThe cleanup after a driver failure in the middle of an operation has no test of its own, because nothing forces such a failure on demand. The other-device refusal is untested, since the test machine has one GPU. H100 (`sm_90a`) is code generation only and has not run on hardware.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

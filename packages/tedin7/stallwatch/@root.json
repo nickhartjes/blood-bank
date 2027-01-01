@@ -1,0 +1,49 @@
+{
+  "key": "tedin7/stallwatch",
+  "owner": "tedin7",
+  "repo": "stallwatch",
+  "path": "",
+  "repo_id": 1520407387,
+  "first_party": false,
+  "name": "stallwatch",
+  "version": "0.1.0",
+  "toolchain": "0.0.28",
+  "caps": null,
+  "entry": "stallwatch.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Progress-aware Linux process supervisor, stall detector, and pre-kill forensic autopsy CLI for AI coding agents and CI (written in Blood)",
+  "topics": [
+    "ai-agents",
+    "blood",
+    "blood-lang",
+    "cli",
+    "debugging",
+    "devtools",
+    "linux",
+    "procfs",
+    "timeout",
+    "watchdog"
+  ],
+  "default_branch": "main",
+  "latest_sha": "c362ed739b405c00c0126de8daffe19ff4949728",
+  "latest_commit": 1798801524,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# stallwatch\n\n> **Progress-aware process supervisor, stall detector, and pre-kill forensic autopsy CLI for AI coding agents and CI — written in [Blood](https://github.com/anomalyco/blood).**\n\nWall-clock `timeout N <cmd>` is blind: short timeouts kill silent CPU-bound compilers (`rustc`, `blood build`, `docker build`), while long timeouts leave AI coding agents and CI pipelines waiting 5–10 minutes on a `0%` CPU hang (`flock`, `read(0)` stdin prompt, `futex` deadlock, or unclosed DB/Redis socket) — only to die with an opaque `exit 124` and zero stack trace.\n\n`stallwatch` monitors **real process-tree liveness** via Linux `/proc` (`utime+stime` CPU ticks, `/proc/<pid>/io`, live stdout/stderr bytes, and child-tree topology). Active silent builds keep running; genuine stalls are caught in seconds, **diagnosed before killing**, and reaped with zero orphan grandchildren.\n\n---\n\n## Before vs After\n\n**With `timeout 300`:**\n```text\n(waits 300 seconds in silence...)\nExit code 124\n```\n\n**With `stallwatch --stall 20s --max 10m -- flock /tmp/e2e.lock ./run-e2e.sh`:**\n```text\n[stallwatch] STALLED_FILE_LOCK after 20.1s idle (total 22.3s) -> exit 125\n  culprit:   PID 18412 (flock) | state=S | wchan=locks_lock_inode_wait | syscall=73\n  cmd:       flock /tmp/e2e.lock ./run-e2e.sh\n  lock:      /tmp/e2e.lock (FLOCK) held by PID 4182 (python3: python3 ./run-e2e.sh)\n  memory:    peak_rss=18 MB (top: flock PID 18412) | tree_reaped=2\n  stack:\n    [<0>] locks_lock_inode_wait+0xb7/0x1d0\n    [<0>] __do_sys_flock+0x1b5/0x1e0\n```\n\n**With Python (`--json`, zero code changes — `PYTHONFAULTHANDLER=1` + pre-kill `SIGABRT`):**\n```json\n{\n  \"schema_version\": 1,\n  \"verdict\": \"STALLED_SLEEP_OR_IDLE\",\n  \"exit_code\": 125,\n  \"elapsed_ms\": 1820,\n  \"idle_ms\": 1202,\n  \"peak_rss_kb\": 9824,\n  \"culprit\": { \"pid\": 1567441, \"comm\": \"python3\", \"wchan\": \"hrtimer_nanosleep\", \"syscall_nr\": 230 },\n  \"stack_excerpt\": [\n    \"Fatal Python error: Aborted\",\n    \"Current thread 0x00007f898ab90bc0 [python3] (most recent call first):\",\n    \"File \\\"worker.py\\\", line 42 in wait_for_job\",\n    \"File \\\"worker.py\\\", line 88 in main\"\n  ]\n}\n```\n\n---\n\n## Features\n\n- **Progress-aware stall detection:** Tracks CPU ticks, `/proc/<pid>/io` bytes, piped `stdout`/`stderr`, and child spawns across the entire descendant tree. Silent CPU-bound compiles never trip false positives.\n- **Deterministic leaf-culprit forensics:** Walks past wrapper shells (`bash`, `sh`, `make`) waiting in `do_wait` to find the actual blocked leaf process and classifies:\n  - `STALLED_STDIN_WAIT` (`read(0)` / `n_tty_read` / `pipe_read`)\n  - `STALLED_FILE_LOCK` (`/proc/locks` `FLOCK`/`POSIX` inode -> path + **exact lock-holder PID & command**)\n  - `STALLED_FUTEX_DEADLOCK` (`futex_wait_queue`)\n  - `STALLED_OPEN_HANDLE` / `STALLED_SOCKET_WAIT` (`/proc/net/{tcp,tcp6,unix}` decoded `IP:port`, TCP state, + test-completion open-handle detection)\n  - `CPU_LIVELOCK` (optional `--livelock`: 100% CPU with 0 I/O & 0 output)\n  - `OOM_CGROUP_KILL` (cgroup v2 `memory.events` `oom_kill` delta + peak RSS offender on `exit 137`)\n- **Zero-orphan tree reaping:** Uses Linux `prctl(PR_SET_CHILD_SUBREAPER)` + dedicated process group (`setpgid`) -> `SIGTERM` -> grace -> `SIGKILL` -> full `waitpid` reap. Even `setsid` grandchildren (headless Chromium, Node/Python workers) are guaranteed dead.\n- **3 orthogonal commands:**\n  - `stallwatch [OPTIONS] [--] <COMMAND> [ARGS...]` — drop-in replacement for `timeout`\n  - `stallwatch inspect <PID> [--json]` — read-only live autopsy of an already-stuck PID\n  - `stallwatch wait --file <PATH> --owner-pid <PID>` / `--pid <PID>` — crash-fast replacement for `until [ -f ... ]; do sleep 5; done` and `tail --pid=... -f /dev/null`\n- **Zero root, zero eBPF, zero runtime dependencies:** Single native Linux binary compiled with Blood `0.0.28` + a ~350-line auditable C11 POSIX shim (`zero std.Unsafe` in Blood code).\n\n---\n\n## Install\n\n### From GitHub Releases (Linux x86_64)\n```sh\ncurl -fsSL https://raw.githubusercontent.com/tedin7/stallwatch/main/scripts/install.sh | sh\n```\n\n### From Source (Blood `0.0.28`)\n```sh\ngit clone https://github.com/tedin7/stallwatch.git\ncd stallwatch\nblood build --release -o bin/stallwatch\nsudo install -m 0755 bin/stallwatch /usr/local/bin/stallwatch\n```\n\n---\n\n## Quick Usage\n\n```sh\n# Wrap any test suite or build (silent compiles keep running; deadlocks die in 20s)\nstallwatch --stall 20s --max 10m -- pytest tests/\n\n# Structured JSON autopsy for AI coding agents\nstallwatch --stall 15s --max 5m --json -- npx vitest run\n\n# Diagnose a hung process without killing it\nstallwatch inspect 18412 --json\n\n# Replace `until [ -f result.md ]; do sleep 5; done` (exits 126 in <200ms if owner dies)\nstallwatch wait --file /tmp/result.md --owner-pid \"$WORKER_PID\" --max 10m\n```\n\n### Exit Codes\n\n| Code | Meaning |\n|---:|---|\n| `0..123` | Child exit code pass-through |\n| `124` | Hard `--max` ceiling reached (autopsy emitted, tree reaped) |\n| `125` | Early `--stall` or `--livelock` detected (autopsy emitted, tree reaped) |\n| `126` | `wait --file`: `--owner-pid` died before target file appeared (or `EACCES` on exec) |\n| `127` | Command not found (`ENOENT`) |\n| `128+N` | Child killed by signal `N` (`137` = OOM/SIGKILL with cgroup autopsy) |\n| `2` | Invalid CLI usage |\n\n---\n\n## Using Inside AI Coding Agents\n\nDrop [`skills/stallwatch/SKILL.md`](skills/stallwatch/SKILL.md) into Claude Code, Antigravity (AGY), Codex, or OpenCode, or read [`AGENT-INTEGRATION.md`](AGENT-INTEGRATION.md) for the non-blocking Claude Code `PreToolUse` rewrite hook (`scripts/stallwatch-claude-hook.py`) and workload tuning profiles.\n\n---\n\n## Capabilities, FFI & Limits\n\n- **OS Support:** Linux (`procfs` + cgroup v2 + `PR_SET_CHILD_SUBREAPER`) in `v0.1.0`. macOS/BSD support is tracked in [`docs/ROADMAP.md`](docs/ROADMAP.md).\n- **FFI:** Links `c/stallwatch_shim.c` (`stallwatch_*` symbols) for POSIX `prctl`, `fork`/`execvp`, `setpgid`, `poll`, `waitpid`, `kill`, `readlink`, and `stat`. **Zero `std.Unsafe` in Blood code.**\n- **Limits:** `/proc/<pid>/stack` requires kernel readability (same-UID or `ptrace_scope`); when unreadable, `wchan`, `syscall`, `/proc/locks`, `/proc/net/*`, and Python/Go signal stack dumps still work unprivileged.\n\n---\n\n## Documentation & Ecosystem Links\n\n- **Docs & Landing Page:** https://tedin7.github.io/stallwatch/\n- **LLM Discovery:** [`llms.txt`](llms.txt) · [`llms-full.txt`](llms-full.txt)\n- **Engineering Docs:** [`PRD.md`](PRD.md) · [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`SPEC.md`](SPEC.md) · [`AGENT-INTEGRATION.md`](AGENT-INTEGRATION.md) · [`DISTRIBUTION.md`](DISTRIBUTION.md)\n- **Contribute:** [`JOIN.md`](JOIN.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`docs/ROADMAP.md`](docs/ROADMAP.md) · [`CHANGELOG.md`](CHANGELOG.md)\n\n---\n\n*Independent open-source project (MIT License), not affiliated with or part of the official Blood compiler project. Built with AI coding-agent assistance and empirically verified on real Linux kernels.*\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "key": "karan8045/blood-browser",
+  "owner": "karan8045",
+  "repo": "blood-browser",
+  "path": "",
+  "repo_id": 1520204219,
+  "first_party": false,
+  "name": "browser",
+  "version": "0.3.0",
+  "toolchain": "0.0.30",
+  "caps": null,
+  "entry": "browser.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Experimental macOS browser with an HTML and CSS rendering engine written in Blood. No WebKit or Chromium.",
+  "topics": [
+    "appkit",
+    "blood-lang",
+    "browser-engine",
+    "html-parser",
+    "macos"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3b98827f6ac00e118fa1da652bb4052d92be42ed",
+  "latest_commit": 1798781148,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Blood Browser for macOS\n\nBlood Browser is an experimental browser for reading static HTML and text on Apple Silicon. Its rendering engine is written in [Blood](https://github.com/anomalyco/blood). It parses HTML, applies a subset of CSS, lays out text and images, and follows links without WebKit or Chromium.\n\n![Blood Browser showing its new tab page with a red moon over Mount Fuji](docs/start-page.png)\n\n**Version 0.3 used 41.7 MiB with six local articles open** in both runs of our [memory test](#local-measurements). Version 0.2 averaged 359.9 MiB on the same workload. That’s an 88% reduction in process memory for this test. Live sites and other Macs will give different results.\n\n> **Experimental software.** Use trusted test pages. The parser and renderer run inside the app process without a renderer sandbox. There is no JavaScript runtime, so many interactive websites will be incomplete.\n\n## Get started\n\nUse macOS 15 or later on Apple Silicon, Apple's Command Line Tools and [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30). The first build fetches the pinned Blood package for entity decoding from GitHub.\n\n```sh\ngit clone https://github.com/karan8045/blood-browser.git\ncd blood-browser\nmake check\nmake app\nopen Blood.app\n```\n\nThe build creates a locally signed app in the project folder. It runs without a separate language runtime.\n\n## Browsing\n\nType a URL or search in either field. Bare domains open with HTTPS, local development addresses such as `localhost:3000` use HTTP, and search terms go to DuckDuckGo. Click the star to save or remove a bookmark. The five newest bookmarks appear on the new-tab page. The book menu lists all saved pages and includes a removal submenu.\n\n| Shortcut | Action |\n| --- | --- |\n| ⌘L | Edit the address |\n| ⌘T / ⌘W | Open / close a tab |\n| ⇧⌘T | Reopen a closed address |\n| ⇧⌘[ / ⇧⌘] | Previous / next tab |\n| ⌘[ / ⌘] | Back / forward |\n| ⌘R / ⌘. | Reload / stop |\n| ⌘D / ⌘B | Toggle a bookmark / show bookmarks |\n| ⌘Y | Recent pages |\n| ⌘F | Find on page |\n| ⌘= / ⌘- / ⌘0 | Zoom in / out / reset |\n\n## Verification\n\n`make app` checks the ad hoc signature and runs `make verify-engine`. That check rejects known web runtime names in the executable's direct dependencies and a bundled Frameworks directory. See `build/linked-libraries.txt` for the dependency list.\n\n`make smoke` needs Python 3 and a graphical login. It launches a separate test instance against loopback fixtures without reading or writing your bookmarks. The test covers linked styles, an image, hidden text, script exclusion, zoom and reflow, clicking rendered links, history, bookmarks, tabs, find and plain text. It writes window captures to `build/Preview.png` and `build/Engine.png`. Run `python3 tests/smoke.py --online` after building to also fetch the Blood homepage and save `build/Online.png`.\n\n## How the engine works\n\n1. `navigation.blood` interprets typed addresses, produces DuckDuckGo HTML search URLs and checks navigation schemes. `session.blood` tracks tabs, pending navigation, per-tab history, zoom and bookmarks.\n2. `native/Transport.h` requests bytes through Foundation URLSession. Transfers share a cookie-free ephemeral session and release their buffers on completion. Subresources and their redirects must stay on the page's origin.\n3. `dom.blood` tokenizes markup, stores nodes in preorder with parent indices, and resolves links against the base URL. Blood's `html.decode_entities` handles character references. No external package builds the tree.\n4. `style.blood` computes inherited styles and orders simple tag, universal, class and ID rules by specificity and source order. Inline styles come last. External CSS is applied before embedded styles.\n5. `layout.blood` walks the tree, places blocks and inline words, wraps long runs, and emits a list of rectangles, text and images. `engine.blood` owns a document per tab and resolves clicks against the painted link rectangles.\n6. `native/Canvas.h` uses AppKit to measure and draw glyphs and ImageIO to decode raster images. It also handles scrolling and find. `native/Browser.m` and `native/Views.h` provide the window, controls and start page.\n\n## Memory and tab behavior\n\nOnly the selected tab keeps a parsed tree, computed styles and display list. Switching tabs saves the scroll position and retains the source in memory, compressed with LZFSE when that saves space. The tab is rebuilt from those bytes when you return. This can add a brief delay. Images may be requested again when you return to a tab or scroll back to them.\n\nBlood lends the native renderer visible spans directly. The app draws in 128-point rows, drops offscreen rows, and decodes images near the viewport one at a time. Find and Select All build their text index on demand.\n\nRun `make memory` in a graphical login with Python 3 to measure the signed app. A local server provides six articles of 400 paragraphs and four image URLs each. The runner opens the tabs, switches to the first tab, closes five, then goes home. Each `MEM` line reports the test stage, current process physical footprint and lifetime peak, in MiB. Samples are taken after one second at each stage. The test skips screenshots and uses temporary bookmarks. Results vary with the window, display, page and macOS.\n\n## Current limits\n\n- The parser and CSS implementation cover a subset of the standards. Complex selectors, flexbox, grid, full table layout, embedded frames, forms, script execution, media playback and SVG are unsupported. Image sizes are approximate. Dynamic sites may be empty or show only a small part of their content.\n- Pages are capped at 4 MiB, 16,000 nodes, 128 nesting levels and 24,000 paint operations. The browser considers up to three linked stylesheets at 128 KiB each and sixteen images at 2 MiB each. Large pages can briefly block the window while the engine lays them out.\n- Bookmarks persist in macOS preferences. The recent list, per-tab history and last 16 closed addresses live in memory. Back, forward and reopen fetch the URL again. There is no persistent cookie store or login session.\n- The app uses local ad hoc signing. It has not been notarized for distribution.\n\n## Local measurements\n\nTwo runs per build on the same Mac using the workload above. The baseline was version 0.2 with only the measurement harness added. Each number is the process physical footprint in MiB. The same Mac ran both builds on six local articles, each with 400 paragraphs and four images. The peak covers the entire run, including switching tabs and returning home.\n\n| Stage | 0.2 run 1 | 0.2 run 2 | 0.3 run 1 | 0.3 run 2 |\n| --- | ---: | ---: | ---: | ---: |\n| Start page | 79.6 | 79.8 | 32.5 | 32.5 |\n| First article | 208.5 | 209.5 | 34.2 | 35.5 |\n| Six articles | 360.7 | 359.1 | 41.7 | 41.7 |\n| Return to first tab | 236.1 | 233.8 | 43.4 | 41.6 |\n| Five tabs closed | 161.2 | 158.9 | 43.9 | 43.3 |\n| Home | 245.2 | 242.9 | 48.9 | 48.0 |\n| Peak | 434.5 | 438.8 | 50.2 | 50.3 |\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

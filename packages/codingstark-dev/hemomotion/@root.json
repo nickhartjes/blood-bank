@@ -1,0 +1,70 @@
+{
+  "key": "codingstark-dev/hemomotion",
+  "owner": "codingstark-dev",
+  "repo": "hemomotion",
+  "path": "",
+  "repo_id": 1519602364,
+  "first_party": false,
+  "name": "hemomotion",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "text.font",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "image",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "motion-js rebuilt in Blood: motion graphics as code, rendered to MP4 on the CPU. No browser, no ffmpeg.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "a002f33ec110caa8687b822c22d1a4b2edaa644e",
+  "latest_commit": 1798729218,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# hemomotion\n\n[motion-js](https://github.com/aj47/motion-js) rebuilt in [Blood](https://github.com/anomalyco/blood): motion graphics as plain drawing code, rendered to MP4. No browser, no ffmpeg, no GPU. A scene compiles to one native program that draws on the CPU and writes H.264 itself.\n\n## How fast\n\nThe two example scenes from motion-js, ported line for line, both at 1080x1920. Times are for the whole process, from start to finished file. Medians on an M4 Pro (14 cores, macOS 27) with the two engines taking turns (24 runs of motion-js, 160 of hemomotion per scene):\n\n| Scene | motion-js | hemomotion | Faster |\n|---|---|---|---|\n| `scene`, 2D, 150 frames | 1455 ms | 7.1 ms | **204x** |\n| `scene3d`, 3D, 300 frames | 2150 ms | 20.2 ms | **107x** |\n\nRead these with care:\n\n- About 0.8 s of each motion-js run is starting Chrome. On long videos the gap is smaller.\n- Other work on the machine moves the 3D figure by several percent, so expect it to land around 100x rather than exactly here.\n- Compiling is not included. After an edit, a release build takes a few seconds; motion-js has no build step.\n- `bench/build.sh` tunes the build with a profile of these same two scenes. A plain `--release` build is a few percent slower.\n- hemomotion's files are larger: 640 KB against 373 KB for `scene`, 5.7 MB against 4.8 MB for `scene3d`.\n- Speed depends on how much of each frame changes. A still background costs almost nothing. Full-frame video or noise is the worst case.\n\nMeasure it yourself with `bench/run.sh` (needs Node, Chrome, Python 3, hyperfine and ffmpeg). `bench/verify.sh` decodes the results with ffmpeg and compares them with lossless stills.\n\n## Use it\n\nNeeds Blood 0.0.28. The examples use macOS's Helvetica Neue; change the font path on other systems.\n\n```sh\nmkdir -p bin\nBLOOD_CPU=native blood build --release hemomotion.examples.scene.main -o bin/scene\nbin/scene render out/scene.mp4\nbin/scene render out/part.mp4 --from 60 --to 90 --qp 16\nbin/scene stills out/stills 0,30,75,149\nbin/scene preview\n```\n\n`--qp` runs from 12 (best) to 40 (smallest) and defaults to 20.\n\nA scene is a type with a `draw` function that paints frame `f`, from `f` alone:\n\n```blood\nstruct Hello {}\n\nimpl hemomotion.Draw for Hello {\n    fn draw(_art: Hello, mut c: hemomotion.Ctx, f: f64) {\n        let s = hemomotion.spring(f, c.fps, damping: 12.0)\n        c.pop(s, 540.0, 960.0) { mut c =>\n            c.fill(140.0, 760.0, 800.0, 400.0, hemomotion.rgb(0x0e1012), r: 28.0)\n            c.text(\"hello\", 540.0, 900.0, c.font(\"Helvetica Neue\", 120.0, 700), hemomotion.rgb(0x3dff7a), align: .Center)\n        }\n    }\n}\n```\n\nSee [examples/scene.blood](examples/scene.blood) for the whole program. The helpers keep motion-js's names and numbers: `lerp`, `interp`, `spring`, `hash`, `row`, `col`, `grid`, `scene_at`, and on the context `text`, `para`, `chip`, `fill`, `stroke`, `circle`, `line`, `arc`, `image`, `pop`, `stage`, `alpha`, `clip`, `mesh`.\n\n## How it works\n\n1. Every frame is recorded as a list of drawing commands, all frames in parallel.\n2. Lists of neighbouring frames are compared, which shows the 16x16 blocks that can have changed.\n3. Only those blocks are painted, directly in the video's colour space.\n4. A small H.264 encoder writes them; the rest are one \"skip\" each. It predicts only from the same place in the last picture, so horizontal bands are independent and spread over all cores.\n\n## What it does not do\n\n- Arbitrary canvas code: there are no free paths, gradients, shadows, filters or rotation.\n- General 3D: `mesh` draws convex, flat-shaded solids, not three.js scenes.\n- Find system fonts: a scene lists its font files.\n- Live preview: `preview` renders the video and opens it.\n- Audio, like motion-js.\n- Text looks slightly lighter than in Chrome on macOS, which thickens glyphs a little.\n\n## Related\n\nOther video tools in Blood: [bloodshot](https://github.com/anomalyco/bloodshot) (a film studio with path tracing), [bloodmotion](https://bikinmotion.id/motion-engine/) (HTML to video) and [smear](https://github.com/alecharmon/smear) (FFmpeg-style tools, whose branch-free bit writer inspired the one here). The lookup tables for coefficient codes follow an idea from x264.\n\n## License\n\n[MIT](LICENSE). API and examples follow motion-js by aj47 (MIT). The CAVLC tables come from Cisco OpenH264 (BSD-2-Clause).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "key": "gw31415/biro",
+  "owner": "gw31415",
+  "repo": "biro",
+  "path": "",
+  "repo_id": 1519532978,
+  "first_party": false,
+  "name": "biro",
+  "version": "0.1.2",
+  "toolchain": null,
+  "caps": null,
+  "entry": "biro.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "A syntax highlighter for source code and unified diffs, written in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "9656efb8314750c6397df3d9f642d9f03c474274",
+  "latest_commit": 1798745670,
+  "versions": [
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "GPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# biro 0.1.2\n\nファイルや標準入力を端末で読むための Blood 製フィルタ。通常のソースも、`diff -u` の出力に含まれるコードも、同じ言語資産で着色する。\n\n```sh\nbiro main.rs\nprintf '\\n' | biro main.rs - helper.py\nbiro -l python < snippet\ndiff -u old.rs new.rs | biro\ndiff -u old.rs new.rs | biro --color=always | less -R\n```\n\n## 使い方\n\n```text\nbiro [-l LANG | --language LANG] [--color=auto|always|never] [--] [FILE|-]...\nbiro -h | --help\n```\n\nファイルを指定順に読み、区切りや改行を加えずに連結する。ファイルを省略すると標準入力を読む。`-` を指定するとその位置で標準入力を読み、複数回指定しても読み終えた内容は繰り返さない。`-` で始まるファイル名は `--` の後に指定する。名前が `-` そのものなら `./-` と書く。原文の行順、タブ、改行を保つ。比較は上流の `diff` に、折り返しやスクロールは端末やページャーに任せる。\n\n- `-l` はすべての入力に適用する。未指定なら入力ごとに言語を判定する。ファイル名を優先し、拡張子が未知でも先頭行のシバンなどを調べる。判別できない場合は本文から一部の TOML や JSON を推定する。代入だけの断片や JSON 配列は推定しない。判定しにくい断片には `-l rust`、前置きのある unified diff には `-l diff` を指定する。\n- unified diff では削除行の `-` と追加行の `+` を色分けし、似た行を対応付けて変更箇所に下線を引く。\n\n差分内の言語は旧名・新名と各変更区間の本文から別々に判定する。未知の言語でも増減は表示できる。区間の外で始まったコメントなどは正しく着色できない場合がある。欠損や曖昧な境界を検出した差分は全文を無色で表示する。\n\n### 閲覧とバイト転送\n\n標準出力の接続先で動作が変わる。例えば `biro data.bin > copy.bin` は、NUL や不正な UTF-8 も含め、元のバイト列をそのまま保存する。\n\n| 指定 | 端末 | パイプ・ファイルなど |\n|---|---|---|\n| `--color=auto`（既定） | 閲覧。`NO_COLOR` が空でないか `TERM=dumb` なら無色、それ以外は着色 | バイト転送 |\n| `--color=always` | 着色して閲覧 | 着色して閲覧 |\n| `--color=never` | バイト転送 | バイト転送 |\n\n**`--color=never` は端末にも ESC などをそのまま送る。** 信頼できない入力の制御列が端末で実行されるおそれがある。無色で読むには端末で `NO_COLOR=1 biro FILE` を使う。従来はパイプでも制御文字を可視化していた。ページャーなどに閲覧用の出力を渡す場合は `biro --color=always FILE | less -R` のように明示する。`biro FILE | cat` では制御文字がそのまま端末に届く。\n\nバイト転送では UTF-8 の検査、言語判定、構文解析を省き、1 バイトでも読み取れた分からすぐに書き出す。大きなファイルでも入力全体をメモリに保持しない。[転送性能の測定結果と再現手順](research/throughput/bytes.md)\n\nUNIX のバイトストリームを前提とし、読み取りが 0 バイトなら EOF とみなす。レコード型やデータグラム型のソケットでは、メッセージ境界の保持や任意の長さのメッセージの転送は保証しない。\n\n閲覧時は ESC、孤立した CR、双方向制御文字、不正な UTF-8 などを可視化する。着色する場合は通常、入力ごとに EOF まで待つ。不正なバイトなどの可視化が必要になった時点か、1 MiB を超えた時点で、それまでの内容も含めてその入力の末尾まで無色で逐次出力する。次のファイルや `-` では改めて着色を試みる。無色での閲覧は最初から逐次出力する。\n\n`--color=always` で差分をパイプに送ると、対応する行をページャーに伝える制御列（PTX・CVT）も付く。端末や通常ファイルに直接出す場合の装飾は SGR のみ。試した `less -R`（668、710）と ov 0.55.0 では色や下線を含め従来どおりの一列表示だった。BusyBox 版 less の `-R` は対象外。パイプから端末にそのまま転送すると、Ghostty では診断ログが出ることがある。\n\n同じ通常ファイルを入力と出力に使わないこと。`biro FILE >> FILE` のような自己追記は、標準入力やハードリンク経由でもエラーとしてその入力を飛ばし、後続の入力を処理する。**`biro FILE > FILE` では起動前にシェルがファイルを空にするため、元の内容は保護できない。**\n\n終了値は正常終了が 0、入出力エラーが 1、引数エラーが 2。下流がパイプを閉じたら処理を打ち切り、それまでにエラーがなければ 0 を返す。開けないファイルがあっても後続の入力を処理し、終了値は 1 になる。解析障害を検出した場合は標準エラーに通知し、本文を無色で表示する。\n\n## ビルドと導入\n\nビルドには make、Git、Python 3.12 以降、Rust/Cargo 1.98 以降、Blood、C ツールチェーンを使う。初回は依存ソースを取得する。\n\n- Linux x86-64 では Blood 0.0.28、Clang 19、静的な `libcrypto.a`（Debian の `libssl-dev`）を使う。\n- macOS Apple Silicon では Blood 0.0.23、Xcode Command Line Tools の Clang、システムの CommonCrypto を使う。\n\n```sh\nmake all\nmake install PREFIX=\"$HOME/.local\"\nexport PATH=\"$HOME/.local/bin:$PATH\"\n```\n\n導入するのは `bin/biro` だけ。開発時は `build/bin/biro` を直接使える。kakehashi 1.1.0 のソースを変更せず、言語判定、パーサとクエリの管理、埋め込み言語の再帰探索を静的に組み込む。クエリの結合にはメモリ上の検査済みデータを渡す。複数の CPU が使えるときは、多数の短い埋め込みを[並行して解析する](DESIGN.md#本体の着色と埋め込み探索)。表示時に外部コマンドや常駐サーバーは不要。\n\n### コードの着色\n\n[同じ版の kakehashi CLI](https://github.com/atusy/kakehashi/releases/tag/v1.1.0) で読みたい言語のパーサとクエリを事前に導入する。パーサはプロセス内で実行されるため、信頼できるものを使う。差分専用パーサは不要。\n\n```sh\nkakehashi language install rust\nkakehashi language install python\nprintf 'fn main() { let n = 42; }\\n' | biro --color=always -l rust\n```\n\n標準のデータ領域を使うか、導入時と表示時に同じ絶対パスを `KAKEHASHI_DATA_DIR` に指定する。表示時の自動取得は無効。クエリの静的解析結果だけを `$XDG_CACHE_HOME/biro/queries-v1` に保存する。既定の親ディレクトリは Linux で `~/.cache`、macOS で `~/Library/Caches`。キャッシュを使えない場合や[静的解析の実装](DESIGN.md#クエリの永続キャッシュ)が変わった後の初回は再計算する。\n\n### Markdown を読む\n\n見出しなどのブロックには `markdown`、強調やリンクなど行内の構文には `markdown_inline` を導入する。コードフェンス内も着色するには、そこに指定された言語（例 `rust`）も導入する。\n\n```sh\nkakehashi language install markdown\nkakehashi language install markdown_inline\nbiro README.md\nprintf '%s\\n' '# 見出し' '**強調** と [リンク](https://example.org)' | biro --color=always -l markdown\n```\n\n標準のクエリと既定のテーマで、見出しは青の太字、強調は太字、リンクのラベルと URL は下線付きのシアンになる。埋め込み言語が未導入でも、解析できた外側の装飾は残る。\n\n### kakehashi の設定と埋め込み言語\n\n着色時は `$XDG_CONFIG_HOME/kakehashi/kakehashi.toml`（既定は `~/.config/kakehashi/kakehashi.toml`）のユーザー設定を読む。作業ディレクトリの設定は探索しない。パーサやクエリの探索先には信頼できる場所だけを指定する。\n\n例えば、拡張子のないファイルの差分で追加行を Rust として読むには、`kakehashi language install diff` と `kakehashi language install rust` を済ませ、次の指定を加える。\n\n```toml\n[languages.diff]\nqueries = [{ path = \"rust-additions.scm\", kind = \"injections\" }]\n```\n\n同じディレクトリの `rust-additions.scm` で、行頭の `+` を除いた本文を指定する。\n\n```scheme\n((addition) @injection.content\n (#set! injection.language \"rust\")\n (#set! injection.include-children)\n (#offset! @injection.content 0 1 0 0))\n```\n\n次の入力では追加行の `let` にキーワードの色が付く。\n\n```sh\nprintf '%s\\n' '--- old' '+++ new' '@@ -1 +1 @@' '-let x = 1;' '+let x = 2;' | biro -l diff --color=always\n```\n\nこの例はファイル名にかかわらず全追加行を一行ずつ解析する。差分全体の埋め込みで指定した装飾（明示的な解除を含む）を旧新の断片から得た装飾より優先し、増減記号と変更箇所の下線は保つ。複数行にまたがる構文には、既定の区間ごとの解析が向いている。\n\n### テーマ\n\n本文の色は Tree-sitter の着色クエリが返すキャプチャ名から直接決まる。配色を変える場合は `$XDG_CONFIG_HOME/tree-sitter/config.json`（既定は `~/.config/tree-sitter/config.json`）の `theme` に、例えば次のように指定する。\n\n```json\n{\n  \"theme\": {\n    \"markup.heading\": {\"color\": \"purple\", \"bold\": true},\n    \"markup.link.url\": {\"color\": \"blue\", \"underline\": true},\n    \"keyword\": {\"color\": \"purple\", \"bold\": true},\n    \"diff.minus\": 160,\n    \"diff.plus\": \"#00af5f\"\n  }\n}\n```\n\nキーには先頭の `@` を付けない。`@markup.heading.1` なら `markup.heading.1` → `markup.heading` → `markup` の順にテーマを探し、指定がなければ同じ順で既定の装飾を探す。`{}` は装飾を解除する。重なる範囲では前景色を一つ選び、太字と斜体などは組み合わせる。[配色と優先順位](DESIGN.md#配色)\n\n**旧テーマからの移行**　kakehashi の semantic token 用の `captureMappings` は配色に使わない。例えば `@function.method` には旧キー `method` を `function.method` に、`@function.macro` には `macro` を `function.macro` に書き換える。`keyword` などキャプチャ名と同じキーはそのまま使える。\n\n## 任意の fish 関数\n\n```fish\nsource examples/idiff.fish\nsource examples/bview.fish\nidiff old.rs new.rs\nbview main.rs\ndiff -u old.rs new.rs | bview -l diff\n```\n\n`idiff` は外部の `diff -u` を呼び、差分ありで 1 を返す。どちらの関数も出力先がパイプやファイルならバイト列をそのまま渡す。`bview` は端末で `NO_COLOR` が空でないか `TERM=dumb` なら、制御文字を可視化するためページャーを通さず直接表示する。それ以外の端末では、信頼する `PAGER` をシェルコマンドとして実行する。未設定なら利用可能な `less -R` を使い、空または `cat` なら直接表示する。\n\n[設計](DESIGN.md) · [テストと測定の手順](verification/RESULTS.md) · [レビュー](REVIEW.md)\n\n## Homebrew での導入\n\nApple Silicon 搭載の Mac（macOS 15 以降）では、[Homebrew Tap](https://github.com/gw31415/homebrew-tap) から導入できます。\n\n```sh\nbrew install gw31415/tap/biro\n```\n\nソースコードの構文を着色するには、[コードの着色](#コードの着色) を参照してください。\n\n## ライセンス\n\nCopyright © gw31415\n\nbiro は [GNU General Public License 第 3 版のみ（GPL-3.0-only）](LICENSE) で配布しています。第三者のソフトウェアにはそれぞれのライセンスが適用されます。著作権表示とライセンスは、[配布アーカイブ](https://github.com/gw31415/biro/releases) 内の `notices/` に収録しています。Homebrew で導入した場合は `$(brew --prefix biro)/share/biro/notices/` にあります。\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

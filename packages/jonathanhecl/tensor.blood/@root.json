@@ -1,0 +1,76 @@
+{
+  "key": "jonathanhecl/tensor.blood",
+  "owner": "jonathanhecl",
+  "repo": "tensor.blood",
+  "path": "",
+  "repo_id": 1520372741,
+  "first_party": false,
+  "name": "tensor",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "blas",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "safetensors",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood dense tensor math primitives and pluggable TensorBackend service for diffusion and vision models (built for krea2.blood). Zero Python dependencies.",
+  "topics": [
+    "blood",
+    "tensor"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d75b1dc69325624837c441f74225af0b8b942c6d",
+  "latest_commit": 1798801312,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n<img src=\"assets/banner.svg\" alt=\"tensor.blood\" width=\"540\">\n\n**Pure-Blood dense tensor math primitives and GPU-resident `TensorBackend` service** for diffusion and vision models (built for [`krea2.blood`](https://github.com/jonathanhecl/krea2.blood)).\n\n<p>\n  <img src=\"https://img.shields.io/badge/Blood-0.0.30-dc1f3a?style=flat-square\" alt=\"Blood 0.0.30\">\n  <img src=\"https://img.shields.io/badge/Pure_Blood-100%25-9b1128?style=flat-square\" alt=\"Pure Blood 100%\">\n  <img src=\"https://img.shields.io/badge/Kernels-25_PTX_Kernels-ff4d67?style=flat-square\" alt=\"25 PTX Kernels\">\n  <img src=\"https://img.shields.io/badge/cuBLAS-Tensor_Core_GQA-dc1f3a?style=flat-square\" alt=\"cuBLAS Tensor Core GQA\">\n  <img src=\"https://img.shields.io/badge/Parity-CpuRef_Verified-9b1128?style=flat-square\" alt=\"CpuRef Parity Verified\">\n</p>\n\n[Architecture](#architecture) · [Operations](#supported-operations-opsblood) · [CUDA / PTX](#cuda--cublas-backend-cudablood) · [Dependencies](#dependencies) · [Build & Test](#build--test)\n\n</div>\n\n<p align=\"center\"><img src=\"assets/divider.svg\" alt=\"\" width=\"100%\"></p>\n\n## Architecture\n\n| File | Purpose |\n| --- | --- |\n| `ops.blood` | `WeightSpec`, dtype decoders/encoders (`F32`, `BF16`, `F8_E4M3` + scale), norms, activations, 1D/3D RoPE, sinusoidal timestep embedding, causal Conv3d slice extraction, `im2col`, nearest upsampling, and deterministic Box-Muller RNG. |\n| `backend.blood` | `TensorBackend` service with both host-slice and async GPU-resident `BufId` APIs (`linear_buf`, `linear_lora_add_buf`, `attention_gqa_128_buf`, `attention_gqa_128_batched_buf`, `rms_norm_weighted_buf`, `softmax_rows_inplace_buf`, `copy_f32_slice_buf`, `write_f32_buf`, `write_u8_buf`, `has_cached_weight`, `has_cached_bias`, `clear_cache`), zero-copy `linear_mapped_buf` over `safetensors.MappedFile`, and pure-Blood `CpuRef(CpuStore)` backed by `blas.Ref`. |\n| `cuda.blood` | Dynamic Linux `CudaCublas` layer loading `libcuda.so.1` and `libcublas.so.13` via `dlopen`/`dlsym`, with **25 embedded PTX kernels**, Tensor Core GQA attention, shared-input `BF16` activation caching, and a VRAM-aware `13.2 GB` raw weight cache with OOM auto-eviction. |\n| `ops_tests.blood` | Unit tests for all math ops and `CpuRef`. |\n| `cuda_tests.blood` | Rectangular-shape parity tests comparing `CudaCublas` against `CpuRef` across host-slice, resident `BufId`, tiled FlashAttention-2, `vec4` FP8/BF16, LoRA fusion, and Tensor Core GQA attention paths. |\n\n<p align=\"center\"><img src=\"assets/divider.svg\" alt=\"\" width=\"100%\"></p>\n\n## Supported Operations (`ops.blood`)\n\n- **Normalization:** `rms_norm` (direct weight), `rms_norm_offset` (`weight + 1.0`), `rms_norm_heads_inplace`, `rms_norm_offset_heads_inplace`, `channel_rms_norm_chw` (`QwenImageRMS_norm`).\n- **Activations:** `silu_inplace`, `gelu_tanh_inplace`, `sigmoid_inplace`, `swiglu`.\n- **Embeddings & RoPE:** `rope_1d_neox_inplace` (split-half NeoX), `rope_3d_freqs` + `rope_3d_interleaved_inplace` (multi-axis `[t, h, w]`), `temb` (`[cos, sin]` sinusoidal timestep embedding).\n- **Vision / VAE helpers:** `extract_causal_conv3d_kt_last`, `im2col_3x3_pad1`, `col_out_to_chw`, `nearest_upsample_2x_chw`.\n- **RNG & Encoding:** `randn_seeded` (SplitMix64 + Box-Muller), `f32_to_le_bytes`, `f32_to_bf16_le_bytes`.\n\n<p align=\"center\"><img src=\"assets/divider.svg\" alt=\"\" width=\"100%\"></p>\n\n## CUDA / cuBLAS Backend (`cuda.blood`)\n\n- **Dynamic loading:** Opens `libcuda.so.1` and `libcublas.so.13` (fallback `/usr/local/cuda/targets/x86_64-linux/lib/libcublas.so.13`) at runtime — no CUDA Toolkit compile-time linking required.\n- **25 embedded PTX kernels** (`.version 7.0`, `.target sm_70`, validated offline with `ptxas -arch=sm_80`):\n  - **Conversion & bias:** `f32_to_bf16`, branchless 4-wide `f32_to_bf16_vec4`, `f8_e4m3_to_bf16`, branchless 4-wide `f8_e4m3_to_bf16_vec4` (`selp.u32` register-only decode), `add_bias_f32`.\n  - **Attention:** `flash_attn_128` (8-warp `.shared`-memory tiled FlashAttention-2 with causal early-stop, GQA, mask, and fused `sigmoid(gate)`), plus Tensor Core GQA attention helpers (`pack_qkv_bf16`, warp-butterfly `masked_softmax_to_bf16` using `shfl.sync.bfly.b32` in `32 B` shared memory, `unpack_attn_gate_f32`).\n  - **Resident Transformer ops:** `rms_norm_f32`, `adaln_mod_f32`, `gated_residual_add_f32`, `add_inplace_f32`, `swiglu_inplace_f32`, `silu_inplace_f32`, `gelu_tanh_inplace_f32`, `rope_1d_neox_apply_f32`, `rope_3d_interleaved_apply_f32`, `copy_slice_f32`, `softmax_rows_f32`.\n  - **Resident VAE ops:** `channel_rms_norm_chw_f32`, `im2col_3x3_pad1_tile_f32`, `col_out_to_chw_tile_bias_f32`, `chw_to_hwc_f32`, `nearest_upsample_2x_chw_f32`.\n- **Linear & LoRA dispatch:** `BF16` and `F8_E4M3` run via `cublasGemmEx` (`CUDA_R_16BF` inputs, `CUBLAS_COMPUTE_32F`, `CUDA_R_32F` output); `F32` and `matmul_nt_buf` run exact `cublasSgemm_v2`. LoRA `B` fuses `alpha = scale, beta = 1.0` directly into the GEMM call, and `last_x_bf16_ptr` caches quantized `BF16` activations across projections sharing the same input (with automatic invalidation on mutation/free).\n- **Attention dispatch:** Bidirectional `head_dim = 128` GQA with `seq_len >= 256` and `seq_len % 8 == 0` dispatches to cuBLAS `BF16` Tensor Cores (`Q_group @ K^T` -> warp-butterfly `masked_softmax_to_bf16` -> `P @ V` -> fused `sigmoid(gate)` unpack); shorter or causal sequences use the 8-warp `.shared`-memory tiled `flash_attn_128` kernel.\n- **VRAM-aware cache & eviction:** `MAX_WEIGHT_CACHE_BYTES = 13_200_000_000` (13.2 GB) paired with `cuMemGetInfo_v2` headroom checks (`256 MiB` reserve) and automatic LRU-style eviction on allocation pressure.\n- **Lifecycle:** Uses immutable `CudaContext` paired with `std.sync.Shared<std.sync.Mutex<Option<GpuCache>>>`; callers register `defer ctx.close(move cache)` to release all GPU allocations, the cuBLAS handle, and pinned host memory.\n\n<p align=\"center\"><img src=\"assets/divider.svg\" alt=\"\" width=\"100%\"></p>\n\n## Dependencies\n\n- `blas` (`source: .Blood`)\n- [`blood-safetensors`](https://github.com/jonathanhecl/blood-safetensors) (`safetensors`)\n- `verify` (`source: .Blood`, tests only)\n\n## Build & Test\n\n```bash\nblood check\nblood lint ops.blood backend.blood cuda.blood ops_tests.blood cuda_tests.blood\nblood test ops_tests.blood\nblood test cuda_tests.blood\nblood test --release cuda_tests.blood\n```\n\n`cuda_tests.blood` requires an NVIDIA GPU with `libcuda.so.1` and `libcublas.so.13`.\n\n<p align=\"center\"><img src=\"assets/divider.svg\" alt=\"\" width=\"100%\"></p>\n\n## Next Optimizations\n\n- Explore native FP8 Tensor Core GEMMs via `cublasLtMatmul` to skip `f8_e4m3 -> bf16` weight staging.\n- Fuse `adaln_mod` and `rms_norm` into a single pass over `[seq, dim]`.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 25,
+  "missing": [
+    "license",
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

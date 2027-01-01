@@ -1,0 +1,68 @@
+{
+  "key": "danjdewhurst/framewake/mix",
+  "owner": "danjdewhurst",
+  "repo": "framewake",
+  "path": "mix",
+  "repo_id": 1514290992,
+  "first_party": false,
+  "name": "mix",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "sound",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "inspection",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A game engine in Blood. Record gameplay, rewind to any moment and try a different outcome.",
+  "topics": [
+    "blood",
+    "deterministic-simulation",
+    "game-engine",
+    "gamedev",
+    "replay",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "0c5ffcbdc35e56e95f97dc9633e9767f0762d560",
+  "latest_commit": 1798763072,
+  "versions": [],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mix/README.md",
+  "readme": "# Mix a crossing on the night ferry\n\nMove between two harbour bells and listen for the radio. Try an edit\nthat removes the next calls, then restore the original while the music\nkeeps playing. The 16-second sound check runs offline. Blood generates\nthe score, the bells and the radio signal.\n\n## Listen in a browser\n\nUse Blood 0.0.25, its Wasm target and `wasm-ld`. From the repository root,\nrun these commands and open `target/mix.html` directly.\n\n```sh\nblood build mix --release --target wasm32-unknown-unknown --emit cdylib --frozen -o target/mix.wasm\nblood run webexport.main --frozen -- mix\n```\n\n![After · Night ferry with its three mixer strips](../docs/mix-1440-after.png)\n\n1. Select **Play**. The first bell sounds at tick 15. The two bells\n   alternate every 120 ticks. The radio starts at ticks 60, 300, 540\n   and 780. At 60 ticks/s, one tick contains 800 stereo frames.\n2. Move **West to east** towards a bell. Increase **Distance** until both\n   are out of range. The lights show which bell is scheduled, even on mute.\n3. Turn up **Music ducking**. Each unmuted radio interval lowers the music.\n   Set **Fade** before changing a volume. The fade starts at the current\n   gain. Mute switches at the next rendered sample. Each **Low-pass**\n   slider increases smoothing from zero.\n4. Select **Try without radio** before the last call starts. The current\n   call can finish. **Discard trial** restores the original at the current\n   frame. A call that spans that frame resumes partway through. Rewind\n   or seek back across a start to hear it again from the beginning.\n5. Select **Save here** to use the levels, mutes, filters and ducking\n   next time. Local storage for a file URL depends on the browser.\n   **Download** saves the same settings as JSON for **Open mix** or the\n   command line. Audio, trials, fade duration and position stay out of it.\n\n[After · phone layout](../docs/mix-390-after.png)\n\nThe built-in score plays a two-second intro and loops the next eight\nseconds. **Load music** loops a whole local file. Supply signed little-endian\n16-bit PCM WAV at 48 kHz with a standard 44-byte header, one or two channels\nand at least 2,048 frames. **Load voice** accepts up to five seconds of mono\nPCM WAV at the same rate and depth, at most 512 KiB. Keep the files unchanged\nduring playback. A replacement must open and fill its first buffer before\nit replaces the current preview. A successful replacement returns to\nthe start and keeps the mix.\n\n## Write the same mix on Linux\n\nBuild the native renderer and give it a new output path on a filesystem\nthat supports hard links. Use a dash to keep a built-in source.\n\n```sh\nblood build ferry.main --release --frozen -o target/ferry\nwork=$(mktemp -d)\ntarget/ferry \"$work/ferry.wav\"\n# With a downloaded mix and your own music\ntarget/ferry \"$work/custom.wav\" music.wav - night-ferry.mix.json\n```\n\nThe renderer holds the listener at the centre and uses the original\nschedule. A complete render writes 768,000 stereo frames and reports\n12 cue starts with no missing music. The output appears only after the\ntemporary file is complete. An existing output or symlink stays intact.\n\n## Connect the mixer to a game\n\nUse [sound.BusMix](../sound/score.blood) for a bounded cue sheet and\na separate music source. [Desk.open](desk.blood) shows the setup.\n[Tick-based effects](../docs/cues.md) cover short cues submitted as\nthe simulation runs.\n\n- Give a [track](../sound/stream.blood) a nonzero project, asset and\n  revision from the asset record. Specify a half-open loop in source\n  frames or leave it unset for a single play. Keep the file in the host.\n  The playback clock accepts up to 24 hours at 48 kHz.\n- Reserve up to 16,384 stereo frames, 64 mono clips of at most 240,000\n  samples each and 128 starts in playback order. Give each start a\n  unique nonzero ID. A trial may reuse an ID at the original frame only.\n  Use a new ID to move an onset. A positional start has a centre and radius.\n  Gain falls by the squared fraction of the radius and reaches zero\n  at the edge. Horizontal offset also pans the sound.\n- Ask for a range with `request`. Return the exact request with PCM\n  via `fill` or little-endian bytes via `bytes`. Reads stop at loop\n  boundaries. An obsolete destination, revision or seek fails without\n  advancing the queue. The [browser adapter](bridge.blood) can match\n  the unplayed end of a delayed read against a fresh request at the\n  current destination. The ferry holds 8,192 frames (32 KiB) and reads\n  up to 4,096 at a time (16 KiB stereo). The browser keeps loops of\n  at most 16 KiB in one host buffer to avoid repeated short reads.\n- Call `render` with space for up to 2,048 interleaved stereo frames.\n  Keep file access outside it. Missing music becomes silence while effects\n  stay on schedule. `pause` holds the clock, fades and read cursor.\n  Pass `false` for a missing device to advance silently. A seek flushes\n  the queue, meter totals and filter history and applies the target gains.\n- `branch` keeps earlier starts and replaces future ones. `discard`\n  restores the original sheet at the same frame and clears the voice\n  and effects filter tails. Music continues and any ducking releases\n  at its usual rate.\n  The trial and listener are independent of saved volumes.\n\n## Read the meters\n\nThe position is the next frame to render. **Cue starts** counts onsets\neven while muted or disconnected. **Underruns** counts gaps in the music\nqueue. **Missing** counts frames in those gaps. **Silent** counts frames\nadvanced without a device or rejected at submission. It excludes blocks\nthat the device accepted before it disappeared. Intentional silence\nafter a track ends counts as neither a gap nor a device failure.\n\nThe browser schedules blocks of up to 1,024 frames, aiming about 80 ms\nahead with at most six buffers. A late submission means Web Audio's clock\nhas passed the end of the previous scheduled block. It starts a fresh\nqueue without replaying old blocks. Pause suspends queued sound. A seek\nor device change drops it. If audio fails, the preview continues silently.\nA pending file read cannot stall the silent clock. Clear **Silent\nplayback** to refill the queue and retry from the current position.\nThese measurements stop at sample generation and scheduling. They\ncannot measure when a speaker plays the sound.\n\n## Verify the result\n\nAfter building both targets, run the following from the root. The browser\ntest uses Playwright and sandboxed Chrome with the network disabled.\n\n```sh\nblood check sound mix mix/cli webexport --frozen\nblood lint sound mix mix/cli webexport --frozen\nblood test sound mix mix/cli webexport --engine native --frozen --dev\nblood test sound mix mix/cli webexport --engine native --frozen --release\nnode mix/engine_test.mjs\nnode mix/transport_test.mjs\npython3 -IB mix/play_test.py\ntarget/ferry --profile\n```\n\nThe native and packaged Wasm tests compare every sample for the built-in\nscore, a short mono loop and a stereo loop with a replacement call and\nchanged settings. One delayed read skips 1,512 frames in a single gap.\nA longer stall followed by repeated 30 ms reads checks sample continuity\nafter recovery. A simulated device tests interrupted startup, late\nsubmission, loss during a range read, recovery and a rejected buffer.\nA 48 ms loop checks both stereo channels with delayed file access. Chrome also closes a real Web Audio context. The\n[allocation test](../sound/score_tests.blood) measures the calling thread\nover 100 warmed 512-frame fills and renders with two simultaneous clips.\nIt requires zero managed heap allocations and zero buffer copies.\n\nOn an AMD Ryzen 7 3800X Linux VM with Blood 0.0.25 in release mode,\nthe [comparison](cli/profile.blood) alternated 15 pairs and discarded the\nfirst four. Each pass rendered 32 blocks of 1,024 stereo frames with\nidentical centred clips at unity, silent music and no filters or ducking.\nEvery output sample matched. Median times per block exclude setup, file\naccess and device submission.\n\n| Simultaneous clips | Existing Mixer | BusMix |\n| ---: | ---: | ---: |\n| 1 | 5.3 µs | 25.1 µs |\n| 16 | 33.7 µs | 62.9 µs |\n| 128 | 247.2 µs | 340.4 µs |\n\nThe extra work buys separate strips and meters. The existing short-effect\nmixer remains available. A block represents 21.33 ms of audio.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "danjdewhurst/framewake/mix/cli"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

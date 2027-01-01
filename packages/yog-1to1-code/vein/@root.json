@@ -1,0 +1,112 @@
+{
+  "key": "yog-1to1-code/vein",
+  "owner": "Yog-1to1-code",
+  "repo": "Vein",
+  "path": "",
+  "repo_id": 1520432361,
+  "first_party": false,
+  "name": "vein",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "vein.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "8f6f6759824dabfa735f8a182eeb15dbcc3134ec",
+  "latest_commit": 1798803801,
+  "versions": [
+    "v0.1.1"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "> Built in pre-alpha Blood (`0.0.27`) — designed for privacy-sharded subagents on free/cheap tiers; Blood's TLS/crypto is currently unaudited, so do not use for regulated enterprise secrets yet.\n\n# Vein\n\nVein is a privacy-first MCP subagent router: a paid orchestrator (Claude Code, OpenCode, Cursor) delegates scoped coding tasks to free/cheap models through a zero-leak redaction airlock, inside isolated Git worktrees, with a zero-trust verification gate before anything is merged back.\n\n```\nClaude Code / OpenCode (paid orchestrator)\n        │  MCP stdio (vein_delegate / vein_result / vein_apply ...)\n        ▼\n┌────────────────────────────── src/mcp ──────────────────────────────┐\n│  stdio JSON-RPC server · locks · idempotency · paged diffs          │\n└───────┬──────────────────────────────────────────────┬──────────────┘\n        │                                              │\n┌───────▼────────────────┐                    ┌────────▼───────────────┐\n│ src/worker             │  redacted SSE      │ src/store (bsqlite)    │\n│ agent loop · tools     │◄──────────────────►│ tasks runs events      │\n│ stall killer · verify  │                    │ vault artifacts        │\n└───────┬────────────────┘                    └────────────────────────┘\n        │            ▲\n        │  rehydrated│        ┌──────────────────────────────────────┐\n        ▼            │        │ src/airlock (PURE, zero-effect)      │\n┌────────────────────┴───┐    │ Aho-Corasick redactor · session      │\n│ free/cheap provider    │    │ vault · .env stubber · ring-buffer   │\n│ (preset prefix cache)  │    │ SSE rehydrator                       │\n└────────────────────────┘    └──────────────────────────────────────┘\n        │\n        ▼  src/sandbox: prefix-trie locks · path guard ·\n           ephemeral worktrees · merge-tree safe apply\n              isolated worktree per task\n```\n\n## 60-second quickstart\n\n```sh\nblood build -o vein        # compile the binary (needs Clang 16+)\n./vein init                # starter configs + registration snippets\n./vein doctor              # git / config / canary / repo checks\n```\n\nWire it into your orchestrator:\n\n```sh\nclaude mcp add vein -- vein serve\n```\n\n```jsonc\n// opencode.jsonc\n{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"mcp\": {\n    \"vein\": {\n      \"type\": \"local\",\n      \"command\": [\"vein\", \"serve\"],\n      \"enabled\": true\n    }\n  }\n}\n```\n\nThen ask your orchestrator to delegate a scoped task with `vein_delegate`, review it with `vein_result`, and land it with `vein_apply`.\n\n## Security & verification highlights\n\n- **Zero-effect airlock** (`src/airlock/`): pure redactor/vault/stubber/rehydrator — no `Fs`, no clock, no env, ever.\n- **Aho-Corasick + ring-buffer SSE rehydration**: single-pass O(N+Z) redaction and O(1)-per-byte placeholder restoration across chunk splits, with per-task nonces and casing-distinct domain tokens.\n- **Trust-split config**: providers/API keys live only in `~/.config/vein/config.yaml`; a repo's `vein.yaml` can define `verify`/sandbox/storage only — provider keys in a cloned repo are rejected.\n- **Safe apply**: `git merge-tree --write-tree` three-way merge from a snapshot commit; conflicts touch nothing, unrelated working-tree edits are preserved, and `refs/vein/undo/<task>` enables `vein undo`.\n- **Fail-closed tools**: secret files are stub-only, writes/commands containing un-rehydrated placeholders are refused, child env is scrubbed, and completion is never trusted — `verify_cmd` must exit 0.\n- **Proofs & fuzzing**: `std.Tape` property tests (chunk-split round-trips, lock invariants, stall detection) plus exhaustive `verify.spec` model proofs for the airlock leak path and task/worktree/vault lifecycle.\n\n## Benchmarks (v0.1.1, Apple Silicon)\n\n| Metric | Result |\n|---|---|\n| Binary size | 6.3 MB (`6,655,297` bytes) |\n| `vein --version` (median of 20) | 3.7 ms |\n| `vein serve` → `initialize` (cold, open pipe) | 41.1 ms |\n| `tools/list` (warm, open pipe) | 0.1 ms |\n| Aho-Corasick redaction (64 KB payload) | 2.83 MB/s |\n| Ring-buffer SSE rehydration (1 KB chunks) | 238 MB/s |\n| Path Prefix Trie `lock_owner` lookup | 397 ns/op |\n| `.vein/state.db` footprint (post-wipe) | 52.0 KB |\n\n## Tests\n\n```sh\nblood test                # full suite\nblood test --seeds 0:50   # seeded property sweeps (50 cases each)\n```\n\nEvery milestone gate runs `blood check`, `blood test --seeds 0:50`, and `blood test` fresh (`BLOOD_NO_VERDICT_CACHE=1`) with 0 failures before commit.\n\n## Layout\n\n| Path | Responsibility |\n|---|---|\n| `src/airlock/` | pure redaction airlock (AC automaton, vault, stubber, SSE rehydrator) |\n| `src/store/` | SQLite state: tasks, runs, workspaces, events, vault, artifacts |\n| `src/sandbox/` | path trie + guard, ephemeral worktrees, snapshot/merge-tree apply |\n| `src/worker/` | bounded agent loop, poka-yoke tools, stall killer, streaming client |\n| `src/config/` | trust-split user/repo configuration |\n| `src/mcp/` | stdio MCP server (6 tools) |\n| `src/cli/` | `vein serve|init|doctor|undo` entrypoint |\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "recent commit",
+    "claim"
+  ]
+}

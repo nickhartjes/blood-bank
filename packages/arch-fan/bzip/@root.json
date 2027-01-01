@@ -1,0 +1,51 @@
+{
+  "key": "arch-fan/bzip",
+  "owner": "arch-fan",
+  "repo": "bzip",
+  "path": "",
+  "repo_id": 1519877788,
+  "first_party": false,
+  "name": "bzip",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "gzip, zlib and deflate in pure Blood: fast to compress and to decompress, in streams and with several threads. Not bzip2.",
+  "topics": [
+    "blood-lang",
+    "compression",
+    "decompression",
+    "deflate",
+    "gzip",
+    "zlib"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1a4fdf561f03c01aff9cb5b5cb4ff5da6f6035b4",
+  "latest_commit": 1798805713,
+  "versions": [
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bzip\n\n**gzip, zlib and deflate in pure [Blood](https://github.com/anomalyco/blood), to compress and to decompress.** It is what HTTP, PNG, Git and `.tar.gz`\nfiles have inside. It is not bzip2: it does not read or write `.bz2` files.\n\n<!-- tools/readme-tables: charts, from here -->\n\n<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"docs/compress-dark.svg\">\n  <img alt=\"Speed of every library to leave no more of the Silesia corpus than gzip does by default: bzip at level 5, 274 MB/s; Blood's std at level 6, 198 MB/s, 1.39×; libdeflate at level 5, 135 MB/s, 2.02×; zlib-ng at level 8, 37.8 MB/s, 7.26×; zlib-rs at level 9, 37.2 MB/s, 7.38×; zlib at level 6, 34.2 MB/s, 8.02×; klauspost at level 9, 21.7 MB/s, 12.6×; Go at level 9, 19.0 MB/s, 14.4×; ECT at level 2, 8.1 MB/s, 33.7×; Zopfli at level 5, 0.328 MB/s, 836×.\" src=\"docs/compress-light.svg\">\n</picture>\n\n<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"docs/decompress-dark.svg\">\n  <img alt=\"Speed of every library to decompress the Silesia corpus: bzip, 1646 MB/s; Blood's std, 1616 MB/s, 1.02×; libdeflate, 1169 MB/s, 1.41×; ISA-L, 950 MB/s, 1.73×; zlib-rs, 783 MB/s, 2.10×; zlib-ng, 754 MB/s, 2.18×; klauspost, 615 MB/s, 2.68×; zlib, 426 MB/s, 3.87×; Go, 246 MB/s, 6.69×.\" src=\"docs/decompress-light.svg\">\n</picture>\n\n<picture>\n  <source media=\"(prefers-color-scheme: dark)\" srcset=\"docs/threads-dark.svg\">\n  <img alt=\"Speed of the programs that work with all the threads, with the Silesia corpus. To compress: bzip at level 6, 1053 MB/s; pgzip at level 6, 663 MB/s, 1.59×; pigz at level 6, 203 MB/s, 5.19×. To decompress: bzip, file, 3008 MB/s; bzip, stream, 2285 MB/s; rapidgzip, 1880 MB/s, 1.60×; pgzip, 640 MB/s, 3.57×; pigz, 194 MB/s, 11.8×.\" src=\"docs/threads-light.svg\">\n</picture>\n\n**With one thread, it wins 584 of 588 comparisons**, draws 1 and loses 3, to libdeflate and zlib-ng. **With all the threads, it wins all of its 24 comparisons.** [Where it does not win](#where-it-does-not-win) has each one of those.\n\nThe charts are of the [Silesia corpus](https://sun.aei.polsl.pl/~sdeor/index.php?page=silesia). Measured on an Intel Core Ultra 5 125U, on 2026-12-31.\n[Every figure](docs/benchmarks.md), with other files and on a slow core too, and [how it is measured](docs/measuring.md).\n\n<!-- to here -->\n\n## Install\n\n```sh\nblood pkg add github:arch-fan/bzip --branch=main --name=bzip\n```\n\n`package.lock` keeps the commit that it finds. Each version is a tag, with its [release](https://github.com/arch-fan/bzip/releases):\n`github:arch-fan/bzip@vX.Y.Z` takes that one.\n\nThere is no FFI in it, and it needs no capability. To use several threads, add `--caps=Scheduler`. It is also a [library for C](docs/c.md), with the\nfunctions of libdeflate.\n\n`blood check` alone looks at all of the library, and without that capability it refuses what is there for several threads, though a program that\ndoesn't use it builds and runs. `blood check app`, with the namespace of yours, looks only at what is yours and what it uses.\n\n## Use\n\n```blood\n// gzip at level 6. To open it, how many bytes can come out at the most.\nlet packed = bzip.compress(data)\nlet same = bzip.decompress(packed, 1 << 30)?\n\n// Another level, from 0 to 12, and another format.\nlet small = bzip.compress_with_options(data, bzip.EncodeOptions { level: 9, format: .Zlib })\n```\n\n**In pieces**, with memory that does not depend on how long the stream is:\n\n```blood\nlet e = bzip.Encoder.new(bzip.EncodeOptions { level: 4 })\nlet out: Vec<u8> = []\nfor chunk in chunks { e.push(chunk, mut out) }\ne.finish(mut out)\n\nlet d = bzip.Decoder.new(.Gzip, 1 << 30)\nlet text: Vec<u8> = []\nlet _ = d.push(out, mut text)?\nd.finish()?\n```\n\n**With several threads**, both ways, whoever wrote the input:\n\n```blood\n// In `main`, which is where the threads are given.\nprovide { std.tasks.PoolTasks } {\n    let packed = bzip.compress_parallel(data, bzip.EncodeOptions { level: 9 })\n    let same = bzip.decompress_parallel(packed, .Gzip, 1 << 30)?\n}\n```\n\n[How to use it](docs/api.md) has the rest: errors, buffers that are used again, `flush`, streams with several threads, and how much memory each way\ntakes. What it writes is opened by zlib, libdeflate and ISA-L, and it opens what they write, in [thousands of cases](docs/conformance.md).\n\n## Levels\n\n<!-- tools/readme-tables: levels, from here -->\n\nHow much of the Silesia corpus is left, and at how many MB/s:\n\n| Level | % left | MB/s | Good for |\n| --- | ---: | ---: | --- |\n| 0 | 100.0 | 9698 | What is compressed already: it only wraps it |\n| `copies: false` | 61.0 | 1052 | Samples of a picture or of a sound |\n| 1 | 38.2 | 755 | Data that is made and sent once |\n| 4 | 33.6 | 438 | The same, a bit smaller |\n| 6 | 31.5 | 226 | The usual: it is the default |\n| 9 | 30.9 | 135 | Files that are sent many times |\n| 12 | 30.4 | 6.7 | The smallest, whatever it takes |\n\n<!-- to here -->\n\n[How each one works](docs/api.md#levels).\n\n## Where it does not win\n\n<!-- tools/readme-tables: losses, from here -->\n\n| Where | Who is faster | What it would take |\n| --- | --- | --- |\n| Level 0, small files | libdeflate, 1.38× on a fast core and 1.05× on a slow core | **Blood**: the `crc32` of `std` takes 8 bytes in each cycle. With carry-less products of 256 bits, it would take 16 ([blood#13994](https://github.com/anomalyco/blood/issues/13994)). |\n| Level 0, large files | zlib-ng, 1.14× on a slow core | **Here**: most of it is the copy: in vectors it takes 11 % less than `memcpy` on a fast core, but 4 % more on a slow one, and what else there is is not known. About a quarter is the CRC-32, which would go in the same pass with carry-less products of vectors ([blood#3444](https://github.com/anomalyco/blood/issues/3444)). |\n\nWhat it draws, with less than 2 % of difference, is in [every figure](docs/benchmarks.md#where-it-does-not-win).\n\n<!-- to here -->\n\nThe tables only have gzip. These were [measured apart](docs/measuring.md#what-is-not-in-the-tables):\n\n| Where | Who is faster | What it would take |\n| --- | --- | --- |\n| Level 0 in zlib, small files | libdeflate, 1.27× on a fast core and 1.03× on a slow core | **Blood**: an Adler-32 with `vpdpbusd`, which `u8x32.usdot` does not use on this processor ([blood#3819](https://github.com/anomalyco/blood/issues/3819)). |\n| To open small files that are only stored | libdeflate, 1.43× on a fast core and 1.06× on a slow core; ISA-L, 1.19× on a fast core | **Blood**: the same CRC-32, with carry-less products of 256 bits ([blood#13994](https://github.com/anomalyco/blood/issues/13994)). |\n| To open small files that are only stored | Blood's std, 1.04× on a fast core and on a slow core | **Here**: the CRC-32 is the same one, so it is something else that each file takes. It has not been measured what. |\n| Level 0 in deflate, small files | libdeflate, 1.14× on a fast core and on a slow core | **Here**: calls and checks take some 10 ns for each file, and those of libdeflate about 3.5. |\n| Level 0 in deflate, large files | libdeflate, 1.09×, and zlib, zlib-ng and zlib-rs, 1.05×, on a slow core | **Here**: the copy goes in vectors, which take 11 % less than `memcpy` on a fast core and some 4 % more on a slow one. In 24 more turns there, libdeflate was 1.04× faster, and with `memcpy` it was a draw with all of them. |\n\n## What is missing\n\n- It has only been tried on Linux with x86-64. It needs AVX2, or `BLOOD_CPU=generic`, which is slower.\n- A large file with nothing but the fixed codes of deflate, which hardly any program writes, is decompressed by one thread.\n- From C there are no streams and no threads.\n\n[How to work on it](docs/develop.md) says how to build it, test it and measure it.\n\n## License\n\n[MIT](LICENSE). Some of the code follows that of others, and their notices are here too:\n\n- [LICENSE.libdeflate](LICENSE.libdeflate), of Eric Biggers and Google: how the lengths of the codes are made, how the decoding\n  tables are filled, and the binary trees of level 12.\n- [LICENSE.rapidgzip](LICENSE.rapidgzip), of Maximilian Knespel: how several threads decompress one input, each one from a block\n  that it finds, with marks where it does not know what comes before.\n- [LICENSE.std](LICENSE.std), of Blood's standard library: how a token is, how the decoder looks up a whole copy at once, and\n  parts of the search of the fast levels.\n- [LICENSE.zstd](LICENSE.zstd), of Meta: part of what the search of inputs that repeat themselves takes from Blood's standard\n  library comes from Zstandard.\n\nNone of them has anything to do with this library, nor answers for it.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "arch-fan/bzip/capi",
+    "arch-fan/bzip/compare",
+    "arch-fan/bzip/conformance"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

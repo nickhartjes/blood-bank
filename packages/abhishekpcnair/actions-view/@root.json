@@ -1,0 +1,52 @@
+{
+  "key": "abhishekpcnair/actions-view",
+  "owner": "abhishekpcnair",
+  "repo": "actions-view",
+  "path": "",
+  "repo_id": 1519479258,
+  "first_party": false,
+  "name": "actions_view",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "yaml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "See which GitHub Actions jobs and steps would run, and why. Runs in your browser, written in Blood.",
+  "topics": [
+    "blood-lang",
+    "ci",
+    "github-actions",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "44b4736dbf770d06f88e4bafd4e8bb0d0ab81d62",
+  "latest_commit": 1798722582,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n<img src=\"docs/assets/actions-view.svg\" alt=\"actions-view\" width=\"320\">\n\n**See which GitHub Actions jobs and steps would run, and why.**\n\n[Live demo](https://abhishekpcnair.github.io/actions-view/) · [Get started](#get-started) · [Examples](#examples) · [Supported](#supported) · [Limits](#limits)\n\n</div>\n\n<img src=\"docs/assets/screenshot.jpg\" alt=\"A workflow file and a push event on the left. On the right, its jobs drawn as a track diagram. One job is open and lists its steps, each with the reason it runs, is skipped or is unknown\">\n\n> [!WARNING]\n> **actions-view is early pre-alpha.** It is written in [Blood](https://github.com/anomalyco/blood), which is pre-alpha too and changes often.\n> It follows GitHub's documentation and has not been compared with real runs.\n\nactions-view takes a workflow file and an event, and works out which jobs and steps run, which are skipped, and the reason for each one.\n\n- **Nothing is uploaded.** The file is read by a WebAssembly module in your browser tab.\n- **Every decision has a reason.** Each one links to the GitHub documentation for the rule behind it.\n- **Unknown is an answer.** When the file cannot tell, the job or step shows as unknown. The page lists the values it needs, and you can fill them in.\n- **Failures can be tried out.** Press \"Fail it\" on a job or a step to see what happens after it.\n\n## Get started\n\nNeeds Blood 0.0.28, Clang 16+ and `wasm-ld`.\n\n```sh\n./build.sh\npython3 -m http.server --directory web 8080\n```\n\nThen open `http://localhost:8080`. To run the tests:\n\n```sh\nblood test\n```\n\nWithout Clang, use `blood test --engine vm`.\n\n## Examples\n\n### A skip that travels\n\n`publish` needs only `package`, and `package` runs. On a push to a branch, `publish` is still skipped.\n\n```yaml\non: push\njobs:\n  audit:\n    if: github.ref_type == 'tag'\n  package:\n    needs: audit\n    if: always()\n  publish:\n    needs: package\n```\n\nThe reason shown is: \"Skipped because `audit` was skipped earlier in the chain. The default check looks at every job before this one, not only at `needs`.\"\n\n### A value only GitHub knows\n\n`docs` depends on the output of another job, so it shows as unknown. The page asks for `needs.changes.outputs.docs`, and the job settles when you fill it in.\n\n```yaml\njobs:\n  changes:\n    outputs:\n      docs: ${{ steps.diff.outputs.docs }}\n  docs:\n    needs: changes\n    if: needs.changes.outputs.docs == 'true'\n```\n\n### Steps after a failure\n\nFail `test` and the job fails, `ship` is skipped, and `upload logs` runs. Fail `lint` and the job goes on.\n\n```yaml\nsteps:\n  - name: lint\n    run: npm run lint\n    continue-on-error: true\n  - name: test\n    run: npm test\n  - name: ship\n    run: ./ship.sh\n  - name: upload logs\n    if: failure()\n    run: ./upload-logs.sh\n```\n\n### A job that calls another file\n\nThe page makes no requests, so it asks you to paste the called file. Its jobs then show inside `deploy`, with `inputs.target` set.\n\n```yaml\njobs:\n  deploy:\n    uses: ./.github/workflows/deploy.yml\n    with:\n      target: staging\n```\n\n### A matrix with exceptions\n\nThis makes four jobs: three from the lists after `exclude`, and one from `include`.\n\n```yaml\nstrategy:\n  matrix:\n    os: [ubuntu-latest, macos-latest]\n    node: [20, 22]\n    exclude:\n      - os: macos-latest\n        node: 20\n    include:\n      - os: windows-latest\n        node: 22\n```\n\n## Supported\n\n| Area | What works |\n|---|---|\n| Events | All events in the GitHub documentation, each with its own `types` and its own `github.ref` |\n| Filters | `branches`, `tags`, `paths` and their `-ignore` forms, `!` patterns, `types`, `workflows`, `cron` |\n| Commit messages | `[skip ci]` and its variants |\n| Manual inputs | Defaults, required inputs, choices, booleans |\n| Jobs | The `needs` graph, including failures and skips that travel down the whole chain |\n| Steps | `if`, `continue-on-error`, `steps.*` results, `env`, `runner.os` for GitHub-hosted labels, each matrix job on its own |\n| Called workflows | Inputs with types and defaults, results, files that call other files up to ten levels |\n| Matrix | Lists, `include`, `exclude`, `fromJSON` when its value is known, the 256-job limit |\n| `if` operators | `!` `<` `<=` `>` `>=` `==` `!=` `&&` `\\|\\|`, brackets, indexing |\n| `if` functions | `contains`, `startsWith`, `endsWith`, `format`, `join`, `fromJSON`, `case`, `success`, `failure`, `always`, `cancelled` |\n| `if` contexts | `github` (common fields), `needs`, `inputs`, `vars` (you fill in the values), and in steps also `matrix`, `steps`, `env`, `job.status`, `runner.os` |\n\n## Limits\n\nThese show as unknown, or are left out as described.\n\n- What a step really does. Every step and job that runs is assumed to succeed unless you mark it as failed.\n- Step and job outputs. The page asks for them when a condition needs one.\n- Variables that an action sets for later steps. A `run` block that mentions `GITHUB_ENV` is noticed. An action, or a script file that a block starts, is not.\n- Steps inside a composite action.\n- Steps that run side by side (`background`, `parallel`). The job is shown, its steps are not.\n- `github.ref` for `merge_group`, `deployment` and `registry_package`.\n- What a called workflow sees when a job before it failed or was skipped, and what the calling job reports when every job inside is skipped. The documentation does not say.\n- Secrets passed to a called workflow are not checked.\n- Jobs after a failed job that has `continue-on-error`. The documentation does not say what they see.\n- `toJSON`, `hashFiles`, and less common `github.event` fields.\n- YAML merge keys (`<<`).\n- `concurrency`, environment approvals, cancelled runs, and approval for first-time contributors.\n- Mistakes elsewhere in the file. Use a linter such as [actionlint](https://github.com/rhysd/actionlint) for that.\n\n## Repository\n\n| File or directory | Contents |\n|---|---|\n| [`event.blood`](event.blood) | The events, their types and their refs |\n| [`trigger.blood`](trigger.blood), [`glob.blood`](glob.blood) | Whether the event starts the workflow, and filter patterns |\n| [`condition.blood`](condition.blood), [`expr.blood`](expr.blood), [`context.blood`](context.blood) | Conditions, and what they can look up |\n| [`matrix.blood`](matrix.blood) | Matrix expansion |\n| [`plan.blood`](plan.blood) | The job graph, called files and the reasons |\n| [`step.blood`](step.blood) | The steps of one job |\n| [`request.blood`](request.blood), [`node.blood`](node.blood) | The event chosen on the page, and helpers over the YAML tree |\n| [`api.blood`](api.blood) | WebAssembly export |\n| [`web/`](web/) | The page and the drawing |\n\n## Issues and license\n\nBug reports and ideas are welcome in issues. actions-view is [MIT licensed](LICENSE). Not affiliated with Anomaly or the Blood project.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

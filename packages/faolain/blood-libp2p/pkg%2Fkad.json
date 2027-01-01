@@ -1,0 +1,94 @@
+{
+  "key": "faolain/blood-libp2p/pkg/kad",
+  "owner": "Faolain",
+  "repo": "blood-libp2p",
+  "path": "pkg/kad",
+  "repo_id": 1517378521,
+  "first_party": false,
+  "name": "p2p.kad",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "p2p.multi",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.peer",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.proto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "proto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "libp2p in Blood, tested against go-libp2p, rust-libp2p and js-libp2p",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "22b359f64dfbac7bf3e9743c0d4825b2507c43ac",
+  "latest_commit": 1798708191,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/kad/README.md",
+  "readme": "# p2p.kad\n\nThe Kademlia DHT of `specs/kad-dht` (`/ipfs/kad/1.0.0`) as a state machine: no sockets, clock or\nrandomness of its own.\n\n| File | Contents |\n|---|---|\n| `dht.blood` | `Dht`, its `Config` and `Event`s, starting queries |\n| `query.blood` | running queries: answers, timeouts, quorum, corrections, refresh and re-announcing |\n| `server.blood` | answering requests |\n| `lookup.blood` | one iterative lookup |\n| `table.blood`, `key.blood` | k-buckets, the XOR key space |\n| `announce.blood`, `known.blood` | announcing many keys, and what recent searches have shown of the network |\n| `optimistic.blood` | announcing one key without waiting for the end of the search, and how large the network is |\n| `store.blood` | records and provider records, bounded, with expiry |\n| `keep.blood` | giving out what there is, and taking it back after a restart |\n| `validator.blood` | record rules per namespace, `/pk/` built in |\n| `tally.blood` | requests and answers counted by kind, for metrics |\n| `message.blood`, `addrs.blood` | the Protobuf messages, and checking addresses peers send |\n\n## Driving it\n\n- Call `tick(now_ns)` with the current time before any other call, and again at `deadline()`. Drain\n  `poll()` after every call.\n- `SendRequest` means: reach the peer, open a stream for the DHT protocol, write the bytes with a varint\n  length in front. With `reply`, hand the answer to `response`; without, close the stream and call\n  `delivered`. Anything that goes wrong is `failed`. If the request has to wait for its turn first, call `sent_late` when\n  it goes out. `Cancel` means the answer is no longer wanted.\n- `SendBatch` is the same without `reply` and with several messages, whose lengths are in the bytes already. Only\n  `announce` causes it.\n- `request` answers a peer's request. An error means resetting the stream.\n- Call `peer_identified` after identify, saying whether the peer offers the DHT protocol, and from which\n  address it is connected. Only peers that do offer it and have a direct connection enter the table.\n- Offer the protocol to peers only while `is_server()`. `Config` has no protocol name, so a private DHT\n  only differs in what the caller negotiates.\n\n## After a restart\n\n`Dht` gives out what it has as entries of a key and a value, both bytes, for any storage: records and provider records that it holds, with their time\nof expiry by the wall clock, its own provided keys with the time of the next announcement, and the peers of its table with their direct addresses. `p2p.keep` has a\nfile for them.\n\n- With `Config.keep_changes`, `changes(most, unix_s)` has what is new since the last call: an entry that has changed often comes once, with `.None` as its value\n  if it's gone. A server with many entries can so write a little at a time. If nobody calls it, the notes stop at 65,536 entries and `lost` asks for a new pass. Not in a build\n  for browsers.\n- `entries(mut pass, most, unix_s)` goes over everything, a part at a time, also while the DHT runs.\n- `restore(key, value, unix_s)`, before other peers come, takes an entry back or answers false. It trusts the storage no more than a peer: validators,\n  limits, shares and address rules hold, and no entry lasts longer than a new one would.\n- The peers of the last run don't come into the table. They are asked for a sign of life, and searches may begin with them until the table has others. Overdue announcements\n  wait for that, two minutes at most.\n- When the table shrinks to less than half of what was given out, its old peers stay in the storage: this node may only be cut off.\n- Records in `outside_names` aren't kept, because whoever judges them isn't there yet at the start.\n\n## A DHT for the local network\n\n`Config.lan_only` turns `public_only` around: only private addresses are taken, given out and announced, and those in the networks of `set_nets`. Names aren't, nor\nloopback addresses. The limits for address ranges don't count here. `p2p.swarm` runs such a DHT beside the other: `start_lan_kad`.\n\n## Rules worth knowing\n\n- Records are only kept, returned or believed if a validator for their namespace accepts them.\n- `ADD_PROVIDER` only counts for the peer that sends it.\n- What we store ourselves always has room. One peer may hold only so much here (`StoreLimits`), and when\n  all is full the key farthest from our ID makes way.\n- Addresses and providers in a search come from strangers, so no answer can crowd out the others: see\n  `name_addrs` and `add_found`.\n- A bucket holds two peers from one IPv4 /16 or IPv6 /32, and the table three, by the address they are\n  connected from. When there are more, the nearest to us stay. Private addresses only count with\n  `public_only`. `range_per_bucket` and `range_per_table` change that.\n- Answers stay within 16 KiB, rust-libp2p's default limit, unless a record needs more. Up to 4 MiB is read.\n- The store fills for two days, as that's how long entries last. A new key with one provider takes about 270 bytes of memory,\n  so a busy server grows by megabytes in its first hours and stops at `max_provider_keys`, near 5 MB with the defaults and\n  one provider each. `StoreLimits` counts a little more than that.\n- `public_only` drops private addresses that peers send. Set it on the public DHT. Without it a hostile\n  peer can have this node dial inside its own network.\n- After a get, peers with a worse record or none are sent the best one. `correct_others: false` turns that off, for a\n  node that only reads.\n- A value held here counts towards a quorum. `quorum` 0 asks all `k` nearest peers. With 1 the first\n  holder's record is taken, which is an old one if that holder is behind. go-libp2p waits for one answer more than its\n  quorum, so 2 does here what 1 does there.\n- A search doesn't wait long for silent peers: `Pace` in `lookup.blood` has how long the others take.\n\n## With other storage\n\nA program can keep the table and searches here and hold records and providers itself, as the browser build does. `known` and `known_version` tell\nwho is in the table, `is_ping` tells a check of a member from a search, and `forget` drops a peer at once.\n\n## Announcing many keys\n\n`start_provide` searches for the 20 nearest peers of its key and tells them. `announce` is for more than a few keys:\n\n- A search that has found the nearest peers of one key has found everybody in that part of the key space. Keys whose\n  nearest peers are all known that way need no search. So there is at most one search for each key, and in a network of N servers about N/12\n  for any number of them. It is the keys themselves that are searched for, so nothing is asked that isn't of use.\n- Up to 100 keys go to a peer on one stream. A key counts as announced once half of its peers have closed the stream, and a\n  peer that fails has its place taken by the next nearest. If nothing works, the keys wait 10 seconds and\n  up to 5 minutes, or until the table grows.\n- All keys come again in every `provide_interval_ns`. The wall clock and the distance between key and own ID say when, so the\n  work is spread and neighbours come together. A new key therefore comes a second time before a whole interval is over. What\n  missed its turn, because the node slept or had no network, comes as soon as it can.\n- With `keep_changes` the keys are among the entries that survive a [restart](#after-a-restart). Without it, save `announcements()` now and then and give it to `resume_announcing`: the keys, and when each was\n  last announced. Nothing else has to be kept. With `told_unix_s: 0` a key is announced at once.\n- `AnnounceLimits` has how many keys there may be, and how many searches and peers at a time. What is known of the\n  network is forgotten 10 minutes after the search that found it.\n\n`optimistic_provide` is for a single key that has to be out soon. `start_provide` then tells peers as soon as they are\nprobably among the nearest, by an estimate of the network's size from the last searches, and reports `Provided` once 15 have\ntaken it. The search goes on unseen and tells the rest of the nearest, so for a second or so fewer have the record. The first five searches of a node\ngive no estimate yet, and work as without the option.\n\n## Gaps\n\n- No disjoint lookup paths, which rust-libp2p has: whoever has many addresses and controls the peer IDs\n  near a key can still surround it. Providers and the peers named in an answer aren't limited by range.\n- Whoever has many peer IDs can still fill the stores with keys near ours, share by share.\n- When a key has its 20 providers, more are refused, so 20 hostile IDs can hold a key until they expire.\n- No IPNS validator, because IPNS belongs to IPFS. Add one through `Config.validators`, as `pkg/pubdht` does. A DHT\n  server on the public network needs one, or it refuses the IPNS records that others bring.\n- Published records aren't republished. Provider announcements are.\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "faolain/blood-libp2p/pkg/examples",
+    "faolain/blood-libp2p/pkg/keep",
+    "faolain/blood-libp2p/pkg/lanlab",
+    "faolain/blood-libp2p/pkg/peerd",
+    "faolain/blood-libp2p/pkg/pubdht",
+    "faolain/blood-libp2p/pkg/soak",
+    "faolain/blood-libp2p/pkg/kadlab",
+    "faolain/blood-libp2p/pkg/web",
+    "faolain/blood-libp2p/pkg/swarm"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

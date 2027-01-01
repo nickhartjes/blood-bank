@@ -1,0 +1,47 @@
+{
+  "key": "raythurman2386/blood-landnav/packages/blood-gis",
+  "owner": "raythurman2386",
+  "repo": "blood-landnav",
+  "path": "packages/blood-gis",
+  "repo_id": 1508179892,
+  "first_party": false,
+  "name": "blood-gis",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Pure-Blood geospatial field kit for landnav-maps",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "8e3aef0a58fbf2c1c90710092b2eaa2f689b1c36",
+  "latest_commit": 1798754614,
+  "versions": [],
+  "license": "MIT",
+  "stars": 4,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/blood-gis/README.md",
+  "readme": "# blood-gis\n\nPure-Blood GIS core foundation (\"BloodGIS\"): explicit CRS/vertical metadata, validated\ngeometry primitives, planar and geodesic measures, and a deterministic project/layer/feature\nmodel. Part of the [LandNav Field Kit documentation](../../docs/README.md); plan, accuracy\ncharter and licensing audit in [`docs/BLOOD_GIS_PLAN.md`](../../docs/BLOOD_GIS_PLAN.md).\n\n- **Boundary**: `caps: []`, no FFI, no filesystem/stdio/network access, no runtime\n  dependencies (`verify` is test-only). Hosts own all I/O.\n- **Tests**: 11 package tests (`blood_gis_tests.blood`), fixed analytic/published reference\n  values, no external tools required.\n\n## Modules\n\n| File | Contents |\n|---|---|\n| `json.blood` | Ordered `JVal` DOM, strict JSON parser (surrogate pairs, duplicate-key rules), deterministic compact serializer |\n| `types.blood` | `GisError` variants and human-readable messages |\n| `crs.blood` | `HorizontalCrs`, `VerticalCrs` (`ellipsoidal`/`orthometric`/`unknown`), compound `Crs`, `wgs84_crs`, `projected_crs`, validation, exact-match checks, JSON |\n| `geodesy.blood` | WGS 84 constants, Vincenty (1975) inverse, antimeridian-safe Chamberlain–Duquette spherical ring area (mean/authalic radius) |\n| `geometry.blood` | `Point`, `BBox`, `Geometry` (`Point`/`LineString`/`Polygon`+holes), coordinate/ring/topology validation, self-intersection, planar/geodesic length/area, deterministic GeoJSON interop |\n| `model.blood` | `Project`, `Layer`, `Feature`, `Field`/`FieldType`, `Attr`/`AttrValue`, `Provenance`, schema `blood-gis/0.1`, deterministic save/parse/validate, attribute filters and bbox selection |\n\n## Accuracy rules enforced\n\n- Explicit horizontal CRS (authority/code/name/kind/units/axes/datum) **and** explicit\n  vertical CRS (kind/datum/geoid model) on every project/layer. Orthometric vertical CRS\n  requires a non-empty geoid model; missing/contradictory metadata fails.\n- No silent datum fallback: `require_same_crs` compares exact horizontal + vertical\n  metadata; `CrsMismatch` and `VerticalDatumMismatch` are distinct errors.\n- Planar measurements refuse geographic CRS (`PlanarMeasurementOnGeographic`); geodesic\n  measurements require an explicit WGS 84 geographic CRS\n  (`GeodesicMeasurementNeedsWgs84`).\n- Every project/layer requires provenance/license (`source`, `license`, `attribution` non-\n  empty; URL, acquisition date, checksum and processing fields present).\n- Geometry validation: finite CRS-range coordinates, closed rings, minimum vertex counts,\n  self-intersection (line/ring), hole containment and non-overlap; features validated\n  against field types/nullability with unique ids and unique field names.\n\n## API highlights\n\n```blood\nnamespace blood_gis\n\n// CRS and vertical policy\npub fn wgs84_crs() -> Crs\npub fn projected_crs(authority: str, code: u32, name: str, datum: str) -> Crs\npub fn validate_crs(c: Crs) fails { GisError }\npub fn require_same_crs(a: Crs, b: Crs) fails { GisError }\npub fn is_wgs84_geographic(c: Crs) -> bool\n\n// Geometry + measures\npub fn validate_geometry(g: Geometry, crs: Crs) fails { GisError }\npub fn planar_length(g: Geometry, crs: Crs) -> f64 fails { GisError }\npub fn planar_area(g: Geometry, crs: Crs) -> f64 fails { GisError }\npub fn geodesic_length(g: Geometry, crs: Crs) -> f64 fails { GisError }\npub fn geodesic_area(g: Geometry, crs: Crs) -> f64 fails { GisError }\npub fn vincenty_inverse(lon1: f64, lat1: f64, lon2: f64, lat2: f64) -> GeodesicInverse fails { GisError }\npub fn spherical_ring_area_m2(ring: Vec<Point>, radius_m: f64) -> f64\npub fn geometry_to_geojson(g: Geometry) -> JVal\npub fn geometry_from_geojson(v: JVal) -> Geometry fails { GisError }\npub fn geometry_bbox(g: Geometry) -> BBox fails { GisError }\n\n// Project model\npub fn project_save(p: Project) -> str fails { GisError }\npub fn project_parse(text: str) -> Project fails { GisError }\npub fn validate_project(p: Project) fails { GisError }\npub fn query_filter(l: Layer, field_name: str, op: FilterOp, value: AttrValue) -> Vec<Feature> fails { GisError }\npub fn select_bbox(l: Layer, bbox: BBox) -> Vec<Feature> fails { GisError }\n```\n\nCoordinates use `Point { x, y }`: for geographic CRS `x=longitude`, `y=latitude` in degrees;\nfor projected CRS linear CRS units. Polygon rings are closed; `Polygon(exterior, holes)`.\n\n## Reference values and limitations\n\n- **Vincenty (1975) inverse** (`geodesy.blood`, WGS 84): Flinders Peak → Buninyong\n  test line = **54,972.271 m** (test tolerance 2 mm); 1° latitude at equator = 110,574.388558 m,\n  1° longitude at equator = 111,319.490793 m; antimeridian `(179°,0)→(-179°,0)` equals the\n  direct `2°` separation. Longitude differences are wrapped. Non-convergent/near-antipodal\n  pairs fail explicitly with `AntipodalOrNonConvergent`; coincident points return 0 m.\n- **Chamberlain & Duquette (2007) spherical area**: antimeridian-safe (longitude steps\n  wrapped). Mean-radius 1°×1° square at the equator = **12,363,718,145.179935 m²**\n  (`spherical_ring_area_mean_m2`, matching `landnav-geo`); WGS 84 authalic-sphere value =\n  **12,363,711,861.059435 m²**. `geodesic_area` is a spherical authalic approximation (not\n  exact ellipsoidal geodesic polygon area; documented limitation, error well under 1%).\n- **Planar measures** are shoelace / Euclidean in projected CRS units and reject geographic\n  CRS; polygon perimeter includes holes.\n- **GeoJSON interop** supports Point/LineString/Polygon with holes only; no Multi*,\n  GeometryCollection, Z/M, CRS objects or FeatureCollection wrapper (project JSON is the\n  deterministic layer/project document).\n- **JSON** is a self-contained deterministic compact serializer; non-finite numbers are\n  refused on parse and serialize as `null` only for raw `JVal.Float` if constructed\n  directly. Project parsing validates schema `blood-gis/0.1` strictly.\n- **No coordinate transforms, datum registry, geoid grids, spatial index, overlay/buffer**\n  or file I/O yet; see phases 1–5 in [`docs/BLOOD_GIS_PLAN.md`](../../docs/BLOOD_GIS_PLAN.md).\n- **Provenance** fields for project/layer are required in validation: `source`, `license`,\n  `attribution` non-empty; `source_url`, `acquisition_date`, `checksum`, `processing` may be\n  empty strings but must exist.\n\n## Citations and license\n\nFresh MIT Blood code; algorithms implemented from published formulas:\n\n- T. Vincenty, \"Direct and Inverse Solutions of Geodesics on the Ellipsoid with Application\n  of Nested Equations\", *Survey Review* 23(176), 1975, 88–93.\n- R. G. Chamberlain & W. H. Duquette, \"Some Algorithms for Polygons on a Sphere\", JPL\n  Memorandum, 2007.\n\nNo GPL or third-party code is included. MIT license; see root `LICENSE`, `NOTICE`,\n`THIRD_PARTY_NOTICES.md` and [`docs/BLOOD_GIS_PLAN.md`](../../docs/BLOOD_GIS_PLAN.md) for\nthe licensing audit.\n\n## Validation\n\n```sh\nblood check\nblood test .               # workspace: 295 tests (this package: 11)\nblood lint blood-gis       # 0 findings\n```\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

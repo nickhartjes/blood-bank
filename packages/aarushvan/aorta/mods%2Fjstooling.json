@@ -1,0 +1,57 @@
+{
+  "key": "aarushvan/aorta/mods/jstooling",
+  "owner": "aarushvan",
+  "repo": "Aorta",
+  "path": "mods/jstooling",
+  "repo_id": 1515024424,
+  "first_party": false,
+  "name": "aorta.jstooling",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native code editor written in Blood for Windows and Apple silicon. Familiar VS Code shortcuts, themes and settings, without Electron.",
+  "topics": [
+    "blood",
+    "code-editor",
+    "macos",
+    "vscode",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1838c220f66346a90511dd2e1bfcd38c481045c7",
+  "latest_commit": 1798803225,
+  "versions": [
+    "v0.1.8",
+    "v0.1.7",
+    "v0.1.6",
+    "v0.1.5",
+    "v0.1.4",
+    "v0.1.3",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 143,
+  "archived": false,
+  "fork": false,
+  "readme_path": "mods/jstooling/README.md",
+  "readme": "# aorta.jstooling\n\nBuilt-in JavaScript / TypeScript / JSX / TSX / MDX project tooling and a Node/V8 inspector\ndebugger adapter plan for Aorta. Pure Blood, headless, no processes, sockets, or file writes.\n\n## What works\n\n1. **JS/TS/MDX language & project detection**\n   - `detect_js_lang(path) -> Option<JsLangKind>`: extension-driven detection for\n     `.js/.mjs/.cjs` (`JavaScript`), `.ts/.mts/.cts` (`TypeScript`, including `.d.ts`),\n     `.jsx` (`Jsx`), `.tsx` (`Tsx`), `.mdx` (`Mdx`), ASCII case-insensitive. Directories with\n     dots in their names are ignored.\n   - `parse_tsconfig_jsonc(text) -> Result<TsProjectConfig, JsToolingError>`: JSONC reader\n     (UTF-8 BOM, `//`, `/* */`, trailing commas) extracting `compilerOptions` (`target`,\n     `module`, `jsx`, `strict`, `baseUrl`, `paths`, `outDir`, `rootDir`), `include` (string or\n     array), `exclude`, and `extends`. `paths` entries become `TsPathMapping { alias, targets }`.\n     `TsProjectConfig.path_targets(alias)` returns the mapped target list.\n   - `parse_package_scripts(text) -> Result<NodeProjectInfo, JsToolingError>`: extracts `name`,\n     `type` (`\"module\"` / `\"commonjs\"`), `main`, `scripts` (`Vec<PackageScript { name, command }>`)\n     and detects TypeScript, Vitest, Jest, Next, Vite, and MDX packages in\n     `dependencies` / `devDependencies`. `NodeProjectInfo.script(name)` looks up a script.\n   - Structural/JSON errors are `JsToolingError` variants with `JsToolingError.message()`.\n\n2. **Built-in MDX tokenizer & outline**\n   - `tokenize_mdx(src) -> Vec<MdxSpan>` classifies top-level spans into `MdxKind`:\n     - `Frontmatter`: YAML body between opening/closing `---` (or `...`) fences on line 1.\n     - `Import` / `Export`: ESM lines (`import ...`, `import {`, `export ...`, `export {`,\n       `export *`). `import.meta...` stays prose.\n     - `JsxTag`: lines beginning with a JSX component/HTML tag (`<Widget ... />`, `</Box>`),\n       with `name` set to the tag name. Autolinks (`<https://...>`) stay prose.\n     - `CodeFence`: fenced blocks opened by ```` ``` ```` or `~~~` with `lang` set to the first\n       info-string token and `text` containing the code body; unclosed fences run to EOF.\n     - `Heading`: ATX headings `#`..`######` with `level` and trimmed heading text (optional\n       closing `##` removed).\n     - `Prose`: consecutive non-blank non-block lines joined with `\\n`.\n     Every span carries 1-based inclusive `line` / `end_line`.\n   - `mdx_outline(src) -> MdxOutline`: returns `headings: Vec<MdxHeading { level, text, line }>`\n     plus `exports: Vec<MdxExport { name, line }>` extracted from `export const/let/var/function/\n     class/interface/type/enum/namespace/default`, `export { A, B as C }` (exported name used),\n     deduplicated, ignoring `export * from ...`. Anonymous default exports report `\"default\"`.\n\n3. **Zero-config JS/TS LSP argv**\n   - `build_js_lsp_argv(choice, workspace_root) -> Vec<str>` for `LspServerChoice`:\n     - `.Vtsls` -> `vtsls --stdio`\n     - `.TypescriptLanguageServer` -> `typescript-language-server --stdio`\n     - `.Biome` -> `biome lsp-proxy`\n     - `.Eslint` -> `vscode-eslint-language-server --stdio`\n   - With a non-empty `workspace_root`, argv[0] resolves to\n     `<workspace_root>/node_modules/.bin/<server>`; otherwise the bare PATH command. Every\n     argument is a separate argv element (no shell string).\n\n4. **Node/V8 inspector debugger plan & CDP<->DAP translation**\n   - `JsDebugConfig { program, args, cwd, runtime_executable = \"node\", port = 9229,\n     source_maps = true, stop_on_entry = false, env: Vec<JsEnvVar { name, value }> }`.\n   - `build_node_inspect_argv(cfg) -> Result<Vec<str>, JsToolingError>` validates port,\n     runtime executable (no control/whitespace/shell metacharacters or leading `-`), program\n     (non-empty, no control characters, not option-like), args/cwd (no control characters),\n     and env names (`[A-Za-z_][A-Za-z0-9_]*`). Emits\n     `[runtime, \"--inspect=<port>\" | \"--inspect-brk=<port>\", \"--enable-source-maps\"?, program, args...]`.\n     `cwd` and `env` are process launch properties, not argv.\n   - `parse_inspector_ws_url(stderr) -> Option<str>` extracts the `ws://` / `wss://` URL after\n     `\"Debugger listening on \"` and validates scheme, host, and port `1..65535`.\n   - `cdp_paused_to_dap_event(cdp_json) -> Result<str, JsToolingError>` accepts a full CDP\n     `Debugger.paused` event (`{method, params}`) or bare params and returns a DAP `stopped`\n     event JSON payload (`seq: 0`, `type: \"event\"`, `event: \"stopped\"`, `threadId: 1`,\n     `allThreadsStopped: true`, `reason`, `text`, and `description` from `data` for exceptions).\n     `cdp_reason_to_dap(reason)` exposes the V8->DAP reason map (breakpoint, step, exception,\n     pause, instrumentation, other).\n   - `dap_set_breakpoint_to_cdp(dap_args_json) -> Result<Vec<str>, JsToolingError>` translates\n     DAP `setBreakpoints` arguments (`source.path` + `breakpoints` or `lines` fallback) into\n     one CDP `Debugger.setBreakpointByUrl` command JSON per breakpoint, converting 1-based DAP\n     line/column to 0-based CDP `lineNumber` / `columnNumber` and carrying optional `condition`.\n     Request ids start at 1 per call.\n   - `file_url_from_path(path) -> str` converts POSIX/Windows/relative paths to percent-encoded\n     `file://` URLs and passes existing `file://` URLs through.\n\n## API summary (`namespace aorta.jstooling`)\n\n- Types: `JsToolingError`, `JsLangKind`, `TsPathMapping`, `TsProjectConfig`, `PackageScript`,\n  `NodeProjectInfo`, `MdxKind`, `MdxSpan`, `MdxHeading`, `MdxExport`, `MdxOutline`,\n  `LspServerChoice`, `JsEnvVar`, `JsDebugConfig`.\n- Functions: `detect_js_lang`, `parse_tsconfig_jsonc`, `parse_package_scripts`,\n  `tokenize_mdx`, `mdx_outline`, `build_js_lsp_argv`, `build_node_inspect_argv`,\n  `parse_inspector_ws_url`, `cdp_paused_to_dap_event`, `cdp_reason_to_dap`,\n  `dap_set_breakpoint_to_cdp`, `file_url_from_path`, plus methods `JsToolingError.message`,\n  `TsProjectConfig.path_targets`, `NodeProjectInfo.script`.\n\nAll public data types are plain owned values; nothing linear or handle-bearing is exposed.\n\n## Verification\n\n```sh\ncompiler/blood check mods/jstooling --db <path>/Aorta-public/db/w19-jstooling\ncompiler/blood test mods/jstooling --engine native --db <path>/Aorta-public/db/w19-jstooling\n```\n\n24 native tests cover language detection, JSONC tsconfig parsing/errors, package.json\nscript/framework detection, MDX frontmatter/ESM/JSX/fence/prose tokenization and outline,\nLSP argv planning, Node inspector argv validation, stderr `ws://` extraction, and CDP<->DAP\ntranslation (including file URL encoding and malformed input rejection).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [
+    "aarushvan/aorta/app"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

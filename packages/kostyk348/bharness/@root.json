@@ -1,0 +1,56 @@
+{
+  "key": "kostyk348/bharness",
+  "owner": "kostyk348",
+  "repo": "bharness",
+  "path": "",
+  "repo_id": 1519597749,
+  "first_party": false,
+  "name": "bharness",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bharness.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "TOML scenario test runner for tadd terminal sessions in Blood: exit codes, output checks and JSON reports from OSC 133 command blocks",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cli",
+    "tadd",
+    "terminal",
+    "testing"
+  ],
+  "default_branch": "main",
+  "latest_sha": "75b3012256dd3699d7a98bd2a3840dc89987238e",
+  "latest_commit": 1798735481,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\"><img src=\"docs/icon.svg\" width=\"88\" height=\"88\" alt=\"bharness icon\"></p>\n\n<p align=\"center\"><img src=\"docs/banner.svg\" alt=\"bharness\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/badge-blood.svg\" alt=\"Blood 0.0.28\"> <img src=\"docs/badge-version.svg\" alt=\"version 0.1.0\"> <img src=\"docs/badge-license.svg\" alt=\"MIT\"> <img src=\"docs/badge-deps.svg\" alt=\"pkg/toml\"> <img src=\"docs/badge-tests.svg\" alt=\"tests green\"></p>\n\n# bharness\n\n**TOML scenario test runner for [tadd](https://github.com/kostyk348/tadd) terminal sessions, written in Blood.**\n\n`bharness` runs a list of shell commands inside a real terminal pane, reads the result from tadd's OSC 133 command-block journal (exit code, output, duration) and checks each step against expectations. One binary (Blood 0.0.28), one dependency (`pkg/toml`), zero Python.\n\n## Demo\n\n<p align=\"center\"><img src=\"docs/demo.svg\" alt=\"bharness terminal demo\" width=\"100%\"></p>\n\n<p align=\"center\"><img src=\"docs/flow.svg\" alt=\"bharness pipeline\" width=\"100%\"></p>\n\n## Scenario format\n\n```toml\nname = \"basic\"\nsession = \"bharness-smoke\"   # tadd session name (recreated per run)\ncols = 100\nrows = 30\ntimeout_ms = 15000\n\n[[step]]\nname = \"echo prints\"\ncmd = \"echo bharness-hello\"\nexit = 0                      # expected exit code (optional)\ncontains = \"bharness-hello\"   # string or array: must appear in the block output\nnot_contains = [\"boom\"]       # string or array: must not appear\ntimeout_ms = 5000             # per-step budget (optional)\n```\n\n## Build and run\n\n```sh\nblood check .\nblood test\nblood build bharness.main -o target/bharness\n\nbharness run examples/basic.toml [--sock PATH] [--tadd-bash PATH] [--json] [--keep]\nbharness check examples/basic.toml\nbharness help | --version\n```\n\nNeeds a running tadd daemon (`--sock`, default `$TADD_SOCK` or the standard tadd paths) and the shell integration file (`--tadd-bash`, default `$TADD_BASH` or `~/.local/opt/tadd/tadd.bash`). `bharness` writes a temporary rcfile (`source <tadd.bash>`), creates a fresh session with `argv = [/bin/bash --noprofile --rcfile <rc> -i]`, waits for the OSC 133 prompt block, runs every step, then kills the session (unless `--keep`).\n\n### Real output\n\n```sh\n$ bharness check examples/basic.toml\nok: scenario 'basic', 4 steps, session 'bharness-smoke' (100x30), timeout 15000 ms\n  0. echo prints: echo bharness-hello\n  1. false exits 1: false\n  2. exit code 7 is preserved: sh -c 'exit 7'\n  3. working directory and env: pwd; echo step-$((6*7))\n\n$ bharness run examples/basic.toml\nbharness: basic\nok   echo prints (2 ms)\nok   false exits 1 (1 ms)\nok   exit code 7 is preserved (1 ms)\nok   working directory and env (2 ms)\n4/4 steps passed\n\n$ bharness run examples/failing.toml; echo \"exit=$?\"\nbharness: failing\nFAIL wrong exit code (exit 0, 1 ms)\n       exit code 0, expected 1\nFAIL missing text (exit 0, 2 ms)\n       output does not contain \"expected-text\"\n0/2 steps passed\nexit=1\n\n$ bharness run examples/basic.toml --json\n{\"scenario\":\"basic\",\"passed\":4,\"total\":4,\"steps\":[{\"name\":\"echo prints\",\"ok\":true,\"exit_code\":0,\"duration_ms\":2,\"failures\":[]}, ...]}\n```\n\n## How it works\n\n```\nbharness (one binary)\n  ├─ scenario.blood  pkg/toml → Scenario/Step; check_step (exit, contains, not_contains);\n  │                  render_report (text) + render_json\n  ├─ tadd.blood      Unix-socket JSON-RPC (typed params/payloads): session.new/kill, blocks.list,\n  │                  block.get, input; wait_prompt, run_step (prompt block → send → wait close)\n  └─ main.blood      run | check | help; text or JSON report; exit 0 / 1 / 2\n```\n\nA step is checked against the **command block** of the command that was typed: the block is identified before sending (the waiting prompt block: `running == true`, empty `cmd`), then `block.get` is polled until the block closes. Output is the captured block output (not the raw screen), the exit code comes from OSC 133;D, and `duration_ms` is measured by the daemon from the command start.\n\n## Limits and boundaries\n\n- Requires a shell with OSC 133 integration (tadd's `shell/tadd.bash`); without it the run fails with an explanation (`no OSC 133 prompt`).\n- One pane per session (pane 0); scenarios are sequential (no parallel steps inside a scenario).\n- No regex matching: `contains` / `not_contains` are plain substrings (UTF-8, case-sensitive).\n- `--sock` must point at a tadd daemon; `bharness` does not start one (the smoke test starts a private daemon).\n- The session named in the scenario is **killed and recreated** on every run — don't name a session you want to keep.\n- 7 unit tests (`blood test`) + `scripts/smoke.sh` (private daemon: 4 steps pass, 2 steps fail as expected, JSON report, error messages).\n\n## Provenance\n\nBuilt for the tadd terminal daemon (`kostyk348/tadd`) and the Blood toolbox of this workspace: a scenario runner that tests terminal workflows through the same OSC 133 journal an agent uses, instead of driving a PTY from a Python test harness.\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

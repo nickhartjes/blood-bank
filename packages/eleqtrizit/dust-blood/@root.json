@@ -1,0 +1,61 @@
+{
+  "key": "eleqtrizit/dust-blood",
+  "owner": "eleqtrizit",
+  "repo": "dust-blood",
+  "path": "",
+  "repo_id": 1520009563,
+  "first_party": false,
+  "name": "dustblood",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "dustblood.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Blood port of dust cli",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "034dfd65672c5a935d4bd99fb043a1aa34c3914d",
+  "latest_commit": 1798761909,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# DustBlood (`dustb`)\n\n`dustblood` (installed as the `dustb` CLI binary) is a flag-compatible port of `dust` (v1.2.8) to the Blood programming language, with additional traversal and aggregation speed-ups.\n\n## Quick Start\n\nInstall the latest prebuilt binary (macOS arm64, Linux x86_64 / arm64) into `~/.local/bin/dustb`:\n\n```bash\ncurl -fsSL https://raw.githubusercontent.com/eleqtrizit/dust-blood/main/install.sh | sh\ndustb\n```\n\n## Benchmarks (`dust 1.2.8` vs `dustb 0.1.0`)\n\nMeasured on `/usr/share` on a 32-core Linux host with a warm page cache (1 warmup run followed by 5 interleaved runs).\n\n| Case | `dust 1.2.8` median (min to max) | `dustb 0.1.0` median (min to max) | Speed vs `dust` | Byte total parity (`-j -d 0 -o b`) |\n|---|---:|---:|---:|---|\n| `-P /usr/share` | 154.7 ms (150.7 to 156.7 ms) | 72.2 ms (71.5 to 74.0 ms) | 53.3% faster (2.14x) | `4956770304B` match |\n| `-P -s /usr/share` | 136.3 ms (126.8 to 142.8 ms) | 64.4 ms (64.2 to 66.0 ms) | 52.7% faster (2.12x) | `4317814158B` match |\n| `-P -T 1 /usr/share` | 1035.4 ms (1028.4 to 1037.9 ms) | 767.0 ms (759.6 to 775.0 ms) | 25.9% faster (1.35x) | `4956770304B` match |\n| `-P -D /usr/share` | 152.1 ms (145.1 to 161.4 ms) | 46.0 ms (45.3 to 46.1 ms) | 69.7% faster (3.30x) | `4956770304B` match |\n\n**Named limiter:** Parallel runtime is bounded by kernel VFS metadata syscalls (`openat`, `getdents64`, `fstatat`) across roughly 200,000 entries (10.6x scaling on 32 cores from 767.0 ms to 72.2 ms, and 46.0 ms under `-D`), plus roughly 26 ms of serial `assemble_dir_tree` sorting and top-K kept-file merging (`-P` at 72.2 ms vs `-P -D` at 46.0 ms).\n\n## Why `dustb` is faster\n\n`dustb` keeps exact output and byte-total parity with `dust 1.2.8` while avoiding work that cannot affect the displayed tree:\n\n- Skips hardlink deduplication and sorting for `st_nlink == 1` regular files and entire hardlink-free subtrees.\n- Opens child directories via relative `openat` (`DirFd`), continues directly into the first child directory locally, and batches progress updates per directory.\n- Defers UTF-8 path decoding and path joining until after `fstatat`, and folds unshowable single-link leaf files directly into their parent directory totals using a reusable top-K min-heap.\n- Expands tree nodes lazily in `aggregate.get_biggest` when popped from the max-heap instead of copying the full tree into an arena.\n\nSee `DECISIONS.md` for full design rationale, per-optimization measurements, and rejected experiments.\n\n## Install\n\n### Quick install (macOS arm64, Linux x86_64 / arm64)\n\nDownload and verify the latest release binary from [GitHub Releases](https://github.com/eleqtrizit/dust-blood/releases) into `~/.local/bin/dustb`:\n\n```bash\ncurl -fsSL https://raw.githubusercontent.com/eleqtrizit/dust-blood/main/install.sh | sh\n```\n\nYou can pin a release tag or choose a different install directory:\n\n```bash\ncurl -fsSL https://raw.githubusercontent.com/eleqtrizit/dust-blood/main/install.sh | sh -s -- --version v0.1.0 --dir ~/.local/bin\n```\n\nOr download an archive (`dustb-<tag>-<os>-<arch>.tar.gz`) and its `.sha256` checksum manually from [GitHub Releases](https://github.com/eleqtrizit/dust-blood/releases) and extract `dustb` onto your `PATH`.\n\n### Build from source\n\nRequires the `blood` toolchain (`v0.0.29`) and `just`. Install instructions for Blood are available at https://blood-lang.org/.\n\n```bash\njust install\n```\n\nThis builds the release binary and installs it to `~/.local/bin/dustb`. Verify the install:\n\n```bash\nwhich dustb\ndustb --version\n```\n\n### Publish a release binary\n\nTo build, package, and upload a `dustb` archive and `.sha256` checksum for the current OS and architecture to GitHub Releases (requires `gh`):\n\n```bash\njust binary\n# or specify an explicit tag:\njust binary v0.1.0\n```\n\n## Usage\n\n```bash\n# Summarize the current directory\ndustb\n\n# Limit display depth to 2 levels\ndustb -d 2\n\n# Show directories only\ndustb -D\n\n# Use apparent file sizes instead of allocated disk blocks\ndustb -s\n\n# Output JSON\ndustb -j\n```\n\n## Verification\n\nRun the typecheck, linter, unit test suite, and differential oracle against `dust`:\n\n```bash\njust lint\njust test\njust oracle\n```\n",
+  "claim_file": null,
+  "first_seen": 1798801199,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}
