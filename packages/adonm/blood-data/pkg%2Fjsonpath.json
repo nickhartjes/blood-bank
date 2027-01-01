@@ -1,0 +1,58 @@
+{
+  "key": "adonm/blood-data/pkg/jsonpath",
+  "owner": "adonm",
+  "repo": "blood-data",
+  "path": "pkg/jsonpath",
+  "repo_id": 1509615296,
+  "first_party": false,
+  "name": "jsonpath",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood (zero unsafe, zero FFI) data & lakehouse monorepo — S3-FIFO cache/VFS, columnar vectors, Parquet/CSV/JSON/Arrow IPC, JSONPath, Iceberg + Iceberg REST, Delta Lake, DuckLake, TPC-H, and SLT",
+  "topics": [
+    "apache-iceberg",
+    "arrow",
+    "blood",
+    "blood-lang",
+    "columnar",
+    "data-engineering",
+    "delta-lake",
+    "ducklake",
+    "lakehouse",
+    "parquet",
+    "s3-fifo",
+    "tpch",
+    "vfs",
+    "zero-unsafe"
+  ],
+  "default_branch": "main",
+  "latest_sha": "0d5ee3461178d2ecdbaeb506e9708ef3dc9e1402",
+  "latest_commit": 1798731742,
+  "versions": [
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/jsonpath/README.md",
+  "readme": "# blood-jsonpath (`jsonpath`)\n\nPure-[Blood](https://github.com/anomalyco/blood) (`caps: []`, zero runtime dependencies, zero FFI) JSONPath evaluator, filter/result path helpers, payload templates, and ASL-style intrinsic expressions over `std.json.Value`.\n\n## Features\n\n- **JSONPath evaluation** — `$` paths with dot fields, quoted bracket keys (`$['weird.key']`, `$[\"user\"]`), signed array indices, and `$$` context-object paths. Malformed expressions return `Err(msg)`; missing paths return `.Ok(.None)`.\n- **Filter & result paths** — `apply_filter_path` handles absent/`$`/null filter paths; `apply_result_path` deep-merges results into object/array paths (`null` discards the result, `$` replaces input).\n- **Payload templates** — recursively evaluates keys ending in `.$` against input/context as JSONPath or intrinsic expressions, stripping the `.$` suffix while preserving literals.\n- **Intrinsic expressions** — `States.Format`, `JsonToString` / `StringToJson`, array functions (`Array`, `ArrayLength`, `ArrayGetItem`, `ArrayContains`, `ArrayPartition`, `ArrayRange`, `ArrayUnique`), `MathAdd`, `MathRandom`, `UUID`, `StringSplit`, `Base64Encode` / `Base64Decode`, `Hash` (MD5/SHA-1/SHA-256/SHA-384/SHA-512), and `JsonMerge`.\n- **Deterministic RNG** — pure SplitMix64 `Rng` (`new`, `next_u64`, `next_bytes`, `next_uuid`) for reproducible `MathRandom`/`UUID` evaluation with no system entropy capability.\n- **Pure Blood** — `caps: []`, zero dependencies, no `unsafe`, no FFI.\n\n## Installation\n\nAdd `jsonpath` to your Blood package (targets Blood `v0.0.28`):\n\n```sh\nblood pkg add --name jsonpath --path pkg/jsonpath github:adonm/blood-data@v0.2.0\n```\n\nOr add the dependency directly in `package.blood`:\n\n```blood\ndeps: [Dep { name: \"jsonpath\", source: .Git { url: \"https://github.com/adonm/blood-data.git\", tag: \"v0.2.0\", path: \"pkg/jsonpath\" } }]\n```\n\n## Usage\n\n```blood\nlet input = std.json.Value.parse(r#\"{\"user\":{\"name\":\"Ada\"},\"items\":[\"alpha\",\"beta\"],\"a\":10,\"b\":32}\"#) catch { _ => return }\nlet context = std.json.Value.parse(r#\"{\"Execution\":{\"Name\":\"run-1\"}}\"#) catch { _ => return }\nlet rng = jsonpath.Rng.new(7u64)\n\nlet name = match jsonpath.eval(r\"$.user.name\", input, context) {\n    .Ok(.Some(v)) => v,\n    _ => return,\n}\nlet first = jsonpath.eval_required(r\"$.items[0]\", input, context) catch { _ => return }\n\nlet greeting = jsonpath.eval_expr(\n    \"States.Format('Hello, {}!', $.user.name)\",\n    input,\n    context,\n    mut rng,\n) catch { _ => return }\n\nlet template = std.json.Value.parse(r#\"{\"sum.$\":\"States.MathAdd($.a, $.b)\",\"exec.$\":\"$$.Execution.Name\"}\"#) catch { _ => return }\nlet mapped = jsonpath.eval_payload_template(template, input, context, mut rng) catch { _ => return }\n\n// Deep-merge a result at $.computed while preserving the rest of the input.\nlet result_path = std.json.Value.Str { value: \"$.computed\" }\nlet result = std.json.Value.parse(r#\"{\"done\":true}\"#) catch { _ => return }\nlet merged = jsonpath.apply_result_path(.Some(result_path), input, result) catch { _ => return }\n```\n\n## Public API (`namespace jsonpath`)\n\n| Symbol | Description |\n|---|---|\n| `Rng` | `@derive(Copy, Eq, Show)` SplitMix64 state; `.new(seed)`, `.next_u64`, `.next_bytes(len)`, `.next_uuid` |\n| `eval(path, input, context)` | Evaluate `$...` / `$$...`; returns `Result<Option<Value>, str>` |\n| `eval_required(path, input, context)` | Evaluate and fail with an error message when the path is absent |\n| `apply_filter_path(path_val, data, context)` | Apply optional filter path (`None` identity, `null` -> `{}`, string path) |\n| `apply_result_path(result_path_val, raw_input, result)` | Merge result at an optional `ResultPath` (`None`/`$` -> result, `null` -> input) |\n| `eval_payload_template(template, input, context, mut rng)` | Recursively evaluate `.*.$` payload template entries |\n| `eval_expr(expr, input, context, mut rng)` | Evaluate a path or `States.*` intrinsic expression |\n| `eval_intrinsic(expr, input, context, mut rng)` | Evaluate an intrinsic call directly |\n\n## Development\n\n```sh\nblood check --all-errors\nblood lint jsonpath\nblood test --engine vm jsonpath\n```\n\n## License\n\nApache-2.0 — see [LICENSE](../../LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798789329,
+  "dependents": [
+    "adonm/blood-floci/pkg/stepfunctions"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

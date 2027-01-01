@@ -1,0 +1,38 @@
+{
+  "key": "adonm/blood-aws-sdk/aws/emulator",
+  "owner": "adonm",
+  "repo": "blood-aws-sdk",
+  "path": "aws/emulator",
+  "repo_id": 1519599426,
+  "first_party": false,
+  "name": "aws.emulator",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Narrow integration fork of guizmaii-opensource/blood-aws adding pure aws.emulator (caps: []) protocol/catalog/dispatch, SigV4, RDS IAM auth, eventstream, and S3 Tables helpers",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "d5da89d3e952b7d37ff59c1f55a6133595061de6",
+  "latest_commit": 1798780493,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "aws/emulator/README.md",
+  "readme": "# `aws.emulator` — pure AWS emulator/server building blocks\n\n`aws.emulator` is the pure (`caps: []`, zero FFI, zero external dependencies) integration package added by the **adonm/blood-aws-sdk** fork of [guizmaii-opensource/blood-aws](https://github.com/guizmaii-opensource/blood-aws). It extracts reusable pieces of an AWS emulator/server into a compact, tested package without `floci_*` dependencies.\n\nThe sibling repository [adonm/blood-aws](https://github.com/adonm/blood-aws) is a separate pure SigV4/S3/S3 Tables/multi-cloud package pinned by DuckBlood. It is **not** overwritten, renamed, or depended on here. Because the fork's root package is also named `aws` (with `.Clock`/`.Env`/`.Random` capabilities), the pure helpers below are reconciled/vendored with explicit attribution in [NOTICE](../../NOTICE) so `aws.emulator` can stay at `caps: []`.\n\n## Modules\n\n| Module | What it provides |\n|---|---|\n| `aws.emulator` (`protocol.blood`, `wire.blood`, `query.blood`, `identity.blood`, `catalog.blood`, `errors.blood`, `xml_writer.blood`) | Transport-independent `AwsRequest` / `AwsResponse`, `CallerContext`, `QueryParams`, `AwsError` JSON/Query/REST/S3 serializers, `XmlWriter`, and the 153-service canonical catalog (`all_services_catalog`, `ServiceMeta`). |\n| `aws.emulator` (`sigv4.blood`) | AWS SigV4 signing (`sign_v4`, `presign_v4`) reconciled with adonm/blood-aws, plus parsing/verification (`parse_authorization`, `parse_presigned`, `extract_sigv4`, `compute_sigv4_signature`, `verify_header`, `verify_presigned`, `verify_request`, `verify_sigv4`, `Verification`). |\n| `aws.emulator` (`dispatch.blood`) | Pure protocol claimer (`claim_protocol`, `WireProtocol`, `ProtocolClaim`) and `Router` / `Route` / `DispatchResult` for routing claimed operations to `fn(AwsRequest) -> AwsResponse` handlers, with protocol-appropriate `UnknownOperationException` fallbacks. |\n| `aws.emulator.eventstream` (`eventstream.blood`) | `application/vnd.amazon.eventstream` frame codec: `Message`, `Header`, `Value`, `encode`, `decode`, streaming `Decoder`, with AWS SDK/C test vectors. |\n| `aws.emulator.s3tables` (`s3tables.blood`) | AWS S3 Tables ARN/endpoint/request builders, JSON response parsers, Iceberg REST route parser, namespace/primitive/metadata-version helpers, and Table S3 config / LoadTable / commit response JSON builders. |\n| `aws.emulator` (`json_util.blood`) | Small `std.json.Value` parsing/access helpers used by tests and callers. |\n\n## Usage\n\nClaim a request and dispatch it:\n\n```blood\nlet router = aws.emulator.Router.new()\n    .on(.AwsJson10, \"dynamodb\", \"PutItem\", put_item_handler)\n    .any_protocol(\"s3\", \"*\", s3_handler)\n\nlet result = router.dispatch(move req)\nif result.matched {\n    // result.claim: ProtocolClaim, result.response: AwsResponse\n}\n```\n\nVerify an incoming SigV4 request:\n\n```blood\nlet creds = aws.emulator.Credentials {\n    access_key_id: \"AKIDEXAMPLE\"\n    secret_access_key: \"wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY\"\n}\nlet verdict = aws.emulator.verify_request(req, creds)\nif !verdict.ok {\n    // verdict.reason, verdict.canonical_request, verdict.string_to_sign\n}\n```\n\nSign and presign:\n\n```blood\nlet signed = aws.emulator.sign_v4(\n    aws.emulator.SigV4Request {\n        method: \"GET\"\n        service: \"s3\"\n        aws_region: \"us-east-1\"\n        host: \"examplebucket.s3.amazonaws.com\"\n        path: \"/test.txt\"\n        amz_date: \"20130524T000000Z\"\n    },\n    creds,\n)\nassert signed.signed_headers == \"host;x-amz-content-sha256;x-amz-date\"\n```\n\nS3 Tables request + Iceberg REST route:\n\n```blood\nlet arn = aws.emulator.s3tables.S3TableBucketArn.parse(\n    \"arn:aws:s3tables:us-east-1:123456789012:bucket/lake\",\n)?\nlet route = aws.emulator.s3tables.parse_iceberg_route(\n    .Get,\n    aws.emulator.s3tables.iceberg_load_table_path(arn, \"analytics\", \"events\"),\n)\nassert route is .Some(r) && r.op is .LoadTable\n```\n\n## Verification and tests\n\nTargets Blood 0.0.28. From the repository root:\n\n```sh\nPATH=\"$HOME/.blood/bin:$PATH\" TMPDIR=/home/bazzite/tmp blood check\nPATH=\"$HOME/.blood/bin:$PATH\" TMPDIR=/home/bazzite/tmp blood test aws.emulator\nPATH=\"$HOME/.blood/bin:$PATH\" TMPDIR=/home/bazzite/tmp blood lint\n```\n\n`aws.emulator` has unit tests for official AWS SigV4 header and presigned test vectors, signature tampering detection, protocol claiming across all wire families, dispatch matches/misses, eventstream framing and test vectors, S3 Tables builders/parsers, Iceberg REST route parsing, and metadata/response JSON helpers.\n\n## Provenance and license\n\nApache-2.0. This package is part of a narrow integration fork of [guizmaii-opensource/blood-aws](https://github.com/guizmaii-opensource/blood-aws) (upstream base commit `84b962b`, release 2.1.0, preserving upstream git history and `LICENSE`/`NOTICE`). Portions reconcile pure helpers from [adonm/blood-aws](https://github.com/adonm/blood-aws) and [blood-floci](https://github.com/adonm/blood-floci), both Apache-2.0; see [NOTICE](../../NOTICE).",
+  "claim_file": null,
+  "first_seen": 1798789329,
+  "dependents": [
+    "adonm/blood-floci/pkg/core",
+    "adonm/blood-floci/pkg/rds"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

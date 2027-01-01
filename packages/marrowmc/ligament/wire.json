@@ -1,0 +1,39 @@
+{
+  "key": "marrowmc/ligament/wire",
+  "owner": "MarrowMC",
+  "repo": "ligament",
+  "path": "wire",
+  "repo_id": 1509751124,
+  "first_party": false,
+  "name": "wire",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1960724d3f862932f03ed4b69c0f7995d8cf9237",
+  "latest_commit": 1798785214,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "wire/README.md",
+  "readme": "# wire\n\nAn encrypted session between two people who know each other's keys: a handshake, and ordered, reliable\nstreams both ways over datagrams that may be lost, doubled, late or forged.\n\n**Nobody has audited this.** Blood's `std.crypto` is unaudited, and so is the handshake written here on\ntop of it. Do not trust it with anything that would hurt to lose.\n\n`wire` has no socket, clock or random source. Its owner hands it what arrived and the time, and asks what\nto send and when to come back:\n\n```blood\nwhile s.send(mut out, now) {\n    // one datagram: send it, then clear `out`\n}\nlet wake = s.due(now)       // nothing to do before this, if nothing arrives and nothing is written\ns.receive(datagram, now)    // true means whoever sent it holds the key\ns.stands(now)               // once false, it stays false\n```\n\n- `Dial` and `Knock` are the two sides of `Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s`. They give `Keys`, once.\n- `Session` is what follows. `open`, `write`, `finish`, `read` and `drop` work on streams by their number.\n- A stream the other side gave up shows as `Flow.Gone` and holds its place until its owner calls `drop`.\n- A stream opened with `bulk` waits for all others, and gets nothing while they fill the road. It leaves a quarter\n  of the window free, so that the others need not wait for it. This goes for what this side sends. The other side\n  says so for its own with `set_bulk`.\n- Call `leave` and then `send` until it is false, or the keys stay in memory with the session.\n\n## A packet\n\nAll numbers are small end first.\n\n| Bytes | |\n| --- | --- |\n| 4 | `4, 0, 0, 0` |\n| 4 | The number the receiver gave this session in the handshake |\n| 8 | The packet's own number, counted from 0. It is also the cipher's nonce, so it is never used twice |\n| up to 1,168 | Frames, sealed. The seal covers the 16 bytes above too |\n| 16 | The tag |\n\n| Frame | | After its first byte |\n| --- | --- | --- |\n| 0 | Padding | |\n| 1 | Arrived | newest packet u64, microseconds since it came u32, runs u8, then for each run, newest first: gap u32, length u32 |\n| 2, 3 | Data; 3 if the stream ends with it | stream u16, place u64, length u16, bytes |\n| 4 | Room | stream u16, u64: the place they may send up to |\n| 5 | Given up | stream u16 |\n| 6 | Are you there | |\n| 7 | Goodbye | |\n\nThe side that dialled opens the even streams, the other the odd ones. Losses, waiting and speed follow RFC\n9002 with its NewReno. What differs: the first wait for an answer is shorter, doubling stops after three\ntimes, and the window stops doubling early when answers begin to take longer. While nothing is missing, one\nacknowledgement answers up to eight packets, but none waits longer than 5 ms.\n\n## Limits\n\n| | |\n| --- | --- |\n| A datagram | 1,200 bytes |\n| Streams | 32 opened at once from both sides, 64 held. Each side can open 32,767 in a session |\n| Waiting in a stream | 512 KiB to send, 1 MiB to be read. A friend who fills every stream makes us hold 64 MiB |\n| Holes in a stream | 1,024. What would make more counts as lost and is sent again |\n| Packets whose fate is open | 8,192 |\n| Late packets | Refused if older than the last 64 runs of arrived ones |\n| Silence | 30 seconds ends it. A packet goes at least every 15 |\n\nA session does not change its keys. Dial again for new ones. A first message can be recorded and sent again,\nso its payload has to say what makes it new.\n\n## Tested\n\n- The handshake, byte for byte against the published vectors of the cacophony project, and refused with any\n  byte changed.\n- Random lives: two people open, write, finish, read slowly, give up and fall idle over a road that loses up\n  to 40 in 100, doubles, reorders, narrows and changes. Every byte arrives in order, every stream ends on both\n  sides, nothing stays behind, and `due` never asks for a call that has nothing to do.\n- Friends who send nonsense, or lies in well-formed frames, under a clock that jumps. Nothing traps, and what\n  they can make us hold or compute is bounded.\n- A settled session allocates nothing, and an idle one weighs less than 8 KiB.\n\n```sh\nblood test wire\nblood bench\n```\n",
+  "claim_file": null,
+  "first_seen": 1798789329,
+  "dependents": [
+    "marrowmc/launcher/launcher",
+    "marrowmc/ligament/reach"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

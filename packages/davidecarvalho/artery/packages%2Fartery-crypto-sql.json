@@ -6,7 +6,7 @@
   "repo_id": 1508022401,
   "first_party": false,
   "name": "artery.crypto.sql",
-  "version": "0.29.0",
+  "version": "0.32.0",
   "toolchain": null,
   "caps": null,
   "entry": null,
@@ -87,6 +87,30 @@
   ],
   "test_deps": [
     {
+      "name": "crypto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
       "name": "artery.mysql",
       "source": "none",
       "url": null,
@@ -129,6 +153,7 @@
       "caps": [
         "Clock",
         "Fs",
+        "Random",
         "Stdio"
       ],
       "allow_ffi": false
@@ -144,9 +169,12 @@
     "web-framework"
   ],
   "default_branch": "main",
-  "latest_sha": "278e84e241fbd55e781c15d6e50abace62e35da1",
-  "latest_commit": 1798700317,
+  "latest_sha": "9b86c95a057ed3197854001a66679c8e9a091355",
+  "latest_commit": 1798728263,
   "versions": [
+    "v0.32.0",
+    "v0.31.0",
+    "v0.30.0",
     "v0.29.0",
     "v0.28.1",
     "v0.28.0",
@@ -182,16 +210,14 @@
     "v0.1.0"
   ],
   "license": null,
-  "stars": 8,
+  "stars": 10,
   "archived": false,
   "fork": false,
   "readme_path": "packages/artery-crypto-sql/README.md",
   "readme": "# artery.crypto.sql\n\nEncryption keys with names and versions, kept in the app's database. Each one is encrypted under a\nmaster key that is not in the database.\n\n> **Warning:** Blood's `std.crypto` is **unaudited pre-alpha** software, and so is this package. Do\n> not protect production secrets with it until both have been independently reviewed.\n\n```blood\nDep { name: \"artery.crypto.sql\", caps: [.Clock, .Random] }\n```\n\nIt works on SQLite, PostgreSQL, MySQL and MariaDB.\n\n## Use\n\n```blood\nlet store = artery.crypto.sql.SqlStore.new(artery.crypto.sql.MasterKey.parse(master)?)\nstore.check()?                                       // the master key opens what the database has\n\nprovide { artery.crypto.sql.SqlKeys(store) } {\n    let _ = artery.crypto.ensure_key(\"pii\", .Aes256Gcm)?    // made the first time only\n}\nprovide { artery.crypto.sql.SqlCrypto(store) } { .. }       // around the controllers\n```\n\nIn a controller:\n\n```blood\nlet sealed = artery.crypto.encrypt(\"pii\", form.email, \"users:${user.id}:email\")?\nlet email = artery.crypto.decrypt(\"pii\", user.email, \"users:${user.id}:email\")?\n```\n\nThe third argument says what the text is. It is not secret, and a text only opens with the same one:\ncopied to the row of another user, it does not open.\n\n| Function | Kind of key | What it does |\n| --- | --- | --- |\n| `encrypt`, `decrypt`, `encrypt_all`, `decrypt_all` | `Aes256Gcm`, `X25519` | One text, or up to 100 at once |\n| `rewrap` | the same | Moves a text to the newest version of its key without showing it |\n| `data_key` | `Aes256Gcm` | A new key for something large, such as a file |\n| `sign`, `verify`, `public_keys` | `Ed25519` | A signature that anybody can check |\n| `mac`, `check_mac` | `HmacSha256` | A code that only the holder of the key makes and checks |\n\nThese need `artery.crypto.Crypto`. Making, rotating and deleting keys needs `artery.crypto.Keys`:\n`ensure_key`, `create_key`, `rotate_key`, `set_oldest`, `set_deletable`, `delete_key`. A controller\nthat asks only for `Crypto` cannot delete a key.\n\n## With the public half alone\n\n`X25519` and `Ed25519` keys have two halves. The private one stays in the vault; the public one may be\ngiven to anybody, who then needs neither the vault nor a token:\n\n```blood\nlet public = artery.crypto.public_keys(\"invoices\")?[0].jwk            // give this away\n\nlet sealed = artery.crypto.seal_to(public, text, \"invoice:7\")?        // elsewhere; `decrypt` opens it here\nlet valid = artery.crypto.verify_with(public, message, signature)     // elsewhere; `sign` made it here\n```\n\nFor a key that the server must not have, such as one of a person, `new_key_pair(.X25519)` makes both\nhalves. Keep `jwk`, and give `private_key` to that person: what is sealed to them opens with\n`open_with`, and nobody else opens it, the server included. An `Ed25519` pair signs with `sign_with`.\nA private half that is lost is lost.\n\nThese are functions of [artery.crypto](../artery-crypto/README.md). Give a public half away over a\nchannel that nobody can change: whoever swaps it receives what was meant for another.\n\n## The tables\n\n`artery.crypto.sql.migrations(first, sql.Db.dialect())`, joined with those of your app.\n\n| Table | What it has |\n| --- | --- |\n| `artery_crypto_keys` | Names, kinds, versions and who changed them |\n| `artery_crypto_versions` | The keys, encrypted under the master key |\n| `artery_crypto_records` | What was done, when, with which key, and what was refused |\n\n## The master key\n\n`head -c 32 /dev/urandom | base64`, in the environment of the app, and in a safe place that is not\nthe backup of the database.\n\n- **Lost, everything the keys encrypted is lost.** Nothing recovers it.\n- Somebody with the master key and the database reads everything.\n\nTo change it, start the app with `new|old`, call `store.reseal()`, and then give `new` alone. The\ndata does not change: only the keys are encrypted again.\n\n## Rotate a key\n\n1. `rotate_key(\"pii\", who)`: from now on the new version encrypts. Older versions still open.\n2. `rewrap` each stored text, when you want to stop needing the old version.\n3. `set_oldest(\"pii\", 2, who)`: what version 1 encrypted no longer opens. It may be undone.\n\n## Delete a key\n\n`delete_key` is for good: whatever the key encrypted never opens again, in backups of the data too.\nWith one key for each customer, it erases that customer's data everywhere. A backup of the keys' own\ntable from before still has the key: keep those for a short time.\n\nA key must be `deletable`, said when it is made or with `set_deletable`. Its name is not used again.\n\n## Records\n\nEach use of a key writes a record, and the answer waits for it. That is one more write for each\n`encrypt` and `decrypt`, or one for a whole `decrypt_all`. `SqlStore.without_uses()` leaves out the\nuses that worked; changes to keys and refusals are recorded still. `forget_records(before_ms)`\ndeletes the old ones: call it from a scheduled job.\n\nA record never has the text, or what it was about. It says which app used the key, and not which user.\n\n## Events\n\nUnder `crypto`: one for each operation, named after it (`encrypt`, `rotate`, ..), with `partition`,\n`key`, `algorithm`, `version` and `texts`; and `refused`, with `operation` and `reason`.\n\n## Limits\n\n- Up to 65,536 bytes in a text, and 512 KB in all of one call. For more, use `data_key`.\n- Encrypted columns cannot be searched or sorted: the same text is encrypted differently each time.\n  To find a row by its e-mail, keep a `mac` of it in another column.\n- Every call reads the key from the database. Nothing is cached, so a rotation or a deletion counts\n  from the next call.\n- Keys cannot be exported, and there are no RSA, P-256 or post-quantum kinds.\n- There is no code for browsers yet. A public half is a standard JWK, and the format of a sealed text is\n  in the README of `artery.crypto`.\n- The keys of `CryptoServer` of `artery.crypto`, which come from a seed, are others: neither opens\n  what the other encrypted.\n\n## Several apps, and a page\n\n[artery.crypto.fleet](../artery-crypto-fleet/README.md) has one app keep the keys of the others.\n[artery.crypto.ui](../artery-crypto-ui/README.md) shows them at `/telescope/crypto`.\n\n## Tests\n\n```bash\nblood test packages/artery-crypto-sql\n```\n\nWith `PG_URL`, `ARTERY_MYSQL_URL_CRYPTO` and `ARTERY_MARIADB_URL_CRYPTO`, each an empty database, the\nsame tests run there.\n",
   "claim_file": null,
   "first_seen": 1798571175,
-  "dependents": [
-    "davidecarvalho/artery/examples/fleet"
-  ],
+  "dependents": [],
   "score": 65,
   "missing": [
     "license",
