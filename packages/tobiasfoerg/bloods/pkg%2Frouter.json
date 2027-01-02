@@ -1,0 +1,58 @@
+{
+  "key": "tobiasfoerg/bloods/pkg/router",
+  "owner": "tobiasfoerg",
+  "repo": "bloods",
+  "path": "pkg/router",
+  "repo_id": 1507322148,
+  "first_party": false,
+  "name": "router",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "web_sys",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Libraries for the Blood programming language, including Glass for macOS settings interfaces and an experimental app updater.",
+  "topics": [
+    "app-updater",
+    "appkit",
+    "blood",
+    "blood-lang",
+    "libraries",
+    "macos",
+    "settings"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e771ef73be1bd21f41006431857fc04dca7814f5",
+  "latest_commit": 1798841031,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/router/README.md",
+  "readme": "# Fetch router\n\n`router` dispatches a `web_sys.Request` to a synchronous Blood handler and\nreturns a `web_sys.Response`. It depends only on `web_sys`. Add\n`Dep { name: \"router\", caps: [] }` and `Dep { name: \"web_sys\", caps: [] }`\nto your application's `package.blood`.\n\nFor a separate project, pin both dependencies to the same Bloods Git\nrevision. Set `source: .Git { url: \"https://github.com/tobiasfoerg/bloods.git\",\nrev: \"FULL_COMMIT_SHA\", path: \"pkg/router\" }` for `router` and use\n`path: \"pkg/web_sys\"` for `web_sys`. Replace the placeholder with a full\ncommit ID. Run `blood pkg lock` and keep `package.lock` under version control.\n\nCopy [the example](examples/greeting_tests.blood.in) into your application's\n`src/greeting_tests.blood`, adjusting its namespace to your package name.\nRun `blood test --engine native --frozen`. The example dispatches in memory\nand requires no network, server or platform bindings.\n\n```blood\nnamespace router_check\n\npriv fn greet(move ctx: router.Context<str>) -> web_sys.Response {\n    let name = ctx.param_or(\"name\", \"world\")\n    web_sys.Response.new(.Text(\"${ctx.state}, $name!\")) ?? web_sys.Response.error()\n}\n\ntest \"route a greeting\" {\n    let routes: router.Router<str> = router.Router.new()\n    routes.get(\"/hello/:name\", greet)\n    let request = web_sys.Request.new(\"https://example.org/hello/Ada\")?\n    let response = routes.fetch(move request, \"Hello\")\n    assert response.status == 200\n    assert response.text()? == \"Hello, Ada!\"\n}\n```\n\n## Matching\n\nRegister routes with `get`, `head`, `post`, `put`, `patch`, `delete`,\n`options`, `any`, or `route(\"PURGE\", path, handler)`. Fetch uppercases DELETE,\nGET, HEAD, OPTIONS, POST and PUT. Other method names are case-sensitive.\nThe router compares host constraints first, then path segments from left to right:\n\n1. A literal like `/users/new` beats `/users/:id`.\n2. `:id` captures one nonempty segment and beats `*path`.\n3. A final `*path` captures the remaining path. `/files/*path` matches\n   `/files/` with an empty capture and requires the slash after `files`.\n   Use `*` to ignore the capture.\n\nTies keep registration order. For HEAD, an equally specific HEAD or ANY\nroute wins over a GET fallback. The router removes the body after middleware.\nAn unmatched pathname returns 404. A matching path with no eligible method\nreturns 405 with an `Allow` header, including HEAD when GET is registered.\n\nPath matching is case-sensitive and preserves trailing slashes. Segments are\nsplit before percent decoding, so `a%2Fb` captures `a/b` in one parameter.\n`+` stays literal. Read query values with `ctx.url.params.get(\"q\")`.\n\n### Optional groups\n\nParentheses make part of the path optional. A route registered as\n`/docs(/v:version(/:slug))` matches all three paths below:\n\n| Request path | `ctx.param(\"version\")` | `ctx.param(\"slug\")` |\n| --- | --- | --- |\n| `/docs` | `.None` | `.None` |\n| `/docs/v2` | `.Some(\"2\")` | `.None` |\n| `/docs/v2/start` | `.Some(\"2\")` | `.Some(\"start\")` |\n\nA segment can contain one parameter with a literal prefix or dot suffix.\nFor `/blog/:slug(.html)`, both `/blog/hello` and `/blog/hello.html` capture\n`hello`. The most specific matching branch determines the captures. Use\n`%28` and `%29` for literal parentheses.\n\nRegistration expands up to 64 path variants per route. Empty groups,\nunbalanced parentheses and patterns exceeding this limit never match.\nEach registration counts once in `routes.len()`.\n\n### Hosts and query strings\n\n`https://:tenant.example.test/docs/:slug?preview` requires HTTPS, one tenant\nlabel and a `preview` query key. Both `tenant` and `slug` are available to\nmiddleware and the handler. Use `//api.example.test/docs` to leave the\nscheme open, or `/docs` to leave the host open too.\n\nHost labels match ASCII case-insensitively. A leading `*sub` captures one\nor more labels: `//*sub.example.test/` captures `a.b` for `a.b.example.test`.\nUse ASCII Punycode for internationalized labels and brackets for IPv6.\nHost patterns without a port require the default port. Specify a port to\nmatch it explicitly, as in `//localhost:8080/`. If a path and host use\nthe same parameter name, the host capture wins.\n\n`?q` requires the key, `?q=` requires an empty value, and `?q=a+b` requires\nthe value `a b`. Combine requirements with `&`. Any occurrence of a repeated\nkey can satisfy a requirement. Extra keys are allowed. For otherwise equal\nroutes, more constraints win, then more exact values. A host or query\nmismatch excludes the route from the `Allow` header.\n\n## Middleware and state\n\n`Router<C>` passes the state supplied to `fetch` into `Context<C>`. Use\n`Router<()>` and `()` when no state is needed. Stored handlers and middleware\nmust be noncapturing functions that handle their own failures.\n\nRegister middleware with `routes.use(require_client)` before dispatch.\nMiddleware runs in registration order after route selection, including on\n404 and 405. It can inspect `ctx.param(\"name\")`, change state, return early,\nor call `next.call(move ctx)` and modify the returned response.\n\n```blood\npriv fn require_client(move ctx: router.Context<str>, move next: router.Next<str>) -> web_sys.Response {\n    if ctx.header(\"x-client\").is_none() {\n        return web_sys.Response.new(.Text(\"Missing x-client\"), web_sys.ResponseInit { status: 400 }) ?? web_sys.Response.error()\n    }\n    next.call(move ctx)\n}\n```\n",
+  "claim_file": null,
+  "first_seen": 1798874060,
+  "dependents": [
+    "tobiasfoerg/workers-blood/worker"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

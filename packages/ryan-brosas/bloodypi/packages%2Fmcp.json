@@ -13,6 +13,17 @@
   "has_ffi": false,
   "deps": [
     {
+      "name": "pi_schema",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
       "name": "pi_ai",
       "source": "none",
       "url": null,
@@ -28,41 +39,6 @@
         "Random",
         "Scheduler"
       ],
-      "allow_ffi": false
-    },
-    {
-      "name": "mcp",
-      "source": "blood",
-      "url": null,
-      "tag": null,
-      "branch": null,
-      "rev": null,
-      "path": null,
-      "caps": null,
-      "allow_ffi": false
-    },
-    {
-      "name": "mcp.stdio",
-      "source": "blood",
-      "url": null,
-      "tag": null,
-      "branch": null,
-      "rev": null,
-      "path": null,
-      "caps": [
-        "Stdio"
-      ],
-      "allow_ffi": false
-    },
-    {
-      "name": "jsonrpc",
-      "source": "blood",
-      "url": null,
-      "tag": null,
-      "branch": null,
-      "rev": null,
-      "path": null,
-      "caps": null,
       "allow_ffi": false
     },
     {
@@ -84,19 +60,33 @@
       "allow_ffi": false
     }
   ],
-  "test_deps": [],
+  "test_deps": [
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
   "description": "Native Blood port of Pi coding agent harness — fast, small, Omarchy/Linux-first",
   "topics": [],
   "default_branch": "main",
-  "latest_sha": "956dc1d4d9016592560b72a5642fa68cde78ed40",
-  "latest_commit": 1798736199,
+  "latest_sha": "dba21eb8c80ce63a13ed41bfe25642da1e768300",
+  "latest_commit": 1798864242,
   "versions": [],
   "license": null,
-  "stars": 0,
+  "stars": 1,
   "archived": false,
   "fork": false,
   "readme_path": "packages/mcp/README.md",
-  "readme": "# pi_mcp\n\nModel Context Protocol (MCP) client supporting persistent stdio child processes, HTTP transport with `std.Redacted` credentials, JSON-RPC 2.0 tool execution, and MCP resource access.\n\n## Purpose and layer\n\n`pi_mcp` sits in the provider and protocol layer of the 15-package workspace (`workspace.blood`), alongside `pi_ai`. It is consumed by `pi_agent`, `pi_coding_agent`, and `pi_evals`.\n\n## Dependencies and capability grants\n\n`packages/mcp/package.blood` declares five dependencies:\n\n- `pi_ai` (`caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`)\n- `mcp` (`source: .Blood`)\n- `mcp.stdio` (`source: .Blood`, `caps: [.Stdio]`)\n- `jsonrpc` (`source: .Blood`)\n- `http` (`source: .Blood`, `caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`)\n\nRuntime functions under `src/` declare these `needs` capabilities.\n\n- `http.Client`\n- `std.sys.Env`\n- `std.sys.Fs`\n- `std.sys.Process`\n\n## Source map\n\nThe package follows [Pi’s MCP source tree](https://github.com/earendil-works/pi/tree/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/mcp/src). Blood keeps the existing public namespaces, including `pi_mcp.stdio_client`, `pi_mcp.http_client` and `pi_mcp.protocol`.\n\n| Blood file | Responsibility |\n| --- | --- |\n| `src/lib.blood` | Package entry point and `ready` |\n| `src/client.blood` | Shared pagination loop, `McpManager`, tool discovery and dispatch |\n| `src/config.blood` | `McpServerConfig`, config loading and redacted transport options |\n| `src/naming.blood` | Qualified names such as `mcp__demo__search` |\n| `src/protocol/types.blood` | Connection state, capabilities, `ListPage<T>`, tool records, resources and results |\n| `src/protocol/jsonrpc.blood` | Request encoding, initialization, response matching and JSON-RPC errors |\n| `src/protocol/lists.blood` | Cursor encoding, list validation and record decoding |\n| `src/protocol/content.blood` | Structured tool content and resource reads |\n| `src/transports/stdio.blood` | `PersistentStdioClient` and its child process, framed messages and timeouts |\n| `src/transports/streamable_http.blood` | `HttpMcpClient`, headers, protocol versions and session lifecycle |\n\n## Discovery\n\n`list_tools()`, `list_resources()` and `list_resource_templates()` return every page in server order. A first request omits `params`. Later requests pass the server’s exact `nextCursor` string as `params.cursor`. An empty page can still have a continuation. An absent, null or empty cursor ends the list.\n\nTo read one page, call `list_tools_page(.None)`, `list_resources_page(.None)` or `list_resource_templates_page(.None)`. Each returns a `ListPage<T>` with `items` and `next_cursor` on success. Pass a present cursor to the same method on the same connection. A repeated cursor, malformed page, failed continuation or more than 1,000 pages fails the full list. An initial method-not-found response for either optional resource method yields an empty list. A resource read requires each entry in `contents` to include a URI and either text or a blob.\n\n## Regression tests\n\n`scripts/test/` holds the test-only batch. `client_tests.blood` checks discovery and the page limit. `protocol_tests.blood` checks JSON-RPC and redaction. `stdio_tests.blood` exercises child process handling. `list_pagination_tests.blood` and `stdio_pagination_tests.blood` verify request and response sequences over HTTP and stdio.\n\n## HTTP version negotiation\n\nThe client offers `2025-11-25` in the JSON-RPC `initialize` body. It accepts that revision or `2025-06-18`, `2025-03-26` or `2024-11-05`. Missing and unsupported selections fail initialization. The selected revision supplies the `MCP-Protocol-Version` header for the initialized notification, tool and resource calls, and session deletion. The header is independent of the optional session ID. Each new connection negotiates its own version.\n\n## Check and test\n\n```bash\nexport TMPDIR=/var/tmp\nDB_DIR=$(mktemp -d /var/tmp/blood-XXXX)\nblood --db \"$DB_DIR\" check packages/mcp/src/lib.blood\nblood --db \"$DB_DIR\" lint packages/mcp\n./test.sh blood --db \"$DB_DIR\" test packages/mcp/scripts/test\n```\n",
+  "readme": "# pi_mcp\n\nModel Context Protocol (MCP) client package in Blood. It implements JSON-RPC 2.0 framing, schema and content conversion, OAuth 2.1 discovery and sign-in, and persistent stdio, pipe, in-memory, and Streamable HTTP transports. Test fixtures, including a scripted in-memory mock server, live under `scripts/test/`.\n\n## Purpose and layer\n\n`pi_mcp` sits in the provider and protocol layer of the 15-package workspace (`workspace.blood`), alongside `pi_ai`. Downstream packages `pi_agent`, `pi_coding_agent`, and `pi_evals` depend on `pi_mcp`.\n\n## Dependencies and capability grants\n\n`packages/mcp/package.blood` declares three dependencies:\n\n- `pi_schema`\n- `pi_ai` (`caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`)\n- `http` (`source: .Blood`, `caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`)\n\nRuntime functions under `src/` declare these `needs` capabilities:\n\n- `http.Client`\n- `std.sys.Env`\n- `std.sys.Fs`\n- `std.sys.Net`\n- `std.sys.Poll`\n- `std.sys.Process`\n\n## Source map\n\nThe directory layout matches `upstream-pi/packages/mcp/src`. Existing public namespaces remain stable, including `pi_mcp.types`, `pi_mcp.protocol`, `pi_mcp.client`, `pi_mcp.stdio_client`, and `pi_mcp.http_client`.\n\n### Root modules\n\n| Blood file | Namespace | Responsibility |\n| --- | --- | --- |\n| `src/lib.blood` | `pi_mcp` | Package entry point and `ready`. |\n| `src/client.blood` | `pi_mcp.client` | Transport-agnostic `McpClient`, shared `paginate_all` loop, and `McpManager`. |\n| `src/config.blood` | `pi_mcp.client` | `McpServerConfig`, config file loading, and `std.Redacted` transport conversion. |\n| `src/config_schema.blood` | `pi_mcp.config_schema` | `pi_schema` definitions and validators for `mcp.json` server entries. |\n| `src/naming.blood` | `pi_mcp.naming` | Qualified tool names, segment sanitization, bounded hash names, and server summaries. |\n| `src/input_schema.blood` | `pi_mcp.input_schema` | Tool input schema normalization and provider-safe property checks. |\n| `src/result_schema.blood` | `pi_mcp.result_schema` | Output schema `$ref` relocation and wrapper schema generation. |\n| `src/model_content.blood` | `pi_mcp.model_content` | Conversion from `CallToolResult` to bounded `pi_ai.types.ContentBlock` values. |\n| `src/output_limit.blood` | `pi_mcp.output_limit` | UTF-8-safe byte-budget truncation for model-facing tool output. |\n| `src/auth_provider.blood` | `pi_mcp.auth_provider` | `McpAuthProvider` service, default noop layer, and `StaticBearerAuthProvider`. |\n\n### Protocol (`src/protocol/`)\n\n| Blood file | Namespace | Responsibility |\n| --- | --- | --- |\n| `src/protocol/types.blood` | `pi_mcp.types` | Connection state, expanded server capabilities, `ListPage<T>`, tools, annotations, prompts, resources, roots, log levels, and notifications. |\n| `src/protocol/jsonrpc.blood` | `pi_mcp.protocol` | JSON-RPC 2.0 encoders and decoders for `initialize`, `ping`, `prompts/*`, `resources/subscribe`, `logging/setLevel`, `roots/list`, progress, and cancellation. |\n| `src/protocol/lists.blood` | `pi_mcp.protocol` | Cursor encoding, list page validation, and tool, resource, and template record decoding. |\n| `src/protocol/content.blood` | `pi_mcp.protocol` | Tool call results and resource read content decoding. |\n| `src/protocol/http_headers.blood` | `pi_mcp.protocol.http_headers` | MCP HTTP header constants, RFC 9110 encoding, `x-mcp-header` parameter mirroring, and mismatch checks. |\n| `src/protocol/stateless.blood` | `pi_mcp.protocol.stateless` | Stateless `2026-07-28` wire helpers for `server/discover`, `_meta`, `input_required`, and extensions. |\n\n### Transports (`src/transports/`)\n\n| Blood file | Namespace | Responsibility |\n| --- | --- | --- |\n| `src/transports/transport.blood` | `pi_mcp.transports.transport` | `TransportKind`, `TransportError`, send options, and the `McpTransport` sum type. |\n| `src/transports/lines.blood` | `pi_mcp.transports.lines` | Incremental `JsonRpcLineReader` with LF and CRLF framing, `MAX_LINE_BYTES` guard, and bounded stderr tail. |\n| `src/transports/in_memory.blood` | `pi_mcp.transports.in_memory` | Deterministic bidirectional `InMemoryTransport` and `InMemoryEndpoint` backed by `std.sync.Channel<str>`. |\n| `src/transports/pipe.blood` | `pi_mcp.transports.pipe` | `PipeTransport` framing JSON-RPC lines over byte buffers or read and write callbacks. |\n| `src/transports/stdio.blood` | `pi_mcp.stdio_client` | `PersistentStdioClient` managing one child process across tool, resource, prompt, ping, logging, and cancel calls. |\n| `src/transports/streamable_http.blood` | `pi_mcp.http_client` | `HttpMcpClient` with version negotiation, incremental `http.SseParser` SSE streaming (`poll_sse_stream` / `poll_sse_stream_with`), `Last-Event-ID`, `retry` delay capture, and `401` `WWW-Authenticate` surfacing. |\n\n### OAuth (`src/oauth/`)\n\n| Blood file | Namespace | Responsibility |\n| --- | --- | --- |\n| `src/oauth/types.blood` | `pi_mcp.oauth.types` | RFC 9728 and RFC 8414 metadata, client info, redacted tokens, and pending sign-in state. |\n| `src/oauth/errors.blood` | `pi_mcp.oauth.errors` | Typed `McpOAuthError` variants and descriptions. |\n| `src/oauth/discovery.blood` | `pi_mcp.oauth.discovery` | `WWW-Authenticate` parsing and well-known protected-resource and authorization-server discovery. |\n| `src/oauth/client_settings.blood` | `pi_mcp.oauth.client_settings` | CIMD client ID checks, loopback defaults, and RFC 7591 dynamic client registration. |\n| `src/oauth/flow.blood` | `pi_mcp.oauth.flow` | PKCE S256 authorization URLs with RFC 8707 resource indicators, code exchange, and token refresh. |\n| `src/oauth/callback.blood` | `pi_mcp.oauth.callback` | OAuth callback URL parsing and escaped HTML response rendering. |\n| `src/oauth/loopback.blood` | `pi_mcp.oauth.loopback` | Loopback `127.0.0.1` callback TCP listener with timeout and cancellation support. |\n| `src/oauth/sign_in.blood` | `pi_mcp.oauth.sign_in` | Store-backed two-step sign-in start and state-validated completion. |\n| `src/oauth/provider.blood` | `pi_mcp.oauth.provider` | `McpOAuthProvider`, `McpOAuthStateStore`, `MemoryOAuthStateStore`, and `McpOAuthServerStore`. |\n| `src/oauth/auth_provider.blood` | `pi_mcp.oauth.auth_provider` | `create_mcp_auth_provider` bridging `McpOAuthProvider` to `McpAuthProvider`. |\n\n### Testing (`scripts/test/`)\n\n`packages/mcp/src/` is strictly runtime-only. `scripts/test/` holds the test-only batch and shared test fixtures:\n\n- `scripts/test/helpers.blood`: Shared persistent stdio test script helper.\n- `scripts/test/mock_server_tests.blood`: Scripted `MockMcpServer` (`pi_mcp.tests.mock_server`) serving `initialize`, `ping`, paginated `tools/list`, `tools/call`, `resources/list`, `resources/templates/list`, `resources/read`, `resources/subscribe`, `resources/unsubscribe`, paginated `prompts/list`, `prompts/get`, `logging/setLevel`, and `notifications/cancelled` over `InMemoryEndpoint`, plus mock server error-path tests.\n- `scripts/test/client_tests.blood`: Persistent stdio reuse, `McpManager` dispatch, and the 1,000-page limit.\n- `scripts/test/protocol_tests.blood`: Redaction, structured results, and JSON-RPC response ID matching.\n- `scripts/test/stdio_tests.blood`: Stdio child process environment overlay, chunked framing, deadlines, and ID collision handling.\n- `scripts/test/list_pagination_tests.blood`: HTTP cursor pagination, duplicate cursor detection, and optional resource fallbacks.\n- `scripts/test/stdio_pagination_tests.blood`: Persistent stdio cursor pagination and wire request verification.\n- `scripts/test/transport_client_tests.blood`: `JsonRpcLineReader`, `PipeTransport`, `InMemoryTransport`, `MockMcpServer`, protocol codecs, loopback SSE with `Last-Event-ID` and `retry`, and `401` `WWW-Authenticate` challenge surfacing.\n- `scripts/test/schema_naming_tests.blood`: Naming bounds, config, input, and output schemas, output truncation, model content conversion, and auth providers.\n- `scripts/test/stateless_tests.blood`: HTTP header mirroring and stateless `2026-07-28` wire codecs.\n- `scripts/test/oauth_tests.blood`: OAuth discovery, RFC 7591 registration, PKCE sign-in, loopback callback capture, and serialized refresh.\n- `scripts/test/mcp_client_parity_tests.blood`: `McpClient` lifecycle, `server/discover`, `input_required`, `-32020` retry, cancellation, and subscriptions.\n- `scripts/test/config_content_parity_tests.blood`: Open config validation, `20 KiB` output truncation, and binary resource content conversion.\n- `scripts/test/transport_parity_tests.blood`: Stdio process-group cleanup, Streamable HTTP auth retries (`401` and `403 insufficient_scope`), POST SSE `Last-Event-ID` resumption, and JSON-RPC batch response handling.\n- `scripts/test/fuzz_tests.blood`: Fuzz targets for line framing, JSON-RPC, HTTP headers, input schema normalization, and result schema `$ref` relocation.\n\n## Discovery\n\n`list_tools()`, `list_resources()`, `list_resource_templates()`, and `list_prompts()` follow `nextCursor` across every page in server order. The first request omits `params`. Later requests pass the server's exact `nextCursor` string as `params.cursor`. An empty page can still return a continuation cursor. An absent, null, or empty cursor ends pagination.\n\nTo read one page, call `list_tools_page(.None)`, `list_resources_page(.None)`, `list_resource_templates_page(.None)`, or `list_prompts_page(.None)`. Each returns a `ListPage<T>` with `items` and `next_cursor`. A repeated cursor, malformed entry, failed continuation, or more than 1,000 pages fails the list. An initial `-32601` method-not-found response for optional resource or prompt methods returns an empty list. A resource read requires each entry in `contents` to include a URI and either text or a blob.\n\n## HTTP version negotiation and SSE\n\n`HttpMcpClient.connect()` offers `2025-11-25` in the JSON-RPC `initialize` body. It accepts `2025-11-25`, `2025-06-18`, `2025-03-26`, or `2024-11-05`. Missing and unsupported values fail initialization. The negotiated value sets the `MCP-Protocol-Version` header on subsequent requests and session deletion.\n\nWhen the server responds with `Content-Type: text/event-stream`, `HttpMcpClient` parses events through `http.SseParser`, updates `last_event_id` and `reconnect_delay_ms` from `id:` and `retry:` fields, records server notifications, resumes dropped stateful POST SSE streams via `GET` with `Last-Event-ID`, and returns the matching JSON-RPC response. On HTTP `401` or `403`, `HttpMcpClient` transitions to `.NeedsAuth` and stores the `WWW-Authenticate` header in `last_auth_challenge`.\n\n## Check and test\n\nRun verification from the repository root with an isolated Blood store directory:\n\n```bash\nexport TMPDIR=/var/tmp\nDB_DIR=$(mktemp -d /var/tmp/blood-XXXX)\nblood --db \"$DB_DIR\" check\nblood --db \"$DB_DIR\" lint packages/mcp\nblood --db \"$DB_DIR\" test packages/mcp/scripts/test\n```\n",
   "claim_file": null,
   "first_seen": 1798571175,
   "dependents": [

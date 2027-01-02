@@ -43,17 +43,14 @@
     "v0.1.0"
   ],
   "license": "MIT",
-  "stars": 20,
+  "stars": 24,
   "archived": false,
   "fork": false,
   "readme_path": "packages/work/README.md",
   "readme": "# moskito.work\n\nAdd `Dep { name: \"moskito.work\", caps: [.Process, .Scheduler] }` and provide\n`std.sys.Host` and `std.tasks.PoolTasks` at the entry point. The package uses only Blood's standard library.\n\n```blood\nfn start() -> bool needs { Store, std.tasks.Tasks, std.sys.Signals } {\n    moskito.work.run<u64, bool>(2, 64, |move id: u64| { Store.save(id) },\n        |q: std.sync.Sink<u64>| { q.try_send(7).is_ok() })\n}\n```\n\nTwo workers consume up to 64 buffered IDs while the body runs. Both sizes must\nbe positive. Here the body returns admission status. It could instead provide a\nlayer taking `q` and run a server. The inline handler can call ordinary services\nthrough `needs` when their concrete layer state is safe to share across threads.\n\n- `q.try_send(move job)` returns `.Ok(())`, `.Err(.Full { item })` (e.g. answer\n  503) or `.Err(.Closed { item })`. Both errors give the job back. `q.send(move job)`\n  waits for space. Avoid blocking sends if all workers could wait on their own queue.\n- Borrow the sink in a layer or use `q.share()` for an owned handle and release\n  it when done. Returning or failing from the body closes all handles, drains\n  accepted jobs and joins every worker before forwarding the result or failure.\n  Use `?` on the failing call inside the inline body, as in `failing` in the tests.\n- Handle typed failures per job, for example with `try { process(id)? } catch {\n  Stopped {} => Counter.add(1) }`. The handler must return unit. A runtime trap\n  kills the entire process. The queue is in memory and shutdown waits for handlers\n  to finish, so bound external waits.\n\n## Replies\n\n`ask` queues a job and waits for its typed answer. The worker calls `answer`, or `drop_ask` to give up.\n\n```blood\nmoskito.work.run<moskito.work.Ask<u64, u64>, ()>(2, 16,\n    |move job: moskito.work.Ask<u64, u64>| { moskito.work.answer(move job, |n: u64| { n * 2 }) },\n    |q: std.sync.Sink<moskito.work.Ask<u64, u64>>| {\n        assert moskito.work.ask<u64, u64>(q, 5, 1000000000) is .Ok(10)\n    })\n```\n\nThe error says what happened: `.Full` (the job never ran, answer 503), `.Timeout` (the job is still\nrunning, and its late answer is ignored) or `.Closed` (shutting down, or the job was dropped).\n\n## Signals\n\n`run` keeps SIGINT and SIGTERM off its workers, so they reach the calling thread and a server there can\ndrain. Threads you start yourself before `moskito.serve` do not have this protection, and a signal\ndelivered to one of them ends the process at once. The [jobs example](../../examples/jobs/main.blood)\ncombines both and its smoke test checks that every accepted job survives SIGTERM.\n",
   "claim_file": null,
   "first_seen": 1798706961,
-  "dependents": [
-    "darthbenro008/moskito/examples/jobs",
-    "darthbenro008/moskito/examples/live"
-  ],
+  "dependents": [],
   "score": 90,
   "missing": [
     "claim"

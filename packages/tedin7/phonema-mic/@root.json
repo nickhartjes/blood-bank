@@ -7,7 +7,7 @@
   "first_party": false,
   "name": "phonema_mic",
   "version": "0.1.0",
-  "toolchain": null,
+  "toolchain": "0.0.30",
   "caps": [
     "Clock",
     "Env",
@@ -33,8 +33,8 @@
       "name": "mic",
       "source": "git",
       "url": "https://github.com/anartz/drivers-de-microfono-en-blood.git",
-      "tag": null,
-      "branch": "main",
+      "tag": "v0.3.6",
+      "branch": null,
       "rev": null,
       "path": null,
       "caps": [
@@ -46,25 +46,31 @@
   ],
   "test_deps": [],
   "description": "Tiny MIT glue package connecting mic (anartz) and phonema (Whisper STT) in pure Blood",
-  "topics": [],
+  "topics": [
+    "audio",
+    "blood",
+    "blood-lang",
+    "microphone",
+    "speech-to-text",
+    "whisper"
+  ],
   "default_branch": "main",
-  "latest_sha": "0d3ae373ca2bdacd60744797a2495def17cf39f5",
-  "latest_commit": 1798802188,
+  "latest_sha": "6094047c9442b8b539e5ae9e580dc384779c41fe",
+  "latest_commit": 1798864918,
   "versions": [
     "v0.1.0"
   ],
   "license": "MIT",
-  "stars": 0,
+  "stars": 1,
   "archived": false,
   "fork": false,
   "readme_path": "README.md",
-  "readme": "# phonema-mic\n\nTiny MIT glue package connecting [`mic`](https://github.com/anartz/drivers-de-microfono-en-blood) (cross-platform pure-Blood microphone driver by [@anartz](https://github.com/anartz)) and [`phonema`](https://github.com/tedin7/phonema) (pure-Blood Whisper STT).\n\nBoth `mic` and `phonema` stay completely independent — `phonema-mic` just wires them together cleanly so any Blood program can add offline voice input in a few lines:\n\n- **Format & error bridge:** 16 kHz `i16` PCM from `mic` -> normalized `f32` PCM for `phonema`, unified `Error` (`.Mic` / `.Phonema`).\n- **Push-to-talk linear `Recorder`:** Blood's linear types guarantee the microphone is always closed (`finish`, `finish_par`, `finish_encoded`, `finish_encoded_par`, `take_pcm`, or `cancel`); non-blocking `poll(mut rec, 0)` exposes RMS audio level (`0.0..1.0`) for UI meters and automatically ignores silence while macOS asks for microphone permission.\n- **Hands-free pre-roll energy VAD (`listen_utterance` / `listen_utterance_par`):** keeps 250 ms of pre-roll so initial consonants are not clipped, stops on trailing silence, and avoids feeding pure room silence into Whisper.\n- **Zero-hardware testing:** works out of the box with `provide { mic.Fake }`.\n\n## Quickstart\n\n### 1. Hands-free utterance (talk and stop)\n\n```blood\nnamespace app\n\npub fn main() {\n    provide { std.sys.Host, std.tasks.PoolTasks, mic.System } {\n        let bytes = std.sys.Fs.read(\"ggml-small-qat-hnf2-v2-q5emb.phnz\") catch { _ => return }\n        let model = phonema.load_model(move bytes) catch { _ => return }\n        let res = phonema_mic.listen_utterance_par(\n            model,\n            phonema_mic.ListenOptions.default(),\n            phonema.TranscribeOptions.default(),\n        ) catch { _ => return }\n        let _ = std.sys.Stdio.write_out(\"${res.text}\\n\")\n    }\n}\n```\n\n### 2. Push-to-talk in a UI loop (+ multi-pass `initial_prompt` decoding)\n\n```blood\nnamespace app\n\npub fn push_to_talk(model: phonema.WhisperModel) -> phonema.TranscribeResult needs { mic.Mic, std.tasks.Tasks } fails { phonema_mic.Error } {\n    let encoded = {\n        let rec = phonema_mic.Recorder.start(phonema_mic.ListenOptions { app: \"MyApp\" })?\n        errdefer phonema_mic.Recorder.cancel(move rec)\n        // Call `Recorder.poll(mut rec, 0)` each frame while key is held:\n        let _status = phonema_mic.Recorder.poll(mut rec, 100)?\n        // `_status.level` (0.0..1.0), `_status.duration_ms`, `_status.asking`\n        phonema_mic.Recorder.finish_encoded_par(move rec, model, phonema.TranscribeOptions.default())\n    }\n    phonema.decode_audio_par(model, encoded, phonema.TranscribeOptions.default()) catch { e => fail .Phonema(e) }\n}\n```\n\nNeed to decode twice (e.g. first pass + second pass with project identifiers in `initial_prompt`) without re-running the encoder? Call `Recorder.finish_encoded_par(move rec, model, opts)` and pass the resulting `phonema.EncodedAudio` to `phonema.decode_audio_par`.\n\n### 3. Testing without a microphone\n\n```blood\ntest \"voice flow\" {\n    provide { mic.Fake } {\n        mic.Fake.hear([8000, -8000, 8000, -8000])\n        // Call `listen_for`, `listen_utterance`, or `Recorder` deterministically.\n    }\n}\n```\n\n## License\n\nMIT — same license as both `mic` and `phonema`.\n",
+  "readme": "# phonema-mic\n\nTiny MIT glue package connecting [`mic`](https://github.com/anartz/drivers-de-microfono-en-blood) (cross-platform pure-Blood microphone driver by [@anartz](https://github.com/anartz)) and [`phonema`](https://github.com/tedin7/phonema) (pure-Blood Whisper STT).\n\nBoth `mic` and `phonema` stay completely independent — `phonema-mic` just wires them together cleanly so any Blood program can add offline voice input in a few lines:\n\n- **Format & error bridge:** 16 kHz `i16` PCM from `mic` -> normalized `f32` PCM for `phonema`, unified `Error` (`.Mic` / `.Phonema`).\n- **Push-to-talk linear `Recorder`:** Blood's linear types guarantee the microphone is always closed (`finish`, `finish_par`, `finish_encoded`, `finish_encoded_par`, `take_pcm`, or `cancel`); non-blocking `poll(mut rec, 0)` exposes RMS audio level (`0.0..1.0`) for UI meters and automatically ignores silence while macOS asks for microphone permission.\n- **Hands-free pre-roll energy VAD (`listen_utterance` / `listen_utterance_par`):** keeps 250 ms of pre-roll so initial consonants are not clipped, stops on trailing silence, and avoids feeding pure room silence into Whisper.\n- **Zero-hardware testing:** works out of the box with `provide { mic.Fake }`.\n\n## Install\n\nAdd the three packages, in this order and with these tags. Blood asks for the capabilities of `mic` and `phonema` by name, so adding only `phonema_mic` is rejected, and so is a package pinned twice with different refs (such as `mic` from its `main` branch):\n\n```sh\nblood pkg add https://github.com/anartz/drivers-de-microfono-en-blood.git --tag v0.3.6 --name mic --allow-ffi --caps .Clock,.Env\nblood pkg add https://github.com/tedin7/phonema.git --tag v0.3.2 --name phonema --caps .Scheduler\nblood pkg add https://github.com/tedin7/phonema-mic.git --branch main --name phonema_mic --allow-ffi --caps .Clock,.Env,.Scheduler\n```\n\n## Quickstart\n\n### 1. Hands-free utterance (talk and stop)\n\n```blood\nnamespace app\n\npub fn main() {\n    provide { std.sys.Host, std.tasks.PoolTasks, mic.System } {\n        let bytes = std.sys.Fs.read(\"ggml-small-qat-hnf2-v2-q5emb.phnz\") catch { _ => return }\n        let model = phonema.load_model(move bytes) catch { _ => return }\n        let res = phonema_mic.listen_utterance_par(\n            model,\n            phonema_mic.ListenOptions.default(),\n            phonema.TranscribeOptions.default(),\n        ) catch { _ => return }\n        let _ = std.sys.Stdio.write_out(\"${res.text}\\n\")\n    }\n}\n```\n\n### 2. Push-to-talk in a UI loop (+ multi-pass `initial_prompt` decoding)\n\n```blood\nnamespace app\n\npub fn push_to_talk(model: phonema.WhisperModel) -> phonema.TranscribeResult needs { mic.Mic, std.tasks.Tasks } fails { phonema_mic.Error } {\n    let encoded = {\n        let rec = phonema_mic.Recorder.start(phonema_mic.ListenOptions { app: \"MyApp\" })?\n        errdefer phonema_mic.Recorder.cancel(move rec)\n        // Call `Recorder.poll(mut rec, 0)` each frame while key is held:\n        let _status = phonema_mic.Recorder.poll(mut rec, 100)?\n        // `_status.level` (0.0..1.0), `_status.duration_ms`, `_status.asking`\n        phonema_mic.Recorder.finish_encoded_par(move rec, model, phonema.TranscribeOptions.default())\n    }\n    phonema.decode_audio_par(model, encoded, phonema.TranscribeOptions.default()) catch { e => fail .Phonema(e) }\n}\n```\n\nNeed to decode twice (e.g. first pass + second pass with project identifiers in `initial_prompt`) without re-running the encoder? Call `Recorder.finish_encoded_par(move rec, model, opts)` and pass the resulting `phonema.EncodedAudio` to `phonema.decode_audio_par`.\n\n### 3. Testing without a microphone\n\n```blood\ntest \"voice flow\" {\n    provide { mic.Fake } {\n        mic.Fake.hear([8000, -8000, 8000, -8000])\n        // Call `listen_for`, `listen_utterance`, or `Recorder` deterministically.\n    }\n}\n```\n\n## License\n\nMIT — same license as both `mic` and `phonema`.\n",
   "claim_file": null,
   "first_seen": 1798801199,
   "dependents": [],
-  "score": 70,
+  "score": 90,
   "missing": [
-    "recent commit",
     "claim"
   ]
 }

@@ -1,0 +1,47 @@
+{
+  "key": "tobiasfoerg/bloods/pkg/web_sys",
+  "owner": "tobiasfoerg",
+  "repo": "bloods",
+  "path": "pkg/web_sys",
+  "repo_id": 1507322148,
+  "first_party": false,
+  "name": "web_sys",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Libraries for the Blood programming language, including Glass for macOS settings interfaces and an experimental app updater.",
+  "topics": [
+    "app-updater",
+    "appkit",
+    "blood",
+    "blood-lang",
+    "libraries",
+    "macos",
+    "settings"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e771ef73be1bd21f41006431857fc04dca7814f5",
+  "latest_commit": 1798841031,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/web_sys/README.md",
+  "readme": "# web_sys\n\n`web_sys` gives Blood programs typed access to Web APIs. Compiled to Wasm, a\n`HostURL` wraps a real JavaScript `URL` in a browser or Worker. A portable\n`URL` parses and edits a URL entirely in Blood, including in native programs.\n\nThe host surface is experimental and synchronous. It covers selected members\nof four interfaces by default. A separate extension adds 40 calls across\neight interfaces. See [coverage and roadmap](SUPPORT.md) before choosing an API.\n\nRun the commands below from `pkg/web_sys`. Use `node scripts/native.mjs` for\nthe [portable example](examples/native/src/main.blood).\n`node tests/compare.mjs` checks its 22 observations against Node's built-ins.\n`node tests/browser.mjs` runs Blood assertions in Chrome and checks those\nsame observations against the browser in a Window and a dedicated Worker.\n`node tests/consumer.mjs` installs the current local Git commit in a temporary\napp and checks it offline after resolving the dependency. The optional\n[Deltick suite](bench/README.md) measures five portable operations.\n\n## Try the host bindings\n\nUse Blood 0.0.30, a Wasm linker (`BLOOD_WASM_LD` if needed) and Node 24.\nFrom the package directory:\n\n```sh\nnode scripts/build.mjs\nnode tests/browser.mjs\n```\n\nThe [Wasm example](examples/wasm/main.blood.in) calls `WebHost` through the\ngenerated import layer. Appending a pair changes the original host URL:\n\n```blood\npriv fn add_query() -> str needs { web_sys.WebHost } fails { web_sys.HostError } {\n    let url = web_sys.HostURL.new(\"https://example.org/\")?\n    url.search_params()?.append(\"q\", \"a b\")?\n    url.href()?\n}\n```\n\nServe the package directory over HTTP and run this as a module from that directory to try\nthe compiled example in a browser:\n\n```js\nimport { createHost } from \"./host/index.mjs\";\n\nconst host = createHost({\n  memory: () => instance.exports.memory,\n  capabilities: [\"URL\", \"URLSearchParams\", \"Headers\", \"TextEncoder\"],\n});\nconst bytes = await (await fetch(\"./out/example.wasm\")).arrayBuffer();\nconst { instance } = await WebAssembly.instantiate(bytes, { env: host.imports });\nconsole.log(host.run(() => instance.exports.web_example())); // 1 on success\n```\n\nGive each instance its own bridge. Enter `host.run` for each synchronous call.\nHandles expire when the callback exits, including on exceptions. Copy results\nto Blood strings or bytes before returning. The bridge requires UTF-8\n`TextEncoder` and `TextDecoder` for transport. The grant list defaults to empty.\n\n## Opt in to additional bindings\n\nBuild the [extended example](examples/extended/main.blood.in) with\n`node scripts/build.mjs out/extended.wasm examples/extended/main.blood.in`.\nIt adds `host/extended.blood.in` and provides `WebExtraImports` and\n`WasmWebExtras` for `web_sys.WebHostExtras`. Its entry point is `web_extended`.\nUse `createExtendedHost` from `host/extended.mjs` in place of `createHost`:\n\n```js\nconst host = createExtendedHost({\n  memory: () => instance.exports.memory,\n  capabilities: [\"URL\", \"URLSearchParams\", \"Headers\", \"TextEncoder\"],\n  extensions: [\"URL\", \"URLSearchParams\", \"Headers\", \"TextEncoder\",\n    \"TextDecoder\", \"Event\", \"AbortController\", \"AbortSignal\"],\n});\n```\n\nThese are the grants exercised by the example. Grant only the interfaces your\napplication uses. Both lists default to empty. The default bridge never adds\n`web_ext_*` imports. The extension requires separate review in each embedding.\n\n## Use the Blood package\n\nUse a reviewed 40-character commit of Bloods in your app's `deps`, then\nrun `blood pkg lock` and commit the lockfile:\n\n```blood\nDep {\n    name: \"web_sys\"\n    source: .Git { url: \"https://github.com/tobiasfoerg/bloods.git\", rev: \"<commit>\", path: \"pkg/web_sys\" }\n    caps: []\n}\n```\n\nFor a local workspace, include the package as a member alongside your app and add\n`Dep { name: \"web_sys\", caps: [] }` to the app's `deps`. The portable package\nneeds only `package.blood` and `src/`. For example:\n\n```blood\npriv fn origin() -> str fails { std.Malformed } {\n    let url = web_sys.URL.new(\"https://example.org/path\")?\n    url.origin()\n}\n```\n\nFor Wasm, also use `host/` from **the same revision**. The [build script](scripts/build.mjs)\nshows how the application provides the FFI symbols and layer and checks the\ncompiled imports. No WebIDL parser, network download or generation step is\nrequired by the package. See the [generated signatures](idl/README.md).\n\n## Verification\n\nMaintainers verify [WebIDL drift](../../tools/webidl/README.md) from the\nrepository root. Install Chrome or Chromium before running\nthe [browser suite](tests/README.md); `CHROME_BIN` selects an explicit\nexecutable. The runner serves local fixtures on loopback. Missing browsers,\nfailed assertions, stale bindings and missing Worker results must fail CI.\nServer-side integration tests belong to the embedding SDK.\nFrom the workspace root, run `blood test pkg/web_sys --engine native`\nand repeat with `--release`.\n\n## Source and licenses\n\nPortable code originated in `pkg/web_sys` at Workers Blood revision\n`5b845180aa603c6c25c6df4f0d20e7a52721e911`. Changes include renaming the\nnamespace, exposing neutral transfer functions and adding generated host\nbindings, examples and tests. This package owns the portable\nvalues, neutral transport helpers and Web API bindings. An embedding SDK owns\nits invocation ABI, network policy and platform-specific services.\n\nSee [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md)\nfor the WHATWG, Unicode and Web Platform Tests material.\n",
+  "claim_file": null,
+  "first_seen": 1798874060,
+  "dependents": [
+    "tobiasfoerg/workers-blood/worker",
+    "tobiasfoerg/bloods/pkg/router"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}
