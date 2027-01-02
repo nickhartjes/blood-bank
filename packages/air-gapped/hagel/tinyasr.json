@@ -1,0 +1,93 @@
+{
+  "key": "air-gapped/hagel/tinyasr",
+  "owner": "air-gapped",
+  "repo": "hagel",
+  "path": "tinyasr",
+  "repo_id": 1521087080,
+  "first_party": false,
+  "name": "tinyasr",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "tinyasr.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "hagel",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Embeddings, reranking and speech-to-text on the CPU you have to spare. One container each with the model inside, no GPU, no internet. Written in Blood.",
+  "topics": [
+    "air-gapped",
+    "blood",
+    "blood-lang",
+    "containers",
+    "cpu-inference",
+    "docker",
+    "embeddinggemma",
+    "embeddings",
+    "kubernetes",
+    "offline",
+    "openai-api",
+    "rag",
+    "realtime",
+    "reranking",
+    "self-hosted",
+    "speech-recognition",
+    "speech-to-text",
+    "tinyasr"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1f10c686246245e7abe399acda6f5090d265919d",
+  "latest_commit": 1798850412,
+  "versions": [
+    "v0.1.202701020015"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "tinyasr/README.md",
+  "readme": "# TinyASR\n\nTurns speech into text in 75 languages, with subtitles and the time of each word. The API is OpenAI's.\n\n## Start it\n\n```sh\npodman run --rm -p 127.0.0.1:8080:8080 ghcr.io/air-gapped/hagel/tinyasr:0.1\n```\n\nFor Kubernetes, memory and settings, see [Run it for real](../docs/run.md).\n\n## Turn a recording into text\n\n`speech.wav` is a recording of your own, in WAV or FLAC. For MP3, M4A, Ogg, WebM and films, [add FFmpeg](../docs/ffmpeg.md).\n\n```sh\ncurl http://127.0.0.1:8080/v1/audio/transcriptions \\\n  -F file=@speech.wav\n```\n\nThe answer is `{\"text\":\"…\"}`. If your client sends the name of a model, it must be `tinyasr`.\n\n## Choose the language\n\nTinyASR guesses the language from up to 30 seconds of speech. If you know it, say so:\n\n```sh\ncurl http://127.0.0.1:8080/v1/audio/transcriptions \\\n  -F file=@speech.wav -F language=en\n```\n\nIf it is one of a few, list them, and TinyASR guesses among those:\n\n```sh\ncurl http://127.0.0.1:8080/v1/audio/transcriptions \\\n  -F file=@speech.wav -F 'languages[]=sv' -F 'languages[]=en'\n```\n\nA list of one is the same as `language`. Send `language` or the list, not both.\n\nThe `Content-Language` header of the answer says which language it was.\n\nIf your recordings are only in a few languages, start TinyASR with `-e HAGEL_LANGUAGES=sv,en,no`. It then guesses among those. When it hears no speech it takes the first, or `en` if you have not set this. A caller can still name or list any language.\n\n## Name words to listen for\n\nNames of people, products and places are often heard as other words. List those you expect:\n\n```sh\ncurl http://127.0.0.1:8080/v1/audio/transcriptions \\\n  -F file=@tinyasr/speech/sv.wav -F language=sv \\\n  -F 'keywords[]=ljudredigering' -F 'keywords[]=originalmanus'\n```\n\nEach is a word or a phrase, and a hint, not a promise: it can still be missed, or be written in place of a word that sounds like it. So list only what you expect to hear, in the form that is spoken: `Auckland` seldom helps with `Aucklands`. It is written with the capitals you give it.\n\nIn Swedish and English a form with a plain ending is left as it was heard: with `American` in the list, a spoken `America` stays `America`.\n\nA call takes at most 10 keywords of at most 100 characters each, on one line and without `<` and `>`. Common words and letters the language does not use change nothing. `prompt` is not supported.\n\n## Get the text while it works\n\nWith `stream=true` each sentence comes as soon as it is heard, so you need not wait for the end of a long recording.\n\n```sh\ncurl -N http://127.0.0.1:8080/v1/audio/transcriptions \\\n  -F file=@speech.wav -F stream=true\n```\n\nThe answer is OpenAI's events, one or more for each sentence and one at the end with the whole text:\n\n```text\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\"First sentence.\"}\ndata: {\"type\":\"transcript.text.done\",\"text\":\"First sentence. …\", …}\n```\n\nThis works only with the format `json`. If something goes wrong after the first sentence, an event with `error` says what.\n\n## Write while somebody speaks\n\nWords come while the speech goes on, about a second after they are said. When a sentence ends, TinyASR hears it once more and sends the final text, which replaces them.\n\nThis is OpenAI's realtime transcription over WebSocket, at `ws://127.0.0.1:8080/v1/realtime`. This example sends a file as if somebody spoke it. It takes sound as 24 kHz mono, 16 bits, without a header:\n\n```sh\nffmpeg -i tinyasr/speech/sv.wav -ar 24000 -ac 1 -f s16le speech.pcm\n```\n\n```sh\npip install \"openai[realtime]\"\n```\n\n```python\nimport asyncio, base64\nfrom openai import AsyncOpenAI\n\nclient = AsyncOpenAI(base_url=\"http://127.0.0.1:8080/v1\", api_key=\"none\")\n\nasync def main():\n    async with client.realtime.connect(extra_query={\"intent\": \"transcription\"}) as talk:\n        await talk.session.update(session={\"type\": \"transcription\", \"audio\": {\"input\": {\n            \"transcription\": {\"model\": \"tinyasr\", \"language\": \"sv\"}}}})\n\n        async def send():\n            with open(\"speech.pcm\", \"rb\") as sound:\n                while piece := sound.read(4800):  # 0.1 s\n                    await talk.input_audio_buffer.append(audio=base64.b64encode(piece).decode())\n                    await asyncio.sleep(0.1)  # as fast as somebody speaks\n            await talk.input_audio_buffer.commit()  # finish the last sentence\n            await talk.input_audio_buffer.clear()  # answered last of all\n\n        sending = asyncio.create_task(send())\n        async for event in talk:\n            if event.type.endswith(\"transcription.delta\"):\n                print(event.delta, end=\"\", flush=True)\n            elif event.type.endswith(\"transcription.completed\"):\n                print(\"\\n=\", event.transcript)\n            elif event.type == \"error\":\n                print(\"\\n!\", event.error.message)\n            elif event.type == \"input_audio_buffer.cleared\":\n                break\n\nasyncio.run(main())\n```\n\n- **Name the language** if you know it. If more than one may be heard, name them all: `\"languages\": [\"sv\", \"en\"]`. Speech or song in a language you have not named often gives an empty text. Each sentence with at least 2 seconds of speech is then written in the one that fits. The words written while it is spoken can still be in the language before. With no language named, it is guessed from the first 2 seconds of speech and kept for the whole talk. Sentences that end before that can come in a wrong language.\n- **Keywords** work as for a file: `\"keywords\": [\"ljudredigering\", \"originalmanus\"]` beside `languages`. They help the final text only, not the words written while it is spoken. A new list replaces the old one and an empty list takes it away.\n- **A sentence ends** at a full stop, question mark or exclamation mark with more speech after it, after a silence, or after 15 seconds. With `turn_detection` set to `null`, only `commit` and the 15 seconds end it. When the sound is over, send `commit`, or the last sentence gets no final text until silence follows.\n- **`silence_duration_ms`** can be from 1600 to 15000; less is taken as 1600, more is refused. `session.updated` says what is really used.\n- **Not taken**: other sound than 24 kHz PCM, `semantic_vad`, noise reduction and `prompt`. Each gets an error that names the field.\n- **At most 8 talks** at once, each up to 60 minutes. One too many gets a 503 with `Retry-After` before the socket opens.\n- **A talk is closed** after 60 seconds without a message, and after 5 minutes without speech. So send the silence too when the microphone is muted; a ping is not enough.\n- **Give it 2 threads or more** if files come at the same time. With one thread a long file can hold a talk up until it is closed.\n\n## Get subtitles\n\n```sh\ncurl http://127.0.0.1:8080/v1/audio/transcriptions \\\n  -F file=@speech.wav -F response_format=srt\n```\n\nUse `vtt` for WebVTT, and `text` for the text alone.\n\n## Get the time of each word\n\n```sh\ncurl http://127.0.0.1:8080/v1/audio/transcriptions \\\n  -F file=@speech.wav \\\n  -F response_format=verbose_json \\\n  -F 'timestamp_granularities[]=word'\n```\n\nThe answer has `segments` and `words`, with `start` and `end` in seconds.\n\n## See what it missed\n\n`verbose_json` also has `unheard`: the places where TinyASR heard a voice but found no words. Listen to those yourself.\n\n```json\n{\"unheard\": [{\"start\": 5.92, \"end\": 11.0}]}\n```\n\nEvery answer, in any format, has the sum of them in seconds in the `X-Unheard-Seconds` header. In a stream it is `unheard_seconds` in the last event. Each place starts and ends with voice, and a pause of 1.4 seconds or more divides it. Gaps under 1.4 seconds and wrong words are not marked.\n\n## What fits in a call\n\nA recording can be 30 minutes long, and a call 25 MB. That is about 13 minutes of WAV at 16 kHz mono, so send longer recordings as FLAC in that form.\n\nTinyASR works on two calls at once, of which one can be longer than five seconds. With a single CPU it works on one. Short calls go first, but a long one never stands back for more than five seconds. Only WAV and FLAC can count as short.\n\n`prompt` and a temperature other than 0 get status 400.\n\n## How fast it is\n\nSix minutes of speech took 11 seconds in Swedish, 12 in Danish and 7 in Russian. Measured on 2026-12-31, on four performance cores of an Intel Core Ultra 9 285H. Unclear speech takes longer, since TinyASR tries again where it finds no words.\n\n## Languages\n\n```text\naf am ar as az ba be bg bn bs ckb cs da de el en es et fa fi\nfr gu he hi hr hu hy id is it ja ka kk km kn ko ku ky lo lt\nlv mk ml mn mr ms my nl nn no or pa pl pt ro ru si sk sl sq\nsr sv ta te tg th tk tr tt uk ur uz vi yue zh\n```\n\nSome have variants:\n\n```text\nar-EG ar-Levantine ar-Gulf ar-IQ ar-MA ar-DZ ar-TN ar-LY ar-SD\nar-YE ar-MR hi-Deva mr-Deva ja-Hira ja-Kana ku-Kurmanji\nku-Sorani no-Bokmål no-Nynorsk sr_latn uz-Latn\nuz-Latin-Russian uz-Cyrl zh-Hans zh-Hant\n```\n\nOf other codes the first part counts, so `sv-SE` is `sv`. An unknown code gets status 400 with the whole list.\n\n## Where it comes from\n\nThe models are TinyASR's, published by Telegram, which does not make or endorse this program. [MODEL](MODEL) names the exact files, and [THIRD-PARTY.md](THIRD-PARTY.md) says what we adapted.\n\nTo build the program yourself, see [Build and change it](../docs/build.md).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "key": "steve524/bloodclay-mcp/blood",
+  "owner": "Steve524",
+  "repo": "bloodclay-mcp",
+  "path": "blood",
+  "repo_id": 1520611337,
+  "first_party": false,
+  "name": "blmcp",
+  "version": "1.0.2",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blmcp.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "yaml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Fork of the official Blender Lab MCP server (projects.blender.org/lab/blender_mcp), for Bloodclay",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "fdfb641a0a8f580a8978d91fe96d0491becad312",
+  "latest_commit": 1798819252,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/README.md",
+  "readme": "# Blender MCP in Blood\n\nThis folder holds the MCP server of this repository, written in Blood. It does the same as the Python server in\n`mcp/blmcp/`, but starts in 7 ms instead of about 1 s and doesn't need Python.\n\nOnly the server is ported. The add-on and the `*_toolcode.py` files run inside Blender with `bpy`, so they stay Python.\nThe server reads `*_toolcode.py`, the docs and `prompts.yml` from upstream's folder while it runs.\n\n| | Python | Blood |\n|---|---|---|\n| Start to first answer | about 1,000 ms | 7 ms |\n| First docs search, API / manual | 1,100 / 1,300 ms | 210 / 220 ms |\n| The same search again | 670 / 480 ms | 5 / 2 ms |\n| Look up `bpy.ops.object` | 340 ms | 6 ms |\n| Small tool call to Blender, on average | 15 ms | 9 ms |\n| Size with everything it needs | 84 MB | 30 MB |\n\nMeasured on Windows 11 with an i9-14900K, on its slow cores. Most of a tool call is waiting for Blender.\n\n## Build\n\nNeeds Blood 0.0.30 and Clang 16 or newer. With another version of Blood, run `blood pkg update` first, then the checks\nbelow. Run this in this folder. In PowerShell:\n\n```powershell\n$env:BLOOD_CC = \"C:\\Program Files\\LLVM\\bin\\clang.exe\"  # If Clang isn't on the PATH.\n$env:BLOOD_CPU = \"x86-64-v2\"                           # Blender supports computers without AVX2 too.\nblood build blmcp.main -o build/blender-mcp.exe\n```\n\nIt finds `mcp/blmcp` by itself while it is in this repository. To use it elsewhere, put a folder `blmcp` beside the\nprogram, with upstream's `mcp/blmcp/data` and `mcp/blmcp/tools` in it.\n\n## Use it with Bloodclay\n\n1. Start a Blender without a window that waits for the server. The add-on from `addon/` has to be installed in it, as it\n   is in the [Bloodclay package](https://github.com/Steve524/bloodclay/releases).\n\n   ```powershell\n   & \"C:\\bloodclay\\blender\\blender.exe\" --background --online-mode --command blender_mcp --port 9876\n   ```\n\n   With a window works too: turn on the add-on, and start its server in the add-on's preferences.\n2. Tell your AI program about the server. For Claude Code:\n\n   ```powershell\n   claude mcp add bloodclay -e BLENDER_PATH=C:\\bloodclay\\blender\\blender.exe -e BLENDER_MCP_PORT=9876 -- C:\\path\\to\\blood\\build\\blender-mcp.exe\n   ```\n\n   Others want JSON:\n\n   ```json\n   {\"mcpServers\": {\"bloodclay\": {\n     \"command\": \"C:\\\\path\\\\to\\\\blood\\\\build\\\\blender-mcp.exe\",\n     \"env\": {\"BLENDER_PATH\": \"C:\\\\bloodclay\\\\blender\\\\blender.exe\", \"BLENDER_MCP_PORT\": \"9876\"}}}}\n   ```\n\n`BLENDER_PATH` is the Blender for background jobs (the tools that end in `_for_cli`). `BLENDER_MCP_HOST` and\n`BLENDER_MCP_PORT` say where the open one is. To see which server answers, look at the version it reports:\nthis one says `1.0.2+blood`.\n\nFor clients in a browser there is `--transport http --port 8000`. As in the Python server, any web page that is open on\nthis computer can then run code in Blender, so only use it when you need it.\n\nAgents can run any Python code through this server, so they can also read, change and delete your files.\n\n## What is different from the Python server\n\nOn purpose:\n\n- **Background jobs don't hang on Windows.** There the Python server shares its input with Blender, which then waits\n  forever. This one gives Blender an empty input.\n- It reports its own version, where the Python server reports the version of its `mcp` package.\n- docutils' notes about links with the same name don't show up in the docs (2 of 4,508 files).\n- Text with broken characters comes back with `�`. The Python server answers with an error.\n- A script that is too long for the command line gets an error that says so, not \"Blender executable not found\".\n- It has no log on stderr, and lines end with `\\n` on Windows too.\n- With `--transport http`, `GET` is refused. The Python server keeps it open, but never sends anything.\n\nAlso, messages about broken JSON, failed connections other than a refused one, and refused HTTP requests use other words.\n\n## Get upstream changes\n\n1. Merge: `git fetch upstream`, then `git merge upstream/main`. Our only edit to an upstream file is the block at the top\n   of `readme.md`.\n2. `python blood/ports.py stale` lists the upstream files that changed since they were ported. `ports.py diff FILE` shows\n   how. Make the same change in the port, then run `python blood/ports.py stamp`.\n   - A new tool that only sends its `*_toolcode.py` needs no code here. Add its `port-of` line to `tools.blood`.\n   - `*_toolcode.py`, the docs and `prompts.yml` never need a change here.\n3. Tools, or only their descriptions: `python blood/tools_list.py` writes `tools_list.blood` again.\n4. Run the checks.\n\n## Checks\n\nThe Python ones need Python 3.13 or newer with the packages of the original: `pip install \"mcp[cli]<2\" docutils pyyaml`.\n\n| Command | What it does |\n|---|---|\n| `blood check`, `blood lint`, `blood test` | Quick checks, in this folder |\n| `python blood/run_tests.py server` | Upstream's tests of the server and its tools list |\n| `python blood/run_tests.py search` | Upstream's tests of the docs search |\n| `python blood/run_tests.py blender` | Upstream's tests with a real Blender, set `BLENDER_BIN`. It opens windows |\n| `python blood/check_parser.py <program>` | Compares all docs with docutils. Build the program from `blmcp.dump.main` |\n\nTested on Windows x64. Linux and macOS haven't been tried yet.\n\n## Files\n\n| File | Job |\n|---|---|\n| `main.blood`, `protocol.blood`, `web.blood` | Start, the protocol, and HTTP |\n| `tools.blood`, `tools_list.blood`, `arguments.blood`, `toolcode.blood` | Run the tools |\n| `blender.blood` | Talks to an open Blender, and starts background jobs |\n| `search.blood`, `api_docs.blood` | Search the docs, and look up one name |\n| `rst.blood`, `block.blood`, `inline.blood`, `explicit.blood`, `table.blood` | Read reStructuredText. The original uses docutils 0.23 |\n| `json.blood`, `chars.blood`, `docs.blood` | JSON, characters and files, the way Python does them |\n| `unicode_tables.blood` | Written by `unicode_tables.py` from Python and docutils |\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

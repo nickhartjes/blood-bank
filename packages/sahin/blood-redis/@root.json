@@ -1,0 +1,45 @@
+{
+  "key": "sahin/blood-redis",
+  "owner": "sahin",
+  "repo": "blood-redis",
+  "path": "",
+  "repo_id": 1521324454,
+  "first_party": false,
+  "name": "blood_redis",
+  "version": "0.3.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_redis.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "An in-memory Redis subset that speaks RESP2, written in Blood, with no C libraries and no third-party packages.",
+  "topics": [
+    "blood-lang",
+    "redis",
+    "zero-dependencies"
+  ],
+  "default_branch": "main",
+  "latest_sha": "dac685c9227c2b96698b5cd1902f7391ecd929f3",
+  "latest_commit": 1798890019,
+  "versions": [
+    "v0.3.1",
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"assets/banner.svg\" alt=\"blood-redis: a Redis-compatible server, written in Blood\" width=\"100%\">\n</p>\n\n<p align=\"center\">\n  <a href=\"LICENSE\"><img src=\"https://img.shields.io/badge/license-MIT-c41e3a.svg\" alt=\"MIT license\"></a>\n  <a href=\"https://github.com/anomalyco/blood\"><img src=\"https://img.shields.io/badge/built%20with-Blood-8b1020.svg\" alt=\"Built with Blood\"></a>\n  <img src=\"https://img.shields.io/badge/dependencies-zero-1f1f1f.svg\" alt=\"Zero third-party dependencies\">\n  <img src=\"https://img.shields.io/badge/protocol-RESP2-ef3b4a.svg\" alt=\"RESP2 protocol\">\n  <img src=\"https://img.shields.io/badge/version-0.3.1-c41e3a.svg\" alt=\"0.3.1\">\n</p>\n\n<p align=\"center\"><strong>blood-redis 0.3</strong> — transactions, atomic list moves, expanded Lua-lite for BullMQ-shaped scripts. Pure Blood. Zero dependencies.</p>\n\n`redis-cli` and `redis-benchmark` talk to it over TCP. One thread owns the keyspace, concurrent clients, pipelining, blockers, subscribers, and `MULTI`/`EXEC`.\n\nTarget comparison: [redis/redis](https://github.com/redis/redis) had **78,275** GitHub stars on **2027-01-02** (GitHub API).\n\n## Demo\n\n<video src=\"assets/demo.mp4\" controls width=\"100%\"></video>\n\nCaptured against `./blood-redis` with `redis-cli`: `MULTI`/`EXEC`, `LMOVE`/`BLMOVE`, `EVAL`.\n\n## Quick start\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood build --release -o blood-redis\n./blood-redis --port 6379 --dbfilename dump.brdb\n```\n\n```sh\n# MULTI is per-connection — send the transaction on one redis-cli session\nredis-cli <<'EOF'\nMULTI\nSET a 1\nEXEC\nEOF\nredis-cli LMOVE src dst RIGHT LEFT\nredis-cli BLMOVE src dst LEFT RIGHT 0.1\nredis-cli EVAL \"return redis.call('INCR', KEYS[1])\" 1 n\nredis-cli SAVE\n```\n\n0.3.1: `PUBLISH` inside `EVAL` / `EVALSHA` now delivers messages to subscribers. See [CHANGELOG.md](CHANGELOG.md).\n\nTests: `blood test` or `./tests/run.sh` (writes `tests/tests.txt`).\n\n## Why Blood\n\nBlood compiles to a native binary, checks ownership without a GC, and ships sockets, maps, sets, and an event poller in `std`. That is enough for a Redis-shaped server without hiredis, jemalloc, or a C event loop.\n\n## Features (0.3)\n\n- RESP2 multibulk + inline; concurrent clients; pipelining\n- Strings, lists, hashes, sets, sorted sets\n- **Transactions:** `MULTI` / `EXEC` / `DISCARD` / `WATCH` / `UNWATCH`\n- **Atomic list moves:** `LMOVE` / `BLMOVE` / `RPOPLPUSH` / `BRPOPLPUSH`\n- Fractional blocking timeouts (`BLPOP` / `BRPOP` / `BLMOVE` / …, e.g. `0.1`)\n- Expiry (`EX`/`PX`, `EXPIRE`/`PEXPIRE`, `TTL`/`PTTL`), lazy delete\n- Pub/Sub with RESP push messages (+ pattern subscribe)\n- **Lua-lite** `EVAL` / `EVALSHA` / `SCRIPT LOAD|EXISTS|FLUSH` (partial BullMQ — see below)\n- Snapshots `SAVE`/`BGSAVE` → `dump.brdb`, load on startup\n- Loopback listener, default port 6379\n\n## BullMQ script smoke (0.3)\n\nExpanded `@include` scripts from `taskforcesh/bullmq` `src/commands/*.lua`:\n\n| Script | Status |\n| --- | --- |\n| `addStandardJob` | RUNS |\n| `addDelayedJob` | RUNS |\n| `moveToActive` | RUNS |\n| `moveStalledJobsToWait` | RUNS |\n| `moveToFinished` | RUNS |\n\nNot production BullMQ (Lua-lite ≠ full Lua 5.1). Use Redis when you need the full surface.\n\n## Benchmarks\n\nSame VM, 2027-01-02. Random keys: `redis-benchmark -q -n 200000 -r 100000 -t set,get,incr,lpush,rpop,sadd,hset,zadd,lrange_100` (+ `-P 16`). EVAL uses `redis-benchmark -n 200000 eval \"return redis.call('PING')\" 0`. MULTI/EXEC is a 20 000-transaction TCP microbench (`MULTI` / `SET txk v` / `EXEC`). Methodology: [`docs/benchmark-methodology.md`](docs/benchmark-methodology.md).\n\n<p align=\"center\">\n  <img src=\"assets/bench.png\" alt=\"blood-redis vs Redis 7 throughput chart\" width=\"100%\">\n</p>\n\nThroughput is requests per second. Never invented — measured on this guest in one paired session (`redis-server --save \"\" --appendonly no`).\n\n| Test | blood-redis 0.3 | redis-server 7.0.15 |\n| --- | ---: | ---: |\n| SET, `-r 100000`, no pipeline | 129198.97 | 104384.13 |\n| GET, `-r 100000`, no pipeline | 128534.70 | 117096.02 |\n| INCR, `-r 100000`, no pipeline | 127795.52 | 128452.15 |\n| LPUSH, `-r 100000`, no pipeline | 126182.96 | 112739.57 |\n| RPOP, `-r 100000`, no pipeline | 125470.52 | 119832.23 |\n| SADD, `-r 100000`, no pipeline | 124688.28 | 127959.05 |\n| HSET, `-r 100000`, no pipeline | 122624.16 | 120336.95 |\n| ZADD, `-r 100000`, no pipeline | 124223.60 | 129870.13 |\n| LRANGE_100, `-r 100000`, no pipeline | 86169.75 | 91157.70 |\n| SET, `-P 16` | 709219.88 | 995024.88 |\n| GET, `-P 16` | 990099.00 | 1250000.00 |\n| INCR, `-P 16` | 732600.75 | 1104972.38 |\n| LPUSH, `-P 16` | 1098901.12 | 1369863.00 |\n| RPOP, `-P 16` | 1219512.12 | 1257861.62 |\n| SADD, `-P 16` | 896860.94 | 1086956.50 |\n| HSET, `-P 16` | 680272.12 | 990099.00 |\n| ZADD, `-P 16` | 711743.81 | 438596.50 |\n| LRANGE_100, `-P 16` | 268817.19 | 193798.45 |\n| EVAL PING, no pipeline | 108283.70 | 129870.13 |\n| EVAL PING, `-P 16` | 434782.59 | 458715.59 |\n| MULTI/EXEC SET (20k tx, 1 conn) | 29173.27 tx/s | 42063.07 tx/s |\n| MULTI/EXEC SET (20k tx, pipeline 16) | 189220.29 tx/s | 221272.60 tx/s |\n| Idle RSS (VmRSS) | 2496 kB | 13624 kB |\n| Loaded RSS (100k random SETs) | 57464 kB | 22424 kB |\n| Peak RSS (VmHWM) | 101456 kB | 63144 kB |\n| Startup median (7 runs) | 2.943 ms | 11.712 ms |\n| Binary size | 784800 bytes | 2624760 bytes |\n\n## Architecture\n\nSee [`docs/architecture.md`](docs/architecture.md). Short version: one `Poll` loop, a `Map` keyspace, per-client inboxes/outboxes, transactions, optional blockers and subscribers.\n\n## Commands\n\n| Area | Commands |\n| --- | --- |\n| Connection | `PING`, `ECHO`, `QUIT`, `SELECT 0`, `COMMAND` |\n| Strings | `SET` `GET` `DEL` `EXISTS` `INCR` `DECR` `INCRBY` `DECRBY` `MGET` `MSET` `EXPIRE` `PEXPIRE` `TTL` `PTTL` `KEYS` |\n| Lists | `LPUSH` `RPUSH` `LPOP` `RPOP` `LRANGE` `LTRIM` `LLEN` `LREM` `LMOVE` `BLMOVE` `RPOPLPUSH` `BRPOPLPUSH` `BLPOP` `BRPOP` |\n| Hashes | `HSET` `HGET` `HMSET` `HMGET` `HGETALL` `HDEL` `HLEN` `HEXISTS` `HINCRBY` |\n| Sets | `SADD` `SREM` `SMEMBERS` `SISMEMBER` `SCARD` `SINTER` `SUNION` `SDIFF` `SPOP` `SRANDMEMBER` |\n| Sorted sets | `ZADD` `ZRANGE` `ZREVRANGE` `ZRANGEBYSCORE` `ZREVRANGEBYSCORE` `ZREM` `ZSCORE` `ZCARD` `ZINCRBY` `ZRANK` `ZPOPMIN` `ZREMRANGEBYSCORE` `ZREMRANGEBYRANK` |\n| Streams (minimal) | `XADD` `XTRIM` |\n| Transactions | `MULTI` `EXEC` `DISCARD` `WATCH` `UNWATCH` |\n| Pub/Sub | `SUBSCRIBE` `UNSUBSCRIBE` `PSUBSCRIBE` `PUNSUBSCRIBE` `PUBLISH` |\n| Scripting | `EVAL` `EVALSHA` `SCRIPT LOAD\\|EXISTS\\|FLUSH` |\n| Persistence / admin | `SAVE` `BGSAVE` `LASTSAVE` `DBSIZE` `FLUSHDB` `FLUSHALL` |\n\n## Docs\n\n- [Getting started](docs/getting-started.md) — install, BullMQ honesty\n- [Architecture](docs/architecture.md)\n- [Benchmark methodology](docs/benchmark-methodology.md)\n- [Changelog](CHANGELOG.md)\n\n## Known gaps\n\n- No AOF; dump format is blood-redis `BRDB1`, not Redis RDB bytes\n- `BGSAVE` is synchronous (no fork)\n- Streams are minimal (no `XREAD` / consumer groups); not persisted in BRDB\n- Lua-lite ≠ full Lua 5.1; BullMQ core scripts smoke-run but this is not production parity\n- No AUTH, replication, RESP3, or non-loopback bind\n\n## Contributing\n\nUse Blood 0.0.30, keep handlers on bundled `std`, run `blood check` / `blood test` / `blood lint` before sending a change.\n\n## License\n\n[MIT](LICENSE) © 2027 Sahin Boydas\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

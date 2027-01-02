@@ -1,0 +1,71 @@
+{
+  "key": "danjdewhurst/framewake/canvas2d",
+  "owner": "danjdewhurst",
+  "repo": "framewake",
+  "path": "canvas2d",
+  "repo_id": 1514290992,
+  "first_party": false,
+  "name": "canvas2d",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "framewake",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "draw",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A game engine in Blood. Record gameplay, rewind to any moment and try a different outcome.",
+  "topics": [
+    "blood",
+    "deterministic-simulation",
+    "game-engine",
+    "gamedev",
+    "replay",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3286d0e292793391420182b27cdb62a4aa2f540d",
+  "latest_commit": 1798885378,
+  "versions": [],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "canvas2d/README.md",
+  "readme": "# 2D lights, materials and batches\n\nDraw sprites, tiles, lights and shadows on a graphics device, or in software\nwhen there is none. This Blood package turns a frame into one flat plan.\nOpenGL, WebGL 2 and a software painter all follow it. None of them can change\nthe game.\n\n![Nightwatch on WebGL 2, with a brazier, three ghosts and the keeper's lantern](../docs/canvas2d.png)\n\n## Try Nightwatch\n\nBuild the offline page and the tool from the repository root. They need Blood\n0.0.25 and an LLVM `wasm-ld`.\n\n```sh\nexport BLOOD_OFFLINE=1\nmkdir -p target\nblood build nightweb --target wasm32-unknown-unknown --emit cdylib --release -o target/night.wasm\nblood run webexport.main -- night\nblood build canvas2d/night/cli --release -o target/night\n```\n\nOpen `target/night.html`. It works offline.\n\n1. Choose **Play** and light the five braziers. Move with the arrow keys or\n   WASD, and press Space next to a brazier. **Watch the demo** plays itself.\n2. Turn **Lights**, **Shadows** and **Colour grade** off and on. **State** is a\n   checksum of the game, and none of them changes it.\n3. Turn off **Batch sprites**. Each sprite and tile now has a draw call of its\n   own, and the picture stays the same.\n4. Choose **Compare with software**. The page draws this tick both ways and\n   counts the pixels that differ.\n5. Choose **Lose the device**. Software takes over on the next frame. Two\n   seconds later a new device gets all of the art again.\n6. Move the **Flame material** sliders, or edit the shader and apply it. A\n   shader that does not compile shows its error, and the last one that worked\n   stays.\n\nThe tool draws the same yard without a window.\n\n```sh\ntarget/night frame 560 yard.png         # software\ntarget/night frame 560 yard.png --gpu   # OpenGL\ntarget/night compare\ntarget/night cost\n```\n\n## Use it in a game\n\nCopy the source files of `canvas2d/` without its folders. Add the package to\nyour workspace, next to `framewake` and `draw`. Copy `canvas2d/gl` for Linux or\n`canvas2d/web/device.mjs` for a page. [Nightwatch](night) uses all of them. Its\n[rules](night/watch.blood) know nothing of pictures, and its\n[look](night/look.blood) fills the canvas.\n\n```blood\nlet art = canvas2d.Art.new()\nlet yard = art.atlas(112, 16, move tile_pixels)?\nlet hero = art.atlas(64, 40, move hero_pixels)?\nlet hurt = art.material(canvas2d.Material { effect: .Flash { amount: 200, colour: 0xffffffff } })?\nlet canvas = canvas2d.Canvas.new(320, 180, 4096)?\nlet (plan, painter) = (canvas2d.Plan.new(canvas), canvas2d.Painter.new(canvas))\nlet picture = Vec.filled(320*180, 0u32)\n\n// For each frame, after the ticks.\ncanvas.begin(canvas2d.Scene { ambient: 0xff302820, tick })\ncanvas.look(camera)\ncanvas.tiles(art, yard, sheet, map)\ncanvas.sprite(art, canvas2d.Sprite { atlas: hero, source, at, material: hurt })\ncanvas.light(canvas2d.Light { at: lamp, radius: 90, colour: 0xff4090ff, size: 3 })\ncanvas.occlude(wall)\n\n// Draw on the device, or in software if that fails.\nplan.fill(canvas, art)\nif !device.draw(plan) { painter.paint(canvas, art, mut picture) }\n```\n\n- **Order.** Quads draw in the order of the calls. Neighbours that share an\n  atlas and a shader share one draw call, so put the sprites of a scene in few\n  atlases. A solid rectangle joins any batch.\n- **Clip and camera.** `look` sets the world position of the top left and\n  `clip` a rectangle of the canvas, for what follows. The package cuts each\n  quad on the processor, so a clip needs no extra draw call. Lights ignore it.\n- **Materials.** `Flash`, `Wave`, `Dissolve` and `Outline` work in every\n  renderer. Change their numbers with `Art.tune`, which allocates nothing.\n- **Shaders.** A material can have GLSL of its own. Write\n  `ivec4 shade(ivec4 texel, ivec2 at, ivec2 size)`. It can read `params`,\n  `tick` and `texel_at(ivec2)`. Error lines count from your first line. The\n  material's effect stays in use in software and on a device that refuses the\n  shader.\n- **Lights.** A channel of 128 is full light and 255 almost doubles the colour.\n  `ambient` is the light away from every lamp. An unlit sprite ignores both.\n- **Shadows.** `occlude` adds a box. Pixels inside it stay lit, so a wall shows\n  its face. A lamp with a `size` has a soft edge.\n- **Grade.** `Post` sets the saturation and a vignette for the whole picture.\n\n| Limit | |\n| --- | --- |\n| Canvas | 2,048 × 2,048 pixels |\n| Quads | 65,536, set when you create the canvas |\n| Atlases | 16, each up to 4,096 × 4,096 pixels |\n| Materials | 32, each with up to 8,192 bytes of GLSL |\n| Lights | 64, with a radius up to 1,024 pixels |\n| Occluders | 1,024, and 64 for each light |\n\nWhat finds no room is left out and counted in `Canvas.dropped` and\n`Plan.lost`. A canvas and a plan reserve their memory at the start.\n\n## Recover from a lost device\n\nKeep the `Art`. It holds every picture and material, so a new device needs\nnothing else. `draw` returns false for a device that failed or that holds other\npictures. Paint that frame in software, close the device and open a new one when\nyou can. In a page, the browser says when with `webglcontextlost` and\n`webglcontextrestored`.\n\nA device opens even if it refuses a material's shader. It returns the message\nand uses the effect of that material. `load` compiles a changed shader while\nthe game runs. Call it for each one that changed. On Linux, `draw` refuses the\nplan until you have. In a page, the last shader stays until then.\n\n## What each host can do\n\n| | Linux | Web page | Software |\n| --- | --- | --- | --- |\n| Needs | `libEGL.so.1` with EGL 1.5, OpenGL 3.3 | WebGL 2 | Nothing |\n| Batches, lights, shadows, effects, grade | Yes | Yes | Yes |\n| GLSL materials | Yes | Yes | Uses the effect |\n| Shows the picture | Copy it with `Device.read` and present it with the [desktop host](../desktop/README.md) | In its canvas | Any `draw` target |\n\nThe Linux device has no window. It asks for a display without surfaces first\nand for the default one next. It finds the libraries when it opens, so a game\nstarts without them and can use software. The driver stays loaded after the\ndevice closes. macOS and Windows have no native device yet. Use the page or\nsoftware there.\n\n## How the pictures compare\n\nThe software painter is the reference. All of its formulas use whole numbers,\nand the shaders repeat them. Devices blend translucent pixels with their own\nrounding, which is the only source of a difference. `night compare` fails above\n4 of 255 and names the tick and the pixel.\n\n- Opaque scenes are equal in every pixel. The tests draw 60 random scenes with\n  clips, flips, tints, effects, lights, shadows and grades.\n- One translucent layer differs by at most 1 of 255. Layers add up, and a grade\n  can double the sum.\n- The whole demo, 240 pictures, differs in 0.16% of its pixels, each by 1.\n- Batches change no pixel in any test.\n- Without lights and effects, the painter draws exactly what `draw.View` draws.\n\n## Which work gains from a device\n\n`target/night cost` draws identical canvases in software, with one draw call\nfor each quad and in batches. It checks that the pictures agree. This is a\nrelease build on a shared virtual machine with an AMD Ryzen 7 3800X and 12\nthreads. **It has no graphics card.** Mesa's llvmpipe runs OpenGL on all\nthreads, and the painter uses one. A real card moves the \"drawn\" times, so run\nthe tool on yours.\n\nEach cell has the median and the 99th percentile in milliseconds. \"CPU\" covers\nthe plan and the calls. \"Drawn\" also waits until the device is done. Neither\nhas the copy back from the device or the time to show the picture.\n\n| Scene | Quads | Software | One call each: calls, CPU, drawn | Batched: calls, CPU, drawn |\n| --- | --- | --- | --- | --- |\n| The yard, 320 × 180, with its lights | 275 | 3.1 / 3.5 | 277, 2.2 / 4.8, 2.5 / 5.6 | 4, 1.8 / 3.8, 2.1 / 4.3 |\n| Tiles, 2,000 sprites | 2,792 | 1.6 / 2.6 | 2,792, 2.8 / 3.7, 5.0 / 7.4 | 2, 1.8 / 2.8, 4.0 / 7.0 |\n| Tiles, 16,000 sprites | 16,792 | 8.7 / 12.4 | 16,792, 16.1 / 21.3, 31.5 / 45.7 | 2, 10.5 / 13.6, 24.8 / 32.8 |\n| 2,000 sprites, every fourth from the other atlas | 2,792 | 1.7 / 3.0 | 2,792, 11.8 / 16.4, 12.6 / 17.7 | 1,001, 11.5 / 22.5, 12.5 / 24.3 |\n| 2,000 sprites, 24 lights, 60 boxes | 2,792 | 47.1 / 51.4 | 2,793, 13.0 / 16.0, 15.8 / 18.8 | 3, 12.5 / 22.0, 15.4 / 26.7 |\n\nThe last four scenes are 640 × 360. After the warmup, the thread that draws\nmakes no Blood heap allocation in any of the three. What the driver and its\nthreads allocate is not measured. The yard has 1,000 samples, the last scene 60\nand the others 300.\n\n- **Lights and shadows** gain most. They cost work for each pixel, and software\n  misses the 16.67 ms of a 60 Hz frame here.\n- **Plain sprites and tiles** need no device at this size. One thread of\n  software is faster than llvmpipe.\n- **Batches** cut the CPU time by about a third when sprites share an atlas.\n  With every fourth sprite from another atlas, 1,001 calls remain and the gain\n  is gone. Pack sprites that mix into one atlas.\n\n## Check it\n\n```sh\nblood test canvas2d nightwatch nightweb --engine native --release\nblood test canvas2dgl --engine native --release --tag gl\npython3 canvas2d/night/web/browser_test.py\n```\n\nThe `gl` tests need EGL and OpenGL 3.3, and no display. On Ubuntu, install\n`libegl1` and `libgl1-mesa-dri`. The page test needs Chrome and\n[Playwright](https://playwright.dev/python/).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "danjdewhurst/framewake/canvas2d/gl",
+    "danjdewhurst/framewake/canvas2d/night",
+    "danjdewhurst/framewake/canvas2d/night/cli",
+    "danjdewhurst/framewake/canvas2d/night/web"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

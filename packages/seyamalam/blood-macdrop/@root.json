@@ -1,0 +1,57 @@
+{
+  "key": "seyamalam/blood-macdrop",
+  "owner": "Seyamalam",
+  "repo": "blood-macdrop",
+  "path": "",
+  "repo_id": 1521367504,
+  "first_party": false,
+  "name": "macdrop",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "ui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "description": "Copy files between Blood UI windows and macOS apps via native drag and drop. Written in Blood.",
+  "topics": [
+    "apple-silicon",
+    "blood",
+    "blood-lang",
+    "macos"
+  ],
+  "default_branch": "main",
+  "latest_sha": "5b38953e41a0a4f4e0ccb6c202795a21ef433205",
+  "latest_commit": 1798868926,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# macdrop\n\nNative file drag and drop for standard Blood `ui` and `ui.app` windows on Apple silicon macOS. The library and its tests are written in Blood 0.0.30 and use Blood’s native interop with AppKit and Foundation.\n\n- Receive batches of local file and directory paths from other applications or a second attached window.\n- Start a copy-only drag of existing local files from a Blood gesture.\n- Keep the app in charge of selection, hit testing, permissions, conflicts and file operations.\n\n## Try the fixture\n\nRun these commands from the repository root in a graphical macOS session with Blood 0.0.30 installed.\n\n```sh\nblood --version\nblood pkg fetch\nblood --frozen check\nblood --frozen test --engine native\nblood --frozen run fixture.main\nblood --frozen run fixture.main -- --window-smoke\nblood --frozen run fixture.main -- --interactive\n```\n\nThe first run opens a hidden native window, checks installation and teardown, then exits. The `--window-smoke` run repeats this check with the visible interface. The interactive run opens a standard window with two temporary text files. Drag its highlighted row into an empty temporary folder in Finder. Drag those copies back into the window and check the count and position. Repeat after resizing. Press Escape during another drag to check cancellation. Close the window when done. The fixture deletes its source files on exit. Any copies you drag into another app belong to that destination.\n\nThe fixture displays counts and coordinates only. It does not open, copy or log incoming files. The automated tests use temporary fixtures, uniquely named pasteboards, synthetic senders and events confined to the test application. They exercise real AppKit windows, URL writers, drag items, callbacks and object lifetimes. They do not automate Finder or perform a desktop drag.\n\n## Add to an application\n\nAdd the following dependency to your `package.blood`. A full commit can be pinned with `rev` in place of `tag`. Run `blood pkg lock` and commit your application's `package.lock`.\n\n```blood\ndeps: [\n    Dep {\n        name: \"macdrop\"\n        source: .Git { url: \"https://github.com/Seyamalam/blood-macdrop.git\", tag: \"v0.1.0\" }\n        allow_ffi: true\n        allow_callbacks: [\n            \"macdrop_enter\", \"macdrop_first_mouse\", \"macdrop_guard\", \"macdrop_mask\",\n            \"macdrop_perform\", \"macdrop_pointer\", \"macdrop_prepare\"\n        ]\n    }\n    Dep {\n        name: \"ui\"\n        source: .Blood\n        allow_ffi: true\n        allow_callbacks: [\"blood_ui_live_relayout_cb\"]\n    }\n    Dep { name: \"ui.app\", source: .Blood, allow_ffi: true }\n]\n```\n\nKeep `ui` as a direct dependency. It supplies Blood’s native macOS host bridge. Include `ui.app` when using its runner. Each dependency needs only one entry. A local workspace member omits `allow_callbacks` for `macdrop`, as shown in [fixture/package.blood](fixture/package.blood). External Git dependencies require the seven callback grants above. Test-only callbacks stay out of the consumer binary.\n\nProvide `macdrop.Native` alongside `ui.WindowHost` in the program entry point. Functions using the bridge declare `needs { macdrop.Native }`. The consumer needs no native declarations or unsafe blocks. Granting FFI authorizes native code execution. Review the library and its pinned dependencies before granting it.\n\n## Use a window\n\nCall all four functions on the main thread. For a `ui.Window`, pass `window.host_handle()`. For a `ui.app.Runner`, use `runner.window_handle(id)` once the first `runner.next` has created the window. The [complete fixture](fixture/main.blood) demonstrates both directions with a runner.\n\n```blood\nprovide { ui.WindowHost, macdrop.Native } {\n    let window = ui.Window.open(640.0, 420.0, \"Files\", .Dark, .Standard {})\n    defer window.close()\n    let host = window.host_handle()\n    if macdrop.attach(host) {\n        defer macdrop.detach(host)\n        // Run the window loop here. Drain take(host) after each poll.\n    }\n}\n```\n\n| Call | Result |\n| --- | --- |\n| `attach(host: u64) -> bool` | Installs one transparent drop view for this window. Repeated calls preserve pending drops. Returns false on unsupported or closed hosts. |\n| `take(host: u64) -> Option<FileDrop>` | Removes the oldest accepted batch. Returns `.None` when the queue is empty or the host is unavailable. |\n| `begin(host: u64, paths: [str]) -> bool` | Starts a native drag during an active left-button drag on the same attached window. True means AppKit started a session. The destination may later refuse it or the user may cancel. |\n| `detach(host: u64)` | Unregisters the child view, clears pending drops and releases retained gesture state. Repeated calls are safe. |\n\n`FileDrop` has public fields `paths: Vec<str>`, `x: f64` and `y: f64`. Paths are owned UTF-8 strings. Coordinates are AppKit points relative to the top left of Blood’s Metal view. Divide by any custom Blood UI scale to obtain logical coordinates. Retina backing scale does not enter this conversion.\n\nFor a runner, call `runner.wake_now()` before the first turn so the host can be attached promptly. Drain the queue after each turn and call `runner.invalidate(id)` if your state changed. The first pending batch posts an application-local wake event. Reattach when the host handle changes. Detach before closing when practical.\n\nCall `begin` from a drag move after your app’s threshold and handoff decision. Keep internal gestures in the app. Clear the app's drag state immediately on success since AppKit may consume mouse-up. The fixture also releases its `on_drag` capture with a local Blood inbox event. Keep the source files available for the drag. There is no completion notification or authorization to delete the originals.\n\n## Transfer policy\n\nCross-application and cross-window transfers use copy operations carrying `public.file-url`. A local sender must come from a separate window attached with `macdrop`. Same-window gestures stay in the app. A successful incoming callback means the entire batch was queued. The library never moves, copies, deletes or opens incoming documents. Treat paths as untrusted and check access, destination policy and conflicts in the application. This API does not grant sandbox entitlements or create persistent security bookmarks.\n\nThe whole batch must contain 1–512 absolute paths, at most 4,096 UTF-8 bytes each and 1 MiB combined. Each window holds up to 16 batches in arrival order. Extra drops are refused while full. Unsupported items, remote authorities, ambiguous URL encodings, embedded NULs, file promises without file URLs and move-only offers are rejected. Attached sheets block transfers.\n\n## Compatibility and testing\n\nThe bridge uses the [Blood 0.0.30 macOS host hook](https://github.com/anomalyco/blood/blob/v0.0.30/pkg/ui/mac/ui_abi.h) and checks for a titled window with a flipped Metal view. Panels, overlays and headless hosts are unsupported. Recheck this layout and the Darwin interop ABI before changing compiler versions.\n\nThe package registers its own process-lifetime `NSView` subclass. Individual views, pending batches and mouse events are owned by the attached window or an active drag session. Blood keeps its original delegate and responder. There are no framework method replacements, global event monitors or general-clipboard accesses. AppKit supplies the [dragging destination callbacks](https://developer.apple.com/documentation/appkit/nsdraggingdestination) and [drag sessions](https://developer.apple.com/documentation/appkit/nsview/begindraggingsession%28with%3Aevent%3Asource%3A%29).\n\n```sh\nblood --frozen lint\nblood --frozen test --engine native --release\nblood --frozen test --engine native --guard\nblood --frozen test --engine native --asan\nblood --frozen test --engine native --ubsan\n```\n\nOne pointer test briefly opens a visible window to check normal event delivery. On some macOS versions the synthetic same-process file URL pasteboard tests emit a sandbox extension diagnostic with `--show-output`. The tests verify decoded paths and fixture survival explicitly. Use the interactive runner to verify actual desktop handoff on your target system.\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "seyamalam/blood-macdrop/fixture",
+    "seyamalam/blood-vessel"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

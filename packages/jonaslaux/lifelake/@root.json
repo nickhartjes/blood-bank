@@ -1,0 +1,93 @@
+{
+  "key": "jonaslaux/lifelake",
+  "owner": "JonasLaux",
+  "repo": "lifelake",
+  "path": "",
+  "repo_id": 1520725051,
+  "first_party": false,
+  "name": "lifelake",
+  "version": "0.2.0",
+  "toolchain": "0.0.28",
+  "caps": null,
+  "entry": "lifelake.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp.stdio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.awslc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "A local MCP gateway for personal data. Agents call your connectors on demand. No database, background sync or response cache.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "d31e8800a70166b0550c63b560d5a669ab4626a9",
+  "latest_commit": 1798834298,
+  "versions": [],
+  "license": null,
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# LifeLake\n\nLifeLake is a self-hosted MCP gateway for one person. Connect your accounts once, then give your agents a single endpoint.\n\nWhen your agent calls `hevy.list_workouts`, LifeLake starts the Hevy connector. The connector fetches one page from Hevy and returns it to the agent. Ask again and you get a fresh request. If Hevy is offline, you get an error.\n\nLifeLake keeps connection settings and encrypted credentials. It has no database, response cache or background sync.\n\n![LifeLake showing the Hevy connector and its two MCP tools](docs/admin.png)\n\n## Run with Docker\n\nRun these commands from a checkout with Docker Compose and OpenSSL installed.\n\n```sh\n./setup.sh\ndocker compose up -d --build\n```\n\nOpen [the admin](http://127.0.0.1:7463) and paste `LIFELAKE_ADMIN_TOKEN` from your local `.env`. Choose **Add source → Bluesky → Connect** for a test without an account. Open `bluesky.get_profile` and run it with `{\"actor\":\"bsky.app\"}`.\n\nAfter connecting a source, choose **Streamable HTTP** in your agent and enter `http://127.0.0.1:7463/mcp`. Set the `Authorization` header to `Bearer <LIFELAKE_MCP_TOKEN>` using the separate MCP token from `.env`. Never give the agent the admin token or master key. All agents using that MCP token can read every connected source.\n\n### Run on a remote server\n\nCompose publishes the port on the server's loopback interface. For a private setup, run this on your laptop and keep it open while using the local addresses above.\n\n```sh\nssh -N -L 127.0.0.1:7463:127.0.0.1:7463 user@your-server\n```\n\nFor a domain, set `LIFELAKE_ORIGIN=https://life.example.com` in `.env` and proxy that HTTPS origin to `127.0.0.1:7463` on the server. Preserve the original Host and Authorization headers. Keep the admin behind your private network when possible. Disable request logging for callback query strings, sensitive headers and bodies. Use `https://life.example.com/mcp` for the agent. After changing `.env`, run `docker compose up -d`.\n\n### Connect accounts\n\nIn **Add source**, choose a connector. For OAuth, register an app with the provider and copy the exact callback URL shown into its settings. Paste the client ID and, when requested, the client secret into LifeLake. Click **Sign in**. LifeLake saves the app credentials in the encrypted vault with that source after sign-in succeeds. No restart is needed.\n\nIf you already set app credentials in `.env`, **Sign in with the server app** keeps using them. Choose **Sign in with another app** to paste separate credentials for this source. Leave existing variables in place for connections that still use them to renew access.\n\n| Connector | One-time setup |\n| --- | --- |\n| [X](https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code) | Create a Native App with PKCE and paste its client ID. LifeLake requests posts, users, bookmarks and offline access. [API reads cost money](https://docs.x.com/x-api/getting-started/pricing). |\n| [Withings](https://developer.withings.com/developer-guide/v3/integration-guide/public-health-data-api/get-access/oauth-web-flow/) | Paste the client ID and secret for measurements. |\n| [YNAB](https://api.ynab.com/#oauth-applications) | Paste the client ID and secret. LifeLake asks for read-only access. |\n| [Hevy](https://developers.hevy.com/authentication) | Use your personal API key or choose OAuth and paste the client ID and secret. Check [Hevy's integration terms](https://developers.hevy.com/terms). |\n| [Garmin](https://developer.garmin.com/gc-developer-program/personal/personal-faq/) | Enter your Garmin Connect Personal API key. LifeLake exchanges it for short-lived access tokens until the key expires. |\n| [Bluesky](https://bsky.network/docs/api-directory/) | Public reads need no credentials. |\n\nLifeLake renews expiring tokens on the next tool call. **Disconnect** deletes the local connection. Revoke the grant in your provider account too if you want to end access there.\n\n### When a call fails\n\nThe admin and the agent see the same explanation. For example, when X reports an empty API credit balance, LifeLake returns this message.\n\n```text\nx.list_posts failed. HTTP 402 Payment Required (credits-depleted). The provider's API credit balance is empty.\n```\n\nFor admin and HTTP MCP calls, run `docker compose logs --tail 50 lifelake`. For stdio, check the MCP client's captured stderr. Failed calls log the tool name and a short diagnosis. LifeLake keeps arguments, results, provider response bodies and credentials out of these logs.\n\n### What survives a restart\n\n- The Docker volume at `/data` holds `lifelake.json.vault`, an authenticated, encrypted file with source names and credentials. Keep the volume and the separate `LIFELAKE_MASTER_KEY` in `.env`. If you lose that key you must reconnect your accounts.\n- The admin token stays in the current browser tab's session storage. Provider tokens stay on the server. Tool arguments and results are never archived by LifeLake.\n- The server can enable only installed connectors. Install code you trust, since a connector runs with the server's OS permissions. For your own connector, see the [connector guide](connectors/README.md#write-a-connector).\n\n## Connectors\n\n| Connector | What your agent can read | Manual setup variable |\n| --- | --- | --- |\n| [Bluesky](connectors/bluesky/) | Public profiles and author feeds | None |\n| [Garmin](connectors/garmin/) | Activities, individual activity details and daily summaries | [`GARMIN_ACCESS_TOKEN`](https://developer.garmin.com/gc-developer-program/personal/personal-faq/) |\n| [Hevy](connectors/hevy/) | Workout history and individual workouts | [`HEVY_API_KEY`](https://developers.hevy.com/authentication) |\n| [Withings](connectors/withings/) | Measurements over a time range | [`WITHINGS_ACCESS_TOKEN`](https://developer.withings.com/api-reference/) |\n| [X](connectors/x/) | Profile, posts, mentions, home timeline and bookmarks | [`X_ACCESS_TOKEN`](connectors/README.md#connect-x) |\n| [YNAB](connectors/ynab/) | Plans and their accounts | [`YNAB_ACCESS_TOKEN`](https://api.ynab.com/) |\n\nEach folder is an independent Blood package. Docker builds them all. Only sources you enable become available to agents.\n\n## Run locally with stdio\n\nInstall [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). From the repository root, build the gateway, the browser admin and Bluesky.\n\n```sh\nblood build -o lifelake\nblood build lifelake.admin.main -o lifelake-admin\n(cd connectors/bluesky && blood build -o bluesky)\n./lifelake-admin\n```\n\n1. Open the private link printed in your terminal.\n2. Choose **Add source → Bluesky**. Review the prefilled settings and save.\n3. Open **bluesky.get_profile**, enter `{\"actor\":\"bsky.app\"}` and click **Run tool**.\n\nTo paste credentials in the local admin, supply the same `LIFELAKE_MASTER_KEY` to both the admin and the stdio gateway and use the same config path. Without a master key the local admin keeps its executable and environment variable editor. It saves variable names only. You can close it after setup.\n\n### Connect a stdio agent\n\nRegister the absolute path to `lifelake` as a stdio MCP server. For clients that use `mcpServers`, the entry looks like this.\n\n```json\n{\n  \"mcpServers\": {\n    \"lifelake\": { \"command\": \"/absolute/path/to/lifelake\" }\n  }\n}\n```\n\nTry asking *“What did bsky.app post most recently?”* LifeLake reads the tool definitions at startup and only runs an executable when someone calls one of its tools. Restart your MCP session after changing sources or tool definitions.\n\n### Add a source manually\n\nBuild the connector you want. For example, to add Hevy, run this from the repository root.\n\n```sh\n(cd connectors/hevy && blood build -o hevy)\n```\n\nSet `HEVY_API_KEY` in the environment your MCP client gives LifeLake. To try the tools in the admin, start it with that variable set too. The form takes variable names only.\n\nChoose **Add source → Hevy** or edit `lifelake.json` beside the binary. Paths resolve relative to the config file. Set `LIFELAKE_CONFIG` in both programs to use another file.\n\n```json\n{\n  \"sources\": {\n    \"bluesky\": { \"command\": \"./connectors/bluesky/bluesky\" },\n    \"hevy\": { \"command\": \"./connectors/hevy/hevy\", \"env\": [\"HEVY_API_KEY\"] }\n  }\n}\n```\n\nYour [Garmin Personal API key](https://developer.garmin.com/gc-developer-program/personal/personal-faq/) must first be exchanged for an access token. Garmin and Withings expect current access tokens. For manually supplied tokens you handle renewal.\n\nSee the [connector guide](connectors/README.md) for all tool names, example arguments and the interface for your own executable.\n\n## What has access\n\n- Only install trusted, read-only connectors. They run with your OS permissions. Every connected agent can call every configured tool.\n- LifeLake never writes tool arguments or results to disk. Your MCP client, connectors and providers may keep their own history.\n- The native admin defaults to `127.0.0.1:7463`. Keep the launch link private because it allows local programs to be configured and run.\n\n## Upgrading\n\nIf you used Hevy under `examples/`, rebuild it under `connectors/` and change its executable path to `./connectors/hevy/hevy`.\n\nIf you used the archive version, rebuild both binaries and replace JSON Lines exporters with live tools. LifeLake ignores the old `refresh_seconds` setting and leaves any existing `.lifelake/records.sqlite` untouched.\n\n## Tests\n\n```sh\nblood check && blood test && blood lint\nfor dir in connectors/*/; do\n  (cd \"$dir\" && blood check && blood test && blood lint) || break\ndone\n```\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,111 @@
+{
+  "key": "dairus01/supablood",
+  "owner": "Dairus01",
+  "repo": "supablood",
+  "path": "",
+  "repo_id": 1520902046,
+  "first_party": false,
+  "name": "supablood",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "supablood.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "jwt",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "crypto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Supabase APIs in one small file. No Docker, no Postgres. supabase-js works after changing 1 line. Written in Blood. Work in progress.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "283f4e89b0b40c16e9e2115f2316ba80f875ae32",
+  "latest_commit": 1798889646,
+  "versions": [
+    "v0.2.0",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n# 🩸 Supablood\n\n**The Supabase APIs in one small file. No Docker. No Postgres.**\n\nKeep `supabase-js`. Change 1 line. Written in [Blood](https://blood-lang.org).\n\n</div>\n\n> [!WARNING]\n> **Early work in progress.** REST, email login, row level security, realtime, file storage and a dashboard work today and are tested with the real `supabase-js` on every push. Blood itself is pre alpha and its crypto is not audited. Do not use this for real user data.\n\n## The idea\n\nSelf hosting Supabase means a Docker Compose file with many containers and gigabytes of memory.\nSupablood answers the same HTTP APIs from one program and one SQLite file (using `bsqlite`, the SQLite written in Blood), so an app built with `supabase-js` can point at it by changing the URL.\n\n```diff\n-const supabase = createClient(\"https://xyz.supabase.co\", \"<your Supabase anon key>\")\n+const supabase = createClient(\"http://localhost:54321\", \"<anon key Supablood prints>\")\n```\n\n## Quickstart\n\n```sh\ncurl -fsSL https://raw.githubusercontent.com/Dairus01/supablood/main/install.sh | sh\n./supablood\n```\n\nOn first start it creates `supablood.db`, runs `schema.sql` if one is in the folder, then prints the URL, an `anon` key and a `service_role` key. Open `http://localhost:54321/dashboard` to see your tables, users and files. Create your tables in `schema.sql` (see [examples/schema.sql](examples/schema.sql)) and your access rules in `policies.toml` (see below).\n\n## Row level security\n\nRules live in `policies.toml`, next to `supablood.db`. Each rule is a SQL expression, and `auth.uid()` is the logged in user's id, or NULL when nobody is logged in:\n\n```toml\n# Each user sees and changes only their own todos.\n[todos]\nselect = \"user_id = auth.uid()\"\ninsert = \"user_id = auth.uid()\"\nupdate = \"user_id = auth.uid()\"\ndelete = \"user_id = auth.uid()\"\n\n# Anyone can read notes, only logged in users can write them.\n[notes]\nselect = \"true\"\ninsert = \"auth.role() = 'authenticated'\"\n```\n\n- A table or action with no rule is denied, like a Supabase table with row level security on and no policy.\n- `all` covers every action that has no rule of its own.\n- An insert or update that would leave a row breaking the rule, as it is stored, is undone and fails with error `42501`, and an upsert cannot overwrite a row the caller may not update.\n- The `service_role` key skips every rule. Keep it on your server.\n- Columns left out of an insert count as NULL when the rule is checked, so send the owner column yourself (for example `user_id`).\n\n## Related tables\n\nForeign keys in `schema.sql` link tables, so one call can fetch rows with what belongs to them:\n\n```js\nawait supabase.from(\"posts\").select(\"title, author:authors(name), comments(body), tags(name)\");\nawait supabase.from(\"posts\").select(\"*, comments!inner(body)\").eq(\"comments.body\", \"hello\");\nawait supabase.from(\"posts\").select(\"*\").or(\"title.eq.first,author_id.is.null\");\n```\n\nEach table's own `select` rule applies inside the answer too. When two foreign keys link the same tables, name the column: `people!author_id(name)`.\n\n## Login limits\n\nToo many tries get status `429` with a `Retry-After` header:\n\n- 10 wrong passwords for one account from one visitor in 15 minutes, or 50 from everywhere.\n- 30 logins and sign ups from one address in 5 minutes.\n\nSupablood only listens on `127.0.0.1`, so it learns a visitor's address from the `X-Forwarded-For` header of your reverse proxy. Make sure the proxy sets it (in nginx: `proxy_set_header X-Forwarded-For $remote_addr;`). Without it the second limit is off, and all visitors share the 10 tries for an account.\n\n## Realtime\n\nSubscribe the normal supabase-js way. Open the page in two tabs and a change in one shows up in the other:\n\n```js\nsupabase\n  .channel(\"todos\")\n  .on(\"postgres_changes\", { event: \"*\", schema: \"public\", table: \"todos\" }, (p) => console.log(p))\n  .subscribe();\n```\n\n- Every table in `schema.sql` sends insert, update and delete events. SQLite triggers record each change, and the server sends it within a few milliseconds.\n- Each subscriber only gets inserted and updated rows their `select` rule lets them see, the same rule REST uses. Delete events go to everyone who has a `select` rule for the table, with only the `id`, like Supabase.\n- `filter: \"column=eq.value\"` works, and so do `neq`, `gt`, `gte`, `lt` and `lte`.\n- Like Supabase's default, `old` on an update or delete holds only the `id`.\n\nBroadcast and presence work too, for chat, cursors and who is online. A normal channel is open to everyone with the `anon` key. A private one (`config: { private: true }`) follows a `[realtime_messages]` section in `policies.toml`, where `select` means receive and `insert` means send:\n\n```toml\n[realtime_messages]\nselect = \"auth.uid() IS NOT NULL\"\ninsert = \"topic = 'user-' || auth.uid()\"\n```\n\n## Storage\n\nFiles live inside `supablood.db`, so your whole backend is still two files. Buckets are made with the `service_role` key, and files use the normal supabase-js calls:\n\n```js\nawait supabase.storage.from(\"avatars\").upload(`${user.id}/me.png`, file);\nconst { data } = await supabase.storage.from(\"avatars\").download(`${user.id}/me.png`);\n```\n\n- Who may read and write files comes from a `[storage_objects]` section in `policies.toml`, with the columns `id`, `bucket_id`, `name` and `owner`. The example lets each user use a folder named after their user id.\n- A public bucket serves files at `/storage/v1/object/public/<bucket>/<path>` with no key, so `getPublicUrl` works.\n- `createSignedUrl` and `createSignedUploadUrl` make links that work without a key, for one file, until they expire.\n- HTML, SVG and XML files are sent in a sandbox, so a file someone uploads cannot run scripts as your site.\n- Bucket size limits and allowed file types are checked. Uploads can be up to 50 MB.\n\n## Dashboard\n\n`/dashboard` asks for the `service_role` key, keeps it in that browser tab only, and then lets you browse, filter, add, edit and delete rows, users and files. It uses the same APIs as your app.\n\n## What is being built\n\n- [x] REST, PostgREST style: `select`, `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`, `ilike`, `in`, `is`, `not`, `or`, `order`, `limit`, `offset`, `range`, `single`, `maybeSingle`, `count: 'exact'`, insert one or many, update, delete, upsert, related tables, renamed columns, JSON paths\n- [x] Auth, GoTrue style: sign up, password login, refresh token, get and update user, log out of one or all sessions, `auth.admin` user calls, with JWTs shaped like Supabase's and Argon2id password hashes\n- [x] `anon` and `service_role` keys\n- [x] Row level security from `policies.toml`, using `auth.uid()` and `auth.role()`\n- [x] Realtime: `postgres_changes` over WebSocket, on the same port, with row level security and `eq` style filters, broadcast, presence and private channels\n- [x] Storage: buckets, upload, download, update, move, copy, list and remove files, signed URLs, public buckets, with access rules from `policies.toml`\n- [x] A dashboard for tables, users and files\n\nEvery supabase-js call and whether it works is tracked in [docs/compat.md](docs/compat.md). A feature is only ticked when the real `supabase-js` test in [tests/compat](tests/compat) passes.\n\n## Not planned for now\n\nPostgres wire protocol, SQL functions and RPC, edge functions, sending email, OAuth and magic link logins, full Postgres SQL.\n\n## Size\n\nThe Linux x86-64 binary built by CI is about 6 MB, and that is the whole server: HTTP, WebSocket realtime, file storage, the dashboard, SQLite, JWTs, password hashing and row level security, with nothing else to install.\n\n## Benchmarks\n\nOn a 2017 laptop: 78 ms from start to first answer, 8.6 MB of memory when idle, about 4,200 single row reads and 890 inserts per second with access rules on. Details, and the script to measure your own machine, are in [bench/README.md](bench/README.md). There is no comparison with Supabase self hosted yet.\n\n## Good to know\n\n- After a power cut the last few writes can be missing, because Supablood does not wait for the disk on every write. Stopping or restarting the program loses nothing.\n- Add an index in `schema.sql` for foreign keys you fetch related rows by, such as `CREATE INDEX IF NOT EXISTS comments_post ON comments(post_id);`.\n\n## Build from source\n\nYou need Blood on Linux (x86-64 or arm64) or macOS on Apple Silicon. Blood on Windows is experimental, so on Windows use WSL2 with Ubuntu.\n\n```sh\ncurl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.30/tools/install/install.sh && sh install.sh --version 0.0.30\nexport PATH=\"$HOME/.blood/bin:$PATH\"\ngit clone https://github.com/Dairus01/supablood && cd supablood\nblood pkg lock\nblood test\nblood build -o supablood\ncp examples/schema.sql schema.sql\ncp examples/policies.toml policies.toml\n./supablood\n```\n\nThen run the supabase-js tests against it:\n\n```sh\ncd tests/compat && npm install\nSUPABLOOD_ANON_KEY=<the anon key it printed> SUPABLOOD_SERVICE_KEY=<the service_role key it printed> npm test\n```\n\n## Not affiliated with Supabase\n\nSupablood is an unofficial project that aims to be compatible with the Supabase HTTP APIs. Supabase is a trademark of Supabase, Inc.\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

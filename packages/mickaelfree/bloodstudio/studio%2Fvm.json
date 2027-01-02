@@ -1,0 +1,98 @@
+{
+  "key": "mickaelfree/bloodstudio/studio/vm",
+  "owner": "mickaelfree",
+  "repo": "BloodStudio",
+  "path": "studio/vm",
+  "repo_id": 1517362848,
+  "first_party": false,
+  "name": "vm",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Stdio",
+    "Fs",
+    "Process",
+    "Clock",
+    "Scheduler"
+  ],
+  "entry": "vm.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "convert",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "proof",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Stdio",
+        "Fs",
+        "Process",
+        "Clock",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sim",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Build Roblox games with AI agents. Give each agent a separate Rojo project, edit Luau through MCP or the CLI, and verify RBXL builds. Includes Jump Lab and reproducible RAM and throughput benchmarks. An experimental port of Rustudio to Blood.",
+  "topics": [
+    "benchmark",
+    "blood-lang",
+    "game-development",
+    "gtk4",
+    "linux",
+    "luau",
+    "roblox",
+    "rojo",
+    "rustudio",
+    "scene-editor",
+    "ai-agents",
+    "mcp-server"
+  ],
+  "default_branch": "main",
+  "latest_sha": "8e044bf58c0e91a2fc74c6bbc0f5dd6161f8e357",
+  "latest_commit": 1798880334,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "studio/vm/README.md",
+  "readme": "# vm : la machine Luau de `studio play`, en Blood\n\n`build/bloodstudio-vm` lit la même entrée que `build/bloodstudio-luau` et rend la même sortie, avec les mêmes codes de fin.\n\n```sh\nbash tools/build-tools.sh vm\nbuild/bloodstudio-vm --game < programme.luau          # une partie entière\nbuild/bloodstudio-vm --check < programme.luau         # lit sans jouer\nbuild/bloodstudio-vm --live --game < ordres           # le jeu reste en mémoire\nbuild/bloodstudio-vm --count COMPTE --game < programme.luau   # et ce que coûte chaque fonction\nbuild/bloodstudio-vm --costs COMPTE [COMBIEN]         # lire ce compte\nbuild/bloodstudio-vm --costs AVANT APRES [COMBIEN]    # ce qui a changé, la plus grosse hausse d'abord\n```\n\n## Le chemin d'un programme\n\n| Fichier | Rôle |\n| --- | --- |\n| `main` | protocole, limites, ouverture des bibliothèques |\n| `resolve`, `compile` | arbre de `studio/convert` → instructions de 8 octets |\n| `words` | mêmes mots que l'officielle pour une erreur de lecture |\n| `run`, `call`, `meta`, `error` | exécution, appels, métatables, erreurs et `pcall` |\n| `value`, `table`, `number`, `gc` | valeurs, tables (même ordre de parcours), nombres écrits et lus, mémoire |\n| `lib*` | bibliothèques ; `libm` : les maths du système |\n| `meter`, `costs` | `--count` : compter ; `--costs` : lire et comparer |\n| `halt` | `--halts` : s'arrêter dans un script, regarder, changer une valeur |\n\nDans `run`, chaque `break` range d'abord `pc` : sinon la même instruction recommence sans fin.\n\nDans `run`, trois choses tiennent la vitesse. Un appel, un retour et une métaméthode changent de fonction sans sortir de la boucle. Une instruction ne lit que ses propres champs. Une case de table fait 32 octets et une table 64, pour tenir dans les lignes du cache. Les moments où la mémoire est ramassée ne doivent pas bouger : les numéros des objets, donc `table: 0x…`, en dépendent. C'est pourquoi `weight` compte toujours 40 octets par case.\n\nUne fonction de la bibliothèque gardée dans une variable (`local rawType = type`) passe par le même chemin court que `type` écrit tel quel : c'est ce qui a le plus compté pour les jeux.\n\nEssayé et laissé : réunir `x * y + z` en une instruction, sortir tous les cas rares dans une fonction, copier les nombres en deux parties, suivre la chaîne d'une table hors de la boucle, `--opt 3`. Rien de mesurable, ou plus lent.\n\n## Le profil\n\n`bash tools/build-tools.sh vm` construit avec `vm.profdata`, gardé dans le dépôt : les chemins que prennent toutes les parties des onze jeux de `tests/game`. La même source donne le même programme, dans n'importe quel dossier. Cela coûte 2 s de plus, sans rien installer. Un compilateur qui ne lit pas le profil (il est fait pour Clang 18) construit sans, et le dit.\n\nUne fonction changée depuis est construite sans lui, donc plus lente. `blood test vm -k profile` échoue quand c'est la boucle de `run`. Le refaire prend une demi-minute, avec `make game-tools` fait et le paquet `libclang-rt-18-dev` :\n\n```sh\ncd studio && BLOODSTUDIO_PROFILE=write blood test vm -k profile --show-output\n```\n\nRefait, le fichier change un peu : la machine regarde l'horloge pendant qu'elle compte. Essayé et laissé : `--lto thin`, avec ou sans profil, et `--opt 3` avec profil, pas plus rapides ; apprendre aussi sur les kits, rien de sûr.\n\n## La machine du studio\n\n`STUDIO_LUAU=officielle` rend l'ancienne aux commandes du studio, une fois `studio/vm/bascule` passé. Ce petit programme ne récrit que le choix de la machine, dans dix fichiers, quoi qu'on ait changé autour. Si un seul n'a plus la forme attendue, il n'écrit rien. À supprimer une fois la bascule faite :\n\n```sh\ncd studio/vm/bascule && blood run bascule.main -- ../../.. --write\n```\n\n## Combien coûte un script\n\n`--count` compte les instructions, jamais le temps : deux fois la même partie donnent le même fichier, octet pour octet, sur tous les ordinateurs. La réponse de la partie ne change pas. Sans `--count`, aucune instruction n'est ajoutée.\n\nLe fichier est du texte, des champs entre des tabulations : le nombre d'images, la limite supposée d'un téléphone (`telephone`), puis `jeu`, les `script`, les `fonction`, le `moteur` (le simulateur) et la `machine` (chaque sorte d'instruction). Les champs d'une ligne :\n\n`sorte, script, fonction, ligne, appels, propre, appelées, simulateur, démarrage, image la plus lourde, son numéro, image du milieu, images actives, ligne la plus lourde, son nombre`\n\n- **propre** : ce que la fonction fait elle-même. **appelées** : les fonctions du jeu qu'elle appelle. **simulateur** : le moteur de Roblox écrit en Luau ici ; dans Roblox c'est du C++, ce nombre ne dit donc rien du vrai jeu.\n- Une image dure un trentième de seconde de la partie. Son coût est propre + appelées. Le démarrage (avant la première image, et elle) est à part. L'image du milieu est prise parmi celles où la fonction travaille.\n- Une fonction lancée par `task.spawn` ou un signal est comptée seule, pas chez celle qui la lance.\n- Le compteur de tours que `studio/sim` met dans chaque boucle d'un script, pour arrêter celle qui n'a pas de fin, n'est pas compté au jeu : Roblox n'en a pas.\n- Un appel de la bibliothèque (`table.sort`, `string.rep`) compte pour une instruction, même s'il est long.\n- Une partie que l'horloge arrête, ou un jeu en mémoire qui échoue, n'a pas de compte : le fichier est vide.\n- Les noms viennent du Luau : `M.run`, `dehors > dedans`, `x:Connect(…)`. Une comparaison suit le script et le nom, pas la ligne. Comparer deux comptes de la même version de la machine : changer `COUNT_HEAD` quand le compilateur change.\n\n### La limite d'un téléphone est une supposition\n\nMesuré le 1er janvier 2027 sur un cœur de serveur : l'officielle fait 187 millions de ces instructions par seconde sur 24 parties de `kits/tests` (de 159 à 242), 167 sur CoinRush et ArenaQuest. Supposé, jamais mesuré : un téléphone va cinq fois moins vite, et les scripts ont 3 ms par image de Roblox, donc 6 ms pour une image d'ici. Cela fait 200 000 instructions. À refaire le jour où un vrai téléphone est mesuré.\n\nÀ ce compte, ArenaQuest joué par le robot fait 1 200 instructions dans l'image du milieu et 58 000 au pire ; la plus lourde des 268 parties de `kits/tests`, 348 000 une seule fois : un à-coup, pas un jeu lourd.\n\n## S'arrêter\n\n`studio arret` ([`arret/README.md`](arret/README.md)) est la commande. Dessous, `--live --game --halts` comprend en plus des lignes `halt<TAB>ORDRE…`, entre deux pas ou pendant un arrêt ; chacune rend des lignes, puis un point.\n\n| Ordre | Réponse |\n| --- | --- |\n| `spot LIGNE PASSAGES CONDITION` | `spot N LIGNE` : la première instruction à partir de là, dans le même script |\n| `drop N`, `clear`, `errors 0\\|1`, `first` | rien ; `first` : à la prochaine instruction |\n| `go`, `over`, `in`, `out`, `end` | la suite du pas, ou un nouvel arrêt |\n| `vars`, `look N`, `open REF DEPUIS`, `eval EXPR`, `set NOM EXPR`, `waits`, `where` | pendant un arrêt |\n| `lines`, `hits`, `spots`, `scripts`, `memory`, `costs`, `watch NOM`, `wrote`, `call MOT VALEUR` | toujours ; `costs` avec `--count` |\n\nUn arrêt, au milieu de la réponse d'un pas : `halt POURQUOI LIGNE N MOTS`, puis `frame N LIGNE NOM` pour chaque appel, et `from LIGNE` pour les fils qui l'ont lancé. Les lignes sont celles du programme entier ; une condition est en Luau. Les fonctions appelées pendant un arrêt ne s'arrêtent pas et ne comptent pas.\n\nAvec `--count`, rien n'est posé dans le programme : on compte le jeu tel qu'il est, sans pouvoir l'arrêter.\n\n## Ce qu'elle lit\n\nTout le Luau de la version officielle retenue ici : `@native` et les autres attributs, `const`, `type function`, `f<<T>>()`, mille niveaux l'un dans l'autre, 24 Mio. `convert.read_luau_to_run` lit pour jouer ; `convert.read_luau` lit pour convertir, et refuse encore ces écritures avec leur ligne : le script reste alors en Luau, et se joue.\n\nUn octet qui n'est pas en UTF-8 se lit, dans un texte comme dans un commentaire ; l'officielle refuse alors tout le programme. Un octet zéro est refusé avec sa ligne.\n\nNe sont pas lus, comme dans l'officielle : `export local`, `export function`, `if local`, `class` et `5i`, encore à l'essai chez Luau.\n\n## Un script sans fin\n\nIl s'arrête après un nombre d'instructions, et non après un temps : le même programme s'arrête au même endroit sur un ordinateur libre ou occupé. Une « seconde » vaut 400 millions d'instructions, le plus que cette machine fasse en une vraie seconde au repos ; une boucle lourde tourne donc plus longtemps, jusqu'à 10 s pour trois secondes. Dans une partie ouverte : 20 pour lire le jeu, 10 pour le premier pas, 3 pour les autres ; et 10 dans une même coroutine qui ne rend pas la main. Code 124, puis l'endroit ; dans un jeu, c'est le script et sa ligne :\n\n```\nLuau: time limit exceeded\nServerScriptService/Main:121: this code runs for too long without task.wait, the play is stopped\n```\n\nUn appel long de la bibliothèque (`table.concat` d'une grande table, motif qui recule sans fin) compte pour ce qu'il lit. Ce qui échapperait au compte est arrêté par l'horloge, à vingt fois la limite.\n\n## Écarts connus\n\n- Certains messages d'erreur de lecture ont d'autres mots ; le code de fin est le même. `const` changé plus haut qu'une autre erreur : c'est l'autre qui est dite.\n- L'adresse d'un objet (`table: 0x…`) est toujours la même ici, et change à chaque fois dans l'officielle. L'ordre d'une table dont les clés sont des objets aussi.\n- L'officielle compte le temps de processeur, qui grandit un peu sur un ordinateur occupé : un pas tout près de trois secondes peut passer ou non. Ici, jamais.\n- Les petits tampons des tables mortes attendent la table suivante : jusqu'à 100 Mio de plus dans le pire cas (ArenaQuest : 44 Mio au lieu de 33).\n- La limite de 640 Mio porte sur ce que le programme garde. Le processus peut en prendre le double, et le triple un instant quand une très grande table grandit ; l'officielle s'arrête à 640.\n- `math.random` sans graine donne toujours la même suite.\n\n## Les 58 fichiers de conformité de Luau\n\n`conformance_tests` joue `tests/conformance` de `luau-lang/luau` 0.745 (MIT), la version de l'officielle retenue ici, sur les deux machines. Ils ne sont pas dans ce dépôt : il les cherche dans `BLOODSTUDIO_CONFORMANCE` ou `~/.blood-studio/luau-conformance`, sinon il écrit `SKIPPED`.\n\nAu 1er janvier 2027, les 58 disent la même chose sur les deux machines. 51 sont joués : 3 871 instructions de premier niveau, 142 097 `assert`. Ces fichiers ont trouvé quatre fautes, corrigées ici : `a == a` n'appelait pas `__eq`, `\"\\u{D800}\"` était refusé, `\\z` en fin de ligne perdait les octets qui suivent, et la ligne d'une erreur après `end)()` était celle du début. `method_tests` les garde.\n\nVoulu différent de Luau seul, et pareil dans l'officielle de ce dépôt :\n\n- 7 fichiers ne se lisent pas : `classes`, `iflocal`, `whilelocal`, `integers`, `integers_regspill`, `native_integer_spills`, `jit_inliner`. Ils emploient `class`, `if local`, `while local` ou `5i`, encore à l'essai chez Luau et absents de Roblox.\n- 495 instructions sont retirées parce qu'elles s'arrêtent sur ce que les deux machines n'ont pas : `loadstring`, `getfenv`, `setfenv`, `os`, `debug`, `collectgarbage` et les fonctions du programme d'essai de Luau (`makelud`, `resumeerror`, `breakpoint`…). Un jeu d'ici n'en a pas besoin : `studio/sim` donne les siennes. Ce qui dépend d'une variable ainsi perdue échoue pareil sur les deux : 339 `assert`.\n- Les boucles de `gc` qui attendent un vrai `collectgarbage` sont retirées d'avance : elles ne finiraient pas.\n\n## Preuve\n\n`cd studio && blood test vm` compare les deux machines sur des programmes tirés au hasard avec graine, sur les jeux de `tests/sim`, sur chaque kit, sur les tricheurs de `kits/tests`, sur les jeux de `games/` et de `tests/game`, et sur `ux`, `robot`, `ui --film`, `vfx`, `note`, `balance --compare`, `film` et `replay`, images et films compris. Plus de graines : `blood test vm -k random --release --engine native --seeds 0:100`. Sans la machine officielle, ces tests écrivent `SKIPPED` : ce n'est pas une réussite. `syntax_tests` n'en a pas besoin.\n\nChaque côté est une copie du studio qui n'a qu'une machine, sous les deux noms : la comparaison tient quelle que soit celle que le studio prend d'abord, et l'épreuve vérifie qui répond. Seul `--count`, que l'officielle n'a pas, vient d'ici des deux côtés. Faute remise exprès, une multiplication fausse d'un millionième : les témoins tombent, `vfx` compris, que les anciens laissaient passer une fois la bascule faite. `note`, `robot` et `ux` disent peu de chose d'une partie : il leur faut une faute de 5 %.\n\nLes deux temps s'affichent avec `--show-output`. Au 1er janvier 2027, la plus longue partie de 18 jeux de `kits/tests`, que le profil n'a pas vus, un seul cœur, temps de processeur, le meilleur de cinq essais (de deux pour les quatre plus longues) :\n\n| | 14 parties | 4 longues | En tout |\n| --- | --- | --- | --- |\n| Officielle | 3,26 s | 7,25 s | |\n| Sans profil | 3,51 s | 7,78 s | 7,4 % de plus |\n| Avec `--lto thin` | 3,48 s | pas mesuré | 6,6 % de plus sur les 14 |\n| Avec le profil, comme construite | 3,30 s | 7,20 s | autant |\n\nQuand d'autres programmes occupent les cœurs, l'écart mesuré avec le profil va de 1 à 6,5 %, et de 7 à 11 % sans lui. Sur les commandes entières, il se perd dans le bruit.\n\nDeux cents coroutines peuvent attendre l'une dans l'autre : dans la version de mise au point, `run` prend 28 Kio de pile à chaque fois, sur 8 Mio. L'agrandir arrête `blood test vm`.\n\n## `Raycast`\n\n`ray_tests` compare `workspace:Raycast` (`studio/sim/existing_classes.blood`) à un calcul qui regarde toutes les pièces, au bit près, pour le serveur et pour un joueur, pendant que le monde change.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

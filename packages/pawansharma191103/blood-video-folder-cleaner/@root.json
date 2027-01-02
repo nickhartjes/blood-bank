@@ -1,0 +1,41 @@
+{
+  "key": "pawansharma191103/blood-video-folder-cleaner",
+  "owner": "pawansharma191103",
+  "repo": "blood-video-folder-cleaner",
+  "path": "",
+  "repo_id": 1520786943,
+  "first_party": false,
+  "name": "blood_video_folder_cleaner",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_video_folder_cleaner.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Fast read-only duplicate finder for video folders, written in the Blood programming language. BLAKE3 hashing, JSON output, 284 KB native binary.",
+  "topics": [
+    "blake3",
+    "blood",
+    "cli",
+    "duplicate-finder",
+    "systems-programming"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d7068f4bedb6bae8840e269a0590eb9daa1310e8",
+  "latest_commit": 1798824068,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Blood Video Folder Cleaner\n\nA fast, **read-only** duplicate finder for video folders, written in\n[Blood](https://github.com/anomalyco/blood) — Anomaly's new agent-first\nprogramming language (public since 22 Dec 2026).\n\nPoint it at a folder full of renders, copies and previews and it tells you:\n\n- how many files there are and their total size,\n- the 10 largest files,\n- groups of exact duplicate files,\n- how much space you would get back by keeping one copy of each duplicate.\n\n**It never deletes anything.** It only reads and reports. You decide what\nto remove.\n\n## How it works (simple words)\n\n1. **Scan** — walk the folder and every subfolder, collecting each file's\n   path and size. Symlinks are skipped, never followed.\n2. **Group by size** — files can only be duplicates if their sizes match.\n   This is cheap, so most files are never read at all.\n3. **Hash the suspects** — only same-size files get a BLAKE3 hash of their\n   contents, read in 64 KB chunks so a 2 GB video never loads into memory.\n   Same size + same hash = exact duplicate. Same size but different content\n   is correctly *not* reported.\n4. **Report** — plain text for humans, or `--json` for scripts.\n\n## Build and run\n\nBlood version used: **0.0.30**. Native builds need Clang 16+.\n\n```bash\ncd blood-video-folder-cleaner\n\nblood check          # type/ownership check\nblood test           # 6 tests, incl. in-memory filesystem tests\nblood build -o blood-video-folder-cleaner\n\n./blood-video-folder-cleaner ~/videos\n./blood-video-folder-cleaner --json ~/videos\n./blood-video-folder-cleaner --help\n```\n\nOr run without building: `blood run -- ~/videos`\n\nExit codes: `0` ok, `1` folder could not be scanned, `2` usage error.\n\n## Example output\n\n```text\nBlood Video Folder Cleaner (read-only — nothing will be deleted)\nFolder: demo-videos\nFiles scanned: 6  Total size: 12.8 MB\n\nLargest files:\n  2.8 MB  demo-videos/final-v2.mp4\n  ...\n\nDuplicate groups: 1\n  2.8 MB x 3 copies  [6baf733e2136...]\n    demo-videos/final-v2.mp4\n    demo-videos/final.mp4\n    demo-videos/sub/final-copy.mp4\n\nReclaimable space (keep 1 copy of each): 5.7 MB\n```\n\n## Real-world test\n\nRun on a real video-projects folder: **1,188 files, 7.7 GB scanned in\n3.5 seconds**, 37 duplicate groups found, **218.4 MB reclaimable**.\nAfter removing the extra copies, a rescan reported 0 duplicates.\n\n## Architecture\n\nEverything is in `main.blood` (~340 lines including tests):\n\n| Function | Job |\n|---|---|\n| `scan` | Recursive folder walk using Blood's `std.sys.Fs` service |\n| `hash_file` | Chunked BLAKE3 (`std.hash.Blake3`) of one file |\n| `find_duplicates` | Size grouping with `Map`, then hash grouping |\n| `text_report` / `json_report` | Report builders (pure, unit-tested) |\n| `human_size`, `json_escape`, `reclaimable` | Small pure helpers |\n| `main` | Arg parsing (`--json`, `--help`), exit codes |\n\nBlood features this shows off: compile-time ownership (the checker caught\nreal borrow/move mistakes while writing this), typed effects\n(`needs { std.sys.Fs }` — the compiler knows exactly which functions can\ntouch the filesystem), built-in tests with an in-memory filesystem layer\n(`std.sys.MemFs`, no mocks, no temp files), and a tiny native binary\n(284 KB, stripped) that scans in milliseconds.\n\n## Tests\n\n`blood test` — 6 tests, all passing:\n\n- human-readable sizes, JSON escaping, reclaimable-space math,\n- full scan + duplicate detection on Blood's in-memory filesystem,\n- same-size-different-content is not a duplicate,\n- text and JSON reports contain the right numbers.\n\n## Honest caveats\n\n- **Blood is early pre-alpha.** No backward compatibility before 1.0;\n  syntax and stdlib may change in the next release. This project pins\n  Blood 0.0.30 behaviour.\n- Duplicate detection is exact-content only. A re-encoded or resized copy\n  of the same video will *not* match (different bytes) — that needs\n  perceptual hashing, not built here.\n- Single-threaded. It is already fast because only same-size files are\n  hashed, but parallel hashing with Blood's `std.tasks` is a natural next\n  step, not implemented.\n- Empty (0-byte) files are ignored for duplicates.\n- Unreadable subfolders are skipped silently; the root folder failing to\n  scan is an error (exit 1).\n- No delete mode, by design. Nothing here is stubbed — everything above\n  runs as described.\n\n## Interview Q&A (fresher level)\n\n**1. What is Blood and why did you try it?**\nBlood is a new systems language from Anomaly (the OpenCode team), public\nsince December 2026. It compiles to native code and WebAssembly, with\ncompile-time ownership like Rust but designed to be easy for AI coding\nagents to write. I built a small real tool to learn it hands-on. It is\npre-alpha, so I would not use it in production yet.\n\n**2. How does your duplicate finder avoid reading every file?**\nTwo stages. First group files by size — different size means definitely\nnot duplicates, and getting sizes is cheap. Only files that share a size\nwith another file get hashed. In a video folder most renders have unique\nsizes, so almost nothing is read.\n\n**3. Why BLAKE3, and why read in chunks?**\nBLAKE3 is a fast modern hash, built into Blood's standard library.\nReading in 64 KB chunks means memory use stays tiny even for multi-GB\nvideos — the file is streamed through the hasher, never loaded fully.\n\n**4. What did Blood's ownership checker teach you?**\nIt refused code where I tried to keep borrowed data past its owner, and\nwhere I moved a value out of a borrowed parameter. The error messages\nsuggested the fix (clone it, or take ownership with `move`). Similar idea\nto Rust's borrow checker, caught at compile time, no garbage collector.\n\n**5. How did you test filesystem code without touching real files?**\nBlood has typed effects: my `scan` function declares `needs { std.sys.Fs }`.\nIn tests I provide `std.sys.MemFs`, an in-memory filesystem layer, create\nvirtual files, and assert the duplicates found. Same code, swapped\nservice — no mocks written by me, no temp folders to clean up.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

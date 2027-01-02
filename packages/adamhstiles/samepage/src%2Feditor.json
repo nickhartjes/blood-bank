@@ -1,0 +1,83 @@
+{
+  "key": "adamhstiles/samepage/src/editor",
+  "owner": "AdamHStiles",
+  "repo": "Samepage",
+  "path": "src/editor",
+  "repo_id": 1520664725,
+  "first_party": false,
+  "name": "editor",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "syntax",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "ui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "ui.app",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "A rewrite of a concurrent code editor that I worked on in freshmen year from Qt to Blood-lang",
+  "topics": [],
+  "default_branch": "master",
+  "latest_sha": "34aacb47158d9d082b7e7eca57caa71c8484e0ab",
+  "latest_commit": 1798861650,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "src/editor/README.md",
+  "readme": "# editor\n\nA code editor for Blood's `ui`: visible lines only, colours, line numbers, selection,\nclipboard, mouse and keyboard. It does not know about files or undo; the app does those.\n\n## Use\n\n```blood\nenum Msg { Editor(editor.Msg) }\nstruct State { pane: editor.Pane }\n\nfn draw(s: State, mut v: ui.View<Msg>) {\n    s.pane.draw(mut v, \"code\", \"Code editor\", editor.Theme.dark(), []) { move m => Msg.Editor(m) }\n}\n\nfn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>, mut clip: editor.Clipboard) needs { ui.WindowHost } {\n    match move msg {\n        .Editor(m) => {\n            let reply = s.pane.update(move m, mut clip, mut cmds) { move inner => Msg.Editor(inner) }\n            match reply {\n                .Changed { change } => {},  // the text changed\n                .Undo => {},                // the user asked; apply your undo with `pane.apply`\n                .Redo => {},\n                .Quiet => {},\n            }\n        },\n    }\n}\n\npub fn main() -> u8 {\n    provide { ui.WindowHost } {\n        let state = State { pane: editor.Pane.new(editor.Editor.new(\"fn main() {}\\n\", editor.Options { file_name: \"a.rs\" })) }\n        editor.run(\"Editor\", 900.0, 600.0, [], state, draw, { mut s, move m, mut c, mut k => on(mut s, move m, mut c, mut k) }, { _, _ => {} })\n    }\n}\n```\n\nA complete program is in `example/` (`blood build editor_example.main`, then run it with a file name).\n\nThe app's `package.blood` needs `Dep { name: \"editor\", allow_ffi: true }`, and `ui` and `ui.app`\nas in `example/package.blood`.\n\n## Interface\n\n| | |\n|---|---|\n| `Pane.new(editor)` | An `Editor` with its scroll position. Keep one per editor shown; `pane.editor` is the `Editor` |\n| `pane.draw(mut v, key, label, theme, guests, wrap)` | Fills the space it is given. `label` is for screen readers. `guests` are other people's cursors and selections: a `Guest { at, anchor, color, name }` each, where a name shows as a flag |\n| `pane.update(msg, mut clip, mut cmds, wrap)` | Returns `Reply`: `Quiet`, `Changed { change }`, `Undo` or `Redo` |\n| `pane.apply(changes)` | Changes from elsewhere (or undo). The cursor keeps its place and the lines on screen stay put |\n| `pane.reveal()` | Scrolls to the cursor. Call it after moving the cursor yourself, for example after undo |\n| `pane.top_line()`, `left_column()`, `focused()` | |\n| `Theme.dark()`, `Theme.light()` | Plain structs; change any field |\n| `editor.run(title, w, h, fonts, state, draw, on, watch)` | `ui.app.run` that also loads fonts and hands `on` the clipboard, with `watch` for `sh.fd` and timers |\n| `Clipboard.new(window)` | For your own loop: pass `runner.window_handle(id)`. With 0, text stays in the value |\n\nCall `pane.apply` rather than `pane.editor.apply`, or the view may jump.\n\nTo be woken by a socket, declare it in `watch`: `sh.fd(socket, Msg.Network)`. Stop declaring it\nonce the other end has closed, or it wakes the app again and again.\n\n## Keys\n\n| | |\n|---|---|\n| Arrows, Home, End, Page Up, Page Down | Move. With Shift, select |\n| Ctrl+Left, Right / Ctrl+Home, End | By word / to the start or end of the text |\n| Ctrl+Up, Down | Scroll one line |\n| Backspace, Delete | With Ctrl, a word |\n| Tab, Shift+Tab | Indent, outdent |\n| Esc, then Tab or Shift+Tab | Move focus out of the editor |\n| Ctrl+A, C, X, V | Select all, copy, cut, paste. Copy and cut take the whole line when nothing is selected |\n| Ctrl+Z / Ctrl+Shift+Z, Ctrl+Y | Ask the app to undo / redo |\n\nOther shortcuts go to the app.\n\nMouse: click, Shift+click, double click for a word, triple for a line, and drag. Dragging past an\nedge scrolls. The wheel scrolls, sideways with Shift. The scrollbar drags.\n\n## Limits\n\n- One window in `editor.run`.\n- Characters the monospaced font lacks (often CJK and emoji) show as boxes, on the right columns.\n- No typing through an input method yet; pasting and other committed text work.\n- No line wrapping, no blinking cursor, no horizontal scrollbar. X11 reports no sideways wheel.\n- Lines over 20,000 bytes are not coloured. On a single line of several MB, typing near its end lags.\n- The size of the editor is learnt from events, so the scrollbar can be slightly off until the\n  pointer or keyboard first reaches it.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "adamhstiles/samepage/src/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "key": "hmans/bloody-experiments/bloodflow",
+  "owner": "hmans",
+  "repo": "bloody-experiments",
+  "path": "bloodflow",
+  "repo_id": 1520928741,
+  "first_party": false,
+  "name": "bloodflow",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Loopback messaging, replicated event streams and chat experiments in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "3b004bfb27fc4ee261e9fefa5a91c15581b8a753",
+  "latest_commit": 1798865849,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bloodflow/README.md",
+  "readme": "# Bloodflow\n\nA standalone, single-process Blood broker for ephemeral messages. The\nbloodflow package has no external package dependencies. The executable\nuses the system library on macOS. The [shared Blood source](./) also powers the\n[combined server](../docs/BLOODFLOW.md). The standalone binary has no peers.\nThe binary protocol is independent of NATS.\n\n## Run\n\nFrom the repository root, build both binaries and run the Blood and TCP tests\nwith the local Blood 0.0.30 toolchain and Python 3.\n\n```sh\n./verify.sh\n```\n\nStart the server on loopback. Stop it with Ctrl+C. The tests and benchmarks\nstart and stop their own broker. Leave this port free for them.\n\n```sh\nbloodflow/bloodflow \"$((${GEORDI_PORT:-21860}+8))\"\n```\n\nUse only trusted local clients. Any local process can subscribe, publish,\nor spoof a reply. There is no authentication or encryption.\n\n## Wire format\n\nUse one persistent TCP connection. Integers are unsigned and big-endian.\nEach frame starts with a 32-bit count of all bytes after that count.\nNext come the opcode, subject length and auxiliary length (one byte each),\na 32-bit ID, the subject bytes, auxiliary bytes and remaining payload.\n\n| Opcode | Subject | Auxiliary | ID | Payload |\n| --- | --- | --- | --- | --- |\n| 1 PUB | literal | optional reply subject | 0 | 0 to 1 MiB |\n| 2 SUB | pattern | optional queue name | unique nonzero subscription ID on this socket | empty |\n| 3 UNSUB | empty | empty | active subscription ID | empty |\n| 4 PING | empty | empty | caller token | empty |\n| 5 MSG from server | literal | optional reply subject | subscription ID | binary |\n| 6 PONG from server | empty | empty | echoed token | empty |\n\nNo greeting or version negotiation. Malformed input, invalid IDs and\nunsupported operations close the socket. See [bench.py](bench.py) for the\nwire helpers and [test.py](test.py) for a request/reply example.\n\n- Names use 1 to 255 printable ASCII bytes without spaces. Use 1 to 16\n  nonempty dot-separated tokens. Only patterns allow a whole-token\n  `*` (one token) and a final `>` (one or more tokens).\n- Each matching plain subscription receives a copy, including on the sender.\n  Each matching (pattern, queue name) pair selects one member in rotation.\n  Distinct overlapping patterns in the same queue can each deliver a copy.\n- The broker preserves order from each publisher. There is no ordering\n  contract across publishers. Delivery is at most once per subscription.\n  A disconnect can discard pending data. There is no replay or persistence.\n- Send SUB then PING and wait for PONG before publishing from another socket.\n  PONG confirms processing of previous frames on this socket only. After an\n  UNSUB barrier no later message uses that subscription ID until reuse.\n  Wait for PONG before disconnecting a publisher. A half-close can lose output.\n- For RPC, subscribe to a fresh client-specific inbox pattern, publish a\n  request with a unique reply subject matching that pattern and correlate\n  replies by subject. Responders publish to the supplied reply subject.\n  Clients set timeouts and discard late replies. No responder means silence.\n- Each broker accepts 64 clients and 64 subscriptions per client. Keep unread\n  output below 4 MiB per client including framing. A larger pending queue\n  disconnects that client, including queue workers. Partial input and output\n  with no progress time out after about five seconds. Idle sockets stay open.\n\n## Implementation and measurements\n\n[main.blood](main.blood) uses one readiness loop with nonblocking sockets.\nIt drains complete frames from each 64 KiB read and batches subscriber output.\n[route.blood](route.blood) indexes exact subjects by name.\nThe wildcard trie follows literal and single-token edges. A terminal\n`>` requires another token. The last match survives reads. Wildcard\nresults are cached for up to 2,048 subjects or 16,384 targets. Exact edits\nrepair moved positions. Wildcard edits and peer removal invalidate the\nindex for a lazy rebuild. See [measurements](../benchmarks/opt/RESULTS.md).\nQueue membership selection still runs on each publication.\n\nRun the suite for one executable or run three fresh starts per build.\nUse separate invocations because they share a port.\n\n```sh\npython3 -B bloodflow/bench.py\n```\n\n```sh\nCORE=bloodflow-small python3 -B bloodflow/bench.py\n```\n\n```sh\nbloodflow/sustained.sh\n```\n\n[Original standalone results](RESULTS.md) · [Combined and current standalone results](../benchmarks/joined/RESULTS.md)\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "hmans/bloody-experiments/bloodstream",
+    "hmans/bloody-experiments/cli"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

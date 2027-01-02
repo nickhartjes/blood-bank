@@ -1,0 +1,42 @@
+{
+  "key": "fspecii/kanti-blood",
+  "owner": "fspecii",
+  "repo": "kanti-blood",
+  "path": "",
+  "repo_id": 1521128701,
+  "first_party": false,
+  "name": "kanti-blood",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "voice.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Offline English TTS in pure Blood. 114× real time on one Ryzen core, 2.73× faster than stock Kanti Tiny C on 50 sentences. Byte-identical WAVs.",
+  "topics": [
+    "blood-lang",
+    "offline",
+    "simd",
+    "speech-synthesis",
+    "text-to-speech",
+    "tts"
+  ],
+  "default_branch": "main",
+  "latest_sha": "793c986543671b5c30e34b0124dc940f67cf0823",
+  "latest_commit": 1798847904,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 4,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Kanti Blood\n\n**114× real time on one CPU core.** Kanti Blood synthesized 128.528 seconds of English speech in **1.126 seconds** on an AMD Ryzen 9 PRO 3900. That’s **2.73× faster than stock Kanti Tiny C** and **2.42× faster than CPU-tuned C** on the same 50 sentences.\n\n[![Single-core benchmark comparing Kanti Blood, tuned C and stock C](docs/speed.svg)](benchmark.txt)\n\n**Same voice, down to the last byte.** All 56 complete WAV files matched upstream byte for byte. The four-speed test matched on another 20 renders.\n\n[Listen to the 18-second paragraph](samples/phrase-6.wav) · [Hear the train announcement](samples/phrase-4.wav) · [See the raw timings](benchmark.txt) · [Reproduce the benchmark](#reproduce-the-benchmark)\n\nThis is an independent desktop port of [Kanti Tiny 1.0.4 by Kanti AI](https://github.com/kantiai/kanti-tts/tree/70a6d6342f0a8f19655e18e04bbc768c529ebca4) written in [Blood](https://blood-lang.org/). The engine, English pronunciation rules, SIMD kernels, FFT and CLI are all Blood. The package uses the standard Blood runtime and Linux libc, with no project C sources or FFI bindings. The voice and dictionary ship in the source. Speech runs offline on the CPU.\n\n## Try it\n\nUse Blood 0.0.30 and GNU Make on Linux x86-64. The default build targets AMD Zen 2 with AVX2. For a portable CPU target use `make -B BLOOD_CPU=generic` instead of `make`.\n\n```sh\ngit clone https://github.com/fspecii/kanti-blood.git\ncd kanti-blood\nmake\n./kanti \"Your coffee is ready.\" coffee.wav\n./kanti --speed 1.25 \"Is it raining outside? Take an umbrella just in case.\" weather.wav\nmake test\n```\n\nThe WAV is mono 24 kHz signed 16-bit PCM. The rate changes duration without transposing the voice. Positive values are clamped to 0.5–2.0 and zero or negative values restore the normal rate. A phrase may contain several sentences. The engine splits at punctuation or spaces when a piece exceeds 254 phoneme IDs. Each input must fit in 1,023 IDs including spaces and final punctuation. If synthesis cannot finish a piece, the CLI fails before replacing the output. The lines command produces sample counts and FNV-1a checksums in input order.\n\n## Reproduce the benchmark\n\n`make test` runs the Blood checks, unit tests, 50 checksum comparisons and English reading tests. To compare against the original C release, install Python 3, Git and a C compiler, then run these commands from the repository root.\n\n```sh\ngit clone https://github.com/kantiai/kanti-tts.git ../kanti-tts\ngit -C ../kanti-tts checkout 70a6d6342f0a8f19655e18e04bbc768c529ebca4\nmake parity\nmake bench\n```\n\n- `make parity` compares 56 complete WAVs plus five inputs at four speaking speeds.\n- `make bench` compares stock C, CPU-tuned C and this port. It pins every process and worker thread to one allowed Linux logical CPU. To choose the CPU, use `make bench CORE=8` or substitute an available CPU number.\n- `make bench-all` also accepts two historical local builds using `HYBRID=/path/to/hybrid PREVIOUS=/path/to/previous`. Each directory must contain a `kanti` executable. These earlier builds are optional and are not distributed here.\n\nEach executable gets one warmup, then five measured runs in rotating order. Phrase runs include startup, synthesis and writing a fresh WAV. The 50-sentence batch uses `--lines`, which includes startup, synthesis and checksumming. The harness verifies each result outside the timed interval, then compares the full WAVs for all 50 sentences individually.\n\n## Single-core performance\n\nThe four-sentence paragraph took **182 ms** to turn into **18.48 seconds of audio**, including startup and writing the WAV. The hybrid combined Blood and C. Prior Blood was the first pure Blood implementation.\n\nAMD Ryzen 9 PRO 3900, logical CPU 8. Times are median elapsed milliseconds. The tuned C build uses -O3 -march=native -ffp-contract=off. The current Blood build uses --release --opt 3 with BLOOD_CPU=znver2. The previous builds are the original saved executables. See [measurements](benchmark.txt) and [full phrase texts](test/phrases.txt).\n\n| Input | Stock C | Tuned C | Hybrid | Prior Blood | Current Blood | Speedup over prior Blood |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n| Hello. | 33.87 | 32.84 | 11.74 | 20.53 | 10.57 | 1.94× |\n| Your coffee is ready. | 49.20 | 44.58 | 19.25 | 33.52 | 17.06 | 1.97× |\n| Weather question and reply | 95.86 | 89.01 | 41.58 | 74.76 | 36.48 | 2.05× |\n| Train announcement | 155.76 | 138.10 | 70.47 | 122.52 | 58.71 | 2.09× |\n| Evening reminder | 140.10 | 122.21 | 61.44 | 107.81 | 55.45 | 1.94× |\n| Four sentences, 18.48 s audio | 487.73 | 402.13 | 221.77 | 369.90 | 181.87 | 2.03× |\n| 50 sentences, 128.528 s audio | 3070.40 | 2718.68 | 1415.93 | 2533.38 | 1125.58 | 2.25× |\n\nThe timing includes normal system scheduling and file I/O. CPU affinity limits the available execution resources without reserving the core exclusively. The CLI still supports multicore execution by default. These measurements apply to full renders on this machine.\n\n## What changed\n\n- Each 4 × 16 matrix tile reuses broadcasts of paired activations across two eight-neuron weight vectors. The output tail has a separate eight-wide loop. Even the widest quantized dot product fits in signed 32 bits.\n- The FFT stores sine and cosine coefficients in contiguous rows for four- and eight-wide butterflies. Eight spectral bins share a vector evaluation of the same exponential polynomial. The order of floating-point operations within each bin is preserved.\n- Model bytes are prearranged in the order the matrix kernel reads them. Loading widens the coefficients with SIMD. The pronunciation dictionary stores low bytes and patches wide entries at startup.\n\n## Source layout\n\n- [main.blood](main.blood) covers model setup, pair-packed SIMD matrix multiplication, dilated convolutions, context and duration modeling, voicing, pitch, harmonic and noise generation, radix-four FFT, spectral filtering, ordered overlap-add and WAV output. For single inputs, workers process disjoint row groups and frame pairs. Larger batches distribute sentences instead.\n- [pronunciation.blood](pronunciation.blood) translates the upstream English rules. Dictionary offsets, input, output and scratch use distinct ranges of a checked cell vector to preserve the original table layout.\n- [tables.blood](tables.blood) embeds the dictionary and voice data for this model revision. The small signed weights use A through P for values −8 through 7. Full int8 matrices remain alongside the original scales and embeddings. Changing models also requires matching offsets and layer layouts.\n- [package.blood](package.blood) declares the executable. The MCU, browser and callback interfaces remain in the upstream repository.\n\nDerived from Kanti Tiny by Kanti AI. Retain [LICENSE](LICENSE), [NOTICE](NOTICE) and [CMUDICT-LICENSE](CMUDICT-LICENSE) when redistributing.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

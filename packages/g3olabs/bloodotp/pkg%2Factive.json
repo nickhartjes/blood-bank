@@ -1,0 +1,81 @@
+{
+  "key": "g3olabs/bloodotp/pkg/active",
+  "owner": "g3olabs",
+  "repo": "bloodotp",
+  "path": "pkg/active",
+  "repo_id": 1513020195,
+  "first_party": false,
+  "name": "active",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Net",
+    "Clock",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "fibrin",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "runner",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "OTP-style actors, supervision and live upgrades, written in Blood. An experiment.",
+  "topics": [
+    "actor-model",
+    "blood",
+    "consensus",
+    "erlang-otp",
+    "fault-tolerance",
+    "hot-reload",
+    "supervision"
+  ],
+  "default_branch": "main",
+  "latest_sha": "58ea928af661ba9f35da2c88ba88cc7b1f48fd3e",
+  "latest_commit": 1798869480,
+  "versions": [
+    "v0.3.0-rc.1",
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/active/README.md",
+  "readme": "# Connections of a running application\n\nServe TCP connections beside supervised actors. One task owns the listener and all sockets. A driver on the owner turns bytes into\nmessages and answers into bytes. So timers, lanes, the journal and nodes go on, and an idle connection costs no work.\n\nTake one of three:\n\n- **An actor for each connection**, as with `{active, once}` in Erlang: `active.sockets`, below.\n- **A connection that asks an actor** and waits for the answer: `active.open_calls`. [`web`](../web/README.md) does HTTP with it, and\n  [`rpc`](../rpc/README.md) a protocol of single lines.\n- **A protocol of your own**: implement [`Talk`](talk.blood).\n\nFor the other end, a client that connects and waits, there is [`wire`](../wire/README.md).\n\n## Smallest example\n\n[This test](example_tests.blood) runs it.\n\n```blood\npriv enum Msg { Net(active.Event), Line(active.Order) }\n\nimpl active.Carry for Msg {\n    fn event(move e: active.Event) -> Self { .Net(move e) }\n    fn order(move o: active.Order) -> Self { .Line(move o) }\n    fn into_order(move m: Self) -> Option<active.Order> { if move m is .Line(o) { .Some(move o) } else { .None } }\n}\n\n/// Sends back what it gets, one piece at a time.\n@derive(Copy)\npriv struct Parrot { line: active.Line }\n\nimpl fibrin.Server<Msg> for Parrot {\n    fn init(_pool: str, move args: Msg) -> Result<Self, Msg> {\n        if args is .Net(.Open { line }) { .Ok(Parrot { line }) } else { .Err(move args) }\n    }\n    fn handle_start(mut p: Self, mut ctx: fibrin.Context<Msg>) -> fibrin.Action<Msg> {\n        let _ = p.line.more(mut ctx)\n        .Continue\n    }\n    fn handle_call(mut _p: Self, mut _ctx: fibrin.Context<Msg>, _from: fibrin.Caller, move _m: Msg) -> fibrin.Action<Msg> { .Continue }\n    fn handle_cast(mut p: Self, mut ctx: fibrin.Context<Msg>, move m: Msg) -> fibrin.Action<Msg> {\n        match move m {\n            .Net(.Bytes { data }) => {\n                if p.line.send(mut ctx, move data).is_err() { return .Stop { reason: .Failure } }\n                let _ = p.line.more(mut ctx)\n                .Continue\n            },\n            .Net(.Left { bytes }) => { p.line.left(bytes); .Continue },\n            .Net(.End) | .Net(.Gone { .. }) => .Stop { reason: .Normal },\n            _ => .Continue,\n        }\n    }\n}\n\n/// An ordinary client: it says something, finishes, and listens to the end.\npriv fn say_and_hear(port: u16, text: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {\n    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))?\n    defer std.sys.Net.close_quiet(move fd)\n    std.sys.Net.send(fd, text)?\n    std.sys.Net.shutdown_write(fd)?\n    let heard = std.bytes.Bytes.new()\n    while std.sys.Net.recv(fd, mut heard)? > 0 {}\n    heard.to_str() ?? \"\"\n}\n\ntest \"every caller gets its own words back from an actor of its own\" {\n    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {\n        let policy = fibrin.Policy.new(.OneForOne, 3, 60)\n        let app = fibrin.App.new<Parrot, Msg>(100, policy.clone())\n        assert app.pool(fibrin.ROOT, \"callers\", .Permanent, move policy, .{ restart: .Temporary, capacity: 16 }).is_ok()\n        let here = active.sockets(mut app, std.sys.SocketAddr.localhost(0), \"callers\")?\n        defer here.release()\n        let done = active.run(move app, runner.Config {}, here.driver, here.net) { _, port =>\n            say_and_hear(port, \"hello\") ?? \"\"\n        }?\n        assert done.value == \"hello\"\n    }\n}\n```\n\n## Contract\n\n**The worker.** Every connection gets a worker of a `.Temporary` pool. [`Event`](sockets.blood) and `Order` travel in the messages of your\napplication, and `Carry` says how. `init` gets `Open { line }`. Keep the [`Line`](sockets.blood): it is the only way to answer.\n\n- `line.more(ctx)` asks for one piece. Nothing comes unasked, and while nobody asks the peer has to wait. Asking twice before the\n  piece has come is once.\n- `line.send(ctx, data)` takes all or nothing. `Full` gives the data back, and `Left { bytes }` comes when there is room. Give\n  every `Left` to `line.left`.\n- `End` comes when the peer sends no more and you have seen everything. You can still answer. `Hangup` comes earlier, in front of\n  input that still waits. `Gone { why }` is the last news.\n- When the worker ends normally, its output leaves and the connection closes. When it crashes, the connection closes at once.\n- News for a full mailbox waits in the driver, in order.\n\n**The log.** With a [journal](../journal/README.md) bytes leave when everything that they rest on is on disk, and they wait for nothing\nelse. If the application ends with unsaved bytes, the connection breaks, because whether they are true is not known.\n\n**Running it.** `active.run(app, config, driver, net) { client, port => … }` starts the owner and the sockets. When the body returns, it\nstops the sockets first and then the tree. A program with a journal gives the driver to `journal.run_with` and runs `net.serve(wake)` in a\ntask of its own.\n\n**Ending it.** An actor that never comes back would hold `run` for ever, and a body cannot return past it. So call [`net.end(client)`](run.blood) at\nthe end of the body. It stops the sockets, then the tree, and returns `None`. A busy program and a disk that finishes its writes get the time\nthey need. If the owner [does not go on](../runner/README.md#end-a-program) for five seconds, or as long as you say, `end` returns a text that\nsays who holds it up. Print it and call `std.sys.Process.exit(1)`, as [this program](../../apps/first/main.blood) does.\n\n**Several drivers.** `here.with(crew)` puts another driver beside this one, in front of it: what that one answers in a hook then leaves\nat once. Keep this order in a `runner.Pair` of your own. [`apps/webshop`](../../apps/webshop/main.blood) does both.\n\n**A socket that is open already** goes wherever an address goes, also into `web.open`. It has to listen, and it keeps its queue. [`listener`](../listener/README.md)\ngets one from `bloodotp try --listen` or from systemd. New connections can wait in the listener’s backlog during a switch. The backlog and the application’s mailboxes are both bounded.\n\n**A protocol of your own.** A `Talk` is a machine for each connection. `input` gets bytes and says how many it has used, `hear` gets\neverything else: words of the owner, its deadline, that all output has left, the end. It writes to its `Port`. It neither waits nor\ndoes I/O, so a [test](../web/web_tests.blood) plays both sides in one task with simulated sockets and time, one `active.round` after\nthe other.\n\n**A deadline.** When a timer and input are both ready, `port.wait(ms)` delivers `Late` first.\n`port.wait_for_input(ms)` gives the connection up to one turn to read without blocking before `Late`.\nThe protocol can replace or cancel the timer as usual. [HTTP](../web/README.md#contract) uses this only for a quiet\nconnection during shutdown. A delayed task cannot tell when the bytes came. Keep `wait` for a strict deadline.\n\n**Stopping the listener.** Call `net.stop()`, wait for `net.serve` to return, then stop the tree.\nAfter `drain_ms` the remaining connections close even if the disk is still writing.\nA lost reply leaves the outcome unknown. For a write that might be repeated, store a request key\nand its result with the change. Read that result on a retry.\n\n**Interrupting a call.** With `open_calls` each connection has at most one call. A protocol that keeps reading while\na call waits can use [`Calls.interrupt`](calls.blood) as [WebSocket updates](../web/README.md#send-updates) do.\nFor a word that interrupts that call, give the answer to send on cancellation. If the owner already has the result,\neven one waiting for the journal, that result comes instead. Send an interrupt only for a call still awaiting its\nanswer and wait for the outcome before making another call. Use `Cancel` when the connection ends and needs no answer.\n\n**Something between the socket and the protocol**, such as [TLS](../secure/README.md), is a [`Cover`](cover.blood), and\n`net.serve_under` takes it. Neither the protocol nor its actors change. They hear of a connection when its greeting is\nover. A line that ends without the cover's own end is `Broken`, never `End`. A line that was quiet gets that end from us, also when it is closed\nfor its silence or gives its place up.\n\n**Who leaves when all places are taken and somebody knocks,** in this order:\n\n1. A peer that has kept us waiting for more than a second in its greeting. The time in which it waits for us does not count.\n2. The line that has been idle for longest, as long as less than a quarter of the places are in their greeting. A line in the middle of a piece for the cover is not idle for a second after its last bytes.\n3. Otherwise nobody, and newcomers wait in the backlog.\n\nSo peers who come together do not push each other out, and those who never finish a greeting take at most a quarter of the places from idle lines.\n\n**A limit for one address** applies the same rules among connections from that address. When all of them are busy,\nthe newcomer is refused even if another address is idle. A caller from a different address can still use that idle place.\nPass `net.serve_by_address(wake, who)` a function from the socket descriptor to a number. Zero means unknown.\nSuch a connection counts towards the total only. Compare the [IPv4 example](../../tests/secure_site/main.blood)\nand the [operator service](../ssh/caller.blood), which groups IPv6 peers by prefix.\n\n**After the last byte** we close our side and read on until the peer closes its own, for at most `linger_ms`. A close with\nunread input would make the system reset the connection, and the peer could lose the answer.\n\n## Limits\n\n| Limit | Default | When it is reached |\n| --- | --- | --- |\n| `connections` | 1,024, or fewer, see [open files](#open-files) | the longest idle one makes room if its protocol has said that it is idle and all its output has left, otherwise newcomers wait in the backlog. Under a cover [greetings](#contract) come in too. |\n| `per_address` | none | the longest idle one of the same address makes room. If none is idle, the newcomer is closed and counted. Needs `net.serve_by_address` with a function that names the caller, [as `ssh` has one](../ssh/caller.blood), and it does not see through a proxy. |\n| `backlog` | 128, and 1,024 with [`listener.open`](../listener/README.md) | the system does not answer. It may have a lower limit itself. |\n| `input` | 16 KiB | a protocol that uses nothing of so much is closed |\n| `write_ms` | 30 s for each 16 KiB | closed as `Slow` |\n| `linger_ms` | 2 s | closed |\n| `drain_ms` | 5 s | closed as `Stopped` |\n| `chunk`, `window`, `orders` of a worker | 4 KiB, 64 KiB, 256 | a smaller piece, `Full`, `Refused` |\n| `idle_ms` of a worker | none | closed as `Silent` when no byte has moved |\n\n### Open files\n\nEach connection is an open file, and many systems allow a process 1,024 of them. If connections took them all, the program could not\neven write its journal. So `active.open`, and with it `active.sockets`, `web.open` and `rpc.open`, first look how many files the process still gets.\nThey keep `spare` (32) of them free for the rest of the program and lower the number of connections to what is left. A\n[journal](../journal/README.md) needs one more file for a moment at each snapshot. Set `spare` higher if your program opens many files at once, for\ninstance for other programs or connections to other nodes.\n\n`net.connections` is the number that is left. **Print `net.warning()` at the start**: it is a line if fewer fit than you wanted, and None\notherwise. If not one fits, the start fails with `Too many open files`. Raise the limit with `ulimit -n`, or `LimitNOFILE=` under systemd.\n\nSeveral listeners share the files. Each says how many connections it could have if the others had none, and whoever comes first gets a\nplace. The spare files stay free all the same: a system gives each new file the lowest free number, and no connection keeps one of the last\n`spare` numbers. When only those are left, the longest idle connection of the listener makes room, otherwise newcomers wait outside. This holds\nif the limit is at most 4,096 files above what the listener wants for itself. With a higher limit, see that the connections of all listeners fit in it.\n\nThe look opens sockets and closes them again. Do it before the application starts, as all examples do: another task of the\nsame process could miss a file in that moment.\n\nOne task does all reading and writing, at most eight steps for a connection before the next one has its turn. An idle connection is a record in one vector, [measured](../../research/serve/README.md).\nListeners speak TCP. For TLS see [`secure`](../secure/README.md).\n\n## Tests\n\n```sh\nblood test --engine native pkg/active\npython3 tests/planted.py active\n```\n\n[Simulated sockets](rig_tests.blood) with short writes, `EAGAIN` and late delivery, in 39 orders. [Each limit](limits_tests.blood), [the\nlog](log_tests.blood), a [cover](cover_tests.blood), and [real sockets](live_tests.blood): 300 connections with more than their window each lose no byte. [Two listeners](files_tests.blood) in a process\nwith few files.\n\nWhat is known elsewhere: one edge-triggered registration for both directions as in nginx, one piece for each question as in\n[`{active, once}`](https://www.erlang.org/doc/apps/kernel/inet#setopts/2), bounded acceptors and a drain as in\n[Ranch](https://ninenines.eu/docs/en/ranch/2.1/guide/), and the\n[lingering close](https://www.rfc-editor.org/rfc/rfc9112#section-9.6) of RFC 9112.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "g3olabs/bloodotp/tests/events/collector/forward"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "key": "sahin/blood-tiktoken",
+  "owner": "sahin",
+  "repo": "blood-tiktoken",
+  "path": "",
+  "repo_id": 1521324536,
+  "first_party": false,
+  "name": "blood_tiktoken",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_tiktoken.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "OpenAI tiktoken BPE, rewritten in Blood, with exact token ids and no runtime dependencies.",
+  "topics": [
+    "blood-lang",
+    "tiktoken",
+    "zero-dependencies"
+  ],
+  "default_branch": "main",
+  "latest_sha": "524db63c9402a17b90cd1abe0c2729981fc47f23",
+  "latest_commit": 1798864332,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"assets/banner.svg\" alt=\"blood-tiktoken\" width=\"100%\">\n</p>\n\n<p align=\"center\">\n  <a href=\"LICENSE\"><img src=\"https://img.shields.io/badge/license-MIT-8b1e2d.svg\" alt=\"MIT license\"></a>\n  <a href=\"https://github.com/anomalyco/blood\"><img src=\"https://img.shields.io/badge/built%20with-Blood-c41e3a.svg\" alt=\"Built with Blood\"></a>\n  <img src=\"https://img.shields.io/badge/runtime%20deps-zero-4a0d16.svg\" alt=\"Zero runtime dependencies\">\n</p>\n\n<p align=\"center\"><strong>OpenAI tiktoken BPE, rewritten in Blood, with exact token ids and no runtime dependencies.</strong></p>\n\n`blood-tiktoken` loads the public `.tiktoken` rank files and tokenizes with the same pretok split and byte-pair merge as [tiktoken](https://github.com/openai/tiktoken). The runtime is Blood plus Blood's bundled standard library. Rank files and a Unicode flag table are read from disk.\n\nRepository: [github.com/sahin/blood-tiktoken](https://github.com/sahin/blood-tiktoken)\n\n## Demo\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood build --release -o ./btok\n\nprintf 'hello world' | ./btok encode --encoding o200k_base --data data\n# 24912\n# 2375\n\nprintf 'hello world' | ./btok count --encoding cl100k_base --data data\n# 2\n\nprintf '24912 2375\\n' | ./btok decode --encoding o200k_base --data data\n# hello world\n```\n\n`--special` emits special-token ids. Without it, strings such as `<|endoftext|>` are ordinary text.\n\nLibrary:\n\n```blood\nlet enc = blood_tiktoken.load_from_dir(\"o200k_base\", \"data\")?\nlet ids = blood_tiktoken.encode_ordinary(enc, \"hello world\")\nlet text = blood_tiktoken.decode(enc, ids)?\n```\n\n## Encodings\n\n| Encoding | Pretok | Special tokens |\n|---|---|---|\n| `r50k_base` | GPT-2 / r50k pattern | `<\\|endoftext\\|>` 50256 |\n| `p50k_base` | GPT-2 / r50k pattern | `<\\|endoftext\\|>` 50256 |\n| `cl100k_base` | cl100k pattern | endoftext, FIM, endofprompt |\n| `o200k_base` | o200k pattern | endoftext 199999, endofprompt 200018 |\n\nThe CLI looks for rank files in `./data`, or in `$BLOOD_TIKTOKEN_DATA`.\n\n## Pipeline\n\n```mermaid\nflowchart LR\n  text[UTF-8 text] --> specials{special tokens?}\n  specials -->|allowed match| sid[special id]\n  specials -->|ordinary span| pretok[pretok scanner]\n  pretok --> bpe[byte-pair merge]\n  bpe --> ids[token ids]\n  sid --> ids\n  ids --> decode[decode bytes]\n  decode --> out[UTF-8 text]\n```\n\nPretok is a hand-written scanner. Unicode class flags come from `data/unicode_flags.bin`, generated with the same Python `regex` tables tiktoken uses.\n\n## Parity\n\n`python3 scripts/parity.py` compares `btok` with Python tiktoken 0.14.0 on `r50k_base`, `p50k_base`, `cl100k_base`, and `o200k_base`.\n\nOn the checked corpus the token ids matched exactly:\n\n- empty string, English, source code, CJK, emoji, combining marks, NBSP, NEL, line/paragraph separators\n- contractions, including `ſ` and case-sensitive r50k forms such as `DON'T`\n- whitespace runs, CRLF, trailing spaces\n- special-token encode/decode with `--special`\n- the 100 MiB benchmark corpus token counts for cl100k and o200k\n\nLatest run: **216 encodings, 0 mismatches**.\n\n## Benchmarks\n\nMeasured on this Linux x86-64 VM (4 CPUs) on 2027-01-02. Corpus: 104,857,600 bytes of mixed English, code, CJK, emoji, and whitespace. Single-thread times are in-process encode after the encoding is loaded. Multi-thread runs split the corpus on newlines into 4 chunks. Peak RSS is the GNU `time` maximum resident set of a process that loads the encoding and encodes the full corpus. Startup is wall time of a fresh process that encodes `hi`.\n\n<p align=\"center\">\n  <img src=\"assets/benchmarks.svg\" alt=\"Single-thread encode throughput chart\" width=\"100%\">\n</p>\n\nToken counts on that corpus matched for every implementation:\n\n| Encoding | Tokens |\n|---|---:|\n| cl100k_base | 29,414,007 |\n| o200k_base | 27,617,734 |\n\n### cl100k_base\n\n| Implementation | Threads | MB/s | tokens/s | Time (s) |\n|---|---:|---:|---:|---:|\n| blood-tiktoken | 1 | 30.36 | 8,517,443 | 3.453 |\n| blood-tiktoken | 4 | 111.36 | 31,238,226 | 0.942 |\n| Python tiktoken 0.14.0 (Rust core) | 1 | 12.80 | 3,589,208 | 8.195 |\n| Python tiktoken 0.14.0 | 4 | 30.34 | 8,509,733 | 3.457 |\n| gpt-tokenizer 2.9.0 | 1 | 16.98 | 4,761,727 | 6.177 |\n\n| Implementation | Startup (s) | Peak RSS (MiB) |\n|---|---:|---:|\n| blood-tiktoken | 0.031 | 264.6 |\n| Python tiktoken | 0.193 | 1581.6 |\n| gpt-tokenizer | 0.096 | 1258.6 |\n\nIn-process Blood load for cl100k was 0.013 s. These throughput figures were measured on the cl100k/o200k release build. The current `btok` binary, with r50k and p50k added, is 440,080 bytes. gpt-tokenizer was measured single-threaded only.\n\n### o200k_base\n\n| Implementation | Threads | MB/s | tokens/s | Time (s) |\n|---|---:|---:|---:|---:|\n| blood-tiktoken | 1 | 27.98 | 7,370,145 | 3.747 |\n| blood-tiktoken | 4 | 95.67 | 25,197,941 | 1.096 |\n| Python tiktoken 0.14.0 (Rust core) | 1 | 20.78 | 5,472,185 | 5.047 |\n| Python tiktoken 0.14.0 | 4 | 42.68 | 11,241,084 | 2.457 |\n| gpt-tokenizer 2.9.0 | 1 | 16.58 | 4,365,586 | 6.326 |\n\n| Implementation | Startup (s) | Peak RSS (MiB) |\n|---|---:|---:|\n| blood-tiktoken | 0.055 | 272.3 |\n| Python tiktoken | 0.321 | 1568.2 |\n| gpt-tokenizer | 0.160 | 1234.7 |\n\nIn-process Blood load for o200k was 0.030 s.\n\nReproduce with `python3 scripts/run_bench.py` after building `./btok`. Raw numbers are in `bench/results.json`. These figures are one run on one VM.\n\nr50k and p50k were checked for token parity. They were not included in the 100 MiB throughput table.\n\n## Data\n\n| File | Role |\n|---|---|\n| `data/r50k_base.tiktoken` | Public r50k merge ranks |\n| `data/p50k_base.tiktoken` | Public p50k merge ranks |\n| `data/cl100k_base.tiktoken` | Public cl100k merge ranks |\n| `data/o200k_base.tiktoken` | Public o200k merge ranks |\n| `data/unicode_flags.bin` | Per-scalar flags matching the Python `regex` tables tiktoken uses |\n\nRegenerate the Unicode table with `python3 scripts/gen_unicode.py` (needs the `regex` package). The committed table was generated with `regex==2027.1.1`.\n\n## Runtime\n\nThe tokenizer itself uses Blood and Blood's bundled std. There is no C library, FFI, third-party package, or shell-out at runtime.\n\n## Roadmap\n\n- WASM build (`wasm32-wasip1` currently fails to link file and clock syscalls)\n- `gpt2`, `p50k_edit`, `o200k_harmony`\n- tiktoken's unstable-token / completion API\n- A subset `--allowed-special` list\n- Embedding rank files inside the binary\n- Throughput numbers for r50k and p50k\n\n## Tests\n\n```sh\nblood test --release\npython3 scripts/parity.py\n```\n\n## License\n\nMIT. See [LICENSE](LICENSE). Copyright 2027 Sahin Boydas.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "key": "bloodhq/mail",
+  "owner": "bloodhq",
+  "repo": "mail",
+  "path": "",
+  "repo_id": 1515259056,
+  "first_party": false,
+  "name": "mail",
+  "version": "0.1.0",
+  "toolchain": "0.0.25",
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "html",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "MIME messages, sent by SMTP or sendmail, for Blood programs",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "ecefbd4d22ed2ced9226db6b617a39498fb7bcc8",
+  "latest_commit": 1798496788,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# mail\n\nBuilds MIME messages and sends them by SMTP or this computer's `sendmail`, for Blood 0.0.25.\n\nSTARTTLS and TLS go through Blood's own `tls` package, which is unaudited. Its authors say not to use it in production, and that covers logins and mail sent with this package over TLS.\n\n## Install\n\nBlood asks you to approve what the package's own dependencies may use. Add this to your `package.blood` first:\n\n```blood\ngrants: [\n    Grant { via: [\"mail\", \"tls\"], caps: [.Fs] }\n    Grant { via: [\"mail\", \"tls.io\"], caps: [.Fs, .Net] }\n]\n```\n\nThen install it from the command line or by hand.\n\n### Command line\n\n```bash\nblood pkg add github:bloodhq/mail@v0.1.0 --caps Clock,Fs,Net,Process,Random\n```\n\nThis adds the package to `package.blood` and records the exact commit in `package.lock`.\n\n### By hand\n\nAdd this to `package.blood`, next to the `grants`:\n\n```blood\ndeps: [\n    Dep {\n        name: \"mail\"\n        source: .Git {\n            url: \"https://github.com/bloodhq/mail.git\"\n            tag: \"v0.1.0\"\n        }\n        caps: [.Clock, .Fs, .Net, .Process, .Random]\n    }\n]\n```\n\nThen run `blood pkg lock`.\n\n## Use\n\n```blood\nlet message = mail.Message {\n    from: mail.Address { name: \"Ann\", address: \"ann@example.com\" }\n    to: [mail.Address { address: \"bob@example.com\" }]\n    subject: \"Hello\"\n    html: \"<p>Hello <b>Bob</b></p>\"\n}\n\nlet server = mail.Server {\n    host: \"smtp.example.com\"\n    user: \"ann\"\n    password: std.os.env(\"SMTP_PASSWORD\")?\n}\n\nprovide { std.sys.Host, mail.Sender } {\n    mail.Mailer.send(.Smtp(server), message)?\n}\n```\n\n[tests/consumer](tests/consumer) is a whole program.\n\n`Message` also has `text`, `cc`, `bcc`, `headers` and `files`. When `text` is empty it is made from `html`. A file is an `Attached` with a name, its data, its media type (`kind`) and an `id` for `cid:` links in the HTML. The package doesn't detect media types.\n\n`Server` has:\n\n| Field | Default | |\n|---|---|---|\n| `host`, `port` | port 587 | |\n| `tls` | `.Required` | `.Required` fails without STARTTLS. `.IfOffered` uses STARTTLS when the server has it. `.Implicit` is TLS from the start, as on port 465. `.Never` is no TLS |\n| `user`, `password` | empty | No login when both are empty |\n| `auth` | `.Plain` | or `.Login` |\n| `local_name` | `localhost` | This computer's name in EHLO |\n| `seconds` | 60 | Time limit from the connection to the end |\n\n`Route.Sendmail(mail.Sendmail {})` runs `/usr/sbin/sendmail` or `/usr/bin/sendmail`, or the program in `program`. The recipients are its arguments.\n\n`send` fails with `Failed { message, io }`. `io` is the `std.sys.IoError` when a network operation failed. For tests, the layer `NoMail` sends nothing and `Outbox(channel)` keeps the messages. `Message.mime` returns a message as text, and `plain_text` and `without_tags` turn HTML into text.\n\n## What it refuses\n\n- `send` checks the message before it connects (`Message.problem`). It refuses addresses with line breaks, control characters, or characters that would end the address or start another one, header names that aren't valid, a `Bcc` header, and a message without recipients.\n- Line breaks in names, subjects, header values and file names are removed.\n- A password goes only over TLS, or to `localhost`, `127.0.0.1` or `::1` when the connection really stays on this computer.\n\n## Limits\n\n- TLS 1.3 only, because Blood's `tls` has nothing older.\n- `.IfOffered` can't tell a server without STARTTLS from someone on the way who hides the offer. The message then goes unencrypted, without a login.\n- One refused recipient stops the message for everyone.\n- After a timeout or a lost connection at the end of a message, the server may still have accepted it.\n- Looking up the host's name isn't in the time limit.\n- Each message opens its own connection and is held in memory whole.\n- An address with characters other than ASCII is sent as UTF-8 even to a server without SMTPUTF8, which may refuse it.\n- `sendmail` chooses the envelope sender itself.\n- There is no DKIM signing, OAuth login, or CRAM-MD5.\n\n## Tests\n\n```bash\nblood test\n```\n\n```bash\npython3 tests/run.py\n```\n\nThe second builds [tests/consumer](tests/consumer) as a separate project that uses the last commit of this package. It sends messages to SMTP servers on 127.0.0.1 and to stand-ins for `sendmail`, and reads what arrives with Python's `email` package. It makes its own certificates with `openssl`. No message leaves the computer.\n\nResults on 2026-12-28 on a Mac with macOS 27.2: 14 unit tests and 21 SMTP and `sendmail` tests pass. A message with a 6 MB file took 0.17 s without TLS and 0.28 s with TLS, one run each, with a load average of about 71. It hasn't been tried with a real mail server or a real `sendmail`.\n\n## License\n\n[MIT](LICENSE). The message format and the SMTP errors follow PocketBase and the Go package mailyak, also under the MIT License; see [NOTICE](NOTICE).\n\nThe code began in a Blood port of [PocketOne](https://github.com/pocketonehq/pocketone), at that port's commit `a1a4dc8e3635e2f38e599deb96f36cd738857952`.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "tinkerbaj/pocketblood"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "key": "erdinhrmwn/rubra/pkg/nav",
+  "owner": "erdinhrmwn",
+  "repo": "rubra",
+  "path": "pkg/nav",
+  "repo_id": 1516370725,
+  "first_party": false,
+  "name": "rubra.nav",
+  "version": "0.1.0-alpha.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "math",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "rubra.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A 2D and 3D game engine of small packages in pure Blood. Early alpha: games for the Mac and for browsers.",
+  "topics": [
+    "2d",
+    "3d",
+    "blood",
+    "game-engine",
+    "gamedev",
+    "macos",
+    "metal",
+    "physics-engine",
+    "wgsl"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f2ae66c37775815f577c609765feaac55f2d703b",
+  "latest_commit": 1798863258,
+  "versions": [
+    "v0.1.0-alpha.1"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/nav/README.md",
+  "readme": "# rubra.nav\n\nFinds a way for one or for hundreds, wide enough for who walks it, and keeps them clear of each other. It needs no physics and no picture.\nWhen everyone walks straight at the player, a game does not need it.\n\n## Smallest example\n\n```blood\nnamespace ways\n\npub fn main() fails { std.sys.IoError } {\n    provide { std.sys.Host } {\n        let cells = rubra.nav.Cells.new(8, 8)\n        for y in 0..7 { cells.set(4, y, rubra.nav.WALL) }\n\n        let finder = rubra.nav.CellFinder.new()\n        let way: Vec<rubra.nav.Cell> = []\n        let from = rubra.nav.Cell { x: 0, y: 0 }\n        let to = rubra.nav.Cell { x: 7, y: 0 }\n        if finder.find(cells, from, to, .Slanted, mut way) {\n            std.sys.Stdio.write_out(\"${way.len()} cells around the wall\\n\")?\n        }\n    }\n}\n```\n\n## What it can do\n\n### Find a way over a grid\n\n`Cells` is a map of square cells. Each costs 1 to 255 to cross, or is a `WALL`. A `CellFinder` finds the cheapest way, to the four cells beside or also slanted, never past the corner of\na wall. Keep the finder and the list: the next search then asks for no memory.\n\n### Lead many to the same place\n\nOne `Flow` holds the way from every cell to the nearest of its goals, so that a hundred walkers cost no more searches than one. `way_at` gives the direction at a place in the world.\n\n<!-- at hand: cells: rubra.nav.Cells, place: math.Vec2 -->\n```blood\nlet goals = [rubra.nav.Cell { x: 7, y: 7 }]\nlet flow = rubra.nav.Flow.build(cells, goals, math.Vec2.ZERO, 1.0)\nlet way = flow.way_at(place) ?? math.Vec2.ZERO\n```\n\n### Move as a flock\n\n`seek`, `flee`, `arrive`, `chase` and `dodge` say how one should change its speed, and `limit` cuts that to what it is strong enough for. A `Flock` keeps its `Boid`s apart, alike and\ntogether. What it is wished to do can be a `Flow`, the wind or the player.\n\n<!-- at hand: mut boids: Vec<rubra.nav.Boid> -->\n```blood\nlet flock = rubra.nav.Flock.new()\nflock.step(mut boids, 1.0 / 60.0, { _ => math.Vec2.X })\n```\n\n### Make a map of a world\n\n`Map.of_triangles` looks at any triangles, counter-clockwise as seen from outside, and keeps where somebody of a given `Who` can walk: flat enough, high enough above, no step higher than\na stair, and no closer to a wall than their radius. Bridges and storeys are fine. Each triangle may have a kind, such as water or mud.\n\n<!-- at hand: points: Vec<math.Vec3>, triangles: Vec<u32>, door: math.Aabb -->\n```blood\nlet outcome = try rubra.nav.Map.of_triangles(points, triangles, rubra.nav.Who { radius: 0.4 })\nlet .Ok(map) = outcome else { return }\nmap.block(door)\nmap.unblock(door)\nmap.set_kind(door, 2u8)\n```\n\n`block` closes an area, such as a door, and `unblock` opens it again. `each_rect` shows the map, to draw it. `height_at` and `nearest` say where one is on it.\n\n### Find a way over a map\n\n<!-- at hand: map: rubra.nav.Map, from: math.Vec3, to: math.Vec3 -->\n```blood\nlet finder = rubra.nav.Finder.new()\nlet way = rubra.nav.Way {}\nlet costs = rubra.nav.Costs.new()\ncosts.set(2u8, 3.0)\nif finder.find(map, from, to, mut way, costs) && !way.reached {\n    // It ends as close to `to` as one can come.\n}\nlet seen = map.ray(from, to)\nlet pushed = map.slide(from, to)\n```\n\nA way bends only at corners. `ray` says how far one gets in a straight line, and `slide` goes on along a wall.\n\n### Let a crowd walk\n\nA `Crowd` follows ways, and each of it keeps clear of the others and of walls. Who has arrived steps aside for those who still walk. `step` moves them. A game that moves them itself\ncalls `steer`, reads `wanted`, and says with `put` where they got to. At most 40 search for their way in one step: of a crowd that is sent off together, the others set off in the\nsteps after it. Searches go in turn, so that those who find no way do not keep the rest standing.\n\n<!-- at hand: map: rubra.nav.Map, door: math.Vec3 -->\n```blood\nlet crowd = rubra.nav.Crowd.new()\nlet who = crowd.add(math.Vec3.ZERO)\ncrowd.send(who, door)\ncrowd.step(map, 1.0 / 60.0)\nif crowd.is_there(who) { crowd.stop(who) }\n```\n\nWith `rubra.scene`, `stage.make_ways` and `stage.send` do all of this for the walkers of a stage.\n\n### Take in a large world part by part\n\n`Map.empty` is a map without anything on it. `make_part` makes the map of one square from its triangles and those of a margin around it, and is a plain function for a helper. `add_part` sews it to the squares beside it, and `drop_part` lets it go. `Finder` and `Crowd` work on it as on any map, and\nwhoever is on the way looks again only when something changed where they are going. To a place with no part a way leads to the border of what is there, by the gates between squares that were seen before, and is found anew from there.\n\n```blood\npriv fn take_in(mut map: rubra.nav.Map, points: [math.Vec3], triangles: [u32]) fails { rubra.nav.BadMap } {\n    let square = rubra.core.Square { x: 1, z: 0 }\n    let part = rubra.nav.make_part(square, 128.0, points, triangles, rubra.nav.Who {}, 0.5)?\n    let _ = map.add_part(move part)\n}\n```\n\n- Every part of a map is made for the same size of squares, the same cell and the same walker.\n- `coarse_way` gives the places through which one gets from one square to another, also across squares that are gone.\n\n## Limits\n\n- A map of cells has at most 16,777,216 of them, and a map of triangles at most 256,000,000 columns. A column is `radius / 2.5` wide when nobody says.\n- Beside a slanted wall, up to two and a half columns more than the radius are left free.\n- Two large streams that meet head on in a narrow gate get stuck in each other.\n- A crowd keeps clear of its own members only, not of somebody whom the game steers.\n- Who is sent at the same time searches in the same step, and `block`, `unblock` and `set_kind` make all rectangles anew. Neither was timed on a large world.\n- Inside of a closed solid that reaches below the ground there is floor, which nobody can get to from outside.\n- Everything goes from one thread.\n\n## Where to begin reading\n\nFor those who read the code of this package, in this order:\n\n1. [`making/map.blood`](making/map.blood): where one can walk, and how it is made from triangles.\n2. [`ways.blood`](ways.blood): a way over a map.\n3. [`corners.blood`](corners.blood): how its corners are cut.\n4. [`walking/crowd.blood`](walking/crowd.blood): people who walk their ways and keep clear of each other.\n\nThe folders:\n\n- [`making/`](making/): the three steps to a map (`building`, `floors`, `rects`), maps in parts, and what a game changes on a map.\n- [`cells/`](cells/): worlds of square cells, and one map of ways for many walkers.\n- [`walking/`](walking/): crowds, flocks and steering.\n\n## What it needs\n\n[`rubra.core`](../core/README.md).\n\n## What is missing\n\nNothing that is planned.\n\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "key": "gkze/universe/packages/autobrain",
+  "owner": "gkze",
+  "repo": "universe",
+  "path": "packages/autobrain",
+  "repo_id": 1485327939,
+  "first_party": false,
+  "name": "autobrain",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "autobrain.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "antfly",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "chunk",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "One polyglot monorepo for everything: machines, dotfiles, and software.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "5890da8323e1386fe98277129eed00e6fc31591a",
+  "latest_commit": 1798860575,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/autobrain/README.md",
+  "readme": "# Autobrain\n\nSearch over your past [Claude Code](https://claude.com/product/claude-code) and\n[Codex](https://openai.com/codex/) sessions, and the [Git](https://git-scm.com)\ncommits made around them, written in\n[Blood](https://blood-lang.org). They are kept in an archive of plain files and\nindexed in a local [Antfly](https://github.com/antflydb/antfly) server.\n\n## What it provides\n\n- **The `autobrain` command** ([`src/main.blood`](src/main.blood)):\n\n  ```text\n  autobrain index                    index new and changed sessions and commits\n  autobrain search [-n 10] WORDS     what was said (-k session or commit,\n                                     -f claude, codex or git, -b who said it,\n                                     -p directory or owner/name, -s since)\n  autobrain show ITEM                a session's conversation, or a commit's\n                                     message\n  autobrain related FILE|ITEM        items that changed a file, or that share\n                                     changed files with an item, and its parent\n                                     and children (-k one kind)\n  autobrain mcp                      answers an agent's questions over MCP\n  autobrain sql \"SELECT …\"           one SQL statement, up to 4,096 rows\n  autobrain agent-key                a new read-only API key for Antfly itself\n  autobrain serve                    the server (the LaunchAgent runs it)\n  ```\n\n- **The tools it needs** ([`mise.toml`](mise.toml)): the Blood compiler,\n  Antfly and [gitleaks](https://github.com/gitleaks/gitleaks).\n\n- **A LaunchAgent** that runs Antfly on `127.0.0.1:8791`.\n\n- **`$XDG_DATA_HOME/autobrain`**, readable by your account alone: the archive in\n  `archive/`, which is the only copy of what agents have since deleted, and\n  Antfly's data in `antfly/`, which can be made again.\n\n## The parts\n\n`autobrain index` moves items through four parts. Each is a Blood service, so the\ncode between them knows what a part promises and not how it does it:\n\n```text\nsources ──> secret scanner ──> archive ──> index\n```\n\n| Part                                | Promises                                            | Here                                                                |\n| ----------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------- |\n| [`Source`](src/source.blood)        | lists items with their revisions, and reads some    | [agents' transcripts](src/sessions.blood), [Git](src/commits.blood) |\n| [`SecretScanner`](src/redact.blood) | finds the secrets in a text                         | gitleaks                                                            |\n| [`Archive`](src/archive.blood)      | keeps every item for good, and gives it back        | a compressed file per item                                          |\n| [`Index`](src/index.blood)          | stores items, searches them and follows their links | [Antfly](src/antfly_index.blood)                                    |\n\n[`src/sync.blood`](src/sync.blood) holds the rules between them. The index is\nfilled from the archive alone, so it can be deleted, or replaced by another, and\nthe next `autobrain index` fills it again. `show` reads the archive. `sql` and\n`agent-key` are about Antfly itself and would go with it.\n\nThe CLI and [MCP](../mcp) share the three read operations in\n[`src/agent.blood`](src/agent.blood). The CLI prints snippets for search and\nstreams the whole item for `show`. Agents get matching passages and can page\nthrough an item. Keep administrative commands out of the agent's tool list.\n\nTo add a source, write a layer that provides `Source` and returns the `Item` in\n[`src/item.blood`](src/item.blood), and name it in `index` in\n[`src/main.blood`](src/main.blood).\n\nAn archived item is `archive/items/<2 digits>/<SHA-256 of its ID>.jsonl.zst`,\ntwo lines of JSON that any [zstd](https://facebook.github.io/zstd/) tool can\nread. The first line holds the listing and the second holds the full item.\nListing checks the path against the ID. Reading the item also checks that its\nmetadata matches the first line. If either check fails, restore the affected\nfile from your archive backup. The index cannot reconstruct it.\n\nAfter scanning a batch, the collector writes up to four distinct items at a\ntime. Each write remains durable. The collector waits for the batch to finish,\nrecords successful writes in source order and reports the first error in that\norder. A retry skips the saved revisions, including those after a failed item.\n\n## The model\n\nEverything indexed is an **item**, whatever its source: it has a stable ID, a\nkind, a title, times, and where its original is. Its words are **texts**, in\norder, each with who said it. **Links** say what it belongs to and which files it\nchanged. What only one kind has, such as a session's tool calls, goes in a table\nof its own.\n\n| Table        | One row per                                                    | Graph edges                        |\n| ------------ | -------------------------------------------------------------- | ---------------------------------- |\n| `items`      | session or commit                                              | `part_of` an item, `changed` files |\n| `texts`      | up to 2,000 bytes of a text, [cut at its own breaks](../chunk) |                                    |\n| `tool_calls` | tool call of a session                                         |                                    |\n\n[`src/schema.blood`](src/schema.blood) declares each as a struct, the one place\nits columns are listed ([how](#how-it-talks-to-antfly)). The\n[decision](../../docs/decisions.md#autobrain-one-model-for-every-source-2026-12-22)\nshows how other kinds of data would fit.\n\nEvery table has a `project`, the directory an item came from, and a `repo`, which\nis the same for every worktree of a repository: its origin's `owner/name`, or the\nmain checkout's directory when it has no origin. In `items`, `parent` is the\nsession that started a subagent, or empty.\n\n- **Sessions.** Of a tool call only the tool's name, the file and whether it\n  edited it are stored, never its input or output. Text an app puts before a\n  person's words is dropped when [`src/transcript.blood`](src/transcript.blood)\n  knows its tag. A session stays after its agent deletes the transcript.\n- **Commits.** From each main checkout identified from a session, the\n  checked-out branch's commits since the first session there, except merges.\n  Everyone's commits count, with the author's name and no address. Nothing is\n  fetched. A commit stays after a rebase replaces it.\n\nA file in a worktree that Claude Code made is linked as the same file in the main\ncheckout.\n\nForked sessions repeat their parent's messages, so `search` shows each message\nonce and says how many other items have it. `related` counts only edits made with\nan agent's own tools, not those made by a shell command. Commit messages are short\nand rank high for general words: `-k session` leaves them out.\n\n## Secrets\n\nAutobrain scans messages, titles, message and commit authors, changed paths and\ntool paths with gitleaks before writing. The archive and index accept only a\n`Clean` item, which nothing but [`src/redact.blood`](src/redact.blood) can make, so\nstoring what was not scanned does not compile. What it finds is\nreplaced with `[redacted <rule>]`. Overlapping occurrences share one marker,\nincluding repeated matches of the same value. Project and origin paths and\nrepository identifiers remain identifying metadata. The next indexing run\nrescans available originals and rebuilds passages. Deleted originals and\nshorter copies cannot replace the archived text. Where gitleaks had to decode\na secret, the lines that encode it go. Autobrain also looks for whole private\nkeys itself, because\n[gitleaks can miss one](../../docs/gotchas.md#blood-and-antfly) after a mention of\na key's header. A failed scan or a finding mapped only to blank lines stops\ncollection before that batch is stored. Scanner diagnostics omit the raw input.\nIt knows the shapes of common credentials, so a password written in plain words\ncan still get through, as can a secret where gitleaks splits a very long message\nthat has no blank lines. Treat the archive and the index as private.\n\nThe server requires a login. `AUTOBRAIN_PASSWORD_COMMAND`, from a user app, is a\ncommand that prints the admin password; it is split at spaces and run without a\nshell. Give agents [`autobrain mcp`](#for-agents) or a key from `autobrain agent-key`\ninstead, which can read and nothing else.\n\n## How indexing stays correct\n\nEvery item has a revision that changes with its original: for a session, the\ntranscript's size and modification time. A run copies what differs in two steps,\nfrom the sources to the archive and from the archive to the index, so a run that\nstops anywhere is finished by the next. The first step needs neither the server\nnor its password. One lock keeps two runs from overlapping.\n\n- **The archive** replaces an item's file whole, or not at all. An original with\n  fewer texts than are archived does not replace them, and the run says how many\n  there were: a transcript can be cut, or its longest copy deleted. A file it\n  cannot read stops the run rather than being skipped.\n- **In Antfly**, an item's row in `items` is marked pending before replacing\n  any passages or tool calls. Rows have stable keys, so repeating the writes\n  replaces them. After deleting obsolete rows, the index commits the revision\n  in `items`. An interrupted update is retried even if the original reverts\n  to the previous revision. Readers may see partial results until repair.\n\nWhen what is stored changes, raise one number, and the next run redoes that step:\n`FORMAT` in [`src/transcript.blood`](src/transcript.blood) or `COMMIT_FORMAT` in\n[`src/commits.blood`](src/commits.blood) for what is read from the originals that\nare still there, which can change archived texts but drop none, or `LAYOUT` in\n[`src/antfly_index.blood`](src/antfly_index.blood) for the index's rows. A field\nadded to `Item` must be an `Option`, since what is archived already lacks it.\n\n## How it talks to Antfly\n\n[`src/schema.blood`](src/schema.blood) declares the tables, and\n[`packages/antfly`](../antfly) does the rest, including\n[how to add a column](../antfly/README.md#what-it-provides). After one is added,\n`autobrain index` waits while Antfly rebuilds its search index.\n\n## First run\n\nAfter `mise bootstrap` has installed the command and the LaunchAgent, and with\n`AUTOBRAIN_PASSWORD_COMMAND` set in the user app's `environment.d` file, run\n`autobrain index`, then `autobrain search`. The server takes its admin password\nfrom the command on its first start and keeps it.\n\n## For agents\n\n`autobrain mcp` is an [MCP](https://modelcontextprotocol.io) server with three\ntools: `search`, `show` and `related`. An agent gets whole passages, and long\nsessions a part at a time. It can only read. To add it to Claude Code, and to\nCodex:\n\n```sh\nclaude mcp add --scope user autobrain -- autobrain mcp\n```\n\n```sh\ncodex mcp add autobrain -- autobrain mcp\n```\n\nThe app that starts it must have `AUTOBRAIN_PASSWORD_COMMAND` in its environment.\n[`src/agent.blood`](src/agent.blood) declares the tools, on\n[`packages/mcp`](../mcp).\n\nAntfly has an MCP server too, which knows only tables and SQL. It takes a key,\nwhich this command shows to other programs of yours while it runs, and which Claude\nCode then keeps in its configuration file. The key can only read, but it can read\nevery conversation and does not expire, so prefer `autobrain mcp` unless an agent\nneeds SQL:\n\n```sh\nclaude mcp add --scope user --transport http autobrain-sql \\\n  http://127.0.0.1:8791/mcp/v1 \\\n  --header \"Authorization: Bearer $(autobrain agent-key)\"\n```\n\n## How it fits in\n\nThis package is Blood rather than [Effect](https://effect.website) TypeScript by\n[decision](../../docs/decisions.md#session-search-antfly-and-a-blood-program-2026-12-22).\nIt is a member of the repository's [Blood workspace](../../workspace.blood),\nwhich holds the permissions of indirect dependencies and shares one\n[lockfile](../../package.lock), with the libraries it is built on:\n[`antfly`](../antfly), [`chunk`](../chunk) and\n[`mcp`](../mcp).\n\n`blood test` runs the tests here. Those in\n[`src/autobrain_tests.blood`](src/autobrain_tests.blood) need nothing else. Those in\n[`src/contract_tests.blood`](src/contract_tests.blood) run the whole of it with a\nreal Antfly server, on a free port and with its own data, and real repositories.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

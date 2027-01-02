@@ -1,0 +1,41 @@
+{
+  "key": "nekaro-org/bkdl",
+  "owner": "nekaro-org",
+  "repo": "bkdl",
+  "path": "",
+  "repo_id": 1520861196,
+  "first_party": false,
+  "name": "bkdl",
+  "version": "0.1.0",
+  "toolchain": "0.0.30",
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A KDL 2.0 parser, editor, and printer, for blood.",
+  "topics": [
+    "blood",
+    "kdl"
+  ],
+  "default_branch": "master",
+  "latest_sha": "6defc1f574a83c3d5b469418b5cd1165dc79330b",
+  "latest_commit": 1798854323,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bkdl\n\nA fast KDL 2.0 parser, printer and editor for Blood.\n\n![bkdl parsing a KDL document, with median parse times for three files](docs/drip.gif)\n\nbkdl is fully conformant, dependency-free, and supports format-preserving edits.\n\n## Install\n\n```sh\nblood pkg add github:nekaro-org/bkdl@v0.1.0\n```\n\n## Usage\n\nRun `blood map bkdl --docs` to list the full API.\n\n### Reading KDL documents\n\n```blood\nlet document = bkdl.parse(\"\"\"\n    // web server\n    server \"web\" port=0x1F90 {\n        host \"localhost\" // for now\n    }\n    \"\"\".clone())?\nif document.root(\"server\") is .Some(server) {\n    if server.property(\"port\") is .Some(port)\n        && port.value() is .Number(number) {\n        std.sys.Stdio.eprintln(\"port ${number.to_i64()?}\")\n    }\n    if server.child(\"host\") is .Some(host)\n        && host.argument(0) is .Some(address)\n        && address.value() is .Text(text) {\n        std.sys.Stdio.eprintln(\"host $text\")\n    }\n}\n```\n\nThis prints `port 8080` and `host localhost`.\n\n### Editing KDL documents\n\nBuild a list of edits using methods like `set_property` and `append_child`, then apply them to create a new document:\n\n```blood\nlet edits: Vec<bkdl.Edit> = []\nfor server in document.roots() {\n    edits.push(server.set_property(\"port\", .I64(8443)))\n    edits.push(server.append_child(\"tls #true\")?)\n}\nlet changed = document.apply(edits)?\n```\n\nNew nodes are written as KDL, and can include comments. Use `string_literal` to safely insert a string:\n\n```blood\nlet title = bkdl.string_literal(\"Our \\\"test\\\" server\")\nlet titled = document.apply([\n    document.append_root(\"title $title // shown in the menu\")?,\n])?\n```\n\n### Printing KDL documents\n\nPrint a document with its original formatting using `changed.to_kdl()`:\n\n```kdl\n// web server\nserver \"web\" port=8443 {\n    host \"localhost\" // for now\n    tls #true\n}\n```\n\nNormalise the formatting and remove comments using `changed.to_kdl(canonical: true)`:\n\n```kdl\nserver web port=8443 {\n    host localhost\n    tls #true\n}\n```\n\n### Handling errors\n\nIf a document isn't valid KDL, `parse` fails with an error that says what went wrong and where:\n\n```blood\nlet invalid = try bkdl.parse(\"server {\\n    port 80\\n\".clone())\nif invalid is .Err(error) {\n    let at = error.location\n    std.sys.Stdio.eprintln(\"${error.kind} at ${at.line}:${at.column}\")\n}\n```\n\nThis prints `Kind.UnterminatedBlock at 3:1`, because the document ends before the block is closed.\n\nEditing methods such as `append_child` give the same errors for invalid KDL, with the location counted from the start of the inserted text.\n\n## Compatibility\n\n| bkdl | Blood |\n|---|---|\n| 0.1.0 | 0.0.30 |\n\n**Note:** Blood is in pre-alpha; versions other than those listed here may not work.\n\n## Design notes\n\n- **Supports KDL 2.0 only**\n- **Repeated properties:** if a node sets the same property twice, reading it gives the last value. `to_kdl()` still prints both; `to_kdl(canonical: true)` prints only the last.\n- **Numbers:** you choose the type when reading a number, with `to_i64()`, `to_u64()` or `to_f64()`, and integer methods fail if the number has a decimal point or exponent.\n- **Edits:** `apply` returns a new document and leaves the original unchanged, with `apply` failing if two edits conflict, such as setting the same property twice, or removing a node and editing its children.\n- **Size limits:** supports documents up to 2 GiB, and hex, octal and binary numbers up to 1,024 digits in length.\n\n## Comparison\n\nMedian time to parse and read every value, and peak memory while parsing the 21 MB [`html-standard.kdl`](https://github.com/kdl-org/kdl/blob/main/tests/benchmarks/html-standard.kdl) file from the KDL project:\n\n| Parser | 8 KB config | 21 MB HTML | Memory |\n|---|---:|---:|---:|\n| **bkdl** 0.1.0 | 0.010 ms | 60.1 ms | 78 MiB |\n| **bkdl** 0.1.0 (owned tree) | 0.022 ms | 236 ms | 212 MiB |\n| ckdl `c9c33fe` (C, events only) | 0.15 ms | 542 ms | 41 MiB |\n| kdlpp `c9c33fe` (C++) | 0.19 ms | 1,009 ms | 293 MiB |\n| ckdl 1.0 (Python) | 0.34 ms | 2,485 ms | 408 MiB |\n| @bgotink/kdl 0.4.2 (JavaScript) | 0.49 ms | 2,748 ms | 641 MiB |\n| kdljs 0.3.2 (JavaScript) | 0.62 ms | 5,728 ms | 1,461 MiB |\n| kdl-py 1.5.2 (Python) | 0.60 ms | 7,838 ms | 369 MiB |\n| kdl-rs 6.7.1 (Rust) | 3.77 ms | 11,688 ms | 1,671 MiB |\n\nbkdl leaves strings in the source and converts numbers when read by default; the owned tree run does that work up front, as most of the other libraries do.\n\n## Development\n\n- `make` checks the code and runs the tests.\n- `make lint` runs the linter.\n- `make bench-baseline` saves benchmark results, and `make bench` fails if the code is slower than that baseline.\n\n## Licence\n\n[MIT No Attribution](LICENSE), except for `conformance/`, which holds the KDL project's tests under [CC BY-SA 4.0](conformance/LICENSE.md).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "key": "eleqtrizit/gron-blood",
+  "owner": "eleqtrizit",
+  "repo": "gron-blood",
+  "path": "",
+  "repo_id": 1521063245,
+  "first_party": false,
+  "name": "newgron",
+  "version": "0.1.0",
+  "toolchain": "0.0.30",
+  "caps": null,
+  "entry": "newgron.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.awslc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Gron port to Blood Lang",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "23450985204b2d4f922da0c38a42e92cfea85f84",
+  "latest_commit": 1798843063,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# GronBlood (`gronb`)\n\n`newgron` (installed as the `gronb` CLI binary) is a byte-compatible port of `gron` to the Blood programming language, with additional parsing and merging speed-ups.\n\n## Quickstart\n\nInstall the latest release for your OS and architecture (Linux x86_64/arm64, macOS arm64) to `~/.local/bin/gronb`:\n\n```bash\ncurl -fsSL https://raw.githubusercontent.com/eleqtrizit/gron-blood/main/install.sh | sh\n```\n\nOverride the release with `GRONB_VERSION=v0.1.0` or the destination directory with `GRONB_INSTALL_DIR=/usr/local/bin`.\n\n## Benchmarks (`gron` vs `gronb 0.1.0`)\n\nMeasured on a Linux x86_64 host with a warm page cache over the JSON dummy data from [microsoftedge/json-dummy-data](https://microsoftedge.github.io/Demos/json-dummy-data/) (`64KB.json`, `1MB.json`, `5MB.json`; `1MB.gron`, `5MB.gron`, and `5MB.jgron` generated with upstream `gron`). `gron` is built from `tomnomnom/gron` master (`gron version dev`). One warmup run followed by interleaved runs: 25 for `--version` and 64KB, 21 for 1MB, 11 for 5MB.\n\n| Case | `gron` median (min to max) | `gronb 0.1.0` median (min to max) | Speed vs `gron` | Byte parity |\n|---|---:|---:|---:|---|\n| `--version` | 2.19 ms (1.91 to 2.86 ms) | 0.62 ms (0.58 to 0.85 ms) | 71.7% faster (3.53x) | `gron version dev` match |\n| `-m 64KB.json` | 5.01 ms (4.41 to 5.71 ms) | 0.95 ms (0.91 to 1.31 ms) | 81.0% faster (5.27x) | match |\n| `-m 1MB.json` | 45.48 ms (42.49 to 48.28 ms) | 5.47 ms (5.15 to 6.08 ms) | 88.0% faster (8.31x) | match |\n| `-m 5MB.json` | 209.43 ms (202.83 to 216.34 ms) | 25.12 ms (23.13 to 30.08 ms) | 88.0% faster (8.34x) | match |\n| `-c 5MB.json` | 353.38 ms (339.63 to 362.15 ms) | 34.11 ms (32.68 to 36.77 ms) | 90.3% faster (10.36x) | match |\n| `-m -j 5MB.json` | 228.84 ms (223.47 to 233.52 ms) | 25.65 ms (24.63 to 26.79 ms) | 88.8% faster (8.92x) | match |\n| `-m --no-sort 5MB.json` | 179.42 ms (172.47 to 185.08 ms) | 22.91 ms (22.02 to 27.18 ms) | 87.2% faster (7.83x) | n/a (upstream order random) |\n| `-m -u 1MB.gron` | 336.99 ms (316.47 to 382.56 ms) | 13.10 ms (12.31 to 18.04 ms) | 96.1% faster (25.72x) | match |\n| `-m -u 5MB.gron` | 5112.73 ms (4686.95 to 5700.83 ms) | 56.63 ms (55.25 to 60.46 ms) | 98.9% faster (90.28x) | match |\n| `-m -u -j 5MB.jgron` | 5747.21 ms (4946.48 to 6677.45 ms) | 65.37 ms (60.51 to 70.59 ms) | 98.9% faster (87.92x) | match |\n\n**Named limiter:** The gron path is bounded by writing the emitted text. Parsing and emission are fused in one zero-allocation cursor pass, and 5MB of input becomes 5.78MB of output in 25 ms (about 230 MB/s); `-c` adds ANSI escape emission, and object-key sorting accounts for the gap between `--no-sort` (22.9 ms) and default (25.1 ms). Ungron scales with statement count: the 5MB statement file lexes about 110k lines and merges them into an index arena in 57 ms. Process startup (0.62 ms vs 2.19 ms) caps the small-input rows. `--no-sort` output order cannot be compared because upstream iterates Go maps and changes order between runs.\n\n## Why `gronb` is faster\n\n`gronb` keeps byte-identical output and exit codes against `gron` while avoiding work that cannot change the result:\n\n- Emits statements straight from a zero-allocation `std.json.Cursor` pass, sorting each object's keys locally instead of materializing statements, tokens, and a global `O(N log N)` sort.\n- Escapes strings with byte-level scanning and borrowed spans, with ASCII fast paths for identifiers, reserved words, numeric keys, and the statement lexer.\n- Keeps input as raw bytes end to end and writes stdout without copying the output buffer.\n- Merges ungron statements into an index arena, growing arrays in place and encoding straight from the arena, so large statement files merge linearly instead of rebuilding trees per statement.\n\nSee `DECISIONS.md` for full design rationale, per-optimization measurements, and rejected experiments.\n\n## Install\n\n### Prebuilt binaries\n\nThe [Quickstart](#quickstart) script downloads and verifies the same archive below. To install manually, download a release archive (`gronb-<tag>-<os>-<arch>.tar.gz`) and its `.sha256` checksum from [GitHub Releases](https://github.com/eleqtrizit/gron-blood/releases), then extract `gronb` onto your `PATH`:\n\n```bash\ntar -xzf gronb-v0.1.0-linux-x86_64.tar.gz -C ~/.local/bin\n```\n\n### Build from source\n\nRequires the `blood` toolchain (`v0.0.30`), `just`, and Clang 16+ (the `tls.awslc` dependency links AWS-LC static archives at build time). Install instructions for Blood are available at https://blood-lang.org/.\n\n```bash\njust install\n```\n\nThis builds the release binary and installs it to `~/.local/bin/gronb`. Verify the install:\n\n```bash\nwhich gronb\ngronb --version\n```\n\n### Publish a release binary\n\nTo build, package, and upload a `gronb` archive and `.sha256` checksum for the current OS and architecture to GitHub Releases (requires `gh`):\n\n```bash\njust binary\n# or specify an explicit tag:\njust binary v0.1.0\n```\n\n## Usage\n\n```bash\n# Transform a JSON file into grep-friendly statements\ngronb file.json\n\n# Read JSON from stdin or a URL\ncurl -s https://example.com/data.json | gronb\ngronb https://example.com/data.json\n\n# Reverse statements back into JSON\ngronb --ungron file.gron\n\n# Colorized output, JSON statement stream, one JSON object per line\ngronb -c file.json\ngronb -j file.json\ngronb -s stream.jsonl\n\n# Print just the scalar values\ngronb -v file.gron\n```\n\n## Verification\n\nRun the typecheck, linter, and test suite:\n\n```bash\njust lint\njust test\n```\n\n`just check` runs both and is enforced by `.githooks/pre-commit` and CI. The test suite compares output byte for byte against the upstream gron fixtures and golden outputs captured from the upstream binary.\n\n## License\n\nMIT, the same license as [gron](https://github.com/tomnomnom/gron). See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

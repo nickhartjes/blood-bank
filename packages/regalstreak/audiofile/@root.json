@@ -1,0 +1,47 @@
+{
+  "key": "regalstreak/audiofile",
+  "owner": "regalstreak",
+  "repo": "audiofile",
+  "path": "",
+  "repo_id": 1521569537,
+  "first_party": false,
+  "name": "audiofile",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Opens MP3, AAC, FLAC, Ogg Vorbis, Apple Lossless, WAV and AIFF, fast. Pure Blood, no C.",
+  "topics": [
+    "aac",
+    "audio",
+    "blood",
+    "decoder",
+    "flac",
+    "mp3"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d3eb5678805d6e91f7be9ade17e8e4758d7819d2",
+  "latest_commit": 1798887968,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# audiofile\n\nOpens any common sound file, fast: MP3, AAC, FLAC, Ogg Vorbis, Apple Lossless, WAV and AIFF, and what they say about themselves. Written entirely in [Blood](https://github.com/anomalyco/blood). No C, no dependencies, and no capabilities: it can't touch your files or network.\n\n```blood\nlet .Some(song) = audiofile.read(std.sys.Fs.read(\"song.m4a\")?) else { return }\n// song.hz, and song.pcm: 16 bits, left and right in turn\n\nlet t = audiofile.tags.read(data)      // title, artist, album, key, genre, year, bpm\n```\n\nIt goes by what is in a file, not by its name. What encoders add before and after the music is left out, so the same song starts on the same sample whatever it was saved as.\n\n| Part | What it reads |\n|---|---|\n| `audiofile.mp3` | MPEG-1, 2 and 2.5 Layer III |\n| `audiofile.aac` | AAC-LC, in `.m4a` and bare `.aac` |\n| `audiofile.flac` | FLAC, up to 8 channels; 32 bits only without stereo coding |\n| `audiofile.alac` | Apple Lossless |\n| `audiofile.vorbis` | Ogg Vorbis |\n| `audiofile.mp4` | Where the sound lies in an `.m4a`, and how it is packed |\n| `audiofile.plain` | WAV, AIFF and AIFC; 8 to 32 bits, and fractions of 32 and 64 |\n| `audiofile.tags` | ID3 (1, 2.2, 2.3, 2.4), FLAC and Ogg comments, iTunes, WAV remarks |\n\n## Frame by frame\n\nEach part can also go step by step, without allocating:\n\n```blood\nlet .Some(s) = audiofile.mp3.open(data) else { return }\nlet d = audiofile.mp3.Decoder.new()\nlet pcm: Vec<f32> = Vec.filled(2304, 0.0f32)\nlet at = s.start\nwhile audiofile.mp3.header(data, at) is .Some(h) {\n    let n = d.frame(data, at, h, mut pcm)   // n samples per channel, in turn, full scale 1.0\n    at += h.bytes\n}\n```\n\n- AAC: `aac.adts` finds the frames of a bare stream, `mp4.read` those of an `.m4a`; then `aac.setup` and `aac.Decoder.frame`, 1024 samples a side.\n- FLAC: `flac.info` and `flac.frame`, with every bit the file holds.\n- Apple Lossless: `mp4.read`, `alac.info` and `alac.Decoder.packet`, likewise.\n\n## Tags without reading the whole file\n\n`tags.Search` asks for the pieces it needs, so a folder of thousands of songs takes moments, from a disk or over a network:\n\n```blood\nlet s = audiofile.tags.Search.new(size)\nwhile s.wants() is .Some(w) { s.give(std.sys.Fs.read_exact_at(fd, w.0, w.1)?) }\n// s.found\n```\n\n## Bands, for analysis\n\nAn MP3 holds its sound as 32 frequency bands. Turning them into sound is costly, and a beat or key detector then splits it into bands again. `frame_bands` skips both:\n\n```blood\n// out[step * 32 + band]; 36 steps per frame, 0.73 ms each at 44.1 kHz, mixed to mono\nlet steps = d.frame_bands(data, at, h, mut out, 16)   // the lowest 16 bands only\n```\n\n## Speed\n\nTimes real time: at 2,930×, an hour of music takes 1.2 seconds. One thread, files in memory, Apple M4 Pro, macOS 26.3.\n\n| | This | FFmpeg 9.0 | Symphonia 0.5 | The format's own, or best known | |\n|---|---:|---:|---:|---:|---|\n| MP3, 268 kbit/s | **2,930×** | 1,820× | 1,870× | 2,615× minimp3, 2,135× mpg123 | fastest |\n| FLAC, `flac -8` | **2,480×** | 1,600× | 2,125× | 2,310× libFLAC 1.5 | fastest |\n| AAC-LC, 253 kbit/s | 2,695× | **2,745×** | 2,360× | 2,125× Apple, 680× fdk-aac | level with FFmpeg |\n| Apple Lossless | 875× | 595× | 680× | **1,025×** Apple | second |\n| Ogg Vorbis, 183 kbit/s | 940× | **2,490×** | 2,070× | 920× libvorbis | third |\n\n24 released songs, 102 minutes, the same for every format. The source is the MP3s; the others were made from them, so FLAC from a CD may go a little slower for everyone. Three rounds in turn, the middle one counts; the rounds differ by 1 to 3%. Ours is one program with all formats in it, as yours would be; with fewer, AAC came to 2,960×. Not every clock covers the same: FFmpeg, Symphonia, fdk-aac, and our AAC and Apple Lossless got their packets split beforehand. For Apple, libFLAC, libvorbis, and our FLAC and Ogg, finding the packets is in the time, and Apple and our Ogg also turn the sound into 16 bits. Other machines will differ: [`bench`](bench/README.md) has all of it, and numbers from you are welcome.\n\nAn MP3's bands 0 to 11 kHz alone, for analysis: 7,220×.\n\n## Correctness\n\n- **MP3:** 80 tracks match minimp3 to within 0.000002 of full scale; the tests cover mono, stereo, joint stereo, VBR, CRC, MPEG-2 and 2.5.\n- **AAC:** files from FFmpeg's and Apple's encoders match FFmpeg's decoder to within the rounding of 16 bits. Hiss that the format leaves to chance (PNS) is different hiss, equally loud.\n- **Ogg Vorbis:** within 1 step of 16 bits of libvorbis, at every quality, mono to six channels.\n- **FLAC and Apple Lossless:** bit for bit, in 16 and 24 bits. Damaged FLAC frames are caught by their checksums and left out; damaged ALAC packets become silence where the damage shows.\n- Tens of thousands of damaged files, and 20 million damaged MP3 frames, read without a trap. What comes out of a damaged MP3 or AAC frame can still be loud noise. Put a limiter behind it if someone is listening.\n\n## Limits\n\n- No HE-AAC: you hear its plain layer, without the high notes. No MP3 Layers I and II or free-format files. No Opus. Ogg Vorbis files of the very first encoders (floor type 0) aren't read.\n- `read` gives 16 bits and the first two channels. For more, go frame by frame.\n- No writing. Blood's own `flac` package writes FLAC.\n\nTested on macOS, arm64, Blood 0.0.30.\n\n## Use it\n\n```sh\nblood pkg add github:regalstreak/audiofile@v0.1.0 --name audiofile\n```\n\nBlood is pre-alpha and changes often.\n\n## Thanks\n\nThe MP3 part is a port of [minimp3](https://github.com/lieff/minimp3) by Lion (lieff) and contributors (CC0). AAC's code tables come from ISO/IEC 14496-3 by way of the public-domain [JAAD](https://github.com/DV8FromTheWorld/JAADec).\n\nMIT.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "regalstreak/audiofile/bench"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

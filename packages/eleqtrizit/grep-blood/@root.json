@@ -1,0 +1,63 @@
+{
+  "key": "eleqtrizit/grep-blood",
+  "owner": "eleqtrizit",
+  "repo": "grep-blood",
+  "path": "",
+  "repo_id": 1520962041,
+  "first_party": false,
+  "name": "grepb",
+  "version": "0.1.0",
+  "toolchain": "0.0.29",
+  "caps": null,
+  "entry": "main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "walk",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Port of grep to blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "d8da0b3157ae8a0c52a1fcf0dee158f680c89c9d",
+  "latest_commit": 1798841282,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "GPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# GrepBlood (`grepb`)\n\n`grepb` is a GNU grep 3.12 compatible CLI search tool written in the Blood programming language (`v0.0.29`), with SIMD candidate skipping, parallel single-copy `pread` and `mmap` file scanning, and descriptor-relative `DirFd` directory traversal.\n\n## Quickstart\n\nInstall the latest prebuilt release in one command:\n\n```bash\ncurl -fsSL https://raw.githubusercontent.com/eleqtrizit/grep-blood/main/install.sh | sh\n```\n\n## Benchmarks (`GNU grep 3.12` vs `grepb 0.1.0`)\n\nMeasured on an AMD Ryzen 9 7950X (16 cores, 32 threads, Linux, warm page cache, `LC_ALL=C`) with 2 warmup runs followed by 15 alternating runs (`tools/bench_orig_vs_new.py`). Single-file cases scan a 31.4 MiB log corpus (400,000 lines); recursive cases scan the GNU grep 3.12 source tree (`orig/`, 2,322 files).\n\n| Case | Matches | `GNU grep 3.12` median (min to max) | `grepb 0.1.0` median (min to max) | Speed vs `grep` | Output parity |\n|---|---:|---:|---:|---:|:---:|\n| Fixed literal (`-F`) | 80 | 10.62 ms (10.06 to 11.37 ms) | 2.88 ms (2.68 to 3.06 ms) | 3.69x faster | exact |\n| Fixed ignore-case (`-F -i`) | 80 | 10.83 ms (10.24 to 11.32 ms) | 2.86 ms (2.57 to 3.32 ms) | 3.78x faster | exact |\n| Multi-pattern fixed (3x `-e`) | 82 | 26.18 ms (24.02 to 29.10 ms) | 2.99 ms (2.72 to 3.52 ms) | 8.76x faster | exact |\n| ERE regex (`-E` alternation + digits) | 260 | 19.51 ms (19.04 to 20.53 ms) | 2.82 ms (2.57 to 3.37 ms) | 6.91x faster | exact |\n| ERE count only (`-E -c`) | 1 | 19.72 ms (18.95 to 20.61 ms) | 2.88 ms (2.66 to 3.33 ms) | 6.85x faster | exact |\n| Line numbers + context (`-n -C 2`) | 479 | 12.20 ms (11.83 to 13.15 ms) | 4.72 ms (4.36 to 5.47 ms) | 2.59x faster | exact |\n| Whole word (`-w`) | 80 | 10.31 ms (9.93 to 10.71 ms) | 2.99 ms (2.70 to 3.51 ms) | 3.45x faster | exact |\n| Only matching (`-o -E`) | 80 | 16.00 ms (15.51 to 16.80 ms) | 3.12 ms (2.78 to 3.82 ms) | 5.12x faster | exact |\n| Recursive flat (`-r orig/src`) | 22 | 1.53 ms (1.36 to 1.78 ms) | 1.10 ms (0.92 to 1.32 ms) | 1.38x faster | exact |\n| Recursive tree (`-r orig/`) | 1288 | 24.00 ms (22.79 to 24.84 ms) | 8.11 ms (7.52 to 8.82 ms) | 2.96x faster | exact |\n\nAgainst `ripgrep` (`rg -uu -N --no-heading -H`, 15 alternating runs after 2 warmups via `tools/bench_grepb_vs_rg.py`), `grepb` scans `/usr/include` (5,738 files) in 9.22 ms vs 10.75 ms for `-r -F` (1.17x faster) and 9.72 ms vs 10.82 ms for `-r -E` alternation (1.11x faster), and scans `orig/` (2,322 files) in 7.77 ms vs 6.83 ms (1.14x slower).\n\n**Named limiter:** On 31.4 MiB single-file scans (2.82 to 3.12 ms across 8 workers, 10.1 to 11.1 GiB/s effective scan rate), runtime is bounded by Linux page-cache `pread` copy bandwidth across 256 chunks of 128 KiB and `PoolTasks` worker wake/join overhead; `-n -C 2` (4.72 ms) maps the file via `mmap`, adding 8,039 minor page faults, `munmap` TLB shootdowns across worker threads, and sequential newline counting across matched chunk boundaries. On recursive directory trees (8.11 ms across 2,322 files), runtime is bounded by kernel VFS syscalls (`openat`, `getdents64`, `read`, `close`) and mutex-serialized per-file stdout writes.\n\n## Why `grepb` is faster\n\n`grepb` preserves GNU grep 3.12 output, exit status, context, binary-file, and `GREP_COLORS` semantics while cutting per-line and per-file overhead:\n\n- Compiles single plain literals (including ASCII `-i`) to a `PrefilterOnly` SIMD searcher (`fast_lit_find_from`, `fast_icase_find_from`, or `find_byte`), bypassing regex compilation, and disables Unicode DFA tables when patterns are ASCII-safe.\n- Leaps between candidate offsets across the whole buffer instead of splitting every line upfront, resolving surrounding newline bounds and NUL bytes lazily with SIMD byte scans and one reused `regex.Scratch`.\n- Splits files `>= 2 MiB` across 8 newline-aligned workers that read 128 KiB slices via `pread` into a single L2-resident buffer, avoiding whole-file heap allocation, minor page-fault storms, and `munmap` TLB shootdowns.\n- Walks directories inline with `DirFd` and `DirCursor` (`getdents64`), evaluates `--include`, `--exclude`, and `--exclude-dir` globs on raw OS bytes before UTF-8 decoding, reads files under 64 KiB without an upfront `fstat`, and fans multi-directory trees across `PoolTasks` workers while keeping flat directories sequential.\n\nSee `DECISIONS.md` for per-change measurements and rejected experiments.\n\n## Install\n\n### Prebuilt binaries\n\nRun the installer script to detect your OS and architecture, verify the `.sha256` checksum from [GitHub Releases](https://github.com/eleqtrizit/grep-blood/releases), and install `grepb` into `~/.local/bin`:\n\n```bash\ncurl -fsSL https://raw.githubusercontent.com/eleqtrizit/grep-blood/main/install.sh | sh\n```\n\nOverride the version or destination directory with `GREPB_VERSION` and `GREPB_INSTALL_DIR`:\n\n```bash\ncurl -fsSL https://raw.githubusercontent.com/eleqtrizit/grep-blood/main/install.sh \\\n  | GREPB_VERSION=v0.1.0 GREPB_INSTALL_DIR=/usr/local/bin sh\n```\n\n### Build from source\n\nRequires the `blood` toolchain (`v0.0.29`) and `just`. Install instructions for Blood are available at https://blood-lang.org/.\n\n```bash\njust install\n```\n\nThis compiles the optimized release binary and installs it to `~/.local/bin/grepb`. Verify the install:\n\n```bash\nwhich grepb\ngrepb --version\n```\n\n### Publish a release binary\n\nTo build, package, and upload a `grepb` archive and `.sha256` checksum for the current OS and architecture to GitHub Releases (requires `gh`):\n\n```bash\njust binary\n# or specify an explicit tag:\njust binary v0.1.0\n```\n\n## Usage\n\n```bash\n# Search a file with extended regular expressions and line numbers\ngrepb -E -n 'worker_[0-9]+ failed' app.log\n\n# Search recursively with fixed strings and glob filters\ngrepb -r -F --include='*.blood' 'PoolTasks' .\n\n# Show 2 lines of surrounding context with color\ngrepb -n -C 2 --color=auto 'compile_patterns' matcher.blood\n\n# Count non-matching lines from standard input\ngrepb -v -c 'DEBUG' < app.log\n```\n\n## Verification\n\nRun the static checks, fast unit tests, GNU grep test suite harness, and benchmark suite:\n\n```bash\njust lint\njust test\njust oracle\njust bench\n```\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "key": "mickaelfree/bloodstudio/studio/journal",
+  "owner": "mickaelfree",
+  "repo": "BloodStudio",
+  "path": "studio/journal",
+  "repo_id": 1517362848,
+  "first_party": false,
+  "name": "journal",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Clock",
+    "Env"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [
+    {
+      "name": "proof",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Stdio",
+        "Fs",
+        "Process",
+        "Clock",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "Build Roblox games with AI agents. Give each agent a separate Rojo project, edit Luau through MCP or the CLI, and verify RBXL builds. Includes Jump Lab and reproducible RAM and throughput benchmarks. An experimental port of Rustudio to Blood.",
+  "topics": [
+    "benchmark",
+    "blood-lang",
+    "game-development",
+    "gtk4",
+    "linux",
+    "luau",
+    "roblox",
+    "rojo",
+    "rustudio",
+    "scene-editor",
+    "ai-agents",
+    "mcp-server"
+  ],
+  "default_branch": "main",
+  "latest_sha": "8e044bf58c0e91a2fc74c6bbc0f5dd6161f8e357",
+  "latest_commit": 1798880334,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "studio/journal/README.md",
+  "readme": "# journal : toute commande s'annule\n\nUn jeu a un seul journal, dans `.studio/`. Chaque commande de `studio` qui écrit dans le jeu y devient un événement : numéro, qui, ce qui a été demandé, pourquoi, chaque fichier avant et après.\n\n```sh\nbuild/studio theme games/Mine pirate --by mia --why \"plus gai\"\nbuild/studio undo games/Mine                       # rend les mêmes octets ; redo les refait\nbuild/studio undo games/Mine --by mia              # seulement ce que mia a fait\nbuild/studio state games/Mine --since 6            # lines : « 7 · mia · theme pirate · 37 fichiers · « plus gai » »\nbuild/studio point games/Mine \"avant pirate\"       # un nom pour ce moment\nbuild/studio point games/Mine                      # la liste\nbuild/studio point games/Mine diff \"avant pirate\"  # ce qui a changé, en clair ; un second nom compare deux repères\nbuild/studio point games/Mine retour \"avant pirate\"\n```\n\n`STUDIO_BY=mia` dans l'environnement remplace `--by` partout.\n\n## Ce qui est garanti\n\n- Annuler puis refaire rend les mêmes octets, pour tous les fichiers du dossier sauf `build/`, les noms qui commencent par un point, les liens, et `studio.ids` (les identités, tenues par `studio/ops`).\n- Ce qu'un éditeur, une main ou Git a écrit n'est jamais écrasé : `undo` et `point retour` refusent (`CONFLICT`), donnent la première ligne des deux versions et l'endroit où l'autre est gardée. Ce travail devient lui-même un événement, « un autre programme ». Pour un repère, `--under` passe outre, et `undo` rend alors ce qui était là.\n- Deux commandes qui ont changé le même texte à des lignes différentes s'annulent l'une sans l'autre. Aux mêmes lignes, c'est refusé, avec qui et quand.\n- Une commande tuée au milieu n'efface rien : la première commande qui suit, `check` compris, dit quels fichiers ont changé depuis son début, et les laisse. Si on veut le jeu d'avant, `studio undo JEU --arret` ; sans ce mot, `undo` montre la liste et ne rend rien. `redo` redonne ce qui était là.\n- Une seule commande écrit à la fois dans un jeu. Une autre attend son tour, 45 secondes pour `change`, une minute pour les larges, puis `BUSY` avec qui travaille et à quoi.\n- 64 Mio par jeu (`STUDIO_JOURNAL_OCTETS` pour changer). Au-delà, les plus vieux événements sont oubliés et `state` le dit ; le jeu d'aujourd'hui et les repères restent toujours. Un fichier de plus de 64 Mio n'est pas gardé.\n\n## Brancher une commande\n\nTout ce qui passe par `studio` l'est déjà, en un seul endroit : `journaled`, dans `studio/forge/main.blood`. Un nouveau mot qui écrit dans un jeu s'ajoute dans `writes`, `words.blood`. Un programme lancé autrement :\n\n```blood\nlet turn = journal.begin(root, journal.Who { by, asked: \"peindre rouge\", why })?\n// … il écrit ce qu'il veut, comme il veut …\nlet _ = journal.end(move turn)?\n```\n\nUn outil qui n'est pas en Blood, un script, un éditeur d'images :\n\n```sh\nbuild/studio suivi games/Mine                      # avant\n…                                                  # il écrit dans games/Mine\nbuild/studio suivi games/Mine \"peint dans Krita\"   # après : un seul événement, undo le rend\n```\n\nDépendance, en Blood : `Dep { name: \"journal\", caps: [.Fs, .Clock, .Env] }`. Lancé par une commande qui tient déjà le tour (`STUDIO_TOUR`), `begin` ne fait rien.\n\n## Fichiers\n\n| Dans `.studio/` | Contient |\n| --- | --- |\n| `state.json` | le dernier événement, ce qui peut être annulé et refait, l'empreinte de chaque fichier |\n| `events/N.json` | un événement |\n| `blobs/EMPREINTE` | un contenu, une seule fois |\n| `points.json` | les repères |\n| `dates` | dates et tailles vues, pour ne pas tout relire |\n| `open.json` | seulement pendant une commande |\n| `tour`, `state` | les deux verrous ; toujours dans cet ordre |\n\n## Limites\n\n- Hors du journal, sauf entre deux `suivi` : ce qui crée un dossier neuf (`new`, `import`, `game`, `variant`, `niveau` dans un dossier qui n'existe pas), `sync` et `share` (Git), les scripts écrits dans la fenêtre `desk`, et les programmes `build/bloodstudio-*` lancés à la main sans `studio`. Dans un jeu qui a déjà un journal, tout cela paraît comme « un autre programme ».\n- Le tour est tenu pendant toute la commande. `fix` fait exception : il essaie sur une copie et ne le prend que pour écrire.\n- Après une commande large sur le même fichier, `undo --by` d'un `change` plus ancien se juge par lignes, plus par objets.\n- Si `studio` seul est tué (`kill -9` sur lui et pas sur son groupe), le programme qu'il a lancé continue un moment sans le verrou.\n- Après une coupure de courant, un contenu peut manquer. Il est vérifié par son empreinte : `undo` refuse, il ne rend pas un faux fichier.\n\n## Preuves\n\n`blood test --timeout 120 journal`, avec `build/studio` et ses programmes à jour. Jeu d'essai fait puis jeté.\n\n- Dix-neuf commandes, chacune faite, annulée, refaite deux fois : mêmes octets.\n- Cent commandes tirées au sort, cent annulations : le jeu du départ ; cent reprises : le jeu de la fin.\n- Dix agents à la fois, puis tout annulé et tout refait.\n- Deux fenêtres reçoivent deux numéros (`.studio/number`) : leurs gestes ne se confondent plus (`ops/safe_tests.blood`).\n- Une commande morte après chacun de ses fichiers, du premier à l'avant-dernier, puis une autre commande ; et un vrai `theme` tué au milieu.\n- Un `change` demandé pendant un `theme` ; un fichier changé à la main ; un journal trop plein. Un jeu avec tous les kits, changé vingt fois et rendu : `ops/whole_tests.blood`.\n- Le coût ajouté à une commande : le milieu de onze mesures sous 50 ms, écrit dans `build/journal-cout.txt`.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "mickaelfree/bloodstudio/studio/forge",
+    "mickaelfree/bloodstudio/studio/judge",
+    "mickaelfree/bloodstudio/studio/mcp",
+    "mickaelfree/bloodstudio/studio/ops",
+    "mickaelfree/bloodstudio/studio/retour/cli"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

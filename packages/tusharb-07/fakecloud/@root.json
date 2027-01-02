@@ -1,0 +1,65 @@
+{
+  "key": "tusharb-07/fakecloud",
+  "owner": "TusharB-07",
+  "repo": "fakecloud",
+  "path": "",
+  "repo_id": 1520873523,
+  "first_party": false,
+  "name": "fakecloud",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "fakecloud.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Single-binary deterministic local cloud for AI agents — simulated Stripe and OpenAI APIs with a virtual clock, env forks, snapshots, and a dashboard. No Docker.",
+  "topics": [
+    "ai-agents",
+    "api-mock",
+    "blood",
+    "blood-lang",
+    "deterministic-testing",
+    "developer-tools",
+    "local-development",
+    "openai-compatible",
+    "stripe-mock",
+    "testing"
+  ],
+  "default_branch": "main",
+  "latest_sha": "aa2ef8d08dccbb78a9e54541c0f1f05200df83d4",
+  "latest_commit": 1798829151,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# FakeCloud\n\n**A single-binary, deterministic local cloud for AI agents.** FakeCloud simulates the external\nservices your app talks to — Stripe and OpenAI today — on `127.0.0.1`, with isolated\nenvironments, snapshots, forks, a virtual clock you can time-travel, seeded determinism, and a\nbuilt-in dashboard. One static executable, zero Docker, zero Node, zero Python, zero internet,\nzero real credentials.\n\n```\n$ fakecloud up\nfakecloud up on http://127.0.0.1:4280\n  dashboard : http://127.0.0.1:4280/\n  envs      : default\n  stripe    : POST /e/{env}/v1/customers   (unprefixed /v1/... = env 'default')\n  openai    : POST /e/{env}/v1/chat/completions\n```\n\nPoint the Stripe SDK's API base at `http://127.0.0.1:4280/e/myenv` and the OpenAI SDK's base URL\nat the same, and your code runs unchanged against a cloud you fully control.\n\n## Why\n\nTesting against real SaaS APIs is slow, flaky, non-deterministic, and needs credentials nobody\nwants to hand to a CI runner or an AI coding agent. Existing options all give up something:\n\n| | Docker required | Language runtime | Deterministic | Virtual clock | Agent isolation (envs/fork) | Dashboard |\n|---|---|---|---|---|---|---|\n| **FakeCloud** | no | none (1 static binary) | yes — seeded ids, fixed clock | yes — `advance 30d` | yes — envs, fork, snapshot, reset | yes, embedded |\n| LocalStack | yes | Python container | partial | no | basic | yes |\n| stripe-mock | optional | Go binary | no state, no determinism story | no | no | no |\n| Prism (Stoplight) | optional | Node | request/response only, no state | no | no | no |\n| WireMock | yes | JVM | stubs, no domain state | no | no | yes |\n\nFakeCloud is also the first service-simulation platform in the Blood language ecosystem —\nbuilt on `pkg/http`, `std.json`, and plain data structures, in [~3,400 lines of Blood](docs/architecture.md).\n\n## The determinism contract\n\nSame seed + same request sequence = byte-identical responses, on every run, on every machine:\n\n- **Seeded ids.** `--seed 42` makes every `cus_...`, `pi_...`, `chatcmpl_...` id a pure function\n  of `(seed, counter)`. Two runs with the same seed produce identical bodies (tested).\n- **Virtual clock.** Every environment's clock starts at a fixed epoch (2025-01-01T00:00:00Z)\n  and moves only when you say so. `created`, `current_period_end`, and invoice periods are\n  pure functions of it.\n- **Time travel.** `fakecloud advance --env e1 30d` rolls subscription billing forward: closed\n  periods get paid (or failed) invoices and `invoice.payment_succeeded` events, deterministically.\n- **Replay.** Every served exchange is recorded. Export it, load it as a tape, and the\n  environment re-serves the recorded responses in order.\n\n## Ten-minute tour\n\n```sh\n# Stripe: create a customer, charge it, decline the next one\ncurl -s -X POST localhost:4280/v1/customers -d \"email=alice@example.com\"\nPI=$(curl -s -X POST localhost:4280/v1/payment_intents -d \"amount=5000&currency=usd&payment_method=pm\" | jq -r .id)\ncurl -s -X POST localhost:4280/v1/payment_intents/$PI/confirm | jq -c '{id,status}'\n\nfakecloud scenario payment_intent=card_declined decline_code=insufficient_funds\ncurl -s -X POST localhost:4280/v1/payment_intents/$PI/confirm   # HTTP 402, Stripe-shaped card_error\n\n# OpenAI: completion + streaming, exact response shapes\ncurl -s localhost:4280/v1/chat/completions -d '{\"model\":\"fakecloud-gpt-4o\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}'\ncurl -sN localhost:4280/v1/chat/completions -d '{\"stream\":true,...}'   # role delta chunks ... data: [DONE]\n\n# Parallel agents: isolated environments, forked from a known state\nfakecloud fork --from default --to agent-7\ncurl -s -X POST localhost:4280/e/agent-7/v1/customers -d \"email=only-agent-7@x.y\"\n\n# Snapshot, mutate, restore\nfakecloud snapshot --env agent-7 --label before-bug\n# ... run the agent's experiment ...\nfakecloud restore --label before-bug --to agent-7\n```\n\nMore runnable scripts in [`examples/`](examples/) (they are also the CI integration tests), and\nevery endpoint is documented in [`docs/api.md`](docs/api.md).\n\n## Install / build\n\nRequires the [Blood](https://github.com/anomalyco/blood) toolchain (v0.0.30) and Clang 16+.\n\n```sh\nblood pkg lock\nblood test\nblood build --release        # -> ./fakecloud, ~1.7 MB static binary\n```\n\n## Measured, not claimed\n\nOn the 2-core Linux sandbox used for development (methodology in [`benchmarks/`](benchmarks/)):\n\n| metric | value |\n|---|---|\n| release binary | 1,732,512 bytes (~1.7 MB) |\n| startup (up → first healthy response) | 6.0–7.2 ms, 3 runs |\n| resident memory while serving | 3.3 MiB fresh · 5.5 MiB after ~400 requests |\n| GET /admin/health, new connection each | ~13,700 req/s (python3 socket client, loopback) |\n| POST /v1/customers (create + event + log) | ~6,600 req/s |\n\n## Security posture\n\n- Binds `127.0.0.1` only. There is no flag to bind elsewhere.\n- Never requires — or accepts — real credentials. Any `Authorization` header works and is\n  **redacted** (`sk_test_...` → `sk_test_redacted`) before anything is logged or persisted.\n- Never makes outbound calls. The only socket it opens as a client is the loopback admin API\n  (for the CLI) and configured webhook delivery, which **refuses non-localhost URLs in code**.\n- Single-threaded, serial request handling by design: state is one mutex-guarded struct.\n\n## Scope and honesty\n\nv0.1 simulates the surface AI agents and test suites actually exercise: Stripe\ncustomers/products/prices/payment intents (with the `requires_payment_method → processing →\nsucceeded/failed` lifecycle via scenario config), checkout sessions with a hosted fake pay\npage, subscriptions with virtual-clock billing, invoices (list + upcoming), refunds, events\n(`/v1/events`), and OpenAI chat completions (sync, SSE stream, tool calls, `json_object`,\n`max_tokens`, usage) and models. Webhook events are all recorded and inspectable; delivery to\nregistered local endpoints works (recorded per-event with status), but is synchronous and\nunsigned in v0.1 — see [`ROADMAP.md`](ROADMAP.md) for signed webhooks, S3/GitHub sims, and the\nPostgreSQL wire-protocol milestone.\n\n## License\n\nMIT — see [LICENSE](LICENSE). Copyright (c) 2027 Tushar Biswas.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "key": "codersauce/red-blood/pkg/langpack",
+  "owner": "codersauce",
+  "repo": "red-blood",
+  "path": "pkg/langpack",
+  "repo_id": 1508955039,
+  "first_party": false,
+  "name": "langpack",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "unicode",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Red, the Vim-style editor, ported from Rust to Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "2c5cb0b289a48de8ef018e4b66b1675bc4058aba",
+  "latest_commit": 1798860647,
+  "versions": [],
+  "license": "MIT",
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/langpack/README.md",
+  "readme": "# langpack\n\nRed uses tree-sitter to parse UTF-8 documents and find syntax nodes. The\nruntime and Rust binding are [tree-sitter 0.25.10](vendor/tree-sitter/VERSION).\nThe Blood binding accepts strings or a `TextSource` such as a rope. Byte\nranges are half-open. Rows and byte columns start at zero.\n\nBuild the example grammar from the workspace root with\n`clang -shared -fPIC third_party/grammars/json/src/parser.c -o json.so`.\nIn a Blood test or host entry with FFI access, insert a digit and query the\nupdated tree.\n\n```blood\nprovide { langpack.Runtime } {\n    let json = langpack.Language.load(\"./json.so\", \"tree_sitter_json\")?\n    let parser = langpack.Parser.new(json)\n    defer langpack.Parser.close(move parser)\n    let old = parser.parse(\"[1]\", .None, .None)?\n    defer langpack.Tree.close(move old)\n\n    let at = langpack.Point { row: 0, column: 2 }\n    old.edit(langpack.InputEdit {\n        start_byte: 2, old_end_byte: 2, new_end_byte: 3,\n        start_position: at, old_end_position: at,\n        new_end_position: langpack.Point { row: 0, column: 3 }\n    })\n    let text = \"[12]\"\n    let tree = parser.parse(text, .Some(old), .None)?\n    defer langpack.Tree.close(move tree)\n\n    let query = langpack.Query.new(json, \"(number) @value\")?\n    defer langpack.Query.close(move query)\n    let cursor = langpack.QueryCursor.new()\n    let count: u64 = 0\n    let status = cursor.matches(query, tree.root_node(), text, langpack.QueryOptions {}) { found =>\n        let range = found.capture(0).node.range()\n        assert text[range.start_byte..range.end_byte] == \"12\"\n        count += 1\n        true\n    }\n    assert count == 1 && !status.cancelled && !status.exceeded\n}\n```\n\n## Adding a language\n\nUse a generated parser compatible with ABI 13 through 15. Compile its\n`src/parser.c` and any external scanner. For a dynamic grammar, approve\nthe library, its dependencies and its exact entry point before loading.\nKeep the approved file immutable. Loading executes native code, and\nsuccessful loads stay pinned for the process lifetime.\n\nFor a bundled grammar, link those sources into the host and add the\nentry point to the host's strong `lp_linked` definition. See\n[the JSON example](check/linked.c). The default returns NULL. Use\n`Language.bundled(\"tree_sitter_json\")` in place of `Language.load`.\nCompile the grammar's own query text with `Query.new`.\n\n## Ownership and threading\n\n- Copy a `Language` freely. Give each parsing worker its own `Parser`.\n  Keep chunk storage alive and stable through each call. A cancelled parse\n  discards its partial work. The parser can then read another document.\n- Edit the old tree for every text change before incremental parsing.\n  Use `Tree.duplicate` for each concurrent reader. Nodes and tree cursors\n  borrow a particular tree. End those borrows before editing or closing it.\n- Share an immutable compiled query with `Query.share`. Give each reader\n  its own `QueryCursor`. Close every query reference, tree, tree cursor\n  and parser exactly once.\n- A match borrows a batch for one visitor call. Copy ranges or indices to\n  keep them. Return false to stop. `Query.metadata` lends the capture names\n  and patterns. Text predicates filter matches, while properties and other\n  predicates are left to the application. Timeouts are polled by the\n  runtime and do not interrupt a visitor.\n\n## Checks and timings\n\nRun these commands from the workspace root.\n\n```sh\ntools/limited --gb 4 --seconds 60 -- blood test pkg/langpack\ntools/limited --gb 4 --seconds 60 -- pkg/langpack/check-memory\ntools/limited --gb 4 --seconds 60 -- blood test pkg/langpack/bench.blood --release --show-output\n```\n\nThe memory check links JSON and Rust, counts allocations, and advances\na test clock once per progress poll. It runs under ASan and UBSan together\nand again under TSan.\n\nThe benchmark uses `std.perf.Bencher` inside a test to access the fixture\nfiles and native runtime. It reports minimum nanoseconds per iteration.\nThe same 600 copies of `sample.rs` are read whole and at 1,000-byte\nintervals rounded to UTF-8 boundaries. The extra timing leaves regex\npredicates as metadata to estimate filtering overhead. It also delivers\nthe matches that would have been rejected.\n\n## Licenses\n\n[MIT](LICENSE) covers red and tree-sitter. The separately linked\n[grammars](../../third_party/grammars/VERSION) are MIT licensed. See the\n[Rust](../../third_party/grammars/rust/LICENSE) and\n[Python](../../third_party/grammars/python/LICENSE) notices. The JSON and\nMarkdown distributions here omit license files. Blood's regex package has\nan [MIT license](../../third_party/blood-packages/LICENSE) and\n[third-party notices](../../third_party/blood-packages/THIRD-PARTY-NOTICES.md).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "codersauce/red-blood/red/plugin",
+    "codersauce/red-blood/red/providers",
+    "codersauce/red-blood/red/syntax",
+    "codersauce/red-blood/pkg/grammars",
+    "codersauce/red-blood/red",
+    "codersauce/red-blood/red/editor"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

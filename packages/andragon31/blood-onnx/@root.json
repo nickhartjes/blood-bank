@@ -1,0 +1,45 @@
+{
+  "key": "andragon31/blood-onnx",
+  "owner": "andragon31",
+  "repo": "blood-onnx",
+  "path": "",
+  "repo_id": 1521520972,
+  "first_party": false,
+  "name": "bloodonnx",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood ONNX runtime for f32 face/OCR graphs (Blood 0.0.30 fork of kishorek/bloodonnx)",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "blood-language",
+    "inference",
+    "onnx"
+  ],
+  "default_branch": "main",
+  "latest_sha": "e0bb16a9d8b1022bd07305beb19079a54210bc14",
+  "latest_commit": 1798880587,
+  "versions": [
+    "v0.2.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-onnx\n\nSingle-purpose, pure-Blood inference runtime for a supported subset of ONNX\n`float32`/`int64` graphs. It is a Blood 0.0.30 fork/extension of the MIT-licensed\n[`kishorek/bloodonnx`](https://github.com/kishorek/bloodonnx) base, preserving the\noriginal OCR operator set and adding the `f32` operators required by the\nSCRFD/ArcFace/MinifasNet face models. No ONNX Runtime, Python, FFI or C inference\nlibrary is needed at runtime; the package has no external dependencies.\n\n## Scope (one purpose)\n\nExecute supported ONNX inference graphs in pure Blood:\n\n- Protobuf ONNX reader (nodes, initializers, attributes including tensor values,\n  value info, opsets) with bounds checks.\n- Dense `f32` and `i64` tensors with dynamic shapes.\n- Graph optimizer: Identity aliasing, BatchNormalization folding into\n  Conv/ConvTranspose, channel-bias addition folding, and scalar affine /\n  HardSwish Conv epilogue fusion.\n- Kernels: Conv/ConvTranspose (fast 1×1, 3×3 im2col, depthwise), BatchNormalization\n  (rank >= 2, including 2D NC), Add/Sub/Mul/Div with broadcasting, HardSwish,\n  HardSigmoid, Relu, Sigmoid, Sqrt, Pow, Identity, GlobalAveragePool, AveragePool,\n  MaxPool, PRelu, Resize nearest (scales and explicit `sizes` input), Concat,\n  MatMul, Gemm (`transA`/`transB`, `alpha`/`beta`, bias), Flatten, Softmax,\n  Transpose, ReduceMean, Reshape, Shape, Slice, Squeeze, Unsqueeze, Constant and\n  Gather.\n- CLI: `inspect` and `run` with `--repeat`, `--profile`, `--dump`.\n\nThe face-model additions specifically cover `det_10g` (Gather, MaxPool, Resize\nwith `sizes` and empty ROI/scales, Shape/Gather/Concat shape arithmetic),\n`glintr100`/`w600k_r50` (PRelu, Flatten, Gemm with `transB`, BN folding) and\n`minifasnet_v2` (PRelu, Constant, Gather, Reshape, 2D BatchNormalization, MatMul).\n\n## Not in scope / non-goals\n\n- Not a model zoo, image pipeline, face detector, biometric matcher or dataset.\n  **No model weights, ONNX/task files, images, personal data or secrets are\n  bundled**; benchmarks and the CLI load models from a local directory at runtime.\n- Not an ONNX Runtime bridge or FFI. Quantized `int8`/`uint8` graphs such as\n  `facenox-int8.onnx` are intentionally unsupported here (UINT8 initializer\n  dtype 2; T5 covers the ORT FFI backend).\n- No training/optimizer graphs, control flow (`Loop`/`If`/`Scan`), external tensor\n  data, FP16/BF16, complex/string tensors, 1D/3D convolutions, or linear/cubic\n  Resize. Resize with `sizes` currently supports nearest asymmetric/floor.\n- Single-threaded execution; no WebAssembly build yet.\n\n## API (namespace `bloodonnx`)\n\n```blood\nlet bytes = ...                       // [u8] ONNX ModelProto bytes\nlet model = bloodonnx.parse_model(bytes.view_of())?\nlet compiled = bloodonnx.compile(model)\nlet inputs: Map<str, bloodonnx.Tensor> = Map.new()\ninputs.insert(\"input.1\".clone(), input_tensor)\nlet outputs = bloodonnx.run(compiled, mut inputs)?\n```\n\nEntry points: `parse_model`, `compile`, `run`, `run_trace`, `run_profiled`,\nkernel functions (`conv_f32`, `max_pool_f32`, `prelu_f32`, `gather_tensor`,\n`flatten_tensor`, `gemm_f32`, `resize_nearest_sizes_f32`, `constant_node`, …),\nand `GemmSpec`.\n\nCLI:\n\n```sh\n/tmp/bloodonnx inspect model.onnx\n/tmp/bloodonnx run model.onnx 1,3,112,112 input.f32 output.f32 --repeat 3\n/tmp/bloodonnx run model.onnx 1,3,640,640 input.f32 --repeat 1 --profile\n```\n\nThe CLI reports `parse`, `compile` and average `run` time in milliseconds.\n\n## Build and test\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$HOME/.local/bin:$PATH\"\nblood check\nBLOOD_NO_VERDICT_CACHE=1 blood test    # 19 deterministic tests\nblood lint                             # 0 findings expected\nblood build bloodonnx.main --opt 3 --lto thin -o /tmp/bloodonnx\n```\n\nPackage: `bloodonnx` 0.2.0, toolchain Blood 0.0.30, capabilities\n`[.Fs, .Env, .Stdio]` only for the CLI, no `deps`.\n\n## Benchmark\n\nMeasured with `tools/face_bench.py` on deterministic synthetic inputs (loaded\nmodels are **not** copied into this repository). Host: WSL2 Linux x86_64,\nAMD Ryzen 7 5700X, Blood 0.0.30, release build (`--opt 3 --lto thin`),\nsingle-threaded, `--repeat 3`.\n\n| Model | Input shape | Parse ms | Compile ms | Run avg ms | Nodes | Output | Status |\n| --- | --- | ---: | ---: | ---: | ---: | --- | --- |\n| `det_10g` | `[1,3,640,640]` | 9.40 | 2.83 | 704.53 | 155 | `[12800,1]` | OK, finite |\n| `glintr100` | `[1,3,112,112]` | 230.78 | 136.34 | 1690.91 | 255 | `[1,512]` | OK, finite |\n| `w600k_r50` | `[1,3,112,112]` | 111.88 | 86.43 | 983.61 | 130 | `[1,512]` | OK, finite |\n| `minifasnet_v2` | `[1,3,80,80]` | 1.12 | 0.42 | 5.37 | 104 | `[1,3]` | OK, finite |\n\n`det_10g` is dynamic-spatial and also runs at `[1,3,320,320]` (synthetic run\n~205 ms single-shot in the same environment). Probe of `facenox-int8.onnx` fails\nhonestly at parse time: `unsupported initializer dtype 2 for\nonnx::Conv_641_zero_point` (int8 quantized graph; belongs to T5 ORT FFI).\n\n### Numerical parity vs ONNX Runtime\n\nVerified on the same host with `tools/ort_parity.py` (requires optional\n`numpy`/`onnxruntime`; model files supplied from a local directory, never\ncommitted) using deterministic random inputs (`seed=12345`):\n\n| Model | Max abs diff | Relative diff | `allclose(rtol=1e-3, atol=1e-4)` |\n| --- | ---: | ---: | --- |\n| `det_10g` (first output, 12800 scores) | 2.09e-07 | 1.83e-06 | true |\n| `minifasnet_v2` | 7.15e-07 | 2.06e-07 | true |\n| `w600k_r50` | 3.40e-06 | 2.81e-06 | true |\n| `glintr100` | 5.54e-06 | 2.10e-06 | true |\n\nRun the harness:\n\n```sh\npython3 tools/face_bench.py /path/to/models /tmp/bloodonnx --repeat 3 --probe\n```\n\nThe harness uses only Python's standard library, writes synthetic inputs and\noutputs in a temporary directory outside the repository, validates output shape\nand finiteness, and cleans up its temporary directory. `tools/model_parity.py`\nand `tools/page_bench.py` are the upstream OCR parity/page scripts (those\noptional scripts require `numpy`/`onnxruntime` for the OCR models only).\n\n## Repository layout\n\n| Path | Role |\n| --- | --- |\n| `src/onnx.blood` | protobuf reader, ONNX IR types, tensor attributes |\n| `src/tensor.blood` | dense `f32`/`i64` tensors, shapes, strides |\n| `src/kernels.blood` | elementwise, activations, BN, pools, PRelu, epilogue |\n| `src/conv.blood` | Conv / ConvTranspose kernels and fast paths |\n| `src/ops_misc.blood` | MatMul/Gemm, Transpose, Reshape, Slice, Softmax, Resize, Gather, Flatten, Constant, Concat |\n| `src/opt.blood` | graph optimization: BN/bias folding, epilogue fusion |\n| `src/exec.blood` | compiled model, operator dispatch, execution/profiling |\n| `src/main.blood` | CLI |\n| `src/tests.blood` | deterministic unit tests (inline tensors + synthetic ONNX bytes) |\n| `tools/face_bench.py` | stdlib-only face-model benchmark harness |\n| `tools/ort_parity.py` | optional ONNX Runtime numerical parity harness |\n| `tools/model_parity.py`, `tools/page_bench.py` | upstream OCR benchmark scripts |\n\n## Provenance and license\n\nOriginal `bloodonnx` base: Copyright (c) 2026 Kishore Kumar Uthirapathy, MIT\nLicense, preserved verbatim in [`LICENSE`](LICENSE); attribution and fork\nchanges are in [`NOTICE`](NOTICE). Modifications are also MIT-licensed. This\nrepository contains no third-party model weights, images or datasets.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "andragon31/blood-onnx/cli"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "key": "monerostar/bhypr",
+  "owner": "monerostar",
+  "repo": "bhypr",
+  "path": "",
+  "repo_id": 1521161121,
+  "first_party": false,
+  "name": "bhypr",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bhypr.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A small Hyprland IPC client written in Blood",
+  "topics": [
+    "blood",
+    "cli",
+    "hyprland",
+    "ipc",
+    "wayland"
+  ],
+  "default_branch": "main",
+  "latest_sha": "6a624b74b8c8860a74dadf9c186de6da6e406fa7",
+  "latest_commit": 1798850362,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# bhypr\n\nA small Hyprland IPC client written in Blood.\n\n`bhypr` asks a running Hyprland compositor for state over its request socket\n(`$XDG_RUNTIME_DIR/hypr/<signature>/.socket.sock`) and prints the reply. The\nquery commands return the compositor's own JSON, one request per run; `raw`\nsends any request string you name.\n\nBuilt against **Blood 0.0.30** and **Hyprland 0.57.2**.\n\n## Why\n\nA first Blood program with a small, bounded job: speak the compositor's\nrequest protocol and print what comes back. The output is easy to feed to a\nshell one-liner or a bar module. It is a thin client, not a `hyprctl`\nreplacement.\n\n## Build\n\nNeeds Blood 0.0.30 and Clang. Blood 0.0.30 warns on upstream Clang 23.1.0\nthrough 23.1.6 about a loop-vectorization miscompile at -O2/-O3 and tells you\nto upgrade to Clang 23.1.8 or later, or point `BLOOD_CC` at another Clang 16+\ndriver.\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh -o install.sh\nsh install.sh --version 0.0.30\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\nblood check\nblood lint\nblood test\nblood build -o bhypr-bin\n```\n\nThat writes `./bhypr-bin`; the examples below call the binary `bhypr`, so\nrename or symlink it if you want that name.\n\n## Usage\n\n```\nbhypr [flags] <command>\n```\n\n| command | sends | prints |\n|---|---|---|\n| `activewindow` | `j/activewindow` | the active window as JSON |\n| `activeworkspace` | `j/activeworkspace` | the active workspace as JSON |\n| `workspaces` | `j/workspaces` | all workspaces as JSON |\n| `monitors` | `j/monitors` | all monitors as JSON |\n| `clients` | `j/clients` | all clients (windows) as JSON |\n| `layers` | `j/layers` | all layers as JSON |\n| `devices` | `j/devices` | all input devices as JSON |\n| `binds` | `j/binds` | all key binds as JSON |\n| `version` | `j/version` | the compositor version as JSON |\n| `instance` | (none) | the resolved IPC socket path |\n| `raw <request>` | whatever you write | the raw reply |\n\n| flag | effect |\n|---|---|\n| `--instance SIG` | use this Hyprland instance signature |\n| `--socket PATH` | connect to this IPC socket path directly |\n| `--compact` | drop whitespace outside JSON string literals (single line) |\n| `-h`, `--help` | print usage; wins over a command |\n| `--version` | print the bhypr version; wins over a command |\n\nFlags may come before or after the command. Words after `raw` are the request:\neach argument is joined with one space, spaces inside an argument are kept,\nand flags are not read after `raw`. A repeated flag is a usage error, and so\nis a flag value that is empty or starts with `-`. Arguments after a non-`raw`\ncommand are a usage error (`unexpected argument`), unless `-h`, `--help`, or\n`--version` is also set; those exit 0 and ignore the extra words.\n\n`raw` forwards its request verbatim, so it reaches requests that change the\nrunning desktop: `bhypr raw dispatch workspace 2` switches workspace. Only\nsend `raw` requests you have read and meant to send.\n\nExit codes:\n\n- `0` success. Also covers a text reply the compositor returns, such as\n  `unknown request`; read the output to tell them apart.\n- `1` runtime failure: no instance found, socket error, reply timeout, empty\n  reply, reply larger than the cap, or a reply that is not valid UTF-8.\n- `2` usage error.\n\nEnvironment: `BHYPR_TIMEOUT_MS` sets the reply deadline in milliseconds\n(default 5000). A reply that stops arriving fails with exit 1 instead of\nhanging; a reply larger than 8 MiB is refused.\n\n### Example output\n\nCaptured on a Hyprland 0.57.2 session; the window class and title below are\nreplaced with placeholder values, and both blocks are shortened.\n\n```console\n$ bhypr --version\nbhypr 0.1.0\n\n$ bhypr activewindow --compact\n{\"address\":\"0x55d59df2a290\",\"mapped\":true,\"hidden\":false,\"visible\":true,\"acceptsInput\":true,\"at\":[17,38],\"size\":[1246,670],\"workspace\":{\"address\":\"1\",\"id\":1,\"type\":\"normal\",\"name\":\"1\"},\"floating\":false,\"monitor\":0,\"class\":\"example.app\",\"title\":\"Example\",...\n\n$ bhypr instance\n/run/user/1000/hypr/<signature>/.socket.sock\n\n$ bhypr raw j/version\n{\n    \"branch\": \"v0.57.2\",\n    \"commit\": \"11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947\",\n    \"version\": \"0.57.2\",\n    ...\n```\n\n## How the socket is found\n\n1. `--socket PATH` is used as given; nothing else is checked.\n2. `--instance SIG` is used if given. If `$XDG_RUNTIME_DIR/hypr/SIG/.socket.sock`\n   does not exist or refuses a connection, bhypr stops with an error. It does\n   not fall through to the later steps.\n3. If `--instance` is not given, `$HYPRLAND_INSTANCE_SIGNATURE` is used the same\n   way, with the same no-fallback rule.\n4. Only when neither is set, `$XDG_RUNTIME_DIR/hypr/*/` is scanned in name\n   order. The first directory whose `.socket.sock` accepts a connection wins.\n   Directories left behind by dead sessions are skipped, and a symlinked\n   instance directory is followed.\n\nIf none resolves, `bhypr` prints `no running Hyprland instance found (set\n--socket or HYPRLAND_INSTANCE_SIGNATURE)` and exits 1.\n\n## Notes on `--compact`\n\n`--compact` removes space, tab, newline and carriage-return bytes that sit\noutside JSON string literals. Bytes inside string literals are copied\nverbatim, including spaces, escaped quotes, escaped backslashes and non-ASCII\nUTF-8 bytes. When the reply does not open like a JSON object or array (for\nexample `unknown request` or `ok`), bhypr does not strip bytes inside it. If\nthe reply does not already end with a newline, bhypr adds one.\n\n## Tests\n\n- `blood test` runs 16 in-language unit tests: request mapping, argument\n  parsing, JSON sniffing and the compact pass.\n- `python3 tests/test_bhypr.py ./bhypr-bin` runs 42 integration tests against\n  a fake Hyprland socket, no compositor needed. Two live fake instances and\n  one stale socket share the fixture runtime dir, so flag and env resolution\n  are told apart from the scan fallback. The suite covers every command's\n  request, raw requests, the reply deadline, the reply cap, empty and\n  non-UTF-8 replies, connection counts and the error paths.\n- CI runs `blood check`, `blood lint`, `blood test`, the build and the\n  integration suite on ubuntu-24.04 with Blood 0.0.30 pinned.\n\n## Limits (v0.1)\n\n- Read queries plus `raw`. `raw` can also change the desktop (see Usage).\n- No event stream: `.socket2.sock` is unused.\n- One request per invocation. Discovery and named-instance lookups open\n  connect-and-close probe connections before the request connection.\n- Output is the compositor's own reply, plus a trailing newline when the reply\n  did not end with one. `--compact` strips space, tab, newline and\n  carriage-return bytes outside JSON strings, then prints a trailing newline.\n- Exercised against Hyprland 0.57.2. Request names and reply shapes are\n  Hyprland's, and can change between compositor versions.\n- Linux only in practice: Hyprland is Linux only.\n- Not affiliated with Hyprland or with Anomaly.\n\n## License\n\nMIT. See `LICENSE`.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

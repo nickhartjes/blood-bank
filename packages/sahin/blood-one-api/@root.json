@@ -1,0 +1,75 @@
+{
+  "key": "sahin/blood-one-api",
+  "owner": "sahin",
+  "repo": "blood-one-api",
+  "path": "",
+  "repo_id": 1521342339,
+  "first_party": false,
+  "name": "blood_one_api",
+  "version": "0.1.1",
+  "toolchain": "0.0.30",
+  "caps": null,
+  "entry": "blood_one_api.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "An OpenAI-compatible LLM gateway, rewritten in pure Blood.",
+  "topics": [
+    "blood-lang",
+    "one-api",
+    "zero-dependencies"
+  ],
+  "default_branch": "main",
+  "latest_sha": "12bd73b3aff676c1dc36ae73d262ccfea4b1a750",
+  "latest_commit": 1798889329,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-one-api\n\n**An OpenAI-compatible LLM gateway, rewritten in pure Blood.**\n\n[![Blood](https://img.shields.io/badge/language-Blood-8b1020)](https://github.com/anomalyco/blood)\n[![License: MIT](https://img.shields.io/badge/license-MIT-c41e3a)](LICENSE)\n[![Original](https://img.shields.io/badge/one--api%20stars-37647-3a1c22)](https://github.com/songquanpeng/one-api)\n\nblood-one-api is a Blood rewrite of [One API](https://github.com/songquanpeng/one-api): one `/v1` surface, token quotas, weighted upstream channels, failover, an admin JSON API, and a small web console.\n\nOriginal repository [songquanpeng/one-api](https://github.com/songquanpeng/one-api) had **37,647 GitHub stars** on **2027-01-02** (GitHub API `stargazers_count`).\n\n![Admin console after a live playground request](docs/ui-playground.png)\n\n![Benchmark chart, Blood vs one-api](assets/bench.png)\n\n## Security update in v0.1.1\n\nAn RNG failure no longer produces fixed tokens, keys, or salts; PBKDF2 failures return errors; corrupt state no longer resets the gateway to the default root account. See [CHANGELOG.md](CHANGELOG.md).\n\n## What works\n\nA normal relay user can:\n\n- Call `POST /v1/chat/completions` (JSON and `stream: true` SSE)\n- Call `POST /v1/embeddings`\n- List and retrieve models at `GET /v1/models` and `GET /v1/models/{id}`\n- Authenticate with `Authorization: Bearer sk-…` tokens\n- Hit per-token and per-user quotas\n- Route across multiple channels by priority and weight\n- Fail over on upstream 429 / 5xx / connect errors\n- Pin a channel with One API's `KEY-CHANNELID` token suffix\n\nAn operator can:\n\n- Sign in as `root` / `123456`\n- Create, list, update, and delete channels and tokens\n- Read recent relay logs\n- Use the static web UI at `/`\n\nTests use a local Blood mock upstream. No cloud LLM key is required.\n\n## What is not in this MVP\n\n- SQLite / MySQL / PostgreSQL / Redis (state is a JSON file)\n- Extra provider adapters (Azure, Anthropic, Gemini, and the rest of One API's catalog)\n- Model mapping, system-prompt rewrite, channel test/balance jobs\n- Multi-user signup, OAuth, email, 2FA\n- Incremental SSE flush (the gateway buffers the upstream event stream, then returns it)\n- HTTPS termination\n- The original React dashboard\n\n## Quickstart\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\nblood build --release -o bin/blood-one-api\nblood build --release blood_one_api.mock.main -o bin/blood-one-api-mock\n\n./bin/blood-one-api-mock --port 18081 &\n./bin/blood-one-api --port 3000 --seed-demo --mock-base http://127.0.0.1:18081\n```\n\n```sh\ncurl http://127.0.0.1:3000/v1/chat/completions \\\n  -H \"Authorization: Bearer sk-blooddemo\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}'\n```\n\nUI: http://127.0.0.1:3000/  \nMore detail: [docs/getting-started.md](docs/getting-started.md)\n\n## Benchmarks\n\nSame mock upstream, `POST /v1/chat/completions`, 2027-01-02. Method: [docs/benchmark-methodology.md](docs/benchmark-methodology.md). Raw numbers: [bench/results.json](bench/results.json).\n\n| Metric | blood-one-api | one-api `justsong/one-api:latest` |\n|---|---:|---:|\n| Startup | 0.0209 s | 1.0761 s |\n| Proxy p50 latency | 0.398 ms | 4.137 ms |\n| Proxy p95 latency | 0.491 ms | 5.288 ms |\n| Added p50 vs mock | 0.253 ms | 3.992 ms |\n| Throughput, 8-way, 400 req | 2564.5 req/s | 278.75 req/s |\n| Peak RSS under load | 3.89 MiB | 110.46 MiB |\n| Artifact size | 1.68 MiB binary | 24.74 MiB image (`docker images`: 108MB) |\n\nDirect mock p50 on the same client was 0.145 ms. Blood startup is a native process; One API startup includes `docker run`. These figures are from a rerun after the auth-path change (HMAC token lookup and hashed state).\n\n## Security\n\nRoot passwords are stored as PBKDF2-HMAC-SHA256 (100,000 iterations) with a per-user random salt. Relay tokens and admin session tokens are stored as HMAC-SHA256 digests keyed by `data/server.secret`, which is generated on first run. The raw token is returned once at creation or login and is not written back to disk. Password, token, and hash checks use `std.crypto.ct_eq`.\n\nOn load, a legacy `data/state.json` that still has a plaintext password, token key, or `admin_access_token` is rewritten to hashes only. `data/state.json` and `data/server.secret` are written atomically (temp file + rename) with mode `0600`, and existing files are chmodded to `0600` at startup.\n\nChannel upstream keys stay recoverable in the state file because the gateway must send them to the provider. Demo login is still `root` / `123456`; change that password before any real deployment. `--seed-demo` still accepts the well-known relay token `sk-blooddemo` for local tests.\n\n## Architecture\n\nThe gateway is one Blood package. `http.App` serves the UI and JSON routes. Relay auth, quota, weighted routing, and failover live in Blood. Successful calls update in-memory state and persist `data/state.json`. The mock is a second Blood binary.\n\nSee [docs/architecture.md](docs/architecture.md).\n\n## Screenshots\n\n| Login | Console |\n|---|---|\n| ![Login](docs/ui-login.png) | ![Console](docs/ui-console.png) |\n\n![Terminal demo of health, relay, failover, admin API, and smoke tests](docs/terminal.png)\n\nDemo video: [assets/demo.mp4](assets/demo.mp4)\n\n## Tests\n\n```sh\n./tests/run.sh\n```\n\nLast recorded run is in [tests.txt](tests.txt): 19 unit tests and 14 smoke checks, 33 pass, 0 fail.\n\n## Vein\n\n[vein.toml](vein.toml) is a minimal manifest (name, version 0.1.1, MIT, description, entry). Vein (`github.com/sahin/blood-vein`) was not reachable on 2027-01-02, so the manifest is pending Vein.\n\n## License\n\nMIT. Copyright (c) 2027 Sahin Boydas.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "key": "danjdewhurst/framewake/traces",
+  "owner": "danjdewhurst",
+  "repo": "framewake",
+  "path": "traces",
+  "repo_id": 1514290992,
+  "first_party": false,
+  "name": "traces",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A game engine in Blood. Record gameplay, rewind to any moment and try a different outcome.",
+  "topics": [
+    "blood",
+    "deterministic-simulation",
+    "game-engine",
+    "gamedev",
+    "replay",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3286d0e292793391420182b27cdb62a4aa2f540d",
+  "latest_commit": 1798885378,
+  "versions": [],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "traces/README.md",
+  "readme": "# Traces of ticks, frames and memory\n\nFind the tick that made a frame late. A trace holds the time of each tick,\nframe, worker and draw, with the allocations and copies of each. Every sample\nhas the tick number that a recording uses, so a spike leads to a moment that\nyou can replay.\n\n![A trace with a slow tick 300, the samples around it and the picture of that tick](../docs/traces.png)\n\n## Try it\n\nBuild the offline page and the tool from the repository root. They need Blood\n0.0.25 and `wasm-ld`.\n\n```sh\nexport BLOOD_OFFLINE=1 BLOOD_WASM_LD=\"$(command -v wasm-ld)\"\nmkdir -p target\nblood build traceweb --target wasm32-unknown-unknown --emit cdylib --release -o target/trace.wasm\nblood run webexport.main -- trace\nblood build traces/cli --release -o target/trace\n```\n\nOpen `target/trace.html` in Chrome. It flies 4,096 starlings for 600 ticks.\n\n1. Choose **CPU work at tick 300**, then **Capture**. Wait ten seconds. The\n   page opens the tick that stands out most.\n2. Look at **Around tick 300**. The long bar is the tick. Drawing in the same\n   frame took its usual time.\n3. Choose **Run B**, set the fault to **None** and capture again. Choose\n   **Compare**. Both runs made the same output, so their times compare.\n4. Choose **Save trace** to keep a run, or **Export JSON** to open it in a\n   local viewer of Chrome trace events.\n\nThe tool makes and reads the same files without a browser.\n\n```sh\ntarget/trace capture target/plain.fwtc\ntarget/trace capture target/slow.fwtc cpu\ntarget/trace report target/slow.fwtc\ntarget/trace around target/slow.fwtc 300\ntarget/trace compare target/plain.fwtc target/slow.fwtc\ntarget/trace export target/slow.fwtc target/slow.json\ntarget/trace overhead\n```\n\nThe faults are `cpu`, `draw` and `allocation`. The tool never replaces a file.\n\n## Read a trace\n\n- **A tick is not a frame.** The tool shows 50 frames for 60 ticks, so some\n  frames hold two. The `tick` samples hold simulation cost. The `frame` sample\n  holds all work of one frame. In the browser, `interval` is the time from one\n  picture to the next. Most of it is waiting.\n- **A spike** took more than four times the median of its kind and at least\n  0.1 ms. An allocation spike made more than 16 allocations and more than four\n  times the median. A memory spike grew by more than a quarter. A busy host\n  makes spikes of its own. Capture twice before you blame a tick.\n- **The plot and the comparison** use the longest sample of a kind in each\n  tick. A tick with an unknown time does not compare.\n- **The samples around a tick** include all work of the frames that held them.\n  A frame and its drawing carry the last of their ticks.\n- **A full trace** replaces its oldest samples and counts them. The page\n  marks the ticks that it lost.\n- **A missing number** never reads as zero. Each lane says what it measures.\n  A device time that never came stays unknown.\n- **Output** is a digest of every tick and of the last picture. Do not compare\n  the times of runs whose output differs.\n\n## Use it in a game\n\nCopy the source files of `traces/` without its folders. Add the package to\nyour workspace and dependencies. The [flock](lab/flock.blood) and the\n[capture tool](cli/capture.blood) show each step.\n\n```blood\nlet all = traces.Cover { time: true, allocations: true, copies: true, bytes: true }\nlet trace = traces.Trace.new([traces.Lane { name: \"Game\", device: .Cpu, cover: all }], [\"tick\", \"draw\"], 32768)?\nlet pen = traces.Pen.new(move trace, true)\npen.at(frame, tick)\nlet from = pen.begin()\ngame.step(input)\npen.end(from, 0, 0)\n```\n\n- **Warm up first.** Run some ticks, then call `restart`. The trace reserved\n  its room in `Trace.new`, so a warm capture allocates nothing. It keeps up to\n  65,536 samples.\n- **Turn it off** with `false`. The pen then reads no clock and keeps nothing.\n  Tracing never changes what the game does.\n- **Workers.** Counters belong to one thread. Take `traces.mark()` and\n  `Mark.sample` on the worker and keep the sample with its work. Add it after\n  the threads join. `crew` gives each thread a lane.\n- **Devices.** Add a sample with `known: false`, keep the number that `add`\n  returns and call `settle` when the device answers.\n- **Files** are checked before they load and hold no picture or input. Call\n  `describe` to name the workload, build, host, clock and output. The tool and\n  the page name a build by the checksum of their own program.\n\n## What is measured\n\n| | Linux tool | Offline page |\n| --- | --- | --- |\n| Ticks and frames | Nanoseconds | The browser's clock. Headless Chrome steps by 0.1 ms. |\n| Workers | One lane for each thread | None. One thread does all the work. |\n| Drawing | Software drawing | Software drawing and the WebGL calls |\n| GPU time | Not measured. The tool opens no device. | WebGL timer queries where the browser has them |\n| Allocations, copies | Blood code on each thread | Blood code only |\n| Memory | Resident bytes and their peak | Size of the module's memory |\n\nCopies count the buffers that Blood duplicates. They leave out copies inside\nthe system, the browser and the graphics driver.\n\n`trace overhead` runs the flock without a fault and with each one. Each case\nruns five times with the capture off and five times with it on, in turns and\nafter a warmup. The tool fails unless every tick and every picture of all runs\nis the same. A frame's time covers its ticks with their digests, its drawing and all\nthat the capture adds. It leaves out the digest of the picture and the start\nand end of a capture. One result on an AMD Ryzen 7 3800X virtual machine with 12\nthreads, shared with other work, from the build above:\n\n| Case, 2,500 frames each | Median off | Median on | 99th percentile off | 99th percentile on |\n| --- | --- | --- | --- | --- |\n| No fault | 224 µs | 238 µs | 987 µs | 1,293 µs |\n| CPU fault | 274 µs | 286 µs | 1,728 µs | 2,311 µs |\n| Drawing fault | 278 µs | 275 µs | 2,236 µs | 2,377 µs |\n| Allocation fault | 282 µs | 292 µs | 2,490 µs | 2,097 µs |\n\nThe median grew by at most 14 µs for about 25 samples in a frame. The other\nnumbers differ more between two runs of one case than between off and on.\n\n## Gaps\n\n- No GPU time from a real device has been checked. Headless Chrome on the\n  test host offers no timer query. The test uses a fake device clock with late\n  answers and a break.\n- The traces of Studio projects and of the 3D renderer do not exist yet. Their\n  hosts can use the same package.\n- The tool has run on Linux only. The page has run in Chrome only.\n\n## Test\n\n```sh\nblood test traces murmuration traceweb --engine native --release\npython3 traces/web/browser_test.py target/trace\n```\n\nThe browser test needs Playwright and Chrome.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "danjdewhurst/framewake/traces/cli",
+    "danjdewhurst/framewake/traces/lab",
+    "danjdewhurst/framewake/traces/web"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

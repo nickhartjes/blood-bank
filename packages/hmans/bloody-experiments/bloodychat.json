@@ -1,0 +1,86 @@
+{
+  "key": "hmans/bloody-experiments/bloodychat",
+  "owner": "hmans",
+  "repo": "bloody-experiments",
+  "path": "bloodychat",
+  "repo_id": 1520928741,
+  "first_party": false,
+  "name": "bloodychat",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bloodychat.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bloodstream",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Loopback messaging, replicated event streams and chat experiments in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "3b004bfb27fc4ee261e9fefa5a91c15581b8a753",
+  "latest_commit": 1798865849,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bloodychat/README.md",
+  "readme": "# BloodyChat\n\nSee [the two-process demo](../README.md) to run Bloodstream as a standalone server.\n\nA single-process Blood chat server with an embedded Bloodstream event stream.\nRun the test from the repository root. The test starts a temporary server,\nraces two clients, kills it, then checks the rebuilt room in a new process.\n\n```sh\npython3 bloodychat/demo.py\n```\n\nFor a persistent local session, run this in the foreground. Stop with Ctrl-C.\nStart again with the same directory to rebuild the projections.\n\n```sh\nmkdir -p .context/chat-data\nbloodychat/bloodychat .context/chat-data \"${GEORDI_PORT:-21860}\"\n```\n\nIn another terminal, try a conversation in a fresh directory.\n\n```sh\ncd bloodychat\npython3 - <<'PY'\nfrom demo import call\nprint(call(\"create\"))\nprint(call(\"join\", \"bob\", expected=2))\nprint(call(\"post\", \"bob\", expected=3, id=\"one\", body=\"Hello from Blood!\"))\nprint(call(\"read\"))\nPY\n```\n\n## Embedded Svelte app\n\nStart a local web session from the repository root. Use the printed\n127.0.0.1 address, as the server checks the exact Host and Origin.\nStop with Ctrl-C. Use a second browser profile for another name.\n\n```sh\nmkdir -p .context/chat-data\nbloodychat/bloodychat web .context/chat-data \"${GEORDI_PORT:-21860}\"\n```\n\nThe first user on a fresh stream creates general. Anyone on the machine\ncan use any name. Rooms are public to join. Use synthetic data only.\nThe app sends commands over HTTP and receives live updates over WebSocket.\nIt renders messages as plain text. The current name and room persist in browser local storage.\nRoom events stay in the data directory. Web and TCP modes are alternatives.\nDo not start two processes using the same data directory.\n\nThe executable serves HTML, JavaScript and CSS from built-in gzip data.\nThere are no runtime dependencies on Node, the build tree or a CDN.\nRun the full suite after setup.\n\n```sh\n./verify.sh\n```\n\nThe build links the Svelte runtime and license notices into app.js.\nSee ui/build.mjs and ui/App.svelte. The browser test copies the\nexecutable to a temporary directory, compares response bytes with the\nproduction build, exercises two browser contexts and restarts the server.\n\n## Live updates\n\nThe browser opens /live on the same origin. It sends one masked JSON text\nframe with actor and room. Switching rooms opens a new subscription.\nThe server sends a snapshot on subscription or membership changes.\nOnly room members receive message contents. A successful post pushes\nthe new message immediately. Room creation updates the room list.\nA rejected write or duplicate post produces no notification.\n\nThe server checks nonblocking sockets every 100 ms for subscriptions,\ncontrol frames and pending writes. It sends a ping every 15 seconds and\ndrops silent clients after 45 seconds. The browser does not poll the API.\nIt reconnects with backoff and applies a fresh snapshot after a disconnect.\n\nThe server allows 128 peers and limits pending data to 4 MiB per peer.\nFor snapshots over 512 KiB it sends a resync notice. The browser reads the\nroom list and current room once over HTTP before processing later frames.\nTo repeat the large-room regression after verification, run\n\n```sh\ncd bloodychat/ui\nnode large-room.mjs\n```\n\n## TCP wire format\n\nSend one UTF-8 JSON object and a newline per TCP connection on loopback.\nRead one JSON line. Requests are limited to 16 KiB including the newline.\nThe server handles one client at a time with a one-second deadline in each\ndirection. A timed-out response can be incomplete. Use the same ID to retry\na post. Use only synthetic data. Anyone on the machine can claim any name.\n\n- Each command has op, actor and room. Names and post IDs use 1 to 64 ASCII\n  letters, digits, underscores or hyphens.\n- create writes Created and Joined in one batch. Anyone may join an existing\n  room. A member can post, read the complete room history or leave.\n- Writes take expected, the last global sequence in this room. It defaults\n  to zero. A conflict returns the current revision. Read again before deciding\n  whether to retry. Other rooms can create gaps in the sequence.\n- post requires a nonblank body up to 4096 bytes and a stable id per actor and\n  room. A repeated ID with different content is rejected.\n- read returns revision, members and messages. Reads are pull-based.\n  Only web mode has live push. Neither mode has authentication, TLS or replication.\n\nThe local process holds a directory lock. Startup replays all events into memory.\nOnly the event log persists. The server uses local storage. The network build also supports [R3 recovery from S3](../docs/S3.md) through Bloodstream. The original reaction experiment still runs with no arguments.\n\n## Room activity\n\nOnline means that a member has this room open. The header counts each name\nonce across tabs and servers. Open Members to see who is online. The\nembedded build shows local users only. The network build opens a separate\nBloodflow socket to the first seed and cycles through the list on failure.\nIdentical lists prefer the same node. The [R3 demo](../docs/R3.md) selects\ndifferent followers. A Bloodflow outage leaves local activity and chat running.\nOne reachable R3 address supplies the other two at startup. Bloodstream can\nuse any node. On leader loss the server replaces the Bloodstream connections\nand replays missing events while browser sockets stay open. Chat needs a\nquorum. [R3 web posts](../docs/R3.md#a-leader-change-during-a-post) wait for\nrecovery for up to 4.5 seconds and reuse the same ID and expected revision.\nIf recovery takes longer, check the room before retrying with the same ID.\nOther commands can return 503 during recovery.\n\nThe browser adds `\"signals\":true` to its initial watch frame and sends\n`{\"typing\":true}` or `{\"typing\":false}` on the same socket. It sends no draft\ntext. The server takes the actor and room from the watch and checks current\nmembership. A pause of 2.2 seconds, a cleared draft, blur or send stops\ntyping. The server also expires typing after three seconds without renewal.\nThe sender does not see their own indicator.\n\nBloodflow carries full per-server room state on `hb.presence.<room>` after a\nchange and every second. Each web server subscribes to active rooms. Above\n64 active rooms it switches to `hb.presence.*` to fit the subscription cap.\nThe server sends changed state to members over WebSocket in a `presence`\nframe. Its `core` field identifies the current Bloodflow port. These updates\nnever enter Bloodstream. They can arrive out of order relative to chat events.\n\nAfter three seconds without a Bloodflow PONG the server switches nodes. Remote\nstate expires after four seconds without an update, including after a web\nserver crash. A vanished browser with an open socket can remain online for\n45 seconds. The source ID is the web listener port. This assumes one host\nwith loopback listeners. Names and Bloodflow senders are unauthenticated.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

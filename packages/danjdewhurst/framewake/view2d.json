@@ -1,0 +1,82 @@
+{
+  "key": "danjdewhurst/framewake/view2d",
+  "owner": "danjdewhurst",
+  "repo": "framewake",
+  "path": "view2d",
+  "repo_id": 1514290992,
+  "first_party": false,
+  "name": "view2d",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "framewake",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "draw",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "births",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A game engine in Blood. Record gameplay, rewind to any moment and try a different outcome.",
+  "topics": [
+    "blood",
+    "deterministic-simulation",
+    "game-engine",
+    "gamedev",
+    "replay",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3286d0e292793391420182b27cdb62a4aa2f540d",
+  "latest_commit": 1798885378,
+  "versions": [],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "view2d/README.md",
+  "readme": "# 2D cameras, layers and particles\n\nFollow a character, frame a clearing, scroll a forest and scatter leaves.\nThis Blood package reads finished game states and never changes them. Turn\nevery effect off and the same inputs still give the same run.\n\n![The walker at the hollow tree, with the fireflies' birth area selected](../docs/view2d-hollow.png)\n\n## Try Fernway\n\n[Build Studio](../studio/README.md#build), open `target/framewake.html` and\nchoose **Game projects → Fernway**. The page works offline.\n\n1. Press **Play**. The camera follows the walker, shakes at the hard landing\n   at boundary 273 and zooms in at the hollow tree.\n2. Select **Effects**, turn off **All effects** and choose **Apply changes**.\n   **Compare runs** reports 0 of 491 changed boundaries.\n3. Choose **Discard**. Select **Trees**, set **Depth** to 90 and apply. The\n   trees now scroll almost as fast as the ground. An **Order** of 5 moves\n   them in front of it.\n4. Select **Leaves**, turn off **Rebuild after a seek** and apply. Set\n   **Effects → Preview a seek to** to 270. At 270 the air is empty and the\n   leaves return over the next ticks.\n\nWithout a browser, save a frame for any display shape or measure the cost.\n\n```sh\nexport BLOOD_OFFLINE=1\nmkdir -p target\nblood build hollow.main --release -o target/hollow\ntarget/hollow frame 480x270 400 target/wide.png\ntarget/hollow frame 390x844 400 target/phone.png\ntarget/hollow frame 480x270 400 target/plain.png --plain\ntarget/hollow cost\n```\n\n![The same boundary on a wide and a tall display](../docs/view2d-shapes.png)\n\n## Use it in a game\n\nCopy `births/`, and `view2d/` without its `fernway` and `hollow` folders, next\nto your `draw` package. Add both to your workspace and `view2d` to your\ndependencies.\n[Fernway](fernway) shows each step. Its [rules](fernway/world.blood) do not\nmention the camera. Its [look](fernway/look.blood) holds the authored\nsettings and its [stage](fernway/paint.blood) paints a boundary.\n\n- **Follow.** Call `Camera.step(shot, target)` once after each tick and keep\n  one `Pose` per boundary. A `Shot` sets the zoom, dead zone, catch-up, look\n  ahead and blend time. Reading an earlier pose needs no replay.\n- **Transitions.** Pass a different `Shot`. The camera eases from the visible\n  pose, even during another blend. `hold` frames a fixed point. A `blend` of\n  0 cuts.\n- **Bounds and displays.** `Pose.frame(design, output, bounds)` fits the whole\n  design area into any output and shows more of the world along the longer\n  side. It stays inside the bounds and centres a level that is too small. The\n  corner sits on a whole world pixel, so layers never jitter against each\n  other. `Frame.locate` gives the output pixels that show a world rectangle,\n  or nothing when none do. `Frame.project` also places things out of view.\n- **Shake.** `Pose.shaken(shakes, boundary, amount)` offsets one frame and\n  leaves the camera alone. Keep the list in boundary order. Pass 0 for\n  players who turn shake off. Offer that choice in your game.\n- **Layers.** `Screen.layer` gives the coordinates for each `Layer`. Depth 1000\n  moves with the world, smaller depths lie further back and larger depths\n  pass in front. `paint_order` sorts by `order` and keeps the list order\n  for equal values. Paint copies -1 to `Layer.copies` of a repeated image.\n- **Particles.** `Pool.fill(emitters, cues, boundary, seek)` replaces the pool\n  with the particles at a boundary. Add a cue for each game event, such as\n  a landing, with `Cues.push`. Call `Pool.clear` while effects are off.\n\nKeep poses, cues, pools and looks out of saved game state. A replay builds\nthem again from the recorded ticks.\n\n## Seeds and seeking\n\nEvery emitter needs an explicit `seed` and a range of lifetimes. A particle's\npath depends only on its emitter, its birth and its age, so a seek needs no\nwarm-up. Choose what the viewer sees after one.\n\n| Policy | After a seek |\n| --- | --- |\n| `Rebuild` | The same particles as uninterrupted play |\n| `Restart` | Empty at first. It matches uninterrupted play again after the longest life |\n\nPass `.Some(boundary)` of the last seek, or `.None` before the first one. Only\n`Restart` uses it. It leaves out every particle born at or before the seek.\n\n## Limits and cost\n\nA pool holds up to 4,096 particles and a life lasts up to 600 ticks. `fill`\nrefuses emitters whose steady births could exceed the pool, before it\nwrites anything. Cues share the remaining room. Each cue reserves its whole\nburst, newest first. A burst that does not fit whole is left out and\n`Pool.dropped` counts its particles. A seek can hide a burst but never frees\nits room.\n`Cues.push` refuses a cue that is out of order and more than 4,096 cues within\n600 ticks. Shake uses the newest 64 impacts within 600 ticks. Zoom ranges\nfrom 25% to 800%.\n\nMeasured with `target/hollow cost` at 480 × 270. The release build used one\nthread of a virtual machine on an AMD Ryzen 7 3800X. The machine was busy\nwith other work, so the slowest frames include waiting. Each run took 2,000\nsamples per row after 200 warm frames. The table shows the worst value of\nsix runs. Two runs gave the long tail in the last row. In the other four,\nits 99th percentile stayed below 1.25 ms and its slowest frame below 2.6 ms.\n\n| Work | Median | 99th percentile | Slowest |\n| --- | --- | --- | --- |\n| Fill 4,096 steady particles | 0.25 ms | 0.30 ms | 5.72 ms |\n| Fill from 3,600 live cues | 0.25 ms | 0.42 ms | 6.96 ms |\n| Frame without effects | 0.13 ms | 0.29 ms | 3.09 ms |\n| Frame with Fernway's effects | 0.47 ms | 0.81 ms | 2.44 ms |\n| Frame with 4,096 particles | 0.82 ms | 4.07 ms | 20.50 ms |\n\nThe times cover painting into memory and exclude presentation. Outside the\ntimer, the program compares every fill and frame with one from new storage. The\nmeasuring thread made no heap allocation and no managed buffer copy. That\ncount leaves out pixels: scaling a frame writes repeated rows with a plain\nmemory copy. A full pool reserves 128 KiB. Studio reserves a new stage for\neach frame it shows, so measure the game itself for its budget.\n\nRun `blood test view2d fernway --engine native --release` for the checks.\nThey compare direct seeks with uninterrupted play, keep the walker in view\non five display shapes at every boundary and compare the walk with all\neffects disabled.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "danjdewhurst/framewake/studio/projects",
+    "danjdewhurst/framewake/view2d/fernway",
+    "danjdewhurst/framewake/view2d/hollow"
+  ],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

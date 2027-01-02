@@ -1,0 +1,43 @@
+{
+  "key": "ancorro/bloodsurge",
+  "owner": "Ancorro",
+  "repo": "bloodsurge",
+  "path": "",
+  "repo_id": 1521443803,
+  "first_party": false,
+  "name": "bloodsurge",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bloodsurge.cli.main.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Self-hosted, agent-first GPU & CPU tensor and numerical compute compiler in Blood",
+  "topics": [
+    "blood-lang",
+    "compiler",
+    "cuda",
+    "machine-learning",
+    "scientific-computing",
+    "simd"
+  ],
+  "default_branch": "main",
+  "latest_sha": "8f69039ff36031a6ac81b1d8ec1ef7a8c079ba3a",
+  "latest_commit": 1798889504,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n# bloodsurge\n\n**Self-hosted, agent-first tensor and numerical compute compiler in [Blood](https://github.com/anomalyco/blood).**\n\n[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)\n[![Language: Blood](https://img.shields.io/badge/language-Blood%200.0.23%E2%80%930.0.30-crimson.svg)](https://github.com/anomalyco/blood)\n[![Zero Heap](https://img.shields.io/badge/runtime-zero%20heap%20%40budget-brightgreen.svg)](#architecture)\n\n</div>\n\n> [!WARNING]\n> **[Blood](https://github.com/anomalyco/blood) is early pre-alpha and will change a lot, with no backward compatibility before 1.0.**\n> Its ownership checker has [known gaps](https://github.com/anomalyco/blood/blob/main/.github/SECURITY.md#what-blood-does-and-doesnt-protect). `bloodsurge` targets Blood 0.0.23–0.0.30 and may break across Blood toolchain releases.\n\n`bloodsurge` is a pure-Blood static compiler for **GPU-first machine learning and scientific computing**. It lowers static and parametric tensor graphs into statically scheduled **CUDA/PTX GPU kernels** orchestrated by zero-heap (`@budget(max_heap_allocs: 0)`) Blood host code, alongside optimal-C `std.simd` Blood kernels for CPU and edge targets.\n\n- **Self-hosted in Blood (146 modules):** zero Python required to build, test, verify, or compile compute graphs. Emitted Blood source can be compiled with `blood`'s LLVM backend (recommended for peak AVX2/FMA throughput) or [Forge](https://github.com/0xtlt/forge) for fast non-LLVM CPU builds.\n- **Tightly complementary to [BloodSpark](https://github.com/gl00mt1t4n/bloodspark):** sits alongside/below BloodSpark's eager runtime with `src/io/bloodspark_bridge.blood` (`ModelLayers`, `pack_params`, `unpack_params`, and `Checkpoint` interop).\n- **GPU-first lowering:** tiled shared-memory GEMM with epilogue fusion, vertical elementwise/reduction fusion, FlashAttention-2, grouped MoE GEMM, blockwise FP8/BF16, static arena liveness planning, and overlapped 5D distributed collectives.\n- **Scientific computing & tensor ops:** first-class `f64` SIMD (`std.simd.f64x4` + FMA), LU/QR/Cholesky/SVD/Jacobi `eigh`, SPD manifold ops, differentiable RK4/Verlet ODEs, PDE stencils, sparse CSR/BSR + Krylov, forward-mode JVP/HVP, L-BFGS/Levenberg-Marquardt, radix-2 FFT/STFT, complex tensors, and implicit differentiation.\n\n## Performance\n\n**CPU parity** — 100k training steps (30-parameter tied residual network, `f32`, Intel Xeon AVX2, 7-trial median):\n\n| Implementation | ns / step | vs C | vs eager |\n|---|---:|---:|---:|\n| BloodSpark eager | 8,601.6 | 0.008× | 1× |\n| C (`-O3 -march=native`) | 68.0 | 1.00× | 126× |\n| Handwritten Blood | 65.5 | 1.04× | 131× |\n| C (`-O3 -ffast-math`) | 53.6 | 1.27× | 160× |\n| **`bloodsurge` SIMD Blood** | **45.9** | **1.48×** | **187×** |\n| Handwritten AVX2 C | 45.7 | 1.49× | 188× |\n\n**Build time (Blood 0.0.23):** `0.27 s` (`--dev`), `0.28 s` (`--opt 3`), `1.08 s` (`--opt 3 --lto full`).\n\n**GPU verification (Tesla T4, CUDA 13.0):** 15/15 emitted sample and transformer CUDA kernels passed (including Tensor Core `wmma`, max error `3.2e-9`). cuBLAS/FlashAttention throughput benchmarks and device runs for Milestone 3 and 4 emitters are pending.\n\n## Quick start\n\n```bash\n# Run the self-hosted Blood tests\nblood test\n\n# Build the bloodsurge CLI binary\nblood build --opt 3 bloodsurge.cli.main.main -o bloodsurge\n\n# Compile a model spec to zero-heap SIMD Blood\n./bloodsurge compile examples/model.json out.blood --target blood --namespace bloodsurge_model\n\n# Verify gradients (central finite differences, JVP-vs-VJP adjoint, NaN/Inf, @budget)\n./bloodsurge verify examples/model.json\n\n# Lower a model spec to CUDA + Blood FFI host wrapper\n./bloodsurge compile examples/model.json out_gpu.blood --target cuda\n\n# Emit a self-contained CUDA test harness (compile & run with bash scripts/test_gpu.sh)\n./bloodsurge test-gpu examples/model.json --out out_test.cu\n\n# Emit a drop-in BloodSpark interop bridge\n./bloodsurge compile examples/model.json out_bridge.blood --target bridge\n\n# Run the static arena memory planner\n./bloodsurge plan-mem\n```\n\n## Architecture\n\n| Directory | Modules | Examples |\n|---|---:|---|\n| [Graph compiler](src/ir/) | 14 | Validation, symbolic shapes, fusion, differentiation, scheduling and sharding |\n| [Code generation](src/codegen/) | 18 | Vectorized CPU loops, CUDA kernels, Tensor Cores and C bindings |\n| [Machine learning](src/ml/) | 29 | Attention, optimizers, sampling, adapters and tokenization |\n| [Tensor operations](src/ops/) | 31 | Layouts, reductions, sparse tensors, interpolation and signal filters |\n| [Scientific computing](src/sci/) | 32 | Linear algebra, differential equations, control, geometry and simulation |\n| [Data formats](src/io/) | 11 | BloodSpark interop, checkpoint shards and selected model and array formats |\n| [Command line and tools](src/cli/) | 11 | Compiler entry point, verification, profiling and benchmark helpers |\n\nThe module count includes standalone library functions. Run `blood run -- --help` for the commands exposed by the executable. Format readers support subsets of their respective specifications.\n\nRun `bash scripts/check_examples.sh` with Blood 0.0.30 to verify the sample model, emit the CUDA and bridge files, and check one training step against the handwritten Blood implementation. This runs without GPU hardware or timing trials. The eager runtime benchmark requires BloodSpark separately.\n\nRun `bash scripts/test_gpu.sh` to compile and execute the sample CUDA harness. Set `GPU_ARCH` for your device (default `sm_80`). Without `nvcc`, the script keeps the generated source and skips execution. Set `REQUIRE_GPU=1` to fail on a missing compiler.\n\n## Sources and attribution\n\n- **BloodSpark** (`gl00mt1t4n/bloodspark`, https://github.com/gl00mt1t4n/bloodspark, MIT License): reference Blood tensor and autograd library used for runtime baseline comparison, drop-in interoperability (`src/io/bloodspark_bridge.blood`, `benchmarks/runtime_bench.blood`), and adapted SIMD math/exponentiation helpers (`simd_exp_f32x8`, `simd_tanh_f32x8`, `pow_u64` in `src/ml/acts_losses.blood` and `src/ml/batch_optim.blood`). See [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).\n- **Blood programming language** (`anomalyco/blood`, https://github.com/anomalyco/blood, Blood 0.0.23–0.0.30 toolchain): host and target language, `std.simd` intrinsics, and `@budget` primitives.\n- **FlashAttention-2:** Tri Dao, *FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning* (2023), https://arxiv.org/abs/2307.08691 (`src/ml/flash_moe.blood`).\n- **Philox counter-based PRNG:** John K. Salmon, Mark A. Moraes, Ron O. Dror, and David E. Shaw, *Parallel Random Numbers: As Easy as 1, 2, 3* (SC '11, 2011), https://doi.org/10.1145/2063384.2063405 (`src/sci/linalg.blood`).\n- **Interop & target ecosystems:** NumPy `.npy`/`.npz`, NVIDIA CUDA/PTX, Safetensors, GGUF, [Forge](https://github.com/0xtlt/forge), and optional PyTorch parity references.\n\n## License\n\nMIT — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

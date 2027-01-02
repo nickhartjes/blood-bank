@@ -1,0 +1,86 @@
+{
+  "key": "sincsol/golden-blood/adapters/blood_ui/android",
+  "owner": "SincSol",
+  "repo": "golden-blood",
+  "path": "adapters/blood_ui/android",
+  "repo_id": 1520393387,
+  "first_party": false,
+  "name": "golden.native_activity",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "golden.lifetime",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "golden.contract",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "counter.logic",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "An application framework for Blood. Your UI. Our foundation. Shared app logic, native integrations, and desktop, web & mobile targets. Early development.",
+  "topics": [
+    "blood",
+    "application-framework",
+    "cross-platform",
+    "desktop",
+    "framework",
+    "gui",
+    "mobile",
+    "native-apps",
+    "web",
+    "golden-blood"
+  ],
+  "default_branch": "main",
+  "latest_sha": "ab76fa788cbca38981e31d362c1246e0482b1b6f",
+  "latest_commit": 1798890273,
+  "versions": [],
+  "license": null,
+  "stars": 2,
+  "archived": false,
+  "fork": false,
+  "readme_path": "adapters/blood_ui/android/README.md",
+  "readme": "# Keep Back with the active NativeActivity generation\n\nUse the [existing native entry](../../../bench/hosts/android/) for the Blood UI recipe. Feed created and destroyed events into the same owner on the shell thread. Accept a single committed back response after rotation and discard duplicate or retired input. No additional JNI entry point.\n\nRun `blood test adapters/blood_ui/android` then `blood test examples/portable`. The portable probe builds into an unsigned arm64 library. It exercises the same transition logic on desktop and Wasm. No device event is inferred from an unsigned link. See the emulator observations below. Physical hardware remains unverified.\n\n## Unsigned counter package\n\nThe [example](../../../examples/counter/android/main.blood) supplies the\nfour [AndroidApp.h exports](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/pkg/ui/android/AndroidApp.h#L64).\nIt uses the pinned NativeActivity, Vulkan bootstrap and ui.android.Surface.\nOnly the toolkit processes input and draws. One owner handles counter\nactions per surface. Closing retires its lease before dropping its\ngenerational handle. A replacement reads nine bytes, version 1 followed\nby the little-endian count. A missing snapshot starts at zero. Reject a\nwrong version or length. Never persist a token or native object address.\n\nThe counter has no Escape binding. NativeActivity leaves unhandled Back\nto the system. Do not request a second finish or translate a key press\ninto a committed gesture. The portable test covers an explicit commit\nfor hosts that expose it. The Back key was exercised on API 35. Predictive cancellation still needs a gesture test.\n\nRun `python3 -B bench/hosts/android/counter.py \"$BLOOD_SOURCE\"` on a\ndesktop with the first-party UI prerequisites. This excludes the Android\nC sources and tests increment, short buffers, snapshot restoration and\na retired handle against the same Blood entry points. On the Linux\n[Android runner](../../../.github/workflows/android-host.yml), append\n`\"$ANDROID_HOME\"` to build the combined library with NDK r27d, package\nthe unsigned APK and check the launcher, exports and absence of a\nsecond bootstrap. No installation or signing. The test does not time\na device frame.\n\n## API 35 emulator\n\nTested the plain counter separately from the timing apps. Pixel 6 Pro\narm64 AVD, 1440 × 3120 at 60 Hz, two virtual CPUs, 1536 MiB, host GPU\non an M4 Pro. Blood 0.0.30 development build with the pinned UI, NDK\nr27d, SDK 36 and Build Tools 36.0.0. A disposable debug key was used\nonly on this emulator. The three test packages and key were removed.\nNo phone or store build was tested.\n\nLaunch the NativeActivity in portrait. Tap (720,1560), lock user\nrotation to 1, tap (1560,720), then send Back. The observed screens\nread 0, 1, 1 and 2. The same process survived rotation. The event log\nshowed the following sequence in milliseconds from first create.\nGeneration numbers label successive creates. Verify one resumed owner\nand require destruction before replacement. Release the rotation lock.\n\nGeneration | Create | Resume | Pause | Stop | Destroy\n---|---:|---:|---:|---:|---:\n1 | 0 | 0 | 1756 | 1762 | 1763\n2 | 1774 | 1776 | 4314 | 4879 | 4879\n\n## Timing protocol\n\nRun `python3 -B bench/hosts/android/pair.py BLOOD_SOURCE SDK NEW_DIRECTORY`\nwith the same toolchain. Both unsigned test packages use identical UI,\ncounter logic and NativeActivity. The bare lane uses the domain model\ndirectly. Only the attached model imports the framework. The staged\ntest host schedules 12 increments and verifies each count. The test\nclock surrounds increment only. Handle lookup, invalidation and native\ndrawing are outside the interval. The initial instrumentation timed\nthese together and could not isolate dispatch. A pilot also trapped on\nan ambiguous zero return. The final probe distinguishes a zero clock\ndelta from a failed count and uses separate package IDs.\n\nOn an authorized dedicated GoldenBlood_API35 AVD at emulator-5580 with\nboth debug test packages preinstalled, run\n`python3 -B bench/hosts/android/observe.py > local.jsonl`. This stops and\nrelaunches only the two timing apps. Alternate order after one warm-up\npair. Keep all 20 measured pairs. Use Android Activity Manager cold\nlaunch TotalTime for initial display, Choreographer deltas for callback\ncadence and SurfaceFlinger latency column two for actual presentation.\nEach lane must present 13 frames. Count missed refreshes from adjacent\npresentation gaps rounded to the nearest period, minus one, floored at\nzero. Require no increase. Use nearest-rank p95 for display and calls.\n\n[Recorded pairs](../../../bench/hosts/android/api35.jsonl) gave 132 ms\nbare and 122 ms attached initial display, 209 ns bare and 1,375 ns\nattached dispatch and zero missed refreshes in either lane. This is\nemulator evidence for the increment path only. It does not predict\ndevice latency or general plugin cost. Replay with\n`python3 -B bench/hosts/android/results.py`. CI also rejects a missing\nframe or pair and separate regressions in all three limits.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "sincsol/golden-blood/examples/counter/android",
+    "sincsol/golden-blood/examples/portable"
+  ],
+  "score": 25,
+  "missing": [
+    "license",
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

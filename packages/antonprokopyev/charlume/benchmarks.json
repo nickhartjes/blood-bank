@@ -1,0 +1,53 @@
+{
+  "key": "antonprokopyev/charlume/benchmarks",
+  "owner": "AntonProkopyev",
+  "repo": "Charlume",
+  "path": "benchmarks",
+  "repo_id": 1521041373,
+  "first_party": false,
+  "name": "bench",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Process",
+    "Stdio",
+    "Clock"
+  ],
+  "entry": "bench.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Embedded search and persistent memory for coding agents. Local BM25, vector and structural retrieval with feedback-based ranking. Built in Blood.",
+  "topics": [
+    "blood",
+    "coding-agents",
+    "embedded-search",
+    "hybrid-search",
+    "learning-to-rank",
+    "mcp",
+    "sqlite",
+    "tree-sitter",
+    "vector-search"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4fe26b827659128e03fda140a79c5513cf2f41e3",
+  "latest_commit": 1798892219,
+  "versions": [],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "benchmarks/README.md",
+  "readme": "# Blood benchmarks\n\nRun `make benchmarks` at the repository root. Use `benchmarks/run --help` to list commands and `make test-quality` to verify frozen data offline. The `host`, `index` and `replay` commands also update `benchmarks/host.json`, `benchmarks/index.json` and `benchmarks/results.json`. Use `--output FILE` to keep the archived measurements intact. Run `benchmarks/run quality/verify` and `benchmarks/run transfer/verify` for the two native replays.\n\nIndividual experiments list their own tools and datasets. Only the [isolated grader](transfer/README.md) runs Python to check new Click and attrs patches.\n\nFor the real repository and agent trials, see [navigation quality](quality/README.md) and [the interactive report](quality/report.html). The simulation below uses constructed relevance scores. It did not predict the observed regression of the global online ranker on the codebase.\n\n## Synthetic replay\n\nThe hybrid reached 0.801 mean nDCG@10 with clean, stationary feedback. With noisy feedback and an abrupt change in relevance, bounded CatBoost continuation led at 0.552. Each cell below covers the same 96 queries as the other rankers in its column. [Measured results](results.json)\n\n| Ranker | Stationary | Stationary, noisy | Drift | Drift, noisy |\n|---|---:|---:|---:|---:|\n| Fixed RRF | .379 | .379 | .386 | .386 |\n| RRF + Plastic | .667 | .696 | .496 | .473 |\n| Periodic full CatBoost | .753 | .681 | .458 | .404 |\n| Bounded CatBoost continuation | .667 | .642 | .577 | .552 |\n| Full CatBoost + Plastic | .801 | .724 | .596 | .500 |\n\nSee [scale and recall checks](SCALE.md) for the ANN comparison, bulk verification and multi-archive import measurements.\n\n## Reopened collections\n\nThe index and CLI measurements below use the same Charlume binaries from `fd4c9f1`. Run `benchmarks/run index` after building. The [measured comparison](index.json) used 1,000 synthetic documents with precomputed 256d vectors. Each search starts a fresh CLI process. The persistent path sends a query to an existing database. The transient path sends the entire corpus and its vectors each time. This measures the cost of both workflows, including JSON transport and parsing. It cannot isolate engine speed or predict large-corpus throughput.\n\n| Query | Stored p50 | Stored p95 | Transient p50 | Ordered top ten |\n| --- | ---: | ---: | ---: | --- |\n| Lexical | 8.826 ms | 13.520 ms | 145.841 ms | 10/10 matched |\n| Exact dense | 20.599 ms | 21.321 ms | 161.112 ms | 10/10 matched |\n| Hybrid | 24.294 ms | 28.904 ms | 161.518 ms | 10/10 matched |\n\nTen batches of 100 documents took 586.375 ms in total. The database occupied 5,492,736 bytes. Logical verification took 107.745 ms. Search tracking was disabled. The run did not measure embedding creation, concurrent writers, cold page cache or trained ranking. Each percentile covers only ten queries per mode.\n\n## CLI measurement\n\n`benchmarks/run host` starts a fresh CLI process for each of 100 searches and 99 feedback calls. Each search supplies the same 100 short synthetic documents with existing two-dimensional vectors. The database persists across calls in a temporary directory on Linux. No embedding inference or CatBoost training ran. The host used a memory-backed temporary filesystem, so this is not an SSD durability benchmark. [Recorded measurements](host.json) include binary digests, CPU time and SQLite file sizes.\n\n| Wall time | p50 | p95 | p99 |\n| --- | ---: | ---: | ---: |\n| Search | 4.930 ms | 6.455 ms | 6.668 ms |\n| Preferred pair | 3.590 ms | 5.387 ms | 5.529 ms |\n\nThe SQLite files reached 8,978,432 bytes after recording 10,000 hits and the associated updates. Size depends on the number of saved candidate rows. Set retention and measure disk pressure before running an extended study. For the separate agent task see the [pilot](AGENT_PILOT.md).\n\n## Scope of the comparison\n\nThis offline research harness preserves the original five-arm comparison, including incremental fitting and the C model-library reference. It runs independently of the product. The later [native training path](../fit/README.md) calls the standalone CatBoost executable and evaluates exported trees directly in Blood. Do not attribute research timings to that path.\n\n## Reproduce\n\nUse Linux, the CatBoost 1.2.10 CLI on PATH and its C model library. The Blood runner calls `catboost fit` and `catboost model-sum` for continuation. The JSON includes executable library hashes, fixture and ranking hashes, machine details and training settings. The recorded toolchain used Blood 0.0.30 and Clang 21.1.8.\n\n```sh\nexport CHARLUME_CATBOOST=/path/to/libcatboostmodel.so\nmake test-replay\nbenchmarks/run replay --seed 42 --queries 96 \\\n  --plastic build/libplastic.so --output benchmarks/results.json\n```\n\nAdd `--trace-dir /path/to/traces` to save ranked candidate IDs, score latency and metrics for every query. The query number and local candidate ID identify a target together. Each arm starts from a fresh process. Fits and scoring use a single thread. Two complete runs reproduced all fixture hashes, rankings, metrics and learning curves.\n\n## Workload\n\nEach query starts with 32 eligible synthetic candidates and four independent numeric features in [−1, 1]. The first two channels supply the lexical and dense branch orders. The oracle computes utility as `0.5 * lexical + 0.35 * dense + symbol + 0.75 * path`. It grades the top four as 3, 2, 2 and 1. Every fifth query, starting with the first, loses its highest-grade target before retrieval. Both branches rank all remaining candidates. Every arm receives the same frozen pool in ascending candidate ID order.\n\nEach ranker scores the pool before receiving four sampled, distinct pair judgments. Sampling uses strict grade differences among eligible candidates. Pair weights sum to one per query. In the noisy scenarios, each preference independently flips with probability 0.2. The evaluation oracle stays fixed under label noise. In drift scenarios, the symbol and path weights reverse sign starting at query 49. The oracle is independent of model scores and exposure. It represents a constructed relevance rule.\n\n| Arm | Scoring and updates |\n|---|---|\n| RRF | Blood sums the two one-based reciprocal ranks with constant 60. Stable candidate ID resolves ties. |\n| RRF + Plastic | Blood converts RRF scores to midranks and adds a bounded residual. Four native pair updates follow each ranking. |\n| Periodic full CatBoost | Every 16 completed groups, refit 24 depth-three PairLogit trees on all prior groups. RRF serves the first 16. |\n| Bounded CatBoost continuation | Fit eight trees per 16 new groups. Continue with `init_model` up to 24 trees, then discard the entire ensemble and refit on the newest batch. This experiment performs no tree pruning. |\n| Full CatBoost + Plastic | Use the same full fits. Plastic learns against the active base's midrank differences. Each new base starts with zero residual weights. |\n\nCatBoost receives explicit weighted pairs and contiguous query groups. Its target column is constant. The benchmark loads each CBM through the CatBoost C API and checks its predictions against the fitted model on the latest training group. It skips a final fit that would never serve a query. RRF, residual scoring and pair updates call Blood through ctypes.\n\n## Measurements\n\n- nDCG uses exponential gain and logarithmic discounts. Its ideal list includes all 32 oracle grades. MRR@10 and Success@1/5 count any positive grade. Recall@100 averages 0.947917 for every arm because 20 queries each lost one of four positives.\n- Ranking regret measures the nDCG@10 lost to ordering within the returned pool. The report gives the mean per query and the cumulative sum. Missing targets reduce attainable nDCG for every ranker.\n- The learning curve averages nDCG@10 in eight consecutive 12-query blocks. Adaptation compares the first and last post-drift blocks to earlier levels. Recovery counts queries through the first post-drift block reaching the last pre-drift block's mean. A null value means no observed block recovered. On clean drift, bounded continuation rose from 0.000 in its first post-drift block to 0.788 in its last.\n- The archived latency includes native scoring, the original adapter and stable sorting. Online update time covers all four pairs and the base-midrank calculation. Fit time covers pool construction, fitting, file serialization, native loading, parity checking and residual reset. The report includes sample counts, total time and p50/p95/p99 in microseconds.\n- CPU time covers the replay loop, evaluation and updates. Peak RSS covers the whole arm process, including imports and synthetic fixtures. Model size counts final CBM bytes plus eight bytes per residual weight. RRF has zero model bytes. Shared libraries and host persistence have separate costs.\n\nThis single-seed replay measures ordering on small synthetic pools. Relevance is fully observed, preferences arrive immediately and no model must infer examination from clicks. Abrupt drift coincides with a scheduled fit. Runtime measurements come from a shared Linux host and vary with load. The benchmark excludes retrieval, SQLite, IPC, model startup and agent work from score latency. It supplies no measurements of real issue completion, tool calls, tokens, or production latency.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

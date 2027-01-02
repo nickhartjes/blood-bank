@@ -1,0 +1,82 @@
+{
+  "key": "danjdewhurst/framewake/regions3d",
+  "owner": "danjdewhurst",
+  "repo": "framewake",
+  "path": "regions3d",
+  "repo_id": 1514290992,
+  "first_party": false,
+  "name": "regions3d",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "camera3d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "geometry3d",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "framewake",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "A game engine in Blood. Record gameplay, rewind to any moment and try a different outcome.",
+  "topics": [
+    "blood",
+    "deterministic-simulation",
+    "game-engine",
+    "gamedev",
+    "replay",
+    "webassembly"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3286d0e292793391420182b27cdb62a4aa2f540d",
+  "latest_commit": 1798885378,
+  "versions": [],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "regions3d/README.md",
+  "readme": "# Levels in regions\n\n`regions3d` splits a 3D level into squares that come and go while a game\nruns. It also draws the level with few calls. You need Blood 0.0.25. The\npackage has no files, clock, threads or device. A host reads the packs and\n[effects3d](../effects3d/README.md) draws the lists.\n\nTry [Longshore](../experiments/longshore/README.md). A courier runs\nalong 24 columns of coast, on Linux and in an offline page. Slow the disk,\nfly the camera away and seek. The game stays the same at every tick.\n\n## Keep the two questions apart\n\n1. **Which regions does the game use in this tick?** `map.changes` answers\n   from the place of the actor and the list of awake regions. It reads the\n   map only, which is always there.\n2. **Which regions are in memory?** The shelf answers from a budget, the\n   camera and what has arrived.\n\nA game must never use the second answer for a rule. If a tick needs a\nregion that is not here, do not do that tick yet. So a slow disk changes\nwhen a player sees a tick, and not what happens in it.\n\n```blood\nnamespace game\n\npub fn wake(m: regions3d.Map, shelf: regions3d.Shelf, mut awake: Vec<u32>, x: i32, z: i32) -> bool {\n    let out: Vec<regions3d.Change> = []\n    let reach = regions3d.Reach { on: 432_000, off: 720_000 }\n    if !m.changes(awake,x,z,reach,mut out) { return false }\n    let next: Vec<u32> = []\n    for a in awake {\n        let sleeps = false\n        for c in out { if c.tile == a && !c.on { sleeps = true } }\n        if !sleeps { next.push(a) }\n    }\n    for c in out { if c.on { next.push(c.tile) } }\n    // Wait, and leave everything as it was.\n    for a in next { if !shelf.has(a) { return false } }\n    awake = move next\n    true\n}\n```\n\n`changes` gives the sleepers first, in the order in which they woke. Then\ncome those that wake, the nearest first and the lower number first if two\nare as near. Distances are whole numbers, so this is the same on every\ncomputer. Save the awake list in its order with the state of the game.\nRecord the changes, and compare them in a replay. The difference between\n`on` and `off` stops a region from changing at every step on an edge.\n\n## Load within a budget\n\n`map.shelf(budget,must)` returns nothing if the budget has no room for the\n`must` heaviest regions. Give the most regions that one tick can need. For\neach frame do this:\n\n1. Call `shelf.plan(map,must,eyes)`. The regions of `must` come first, in\n   your order. Then come those within `near` metres of an eye, the nearest\n   first. A region that is here stays until it is beyond `far`, if there\n   is room. If one of `must` has to wait for room, nothing else is asked for.\n   Let `near` be at least `sight` and one and a half times the margin. Things\n   beyond a corner of their square are that far from it.\n2. Take `shelf.drop(map)` until it is empty. Free what you keep for each\n   region.\n3. Take `shelf.ask(map)` until it is empty, and start to read each pack.\n   At most `flight` are on their way.\n4. Give each pack to `shelf.arrive(map,tile,bytes)` when it comes. Give an\n   empty list if it could not be read. A damaged pack changes nothing and\n   the shelf asks again. After three attempts `shelf.broken(tile)` is\n   true. `shelf.retry()` starts again. If the device has no room for a\n   region that arrived, call `shelf.refuse(map,tile)`. That counts as a\n   failed attempt too. The count starts again when the region goes.\n\n`budget.bytes` counts the packs of all regions that are here or on their\nway. It is never exceeded. The shelf keeps the data of each region once.\nThe device has the ground a second time, as it is in the pack.\n\nA thing is `Id { tile, thing }` for as long as the map has it. It keeps\nthis name through unloading and seeks. `shelf.find(map,id)` returns\n`.Here(thing)`, `.Away` or `.Never`.\n\n## Draw what the camera sees\n\n`lister.write(map,shelf,camera,options)` makes the rows and groups for\n`.Copies` in effects3d. Use `map.lister(copies)` once for the storage. A\nframe then takes nothing from the heap. It returns nothing if there are\nmore copies than that.\n\n- **`batch`** puts equal shapes together. Each shape and level is one draw.\n  The ground of each region has its own mesh and is one draw as well.\n- **`cull`** leaves out what is outside the view. It tests the box of a\n  region first, and then a ball around each thing. A ball that touches the\n  view counts as inside.\n- **`levels`** takes the simplest level whose error is at most `pixels` on\n  the screen. `measure` finds the error of each level in metres, from the\n  surfaces. So no distances need tuning.\n- **`sight`** leaves out things beyond this many metres. Hide the end with\n  haze.\n\nSwitch them off one at a time to compare the pictures. `counts.missing` is\nthe number of regions within `sight`, with their margin, that the camera\nwould see but that are not loaded.\nShow it while you choose a budget. `map.pick(shelf,ray)` finds the nearest\nthing on a ray with the full shapes, whatever level is drawn.\n\nMeasured errors have limits. `measure` samples the corners, edge middles\nand centres of triangles, so a small detail between them can differ more.\nIt knows nothing about colour or shading. Look at the result of a new\nshape with its levels on and off.\n\n## Make the packs\n\nA tool fills a `Map` with the shapes that all regions share, and a\n`Region` for each square. Set `map.entries[i]` from `map.describe(region)`\nand write `map.encode()` and each `region.encode()` to files. `extra` is\nyours in both, for example for what is solid. The\n[generator of Longshore](../experiments/longshore/make/files.blood) does\nthis from code.\n\nEach pack has a checksum and the map has the checksum of each pack. So a\ndamaged pack and one of another build are refused. `map.open` also checks\nthat everything is inside its square and box, and that no triangle is\noutside the ball that its shape claims. Things can reach over the edge by\n`margin`. Culling counts on that. The error of each level is taken as the\nfile gives it.\n\n| Limit | Value |\n| --- | ---: |\n| Regions in a map | 4,096 |\n| Things in a region | 8,192 |\n| Shapes, and levels of each | 256, 4 |\n| A pack | 32 MB |\n| Side of a square | 1 to 1,000 m |\n\nSquares lie on the ground plane. There are no regions above each other, no\nturned or leaning copies other than around the upright axis, and no\nblending between levels. Occlusion is not tested, so a region behind a\nhill is drawn.\n\nRun `blood test regions3d --engine native --release` for the tests. They\ncompare culling, picking, the shelf and the waking order with a plain\nversion of each rule, at the edges too.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "danjdewhurst/framewake/experiments/longshore/game",
+    "danjdewhurst/framewake/experiments/longshore/make",
+    "danjdewhurst/framewake/experiments/longshore/view"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

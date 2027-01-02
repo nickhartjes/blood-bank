@@ -1,0 +1,85 @@
+{
+  "key": "joshclose/ravendb-blood-client",
+  "owner": "JoshClose",
+  "repo": "ravendb-blood-client",
+  "path": "",
+  "repo_id": 1521453666,
+  "first_party": false,
+  "name": "ravendb",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls.io",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Net"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "An unofficial RavenDB client for the Blood language",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "c81dba888f0f1f38889883b4bdfc5cab64954238",
+  "latest_commit": 1798880763,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# RavenDB client for Blood (unofficial)\n\nA client for [RavenDB](https://ravendb.net) 7.2, written in [Blood](https://github.com/anomalyco/blood).\n\n> **Unofficial.** This project is not affiliated with, endorsed by, or supported by RavenDB Ltd.\n> \"RavenDB\" is a trademark of RavenDB Ltd., used here only to name the database this client talks\n> to. See [NOTICE](NOTICE).\n\n**This is early work.** Blood itself is pre-alpha, and its TLS packages are unaudited: don't use\nthis in production.\n\n| Tested against a RavenDB 7.2.11 server | Only unit tested, mostly with recorded traffic |\n|---|---|\n| Sessions, documents, patches, queries, indexes, operations | Failover between nodes, and changing a cluster |\n| Attachments, counters, time series, revisions, compare exchange | Backup tasks, ETL, queue sinks, replication |\n| Bulk insert, streams, the Changes API, subscriptions | AI tasks, agents and conversations |\n| Export, import, one-time backups, restoring | Settings for all databases of a server |\n| Connection strings, database settings, certificates, logs | Documents compression, encryption keys, client configuration |\n| HTTPS with client certificates | Compressed subscriptions, and subscriptions to revisions |\n\nThe right column needs a license or a cluster, and the test server has neither. Rollups of time\nseries aren't tested at all. [PLAN.md](PLAN.md) has the design, and what was left out.\n\n## Installing\n\nBlood 0.0.30 asks you to allow what each package may do. In `package.blood`:\n\n```blood\nPackage {\n    name: \"app\"\n    entry: \"app.main\"\n    deps: [\n        Dep { name: \"ravendb\", source: .Git { url: \"https://github.com/JoshClose/ravendb-blood-client.git\", tag: \"v0.1.0\" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Dep { name: \"http\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Dep { name: \"tls\", source: .Blood, caps: [.Fs] }\n        // Only for servers with HTTPS; needs Clang:\n        // Dep { name: \"ravendb.tls\", source: .Git { url: \"https://github.com/JoshClose/ravendb-blood-client.git\", tag: \"v0.1.0\", path: \"tls\" }, allow_ffi: true, caps: [.Fs, .Random] }\n    ]\n    grants: [\n        Grant { via: [\"http\", \"schedule\"], source: .Blood, caps: [.Clock] }\n        Grant { via: [\"ravendb\", \"tls.io\"], source: .Blood, caps: [.Fs, .Net] }\n    ]\n}\n```\n\nThen run `blood pkg lock`.\n\n## A first program\n\n```blood\n@derive(std.Json, ravendb.Document)\npub struct User {\n    pub id: str = \"\"\n    pub name: str\n    pub age: i64 = 0\n}\n\npub fn main() fails { ravendb.Error } {\n    let config = ravendb.Config { urls: [\"http://127.0.0.1:8080\"], database: \"Shop\" }\n    provide { ravendb.Host, tls.Disabled, http.Client.Reactor(ravendb.http_config()), ravendb.Store.Live(move config) } {\n        let s = ravendb.Session.open()?\n        let ann = s.store(User { name: \"Ann\" })?\n        s.save_changes()?\n\n        s.modify(ann) { mut u => u.age = 30 }?\n        s.save_changes()?\n    }\n}\n```\n\n[examples/hello.blood](examples/hello.blood) is the whole program.\n\n- The **store** is a service. `main` provides it once; your functions say `needs { ravendb.Store }`.\n- A **session** is a plain value that owns its documents. `get` gives you a copy, and `modify`\n  changes the document in the session. It touches only the fields that you changed, so fields that\n  your type doesn't know stay in the document.\n- `s.differences()` lists what saving would change, field by field.\n- Every call fails as `ravendb.Error`, whose `kind` says what happened, such as `.Concurrency`.\n\n## Queries and indexes\n\n```blood\nlet q = ravendb.Query.of<User>()\nq.where_greater_than_or_equal(\"age\", 18u64)\nq.order_by(\"name\")\nq.take(10)\nfor key in s.query<User>(q)? { .. }        // part of the session: `get`, `modify`, save\nlet copies = s.find_all<User>(q)?          // copies that the session doesn't keep\n\nlet by_city = ravendb.Query.raw(\"from Users group by city select key() as city, count() as people\")\nlet rows = s.project<CityCount>(by_city)?  // anything that isn't a whole document\n```\n\nA query is a plain value too. Building it never fails: the first mistake is reported when it runs.\n`s.run_all([q1, q2])` sends several queries in one request.\n[examples/queries.blood](examples/queries.blood) also defines an index and changes documents by a\nquery.\n\n## What belongs to documents\n\n```blood\ns.store_attachment(\"users/1-A\", \"photo.png\", bytes, ravendb.AttachmentOptions { content_type: \"image/png\" })?\ns.increment_counter(\"users/1-A\", \"likes\")?\ns.append(\"users/1-A\", \"HeartRate\", ravendb.now(), [72.0], \"watches/fitbit\")?\ns.save_changes()?                                  // one transaction, with the documents\n\nlet likes = s.counter(\"users/1-A\", \"likes\")?       // no request: the save said how it stands\nlet beats = s.time_series(\"users/1-A\", \"HeartRate\")?\nlet versions = ravendb.revisions.load<User>(\"users/1-A\")?\n```\n\nThe same exists without a session: `ravendb.attachments`, `ravendb.counters`,\n`ravendb.time_series`, `ravendb.revisions` and `ravendb.compare_exchange`. Attachments are read\ninto memory as a whole or in parts.\n\n## Much data, and news\n\n```blood\nravendb.bulk_insert() { mut b =>\n    for u in users { let _ = b.store(u)? }\n}?\n\nlet stream = ravendb.documents.stream_query(q)?    // reads results while they arrive\ndefer stream.close()\nwhile stream.next_document<User>()? is .Some(u) { .. }\n\nlet changes = ravendb.Changes.open([.AllDocuments])?\ndefer changes.close()\nwhile changes.next(60_000)? is .Changed { change } { .. }\n```\n\nA subscription sends every document that matches, and goes on with new and changed ones. It\nremembers how far it came:\n\n```blood\nlet name = ravendb.subscriptions.create(ravendb.subscriptions.Create { collection: \"Orders\" })?\nlet worker = ravendb.Worker.open(ravendb.WorkerOptions { subscription: name })?\ndefer worker.close()\nwhile worker.next()? is .Some(batch) {             // asking for the next one acknowledges the last\n    for item in batch.items { ship(item.document<Order>()?)? }\n}\n```\n\nNothing of this runs in the background: `next` waits, with a time limit if you like, and connects\nagain when the connection is lost. [examples/worker.blood](examples/worker.blood) is a whole\nprogram.\n\n## Moving and keeping data\n\n```blood\nravendb.smuggler.export_file(\"shop.ravendbdump\")?\nravendb.smuggler.import_file(\"shop.ravendbdump\", ravendb.smuggler.Options { database: \"Test\", transform_script: \"delete this.Password;\" })?\n\nlet nightly = ravendb.PeriodicBackup { name: \"nightly\", full_backup_frequency: \"0 2 * * *\", local: .Some(ravendb.LocalSettings { folder_path: \"/backups\" }) }\nlet id = ravendb.backups.put(nightly)?\n```\n\n[examples/backup.blood](examples/backup.blood) is a whole program. `ravendb.etl`,\n`ravendb.replication` and `ravendb.tasks` have the other work that a server does by itself;\n`ravendb.databases`, `ravendb.cluster`, `ravendb.certificates` and `ravendb.server` manage it.\n\n## AI agents\n\n```blood\nlet chat = ravendb.Chat.open(ravendb.ai.Conversation { agent: \"support\" })?\nchat.prompt(\"Where is my order?\")\nlet answer = chat.run_with(.Agent) { action => do_it(action)? }?   // actions that the model asks for\nlet reply = answer.read<Reply>()?\n```\n\n`chat.stream` gives you the answer while the model writes it. `ravendb.ai.put_agent` makes agents.\n\n## Servers with HTTPS\n\nAdd the package `ravendb.tls` (see [Installing](#installing)) and provide its layers instead of\n`tls.Disabled`. It brings AWS-LC, a C library, and client certificates in PEM or PFX files:\n\n```blood\npub fn main() fails { ravendb.Error, ravendb.tls.BadCertificate, std.sys.IoError } {\n    let config = ravendb.Config { urls: [\"https://a.shop.ravendb.community\"], database: \"Shop\" }\n    provide { ravendb.Host, ravendb.tls.Sys } {\n        let bytes = std.sys.Fs.read(\"client.pfx\")?\n        let certificate: ravendb.tls.Certificate = .Pfx { bytes, password: \"s3cret\" }\n        provide { ravendb.tls.Live(ravendb.tls.Config { certificate: .Some(certificate) }), http.Client.Reactor(ravendb.http_config()), ravendb.Store.Live(move config) } {\n            ..\n        }\n    }\n}\n```\n\n- Blood allows layers with C code only in the body of `main` or of a test.\n- `ravendb.tls.Trust(pem)` between the two trusts a certificate authority of your own.\n\nOn Windows, `blood` can't unpack AWS-LC when Git Bash's `tar` comes first in the `PATH`. Run\n`blood pkg fetch` once in PowerShell.\n\n## Development\n\n```sh\nblood test src                        # unit tests\npython tools/test_server.py up        # a RavenDB server in Docker\nblood test tests                      # tests against that server\nblood check && blood lint\n```\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "joshclose/ravendb-blood-client/examples"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

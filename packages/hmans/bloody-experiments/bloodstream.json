@@ -1,0 +1,87 @@
+{
+  "key": "hmans/bloody-experiments/bloodstream",
+  "owner": "hmans",
+  "repo": "bloody-experiments",
+  "path": "bloodstream",
+  "repo_id": 1520928741,
+  "first_party": false,
+  "name": "bloodstream",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "bloodflow",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Net",
+        "Clock",
+        "Scheduler",
+        "Process"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Loopback messaging, replicated event streams and chat experiments in Blood",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "3b004bfb27fc4ee261e9fefa5a91c15581b8a753",
+  "latest_commit": 1798865849,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "bloodstream/README.md",
+  "readme": "# Bloodstream storage prototype\n\nSee [the two-process demo](../README.md) to run Bloodstream as a standalone server.\n\nAfter setup and build, run these from the repository root. Each starts\nand stops a loopback S3 emulator.\n\n```sh\n.venv/bin/python bloodstream/demo.py\n.venv/bin/python bloodstream/bench.py\n```\n\n## Restore contract\n\nReserve one directory and one dedicated object prefix per stream. Use one\nwriter across both. Never reuse a prefix for a new stream. The demo uses\nunsigned HTTP for synthetic data on loopback only.\n\n- Use create once, then recover on normal restarts. The v2 format requires\n  a fresh stream. It cannot open the earlier JSON segment format.\n- Use append for local durability. A write error can leave the outcome\n  uncertain. Reopen and check the last sequence before retrying.\n- Use append_tiered for synchronous upload and eviction at each seal.\n  RetryNeeded means the append committed locally. Retry archive only.\n  Pending means the active tail still needs a checkpoint.\n- Call archive to checkpoint all records, including a partial tail.\n  First it uploads and reads back new segments. Next it replaces\n  checkpoint.json with one PUT and compares a fresh GET. It commits\n  the local index before removing the sealed files. A failed PUT or\n  read-back can leave extra objects or a newer checkpoint. Retry from\n  the same writer. Retain all referenced remote objects.\n- After disk loss, stop the old writer. Run bloodstream restore EMPTY_DIRECTORY\n  BUCKET_URL with the original prefix. Recovery verifies every segment\n  against the remote index before installing manifest.json and the active\n  WAL. It reads all archived bytes once, one segment at a time. Sealed data\n  stays remote. The next local append continues after the checkpoint.\n  Anything written after that checkpoint requires another backup.\n- The demo deletes only its own temporary data. It checks bad checkpoints,\n  missing objects, nonempty restore destinations, exact replay and new writes.\n\n## Storage\n\nEach WAL frame has little-endian length, CRC32C, sequence, subject length,\nUTF-8 subject and payload. The writer syncs each ordinary append. On seal it\ncommits the final record in the durable segment, creates the next WAL and\natomically switches the index before removing the old WAL. A crash can leave\nunused files. Partial or damaged frames fail closed. No automatic repair.\n\nEach segment contains independently gzip-compressed blocks of up to 16\nrecords. The manifest indexes sequence bounds, subjects, offsets, sizes and\nchecksums. Replay merges adjacent matching blocks and uses HTTP byte ranges\nor positional local reads. Read counters exclude the tail. Replay returns\na vector and fails if a required range cannot be verified.\n\nRouter.subscribe and drain provide live inboxes. Filters accept one token\n(*) or one or more trailing tokens (>). Use respond and request for RPC.\nRouter.publish_to appends locally before live delivery.\n\n## Benchmarks\n\nSee baseline.txt and results.txt for all five samples and medians. Each\ntrial runs fresh processes against a separate prefix. Times in milliseconds\ninclude startup and output. The workload appends 257 small, repetitive\nrecords with 64 per segment and one record in the tail. Segment bytes\nexclude the manifest and WAL. Filtered replay selects 65 red records.\nThe old archive omits the active tail. The new one includes it.\nThese measurements do not predict production throughput or WAN latency.\n\nThis prototype has no authentication, writer fencing, replication, background\nworkers or NATS wire protocol. Keep segments and checkpoints below the HTTP\nresponse limit. There is one current checkpoint and no version rollback.\n\n## Typed streams and batches\n\n\nWrap a stream with typed<T>(stream). T implements Routed, std.Json and\nstd.Clone. The topic method derives one concrete subject per event.\nOpen replays the full history, including remote blocks, and checks decoding\nand routing. Keep the schema and subject mapping stable across restarts.\nThe typed wrapper caches the full history and per-subject heads in memory.\n\nUse revision(filter) to get the last matching global sequence, or zero. Pass\nthat value to commit(filter, expected, batch). A conflict reports expected\nand actual. Recompute the decision against the new state. Every event must\nmatch the same filter. An empty batch or invalid scope fails before writes.\nA tail-only commit atomically replaces the active WAL. Larger batches stage\nall segments and a new WAL, then publish one manifest. After a commit I/O\nerror, reopen before writing. An obsolete WAL can remain after a cleanup\nfailure. Individual records have consecutive sequences. Filtered reads and\ninclusive start offsets can return part of a committed batch.\n\nRun python3 typed_bench.py from this directory after the root build. It compares\n257 events written individually and in groups of up to 16. The harness\nalternates order, verifies identical replay and includes process startup.\nSee typed-results.txt for samples and batch-results.txt for the raw benchmark\nafter introducing atomic replacement. Earlier results.txt predates batching.\n\nCreation refuses existing WAL or segment files without a manifest. If the\nvery first initialization stopped after creating an empty 1.wal, start in\na new directory. Preserve files from an existing stream for recovery.\n\n## Offline R3 simulation\n\nUse Blood 0.0.30 with the workspace dependencies already cached. Run from\nthe repository root. The default unit suite runs seeds 0 through 7 plus\nfour fixed recovery tests. To run just these tests offline, use\n\n```sh\nBLOOD_OFFLINE=1 .context/.blood/bin/blood test -k 'R3 '\n```\n\nReplay one schedule by seed on the same revision and toolchain\n\n```sh\nBLOOD_OFFLINE=1 .context/.blood/bin/blood test -k 'R3 simulation' --seed 9712 --show-output\n```\n\nThe opt-in campaign runs 10,000 seeds with 100 randomized events each\n\n```sh\nBLOOD_OFFLINE=1 BLOOD_TEST_TIMEOUT_MS=600000 .context/.blood/bin/blood test -k 'R3 simulation' --seeds 0:10000 --show-output\n```\n\n[The test](simulation_tests.blood) runs three brokers in one process. Each\nhas a separate directory on one virtual disk. A private peer transport\ndelivers requests to the production voter. Accept replies go through\nframing and the production vote reader on in-memory `std.sim` socket pairs.\nThe production server still uses its existing socket calls. No test starts\na server or uses host sockets.\n\n- Each seed first elects a leader, isolates it, checks minority refusal,\n  elects a replacement, loses both accept replies and restarts all voters.\n- Each random event advances virtual time and selects a broker turn, link\n  change, late delivery, single restart or whole-disk crash. A turn can\n  send several messages. Each eligible request independently has a 10%\n  chance of loss, 10% chance of delay and 10% chance of reply loss.\n  Delayed requests can arrive out of order after the caller gives up.\n- The oracle remembers learned groups and matching majority accepts across\n  restarts. It checks slot agreement, sequence numbers and intact pairs\n  of writes. A successful group decision counts as an acknowledgement.\n  Recovery must retain the remembered prefix and append a fresh marker\n  within 200 rounds of 50 ms each. Each seed tests all three voters,\n  a restart with one voter excluded by seed, then all three again.\n- The fixed cases cover checkpoint overlap at slot 64, repair beyond the\n  32-slot contact limit, a disk cut between a promise write and sync,\n  a first campaign against a higher promise and a healthy pair with\n  an advanced follower that answers only status probes.\n  A positive control removes the last acknowledged group from one in-memory\n  broker and checks that the same convergence predicate rejects it.\n\nThe scheduler serializes broker turns. It does not model concurrent handlers,\nhost TCP timing, external client reply delivery, real disks or S3 fencing.\nThe event count excludes setup, recovery rounds and individual messages.\n\n### Recovery latency for seed 9712\n\nEach `recovery_ns` line gives the seed, marker, time to the first successful\nmarker decision and time to convergence in virtual nanoseconds. Both clocks\nstart before the first 50 ms scheduler step with a reliable majority. Marker\n106 starts when random loss and isolation end, 107 when a freshly restarted\npair can communicate and 108 when the third voter rejoins. Convergence\nrequires every participating broker to contain the marker and the full\nremembered prefix. These times depend on the simulated polling interval.\n\nFor seed 9712 the replay above prints\n\n```text\nrecovery_ns 9712 106 750000000 900000000\nrecovery_ns 9712 107 600000000 750000000\nrecovery_ns 9712 108 50000000 450000000\n```\n\nOn `3f7296d`, the first decision took 5.25 s and convergence took\n5.40 s. Voter 2 kept raising its ballot with a shorter learned prefix.\nIts promise then forced more advanced candidates to abandon their rounds.\nThe new candidate uses the highest follower promise from its existing\nstatus probes when it selects a ballot. It still persists its promise\nbefore prepare and needs a matching peer vote. A follower with a longer\nprefix cannot block an election by answering only status probes.\n\nA local trace matched all 100 event times, selected voters and actions\nfor this seed. At healing the learned lengths were 11, 8 and 12 on both\nruns. Promises changed from 44, 46 and 44 to 56, 58 and 56. Both later\nrecovery phases took the same time as before. The ten-second progress\ncheck remains a test limit. These measurements give no timing guarantee.\n\n### Local campaign results\n\nBoth runs used seeds 0 through 9999 with 100 random events each. All\n30,000 recovery phases per run passed the agreement, acknowledged prefix\nand progress checks. Values are virtual milliseconds, baseline\n(`3f7296d`) → new, with nearest-rank percentiles.\n\n| Phase and measure | Median | p95 | p99 | Maximum |\n| --- | ---: | ---: | ---: | ---: |\n| Heal, decision | 450 → 150 | 2450 → 750 | 3050 → 900 | 5250 → 950 |\n| Heal, convergence | 650 → 350 | 2600 → 900 | 3200 → 1050 | 5400 → 1350 |\n| Restart pair, decision | 600 → 600 | 750 → 750 | 900 → 900 | 900 → 900 |\n| Restart pair, convergence | 750 → 750 | 900 → 900 | 1050 → 1050 | 1050 → 1050 |\n| Rejoin, decision | 50 → 50 | 50 → 50 | 50 → 50 | 50 → 50 |\n| Rejoin, convergence | 450 → 450 | 450 → 450 | 450 → 450 | 450 → 450 |\n\n- After healing, all decisions took less than one second. Convergence\n  took at least one second on 175 seeds, down from 2666. The 21 cases\n  at or above four seconds disappeared. Seeds 48, 342, 3233, 3751,\n  4341, 6560, 8879 and 9665 took the full 1350 ms.\n- Decisions were faster on 5268 seeds and slower on 1873 (up to 900 ms\n  slower). Convergence was faster on 5543 and slower on 2061. The\n  largest increase was seed 3233, from 200 to 1350 ms. Both decisions\n  took 50 ms. The scheduler draws events and RPC faults from one tape.\n  Different RPC counts can change later events for the same seed. For\n  3233 the traces diverged at event 34 (counting from zero).\n- Restarted pairs were faster on 187 seeds and slower on 297 (up to\n  300 ms slower). Pair convergence reached 1050 ms on 259 seeds, up\n  from 180. All rejoin timings were unchanged.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "hmans/bloody-experiments/bloodychat",
+    "hmans/bloody-experiments/cli"
+  ],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

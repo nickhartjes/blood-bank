@@ -12,7 +12,26 @@
   "entry": null,
   "has_ffi": false,
   "deps": [],
-  "test_deps": [],
+  "test_deps": [
+    {
+      "name": "proof",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Stdio",
+        "Fs",
+        "Process",
+        "Clock",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
   "description": "Build Roblox games with AI agents. Give each agent a separate Rojo project, edit Luau through MCP or the CLI, and verify RBXL builds. Includes Jump Lab and reproducible RAM and throughput benchmarks. An experimental port of Rustudio to Blood.",
   "topics": [
     "benchmark",
@@ -29,20 +48,30 @@
     "mcp-server"
   ],
   "default_branch": "main",
-  "latest_sha": "c4acf082f6941952724c39e461538d1412495621",
-  "latest_commit": 1798771566,
+  "latest_sha": "8e044bf58c0e91a2fc74c6bbc0f5dd6161f8e357",
+  "latest_commit": 1798880334,
   "versions": [],
   "license": "GPL-3.0",
   "stars": 0,
   "archived": false,
   "fork": false,
   "readme_path": "studio/transpile/README.md",
-  "readme": "# Blood to Luau\n\nBloodStudio translates Blood in two modes. Neither mode runs the source or writes files by itself.\n\n## Gameplay integers (`--transpile`)\n\n`transpile.translate(source)` still accepts the original restricted subset: `namespace gameplay` and one to eight `pub fn` declarations with `i32` parameters and results. The CLI limit stays 8 KiB. See the tests in `translate_tests.blood`.\n\n```sh\nbuild/bloodstudio --transpile examples/naval.blood\n```\n\n## Game scripts (`--transpile-script`)\n\n`transpile.translate_script(source)` accepts a larger Blood 0.0.29 subset for Roblox game code, up to 256 KiB:\n\n- functions, `let`, assignment, `if` / `else`, `while`, `for` ranges, `for` over lists, `loop`, `break`, `continue`, `return`\n- `struct` and `enum` values mapped to Luau tables\n- `match`, `try` / `catch`, `fail`\n- closures `{ x => ... }`\n- strings, interpolation, integer `/` and `%`, `&&` / `||`\n- `extern Name from ReplicatedStorage` compiled to `require`\n- core Roblox bindings: `game`, `workspace`, `roblox.Players()`, `RunService`, `ReplicatedStorage`, `TweenService`, `Instance`, `Vector3`, `CFrame`, `Color3`, events and `RemoteEvent` methods\n\nA file with `pub fn main` becomes a Script and calls `main()` at the end. Any other file becomes a ModuleScript that returns a table of its functions.\n\n```sh\nbuild/bloodstudio --transpile-script examples/CoinRush/blood/Rules.blood\nbuild/bloodstudio --transpile-script examples/CoinRush/blood/Main.server.blood\n```\n\nGenerated Luau starts with `--!strict` for pure modules and `--!nonstrict` when the script talks to Roblox, because the stock `luau-analyze` binary has no Roblox definition loader. The vendored analyzer lives in `studio/vendor/luau-analyze`.\n\nThe [Coin Rush](../../examples/CoinRush) sample is a complete small game: Blood sources, generated Luau, and a Rojo project.\n\nStill missing: generics, traits, ownership moves, the full Blood standard library, the full Roblox API, and client/server authority checks.\n",
+  "readme": "# Blood to Luau\n\nBloodStudio translates Blood in two modes. Neither mode runs the source or writes files by itself.\n\n## Gameplay integers (`--transpile`)\n\n`transpile.translate(source)` still accepts the original restricted subset: `namespace gameplay` and one to eight `pub fn` declarations with `i32` parameters and results. The CLI limit stays 8 KiB. See the tests in `translate_tests.blood`.\n\n```sh\nbuild/bloodstudio --transpile examples/naval.blood\n```\n\n## Game scripts (`--transpile-script`)\n\n`transpile.translate_script(source)` accepts a larger Blood 0.0.29 subset for Roblox game code, up to 256 KiB:\n\n- functions, `let`, assignment, `if` / `else`, `while`, `for` ranges, `for` over lists, `loop`, `break`, `continue`, `return`\n- `struct` and `enum` values mapped to Luau tables, with default fields and `fn Round.start(mut r: Round)`\n- `const`, `+=` `-=` `*=` `/=` `%=`, `;`, function types such as `(Part) -> bool`\n- `match`, `try` / `catch`, `fail`, also as values\n- closures `{ x => ... }`\n- strings, interpolation, integer `/` and `%`, `&&` / `||`\n- `extern Name from ReplicatedStorage` compiled to `require`\n- core Roblox bindings: `game`, `workspace`, `roblox.Players()`, `RunService`, `ReplicatedStorage`, `TweenService`, `Instance`, `Vector3`, `CFrame`, `Color3`, events and `RemoteEvent` methods\n\nA file with `pub fn main` becomes a Script and calls `main()` at the end. Any other file becomes a ModuleScript that returns a table of its functions.\n\n```sh\nbuild/bloodstudio --transpile-script examples/CoinRush/blood/Rules.blood\nbuild/bloodstudio --transpile-script examples/CoinRush/blood/Main.server.blood\n```\n\nGenerated Luau starts with `--!strict` for pure modules and `--!nonstrict` when the script talks to Roblox, because the stock `luau-analyze` binary has no Roblox definition loader. The vendored analyzer lives in `studio/vendor/luau-analyze`.\n\nThe [Coin Rush](../../examples/CoinRush) sample is a complete small game: Blood sources, generated Luau, and a Rojo project.\n\n## `.` or `:`\n\nBlood writes `object.method()` for everything. The sign of the Luau comes from the type of the object (`script_types.blood`), never from the name of the method:\n\n| The object is | Luau |\n| --- | --- |\n| a module (`extern`), a library (`math`, `task`), a constructor (`Instance`, `CFrame`) | `.` |\n| a struct of the file with a field that holds a function | `.` |\n| a struct or an enum with `fn Round.start(r: Round)` | `Round_start(r)` |\n| anything that Roblox gives: instance, event, `CFrame`, `Random`, page of a store | `:` |\n| unknown: a value of another module, the parameter of a closure of the game | `__bs.call`, which looks at the value while the game runs |\n\n`__bs.call` uses `.` on a table without metatable and a method call on anything else. So a module that returns a plain table whose functions take `self` must be called with an annotation or given a metatable. Write the type (`{ (hit: BasePart) => ... }`, `let door: Part = ...`) to get the plain sign.\n\nRoblox lists (`GetTagged`, `GetWaypoints`...) become Blood lists, which start at zero.\n\n## Lines\n\n`translate_lines(source)` gives the Luau and, for each of its lines, the line of Blood (0 for the helpers at the top). `blood_error(program, chunk, scripts, error)` rewrites `Main:637: ...` as `code/server/Main.blood:5: ...`. Every refusal starts with `Ligne N, ` of the Blood.\n\n## A refusal in simple words\n\n`script_help.blood` rewrites a refusal: the habits of Luau and of other languages, a name one letter away, a bracket or a block left open on an earlier line. `Écrire : …` gives the whole line, and only after the translator itself read it. Without that proof the answer gives a form (`Forme : …`), never a line. It costs nothing to a script that is right.\n\n## Still refused, always with the line\n\n| The smallest program | Write instead |\n| --- | --- |\n| `if a is .Some(x) { }`, `let .Some(x) = a else { }` | `if a != () { }` |\n| `let (a, b) = f()`, `(1, 2)`, `for (i, x) in list` | a struct, `for i in 0..list.len()` |\n| `Map.new()`, `Set.new()`, `Map<str, i32>` | nothing yet |\n| `fn id<T>(x: T)`, `trait`, `impl`, `use`, `test` | nothing yet |\n| `defer f()`, `a as Part` | call at the end, `let b: Part = a` |\n| `match x { n if n > 2 => }` | an `if` inside the branch |\n| `return`, `break` or `continue` inside a `try` or a value | keep the result, then leave |\n| `let x = loop { break 3 }` | a variable set before `break` |\n| `text[0..2]`, `text.find(x)`, `(0..3).rev()` | `string.sub`, `string.find` (they count from one) |\n| `mut n: i32` as a parameter | return the new value |\n| `1.0e3`, `r\"raw\"`, `&` `\\|` `^` on numbers, `\"${x:>3}\"` | `1000.0`, `bit32`, `string.format` |\n\n## Accepted, but not as Blood means it\n\n- `/` between two values of Roblox still cuts the decimals, as before: `h.Health / h.MaxHealth` is 0. A decimal on one side keeps them: `let now: f64 = h.Health`, or `/ 2.0`, which also divides a `Vector3`.\n- A Blood list given to Roblox (`params.FilterDescendantsInstances = [a]`, `FireClient(p, list)`) is sent as it is kept, from zero.\n- `T?` is `nil` or the value; `.Some(x)` and `.None` are ordinary variants.\n\nThe names of Roblox are not checked here: `studio api check` does it, and `studio check` calls it.\n",
   "claim_file": null,
   "first_seen": 1798618720,
   "dependents": [
+    "mickaelfree/bloodstudio/studio/api",
+    "mickaelfree/bloodstudio/studio/api/cli",
     "mickaelfree/bloodstudio/studio/app",
-    "mickaelfree/bloodstudio/studio/forge"
+    "mickaelfree/bloodstudio/studio/forge",
+    "mickaelfree/bloodstudio/studio/judge",
+    "mickaelfree/bloodstudio/studio/kit",
+    "mickaelfree/bloodstudio/studio/lang",
+    "mickaelfree/bloodstudio/studio/lignes",
+    "mickaelfree/bloodstudio/studio/messages",
+    "mickaelfree/bloodstudio/studio/pret",
+    "mickaelfree/bloodstudio/studio/retour/cli",
+    "mickaelfree/bloodstudio/studio/ux"
   ],
   "score": 70,
   "missing": [

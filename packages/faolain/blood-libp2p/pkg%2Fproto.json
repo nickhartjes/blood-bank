@@ -1,0 +1,87 @@
+{
+  "key": "faolain/blood-libp2p/pkg/proto",
+  "owner": "Faolain",
+  "repo": "blood-libp2p",
+  "path": "pkg/proto",
+  "repo_id": 1517378521,
+  "first_party": false,
+  "name": "p2p.proto",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "p2p.multi",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "p2p.peer",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "proto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "libp2p in Blood, tested against go-libp2p, rust-libp2p and js-libp2p",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "87b5b9b0a1aed25bc404765fb84227ddc41a2d87",
+  "latest_commit": 1798889747,
+  "versions": [
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/proto/README.md",
+  "readme": "# p2p.proto\n\nlibp2p's application protocols as state machines without I/O. One namespace each:\n\n| Namespace | Protocol IDs |\n| --- | --- |\n| `p2p.proto.ping` | `/ipfs/ping/1.0.0` |\n| `p2p.proto.identify` | `/ipfs/id/1.0.0`, `/ipfs/id/push/1.0.0` |\n| `p2p.proto.relay` | `/libp2p/circuit/relay/0.2.0/hop`, `.../stop` |\n| `p2p.proto.dcutr` | `/libp2p/dcutr` |\n| `p2p.proto.autonat2` | `/libp2p/autonat/2/dial-request`, `/libp2p/autonat/2/dial-back` |\n| `p2p.proto.autonat1` | `/libp2p/autonat/1.0.0` |\n| `p2p.proto.perf` | `/perf/1.0.0` |\n| `p2p.proto.fetch` | `/libp2p/fetch/0.0.1` |\n| `p2p.proto.rendezvous` | `/rendezvous/1.0.0` |\n\nShared: `p2p.proto` (errors, `Next`, framing), `p2p.proto.addr` (public addresses, `DialPolicy`),\n`p2p.proto.window` (rate limits), `p2p.proto.reach` (votes on reachability).\n\n## Driving a stream\n\nAfter multistream-select has agreed on the protocol, make the object for your side and keep an `rx`\nand a `tx` for the stream. Bytes that select read too far belong in `rx`. Then:\n\n1. Call `receive(mut rx, mut tx, now_ns)` when bytes arrive, when `tx` has drained, and at\n   `deadline()`. An empty `rx` is fine. It never fails.\n2. When the peer closes its side, call `receive` with what is left, then `remote_closed`.\n3. At `deadline()` call `receive`, then `expired(now_ns)`.\n4. After every call, take events with `poll()` until `.None`, send `tx`, and do what `next()` says:\n   - `Open`: carry on.\n   - `CloseWrite`: close our side, once, and keep reading.\n   - `Done`: close our side and forget the stream.\n   - `Raw`: stop calling. `rx` and the stream are now a byte pipe.\n   - `Reset`: drop `tx` and reset the stream.\n\n`now_ns` is monotonic and `unix_s` is wall time. Some calls take one argument more: the object that\nthe node keeps for the protocol, or `unix_s`. `remote_closed` takes the time in `perf` and the `rx`\nin `rendezvous.Serve`. If the connection breaks before a stream has finished, drop the stream's\nobject; where it has `abandon` or `release`, call that first.\n\n## Each protocol\n\n**ping.** Dialer: `Client.new`, then `ping` for each round; `Pong` has the time in nanoseconds.\nListener: `Server.new`. Allow `MAX_INBOUND` streams on each connection.\n\n**identify.** The listener of `PROTOCOL` runs `Sender.start(local.answer(remote_addr), ..)` and the\ndialer `Receiver.new(peer, ..)`. For `PUSH_PROTOCOL` it is the other way round. Identify every new\nconnection, push when addresses or protocols change, and merge a push with `Info.update`.\n\n**relay, as the relay.** Keep one `Relay`, and call `disconnected(peer)` when a peer's last\nconnection ends. Run a `Hop` on each incoming hop stream. On its `Connect { id, to }`, open a stop\nstream on a connection to `to` that exists already (never dial) and run `Stop.start(relay, from)`:\n\n- On `Accepted`, call `hop.accept`. It gives the `Circuit` that joins the two streams.\n- On anything else, or without a connection, call `hop.refuse(.ConnectionFailed)`.\n- If the hop stream ends first, call `hop.abandon` and reset the stop stream.\n\nFor the circuit, call `forward(side, rx of that side, tx of the other)` when bytes arrive and when\nthat `tx` has drained, `remote_closed(side)`, and `expired`. At the end call `relay.release(id)`.\n\n**relay, as a client.** `Reserve` on a hop stream gives our relayed addresses. Reserve again at\n`renew_s`, and keep that connection open. Run `Accept` on stop streams, from relays we reserved with\nonly, and answer `Incoming` with `accept` or `refuse`. `Connect` dials through a relay. After `Raw`\nboth ends run the usual upgrade, `Connect` as the dialer and `Accept` as the listener. That handshake\nproves who the peer is; the relay's word doesn't. A connection with a `Limit` is for protocols that\ncan live with it.\n\n**dcutr.** For a relayed connection that a peer opened to us, keep an `Upgrade`, follow its steps, and\ntell it `failed` or `connected`. `OpenStream` means an `Initiator` on a new stream. The side that\ndialed runs a `Responder` on incoming streams. On `Punch`, dial all addresses at `at_ns` from the\nlistening port. `role` says who is the dialer in the handshakes, whichever SYN won.\n\n**autonat2, asking.** One `Client` per node, a `Request` per stream, and a `BackIn` on each incoming\ndial-back stream. On its `Verified(nonce)`, call `settle` on the request with that nonce. Give the\nresults to one `reach.Tally` per address.\n\n**autonat2, serving.** One `Server` per node and a `Serve` per stream. On `Dial`, wait until `at_ns`,\ndial that address on a new connection from a port we don't listen on, and run `BackOut`. Then call\n`dialed`: `DialError` without a connection, `Ok` after `Delivered`, else `BackError`.\n\n**autonat1.** A `Client` per stream; one `Server` per node and a `Serve` per stream. On `Dial`, dial and\ncall `dialed` with the address that worked. A failure goes out at `deadline()`, from `receive`.\n\n**perf.** A listener does as much work as the dialer asks, up to `max_download`. Leave it off by\ndefault.\n\n**fetch.** The server says `Lookup(key)`; call `respond`. A key that nobody looks up is `NotFound`, as the specification suggests.\n\n**rendezvous.** One `Client` per request; `unregister` has no answer, and so no object. A node that is\na meeting point keeps one `Server` and runs a `Serve` per stream, which has to know the IP address of the peer: a peer ID costs nothing, so\nwhen the store is full, room is shared by address first. Records are of the RFC's kind (`PeerRecord.seal_rfc`) unless `any_record` is set.\n\n## Dialing for others\n\nWhatever a remote peer asks us to dial goes through `DialPolicy`. By default that means a public IP\naddress and TCP: no private or loopback address, no name, no relay. autonat1 also puts the IP address\nthe client comes from in place of every other. Set `allow_private` only in tests and closed networks.\nDial exactly the addresses in the event; don't resolve or add others.\n\n## Where the implementations differ\n\n- identify: rust-libp2p reads only the first message, of at most 4096 bytes, so the first one holds\n  the key and addresses. go-libp2p accepts nine. A missing key is accepted, as in go-libp2p.\n- relay: vouchers have the payload type `03 02`, as in go-libp2p and js-libp2p. Relays that send no\n  voucher (rust-libp2p), or addresses without their ID, are accepted.\n- dcutr: roles are fixed, as the specification has them. go-libp2p can swap them on the third try.\n- autonat2: dials the first address it can, as go-libp2p does; rust-libp2p takes the last.\n- rendezvous: cookies have rust-libp2p's layout, and \"too many registrations\" is `E_UNAVAILABLE`. rust-libp2p\n  reads only the RFC's kind of peer record.\n\n## Known gaps\n\n- The tests here are against itself and messages written out by hand from the specifications. `interop/` runs the protocols against the\n  other implementations, through the node.\n- A relay limits slots per IP address, not per autonomous system.\n- autonat2 tests the addresses it is given; it doesn't choose which, or when.\n- The rendezvous server answers as many requests as a peer sends, 64 per call. Limit streams per peer, as `p2p.swarm` does, and call again while `Serve.stalled`.\n- dcutr covers TCP. For a QUIC address the specification has B send random UDP packets where it would\n  dial for TCP; nothing here says so to the swarm.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "faolain/blood-libp2p/pkg/autotls",
+    "faolain/blood-libp2p/pkg/examples",
+    "faolain/blood-libp2p/pkg/homepunch",
+    "faolain/blood-libp2p/pkg/ice",
+    "faolain/blood-libp2p/pkg/kad",
+    "faolain/blood-libp2p/pkg/lanlab",
+    "faolain/blood-libp2p/pkg/peerd",
+    "faolain/blood-libp2p/pkg/portmap",
+    "faolain/blood-libp2p/pkg/soak",
+    "faolain/blood-libp2p/pkg/swarm",
+    "faolain/blood-libp2p/pkg/web"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

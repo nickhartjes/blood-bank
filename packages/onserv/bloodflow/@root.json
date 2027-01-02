@@ -1,0 +1,116 @@
+{
+  "key": "onserv/bloodflow",
+  "owner": "onserv",
+  "repo": "bloodflow",
+  "path": "",
+  "repo_id": 1521284143,
+  "first_party": false,
+  "name": "bloodflow",
+  "version": "0.1.0",
+  "toolchain": "0.0.30",
+  "caps": [
+    "Env",
+    "Fs",
+    "Stdio",
+    "Scheduler"
+  ],
+  "entry": "bloodflow.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp.stdio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "walk",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "git",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "mcp.testing",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Read-only workspace MCP tools for coding agents — search, tree, and Git inspection — written in Blood.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "2751c5e4a6c109163a20fcf27ace19fb90748d3d",
+  "latest_commit": 1798861913,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# Bloodflow\n\nA read-only, root-confined workspace MCP server written in [Blood](https://blood-lang.org).\n\nBloodflow gives an agent three native, debuggable workspace tools over stdio:\n\n- `search_repo` — regex line search with ignore rules, globs, hidden-file control, parallel scanning, and bounded deterministic output.\n- `repo_tree` — ignore-aware directory listing with depth and entry limits.\n- `git_changes` — local Git status, HEAD-to-worktree statistics, and an optional bounded review patch, with no shell-outs.\n\nThe server is a Blood package (pinned to `0.0.30`) and ships with a configuration-only DSH bundle, `@local/bloodflow-mcp`, that runs it over stdio.\n\n## Status\n\n- **34/34 Blood tests pass** (`blood test`), covering path confinement, search, tree, Git, JSON argument decoding, and the MCP dispatch layer.\n- `blood check` clean; `blood lint` has no warnings or errors (only optional style advice remains).\n- **Protocol smoke test** (`scripts/mcp_smoke.py`) passes over both the handshake era (`2025-11-25`) and the modern era (`2026-07-28`).\n- **Live DSH verification:** in the reference deployment, the MCP server is registered in DSH and `mcp__bloodflow__search_repo`, `mcp__bloodflow__repo_tree`, and `mcp__bloodflow__git_changes` were each called successfully from a live session. A tool error path was also verified.\n- Advertised output schemas were compiled and exercised with the DSH profile's Ajv; the DSH client also validates structured results at call time.\n\n## Quick start\n\nPrerequisites:\n\n- Linux x86-64, Clang 16+ with `lld` (tested with Clang 21.1.8 on Ubuntu 26.04).\n- Blood `0.0.30` on `PATH` (installed under `~/.blood`).\n- `git` for fixture-based tests; Python 3 for the protocol/benchmark scripts.\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\ncd /path/to/bloodflow\n\nblood pkg lock\nblood test\nblood check\nblood lint\nblood build --release -o bin/bloodflow\n\n./bin/bloodflow --help\n./bin/bloodflow --root /path/to/workspace\n```\n\nThe last command starts the MCP server on stdin/stdout. **stdout is protocol-only**; diagnostics go to stderr. Exit codes are `0` for a clean EOF, `1` for a runtime MCP failure, and `2` for CLI/argument errors. `--root DIR` is required; `--root=DIR`, `--help`/`-h`, and `--version`/`-V` are also accepted.\n\n## DSH integration\n\nThe bundle lives at [`dsh-bundle/`](dsh-bundle). Copy the example patch and replace both absolute paths with the locations of your binary and workspace:\n\n```sh\ncp dsh-bundle/cordis.patch.example.yml dsh-bundle/cordis.patch.yml\n```\n\n[`dsh-bundle/cordis.patch.example.yml`](dsh-bundle/cordis.patch.example.yml) inserts one\n`@deepseek-ai/dsh-mcp-client` row:\n\n```yaml\n- insert:\n    - id: bloodflow-mcp\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: bloodflow\n        transport: stdio\n        command: /absolute/path/to/bloodflow/bin/bloodflow\n        args:\n          - --root\n          - /absolute/path/to/workspace\n        failOnStartupError: true\n        startupTimeoutMs: 10000\n        toolCallTimeoutMs: 30000\n```\n\nThis exposes the tools as `mcp__bloodflow__search_repo`, `mcp__bloodflow__repo_tree`, and `mcp__bloodflow__git_changes`, and loads the server's path/semantics instructions into DSH. The bundle also ships English metadata and an original SVG icon under `locale/en.json` and `icon.svg`.\n\nInstall the bundle directory through the Plugins page or the DSH plugin manager. After rebuilding the binary, restart the profile or terminate the serving `bloodflow` process so the MCP client reconnects to the new binary. To use another workspace root, edit `args` in the patch, then reinstall/reload the bundle.\n\n## Tools\n\nAll tools are read-only, take workspace-relative paths, reject unknown JSON fields, and return both structured content and a JSON-text fallback.\n\n### `search_repo`\n\n| Argument | Type | Default | Notes |\n|---|---|---|---|\n| `pattern` | string | required | Regular expression; linear-time `regex` engine (no backreferences). Empty or >64 KiB is rejected. |\n| `glob` | string/null | omitted | `walk.Glob` filter on workspace-relative paths; a pattern without `/` matches the file name, `**` spans directories. |\n| `case_insensitive` | bool | `false` | Compiles as `(?i:...)`. |\n| `include_hidden` | bool | `false` | Hidden files/directories are otherwise skipped. |\n| `max_results` | int | `200` | 1–2000; counts always cover the whole search. |\n\nBehavior:\n\n- Respects `.gitignore`, `.ignore`, and `.rgignore`; keeps `.gitignore` active even when the root is not a Git repository and ignores per-user global gitignore for predictable results.\n- Never enters `.git`. Skips symlinks, non-regular files, binary files (NUL byte), non-UTF-8 content, unreadable files, and files over 2 MiB; skip counters are returned.\n- Scans in parallel across `std.tasks.Tasks.width()` chunks, then merges, sorts by `(path, line, column)`, and caps the returned list. `match_count` and `files_matched` are exact totals.\n- One match per matching line; `column` is a 1-based byte offset in the original line. Returned text is capped at 512 bytes and `line_truncated` is set when the line was longer.\n\n### `repo_tree`\n\n| Argument | Type | Default | Notes |\n|---|---|---|---|\n| `path` | string | `.` | Workspace-relative directory. |\n| `depth` | int | `3` | 0–8; `1` lists immediate children and `0` lists nothing. |\n| `max_entries` | int | `500` | 1–5000. |\n| `include_hidden` | bool | `false` | Hidden entries otherwise skipped. |\n\nOutput is depth-first ignore-aware walker order (entries are sorted within each directory), not a global lexicographic sort. Symlinks are listed as `kind: \"symlink\"` but never descended. `.git` is not entered. `truncated` reports the entry cap; `walk_errors` and `skipped_paths` count unreadable directories/ignore files and non-UTF-8 paths.\n\n### `git_changes`\n\n| Argument | Type | Default | Notes |\n|---|---|---|---|\n| `path` | string | `.` | Workspace-relative directory inside a Git working tree; the repo root is discovered upward. |\n| `include_patch` | bool | `false` | Include a bounded unified patch. |\n| `max_entries` | int | `500` | 1–5000; caps status, statistics, and patch generation. |\n\nOutput fields:\n\n- `repo_root` — repository root relative to the workspace root (`\".\"` when the repo is the workspace root).\n- `branch` — short branch name or `null`; `detached` makes this explicit.\n- `status` — porcelain-v1 `XY` codes and paths, **repository-relative**; `conflicted` marks unmerged entries.\n- `truncated` — more status entries existed than `max_entries`.\n- `stats` — `files`, `insertions`, `deletions`, `binary_files`, and skip counters. `files` is the number of processed status entries; skipped files still count there.\n- `patch` — optional; present only when `include_patch` is true and non-empty. Patch paths are **repository-relative**. Patch output is capped at 64 KiB with `patch_truncated`.\n- `patch_truncated` — the patch cap was reached.\n\nSemantics and safety:\n\n- Statistics and the optional patch compare **HEAD with the working tree**; untracked files are treated as additions. Index-only changes that leave the working tree equal to HEAD appear in `status` but produce no net diff.\n- Content over 4 MiB per side, non-regular entries (symlinks, directories, submodules), unreadable paths, and invalid paths are skipped from diff statistics with counters.\n- Bare repositories are rejected. Repository metadata (`git_dir`/`common_dir`) and worktree files are required to resolve under the workspace root; repositories or linked worktrees whose metadata lies outside the root are rejected.\n- No shell-outs: all Git access uses `pkg/git` and bounded reads.\n- Git content is read only after parent-directory confinement; final-file reads use `O_NOFOLLOW`, and symlinks are never followed for worktree stats.\n\n## Architecture\n\n```text\nmain.blood          CLI parsing, root resolution, PoolTasks provider\nserver.blood        MCP catalog, input/output schemas, dispatch, stdio loop\nguard.blood         canonical root and path confinement\nsearch.blood        walker, glob/ignore handling, parallel chunk scan\ntree.blood          bounded ignore-aware listing\ngit_changes.blood   repo discovery, status, HEAD→worktree diffs/stats/patch\nerror.blood         stable error codes and I/O formatting\n*_tests.blood       unit/fixture/server tests\ndsh-bundle/         configuration-only DSH bundle (@local/bloodflow-mcp)\nscripts/            mcp_smoke.py, benchmark.py\n```\n\n- **Confinement:** one guard implementation canonicalizes the root once, rejects absolute paths, NUL bytes, and `..` segments, resolves each requested path, and requires the resolved target to be the root or strictly inside it. Search additionally reads files with `read_regular_bounded_nofollow` and skips symlink entries; tree lists symlinks without descending. Git metadata and worktrees are confined on the resolved paths.\n- **Capabilities:** the production package declares only `.Env`, `.Fs`, `.Stdio`, and `.Scheduler`; there is no `.Net` or `.Process` capability. `Scheduler` exists solely for the `PoolTasks` used by parallel search. The server never writes, takes no secrets, and uses no network.\n- **Bounds:** every result has hard caps. Inputs are validated before work begins; limits are enforced in the walker/scanners and reflected in counts and truncation flags. Output schemas are strict JSON Schema objects with `additionalProperties: false`.\n- **Failures:** tool-level failures are returned as MCP `isError` results with stable codes (`invalid_arguments`, `invalid_pattern`, `invalid_root`, `invalid_path`, `outside_root`, `root_not_found`, `root_not_directory`, `not_found`, `not_a_directory`, `not_a_repo`, `bare_repository`, `repo_outside_root`, `repo_metadata_outside_root`, `git_error`, `io_error`).\n- **Determinism:** search always sorts matches; tree uses the walker's deterministic order; Git status follows porcelain-v1 ordering. Chunk scheduling cannot change results.\n\n## Testing\n\n```sh\nblood test          # 34 tests\nblood check\nblood lint\npython3 scripts/mcp_smoke.py\n```\n\nCoverage by module:\n\n- `guard_tests.blood` — 5 tests: root canonicalization, missing/non-directory roots, nested paths, traversal/NUL/missing paths, symlink escape rejection.\n- `search_tests.blood` — 8 tests: ignore rules, hidden files, binary/non-UTF-8 skips, case sensitivity, globs, deterministic output, truncation/counts, long lines, oversized-file skipping, symlink safety.\n- `tree_tests.blood` — 6 tests: depth/entry limits, hidden entries, subdirectories, invalid paths, symlink listing without descent.\n- `git_changes_tests.blood` — 9 tests: clean repo, modified/deleted/untracked stats and patch, staged changes, detached HEAD, repository in a subdirectory, error paths, linked-worktree metadata confinement, entry caps, binary/large/non-regular skipping.\n- `server_tests.blood` — 4 tests: dispatch and structured results for all three tools, and invalid-argument tool errors through an initialized `mcp.Session`.\n- `args_tests.blood` — 2 tests: default/null JSON decoding and unknown-field rejection.\n\n`scripts/mcp_smoke.py` builds a temporary workspace and Git repository, then checks both protocol eras for tool discovery, output schemas, successful search/tree/git calls, invalid arguments, invalid regex, and non-repository errors. It has no third-party dependencies.\n\n## Performance\n\nMeasured on 2027-01-01 with warm page cache using `scripts/benchmark.py` (modern `2026-07-28` protocol, one server process per startup sample, medians over 5 runs). Workspace contents and counts are a snapshot from the measurement date; rerun the script for current values. Host: Intel i7-8665U (4 cores/8 threads), 30 GiB RAM, Ubuntu 26.04, Linux 7.0.0-56-generic, glibc 2.43. Binary: 2,317,304 bytes.\n\n```text\nstartup + discover + tools/list: median 1.0 ms (min 0.8, max 1.1)\nsearch_repo: median 26.0 ms (min 16.8, max 37.4)\n  pattern=bloodflow, max_results=1, files_scanned=1204, match_count=231, truncated=true\nrepo_tree: median 2.8 ms (min 2.7, max 3.2)\n  depth=3, entries=500, truncated=true\ngit_changes: median 12.8 ms (min 11.9, max 14.7)\n  path=libinput-src (clean), status=0, repo_root=libinput-src, branch=main\n```\n\nReproduce the workspace run:\n\n```sh\npython3 scripts/benchmark.py \\\n  --root /path/to/workspace \\\n  --search-pattern bloodflow --git-path libinput-src --iterations 5\n```\n\nFor a same-corpus search comparison, using `libinput-src` and pattern `libinput_device_config` with hidden files included:\n\n```text\nsearch_repo (Bloodflow): median 8.2 ms (min 8.0, max 9.9)\n  files_scanned=534, match_count=1678\ngit grep -n libinput_device_config: median 5.5 ms (5 runs; 1678 matching lines)\n```\n\n`git grep` is a narrow, highly optimized baseline with different semantics; Bloodflow adds MCP overhead, ignore-aware walking, capability-safe bounded reads, exact counting, sorting, and structured output. Both found 1,678 matching lines. Startup timing is per process; DSH's stdio client also runs a short probe process before starting the serving process. The chunked parallel scan roughly halved the workspace search time (about 45 ms in the serial development measurement; about 24–26 ms in the latest runs) on this 8-thread machine.\n\n## Limits and non-goals\n\n- Blood is pre-alpha (`0.0.30` is pinned; no backward-compatibility promise). Treat toolchain upgrades as code changes and re-run the tests.\n- Linux x86-64 only in this delivery. No Windows/macOS or WASM build.\n- Read-only and local only: no writes, shell-outs, network, resources, prompts, HTTP transport, or persistent index/cache.\n- Search matches valid UTF-8 lines only; binary, non-UTF-8, and >2 MiB files are skipped. Tree and search never follow symlinks; Git statistics skip symlinks, submodules, and >4 MiB content. `git_changes` patch generation is capped at 64 KiB and is HEAD→worktree, not separate staged/unstaged patches.\n- The configured workspace root is fixed per server process. DSH registers the tools profile-wide using that root.\n- The root guard prevents ordinary path escapes and symlink tricks but is not an OS-level sandbox; it assumes the workspace and DSH process are trusted. The server runs with the invoking user's filesystem permissions.\n\n## License\n\nMIT. See [LICENSE](LICENSE).\n\n## Maintainer and support\n\nMaintainer: David <david@onserv.com>\n\nIf you find Bloodflow useful, see [DONATIONS.md](DONATIONS.md).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

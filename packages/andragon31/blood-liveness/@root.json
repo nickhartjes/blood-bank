@@ -1,0 +1,43 @@
+{
+  "key": "andragon31/blood-liveness",
+  "owner": "andragon31",
+  "repo": "blood-liveness",
+  "path": "",
+  "repo_id": 1521521115,
+  "first_party": false,
+  "name": "blood_liveness",
+  "version": "0.1.0",
+  "toolchain": "0.0.30",
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood liveness and rPPG algorithms (active/passive liveness, EAR, blink/head-turn, POS/CHROM/FFT)",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "blood-language",
+    "liveness",
+    "rppg"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4319c0e189232e6cfa7045c9482d7f31481b6893",
+  "latest_commit": 1798880609,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "Apache-2.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-liveness\n\nPure-Blood liveness and rPPG algorithms library. Zero capabilities (`caps: []`),\nzero FFI, zero external dependencies, no model runtime, no image/video decoding\nand no I/O.\n\n**Single purpose:** deterministic, model-free math for liveness pipelines:\n\n- **Active liveness** (`active_liveness.blood`, ported from\n  `blens.domain.services.active_liveness`, `mp_active_liveness` and\n  `face_utils.eye_roll_deg`):\n  - six-landmark eye aspect ratio (EAR), adaptive per-video median baseline,\n    hysteresis blink state machine (`BlinkTracker`) with blink start/end/count\n    and duration tracking.\n  - nose-offset head-turn detection over the first-10-frame neutral median\n    (0.08 threshold) plus yaw-ratio/eye-line roll helpers (`head_pose_sample`,\n    `detect_head_turn_pose`, `eye_roll_deg`, `eye_roll_deg_kps`).\n  - full `analyze_active_liveness` aggregation: events timeline, reasons,\n    `passed`, composite `score`, `blink_strength`, `head_turn_magnitude` and\n    `frame_coverage`, matching the sidecar.\n- **Passive liveness** (`passive_liveness.blood`, ported from\n  `facenox.py`, `silentface_liveness.py`, `antispoof.py` and the pure crop\n  geometry used by `face_matcher.py`/`face_utils.py`):\n  - 5-crop vote aggregation (`patch_vote`, `facenox_vote`), logit threshold\n    `0.0`, majority rule, and 90% corner crop regions.\n  - Silent-Face softmax genuine probability, best-of-N max aggregation,\n    threshold/label/rounding and video-sweep skip rule.\n  - crop/letterbox geometry (`silentface_crop_geometry`,\n    `facenox_face_crop_geometry`, `facenox_letterbox_geometry`).\n  - F2 budget/overrun/fusion/review helpers (`is_f2_overrun`, `fuse_f2`,\n    `build_f2_review`, `f2_budgets`).\n- **rPPG** (`rppg.blood`, ported from `infrastructure/ml/rppg.py` and the\n  advisory `recapture_hint_for` from `deepfake.py`):\n  - POS (Wang et al. 2017) and CHROM (De Haan & Van Leest) pulse extraction.\n  - linear least-squares detrend, symmetric Hann window, real-DFT in the\n    0.7-4.0 Hz cardiac band, HR BPM and in-band peak-power SNR.\n  - SNR-to-liveness mapping with the 0.30/0.70 floor/ceil defaults.\n  - candidate windows (full + 60-frame stride-15 sub-windows), better-of\n    POS/CHROM selection, HR plausibility (45-200 BPM), mains-flicker aliases\n    and exclusion guards.\n  - motion-window selection (`best_window_for_motion`), HR stability,\n    cheek/forehead spatial coherence, confidence, recapture hint, cheek and\n    forehead ROI boxes/means over caller-supplied pixel arrays, and pure trace\n    aggregation (`analyze_rppg_trace`).\n\nAll functions are pure, typed and documented. Reference expected values in\nthe test suite were generated with Python 3.12 + NumPy 2.6 from the author's\nreference modules on synthetic numeric/landmark/signal inputs.\n\n**Not in this library (exact boundary):** ONNX/MediaPipe model execution or\nmodel graph construction, model weight checksums/manifests, image/video\ndecoding, EXIF/orientation rotation, frame sampling, `cv2` resizing/grayscale\nmotion proxy (`frame_motion_proxy`), async probe/storage orchestration, and\nbiometric face matching (see `blood-face`). Callers pass decoded RGB/green ROI\nsignal arrays, pixel buffers, landmark arrays, per-frame motion magnitudes and\nmodel logits. For passive crops only pure geometry is provided; actual pixel\nresampling/reflection/letterboxing is caller-owned. This library never invents\na pulse or a liveness score: unmeasurable or invalid inputs fail closed.\n\n## Install\n\n```sh\nblood pkg add github:<org>/blood-liveness@v0.1.0\n```\n\nPackage name: `blood_liveness`; namespace: `blood_liveness`; toolchain: Blood\n0.0.30.\n\n## Usage\n\n```blood\nlet ear: f64 = blood_liveness.eye_aspect_ratio(eye_points)\nlet outcome: blood_liveness.ActiveLivenessOutcome =\n    blood_liveness.analyze_active_liveness(frames, 45u64)\nlet votes: blood_liveness.PatchVoteResult =\n    blood_liveness.patch_vote(scores, 0.0)\nlet pulse: Option<blood_liveness.PulseResult> =\n    blood_liveness.pos_pulse(rgb_trace, 15.0)\nlet analysis: blood_liveness.RppgAnalysis = blood_liveness.analyze_rppg_trace(\n    cheek_trace, 15.0, blood_liveness.RppgConfig {}, forehead_trace)\n```\n\n## Development\n\n```sh\nexport PATH=\"$HOME/.blood/bin:$HOME/.local/bin:$PATH\"\nblood check\nBLOOD_NO_VERDICT_CACHE=1 blood test\nblood lint\n```\n\nCurrent suite: 49 behavioral tests with concrete Python/NumPy-derived expected\nvalues covering boundaries, invalid inputs and fail-closed paths. Only\nsynthetic numeric/landmark/signal arrays are used; no images, videos, model\nweights, datasets or personal data are included or required.\n\n## Provenance and license\n\nOriginal Blood implementation derived from the author's `blens-v2` /\n`blens-blood` liveness and rPPG contracts. POS (Wang et al. 2017) and CHROM\n(De Haan & Van Leest) are cited algorithms, not bundled third-party source.\nLicense: Apache-2.0 (see `LICENSE`). No model weights or binary assets are\nbundled (see `NOTICE`).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

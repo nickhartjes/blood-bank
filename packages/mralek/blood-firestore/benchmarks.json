@@ -1,0 +1,113 @@
+{
+  "key": "mralek/blood-firestore/benchmarks",
+  "owner": "MrAlek",
+  "repo": "blood-firestore",
+  "path": "benchmarks",
+  "repo_id": 1520600423,
+  "first_party": false,
+  "name": "bench",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "bench.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "blood_firestore",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Env",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "grpc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Blood Firestore · Native Cloud Firestore SDK for Blood with shared real-time listeners, optimistic writes and optional encrypted SQLite storage.",
+  "topics": [
+    "blood",
+    "firestore",
+    "grpc",
+    "offline-first",
+    "protobuf",
+    "sqlite"
+  ],
+  "default_branch": "main",
+  "latest_sha": "63c03e9562a8871d75d5860c3d2bd8af2c4519fb",
+  "latest_commit": 1798839549,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "benchmarks/README.md",
+  "readme": "# Firestore loopback benchmark\n\nFor the current SDK see [Blood, Go, Node and Python results](SDK.md), [coalesced listener results](fanout/README.md), [receiver scheduling](scheduling/README.md) and [local SDK timings](../performance/README.md). The following tables describe the initial client.\n\nSee [the six-way comparison](NATIVE.md) for Go, C++, Rust, Dart and Swift against the same Blood binary.\n\nIn the Node and Python comparison, Blood had the lowest median in all six rounds for each workload. The largest gap was the 20-document query. Its pooled median was 0.524 ms in Blood, 2.463 ms in Node and 4.562 ms in Python. These are elapsed times for public SDK calls on a local emulator. They include emulator work and client scheduling. They cannot predict production latency or isolate language runtime costs.\n\n## Saved run\n\nEach cell gives **median / p95 in microseconds** across 1,200 samples per client and operation. See `summary.csv` for p99, maxima and individual round medians, `samples.csv` for ordered nanoseconds and `environment.txt` for the machine, compiler and baseline hashes.\n\n| Operation | Blood 0.0.29 release | Node @google-cloud/firestore 7.11.3 | Python google-cloud-firestore 2.21.0 |\n|---|---:|---:|---:|\n| BatchGetDocuments, one result | 420 / 481 | 2,278 / 2,665 | 990 / 1,095 |\n| Commit, one overwrite | 700 / 909 | 1,132 / 1,553 | 1,008 / 1,194 |\n| RunQuery, 20 results | 524 / 609 | 2,463 / 2,922 | 4,562 / 5,422 |\n| Commit through watch delivery | 841 / 1,033 | 1,151 / 1,603 | 1,536 / 2,050 |\n\nBlood's commit median rose from 606 to 852 µs between rounds 1 and 6. Node rose from 957 to 1,299 µs and Python from 921 to 1,159 µs. A shared, aging emulator and uncontrolled host load are plausible contributors. No cause was isolated. Compare within rounds and avoid treating individual samples as independent replications.\n\n## Reproduce from the repository root\n\nUse Linux with a Blood 0.0.29 compiler in `.tools/blood/blood` or on PATH, Node 24, npm, Python 3.14 with venv and Java 21. Put the checksum-matched cloud-firestore-emulator-v1.22.0.jar in ~/.cache/firebase/emulators or set FIRESTORE_EMULATOR_JAR to its absolute path.\n\n```sh\nbash benchmarks/setup.sh\npython3 -B benchmarks/run.py\n```\n\nUse `bash benchmarks/setup.sh --blood-only` to stage and compile just the Blood benchmark without installing Node or Python packages. For the encrypted local cache, use [the separate view benchmark](../performance/views.md), which runs without the emulator.\n\nSetup stages a copy of the current SDK and builds it with --release --frozen under .tools/bench-base. It also installs pinned Node and Python dependencies into scratch directories. Rerunning setup takes a new baseline. Rerunning the driver reuses the staged executable and overwrites the saved CSVs and environment file. Run `python3 benchmarks/summary.py` to recompute just the summary. The table above describes the original run.\n\n## Protocol and limits\n\n- tests/emulator_helpers.py starts one isolated, single-project demo-blood emulator on a random loopback port. No cloud credentials, TLS or remote service. One discarded pass over all clients precedes all six permutations of client order. Each client starts fresh per round, seeds the same paths, reuses one SDK client, and runs get, commit, query and watch in that order. Each block drops 50 warm-ups and retains 200 sequential operations. No outlier removal. Percentiles use nearest rank.\n- Documents contain integer score, string label “sample” and boolean active true. Read items/7 via a one-element batch to match the RPC across SDKs. Blood's get also uses BatchGetDocuments, while fetch uses GetDocument. Query items ordered by score with limit 20. Require all scores 0–19 in order and validate all fields. Overwrite state/live with scores 0–249 using prebuilt single-write batches, check acknowledgements and read back the final write.\n- In-process monotonic clocks bracket the SDK call through complete result collection. Process startup, seeding, batch construction, validation and output are outside timing. SDK-specific request preparation, lazy decoding and callback scheduling differ. No user callback is added to the read or commit benchmarks. Each client uses its own default transport management with one operation outstanding. Physical socket counts were not instrumented.\n- Watch starts after an initial snapshot. Time from commit start until both commit completion and the corresponding document snapshot are available. Validate every score before the next write. Blood drains its dedicated listener channel after commit. Node uses a promise and Python a callback queue, which can overlap delivery with commit. This measures application-visible completion, including callback overhead. Subtracting pooled commit times would not isolate notification cost.\n- Small payloads, fixed operation order and one emulator session limit generalization. No tests of concurrent throughput, large collections, cold connections or reconnects.\n\n## Follow-up experiments\n\nThe [read benchmarks](../performance/README.md) cover the updated ordering algorithm, including a single-result control. The [receiver scheduling study](scheduling/README.md) separates commit latency, listener receipt, writer readiness and CPU consumption. The [fanout benchmark](fanout/README.md) also counts Listen streams and targets.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 45,
+  "missing": [
+    "license",
+    "version",
+    "claim"
+  ]
+}

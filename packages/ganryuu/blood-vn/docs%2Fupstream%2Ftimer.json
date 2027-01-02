@@ -1,0 +1,58 @@
+{
+  "key": "ganryuu/blood-vn/docs/upstream/timer",
+  "owner": "Ganryuu",
+  "repo": "blood-vn",
+  "path": "docs/upstream/timer",
+  "repo_id": 1514978396,
+  "first_party": false,
+  "name": "repro",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "repro.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "ui",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    },
+    {
+      "name": "ui.app",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "generate customized light novels for your language learning journey ",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "0fc9ecb7be8d5b3e919dd8c1ab374d0e7087c9f6",
+  "latest_commit": 1798815653,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "docs/upstream/timer/README.md",
+  "readme": "# Do timers fire in an idle window on Linux?\n\n**Yes.** We had written that on Linux a `Cmds.after` timer never fires in a\n`ui.Window.run_with` loop until input arrives. That was wrong. This folder is the\nprogram that settled it, and what it printed.\n\n## What the program does\n\n`main.blood` opens a small window on `ui.Window.run_with`. `Go` (the button, or the `g` key)\narms a 200 ms `Cmds.after`, and every `Tick` arms it again, so once started the count should rise\nabout five times a second with no further input. `q` quits, and the program then prints every\nmessage it handled with the time since start. `app_main.blood` is the same window on\n`ui.app.run`. Environment variables choose the variant; they are listed at the top of\n`main.blood`.\n\n## How it was run\n\nOn a private X display, so no real screen and no real keyboard were involved:\n\n```sh\napt-get download xvfb && dpkg -x xvfb_*.deb xvfb-root        # no root needed\nxvfb-root/usr/bin/Xvfb :99 -screen 0 1280x800x24 -nolisten tcp &\ncp -r docs/upstream/timer /tmp/timer && cd /tmp/timer          # outside the workspace\nblood pkg lock && blood build repro.main -o repro && blood build repro.app.main -o repro-app\n\nDISPLAY=:99 ./repro                                             # press g, wait three seconds, press q\nDISPLAY=:99 REPRO_KICK=later REPRO_QUIT_AFTER=21 ./repro        # or with no input at all\n```\n\nOn a display you can see, run `./repro`, press `g` or click \"Start timer\", leave the keyboard and\nmouse alone for a few seconds, and press `q`: the program then prints every message it handled\nwith its time. The second line needs no input: the first tick is queued before the loop starts\nand the program quits by itself after 21 ticks.\n\nOn the private display there is no keyboard, so the runs recorded below were driven with\nsynthetic input through the X server's XTEST extension: the pointer moved onto the button at 1.5 s,\n`g` pressed (or the button clicked) at 1.8 s, `q` three seconds later. `xdotool` is the standard\ntool for that (`DISPLAY=:99 xdotool key g`, `xdotool mousemove 70 32 click 1`). The GPU was Mesa's\nsoftware Vulkan driver. Blood 0.0.25, Ubuntu 24.04, x86-64, X11.\n\n## What it printed\n\n| Variant | Input | Result |\n|---|---|---|\n| `run_with`, `g` pressed at 1.8 s | none after that | `Go` at 1816 ms, then a `Tick` every 200 to 209 ms: 14 ticks in 3 s |\n| `run_with`, button clicked at 1.8 s | none after that | the same: 14 ticks in 3 s |\n| `run_with`, first tick queued before the loop (`REPRO_KICK=later`) | none at all | first `Tick` at 334 ms, 21 ticks by 4.5 s |\n| `ui.app.run`, `g` pressed at 1.8 s | none after that | a `Tick` every 200 to 201 ms |\n| `run_with` offscreen (`--headless-render`) | the host's test input | ticks fire in simulated time |\n| `run_with`, timer queued with `ui.dispatch_prepare` / `ui.dispatch_commit` before the loop (`REPRO_KICK=dispatch`) | none | **0 timers queued, no ticks** |\n\nThe last row is what our app had done. Those two functions are public in 0.0.25 but their doc\ncomments say \"Internal to `pkg/ui`\" (`pkg/ui/step.blood`): effects committed outside a routed\nmessage are parked where nothing runs them. That is our misuse, not a host bug, and upstream has\nsince made the functions private (building this folder's `REPRO_KICK=dispatch` branch against\nupstream `d91143d` fails with `unbound_name: ui.dispatch_commit`).\n\nRun against the `ui` package at upstream `d91143d` (2026-12-28) with the same compiler, the first\nfour rows behave the same (14 ticks in 3 s for the key press, the click and `ui.app.run`).\n\n## Why it works, from the source\n\nAt v0.0.25, `Scene.wants_frame` is true while any `Cmds.after` is queued; `run_present`\n(`pkg/ui/window/run.blood`) passes that to the host as `active`; the Linux host sets `animating`\nfrom it when a frame is presented (`pkg/ui/linux/shell_linux.c`, around line 1657), and while\n`animating` is set `blood_linux_poll` caps each wait at the next display tick and posts `EV_TICK`\n(lines 1204 to 1251). The path is the same for X11 and Wayland. A due timer is delivered on one\nof those ticks.\n\n## What is true instead\n\nA pending timer keeps the loop waking at display rate. With a one-second timer and\n`wait_ms = 1000`, over ten seconds:\n\n| | `poll` calls, v0.0.25 | `poll` calls, upstream `d91143d` |\n|---|---:|---:|\n| no timer | 249 | 254 |\n| one 1 s timer pending | 1,287 | 1,287 |\n\n```sh\nREPRO_KICK=later REPRO_EVERY=1000 REPRO_WAIT=1000 timeout 10 strace -f -c -e trace=poll,ppoll ./repro\n```\n\nThat is upstream issue [#2727](https://github.com/anomalyco/blood/issues/2727), reported on\nWayland with a patch; these numbers show it on X11 as well, and still present at `d91143d`.\n`ui.app.Runner` does not have the problem (it sleeps until the next deadline), which is why the\napp uses it.\n\n## What we changed because of this\n\n- `studio/main.blood` keeps `ui.app.Runner`, with the reason corrected in its comment.\n- The item was withdrawn from `docs/blood-feedback.md`.\n- The only thing left that could go upstream is a comment on #2727 with the X11 numbers.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

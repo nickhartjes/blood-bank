@@ -1,0 +1,41 @@
+{
+  "key": "sahin/blood-fzf",
+  "owner": "sahin",
+  "repo": "blood-fzf",
+  "path": "",
+  "repo_id": 1521342096,
+  "first_party": false,
+  "name": "blood-fzf",
+  "version": "0.1.1",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_fzf.main",
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "A fuzzy finder written in Blood.",
+  "topics": [
+    "blood-lang",
+    "fzf",
+    "zero-dependencies"
+  ],
+  "default_branch": "main",
+  "latest_sha": "0239c3d103b3e91589b0beab35190588fec4e508",
+  "latest_commit": 1798868570,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n# blood-fzf\n\n**A fuzzy finder written in Blood.**\n\nFilter a million paths. Rank them the way fzf does. Stay in pure Blood.\n\n[![License: MIT](https://img.shields.io/badge/license-MIT-8b0000.svg)](LICENSE)\n[![Blood](https://img.shields.io/badge/language-Blood-c41e3a.svg)](package.blood)\n[![fzf](https://img.shields.io/badge/inspired%20by-fzf-4a0d16.svg)](https://github.com/junegunn/fzf)\n\n</div>\n\n---\n\nblood-fzf is a v0.1.1 rewrite of [fzf](https://github.com/junegunn/fzf) in Blood. It reads candidates from stdin, or walks the current directory when stdin is a terminal. Matching uses fzf's v2 Smith-Waterman-style score, with boundary and camelCase bonuses. Extended syntax covers `'exact`, `^prefix`, `suffix$`, `!negate`, and `or | terms`.\n\n`--filter` prints ranked matches and exits. Interactive mode draws a terminal UI. Raw mode is set with libc `tcgetattr` / `tcsetattr` through Blood FFI, and the saved mode is restored on a normal exit and when `std.sys.Signals` delivers `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`. Terminal size comes from `ioctl(TIOCGWINSZ)`. Line mode runs only when `/dev/tty` cannot be opened.\n\n## Benchmark\n\nWorkload: **1,000,000** generated paths (`src/pkgN/module_M/file_M.txt`, 41 MiB).  \nHost: 4× Intel Xeon, 15 GiB RAM, Ubuntu 24.04.  \nTools: fzf 0.77.0, hyperfine 1.18.0, blood-fzf 0.1.0 release build. The filter timings below were measured on 0.1.0; 0.1.1 changes terminal control only.\n\n| Query | Matches | fzf `--filter` | blood-fzf `--filter` | Peak RSS fzf | Peak RSS blood-fzf |\n|---|---:|---:|---:|---:|---:|\n| `module_0000123` | selective | 194.1 ms | 224.7 ms | 104.7 MiB | 137.5 MiB |\n| `file_000` | medium | 239.1 ms | 257.4 ms | 129.3 MiB | 137.4 MiB |\n| `src` | 1,000,000 | 726.7 ms | **627.0 ms** | 234.0 MiB | 246.2 MiB |\n\nOn the match-all query, blood-fzf averaged **627 ms** against fzf's **727 ms** (1.16×). On the selective query, fzf was faster (194 ms vs 225 ms). Memory stayed in the same band; blood-fzf used more RSS on the selective query and a similar amount on the broad query.\n\n![Benchmark chart](assets/bench.png)\n\nFull method: [docs/benchmark-methodology.md](docs/benchmark-methodology.md).\n\n## Quick start\n\n```bash\n# Build (Blood 0.0.30)\nblood build --release -o blood-fzf\n\n# Filter\nprintf 'foo\\nbar\\nbaz\\n' | ./blood-fzf --filter foo\n\n# Interactive, walking the current directory\n./blood-fzf\n```\n\nSee [docs/getting-started.md](docs/getting-started.md).\n\n## Features\n\n| Flag | Status |\n|---|---|\n| `--filter` / `-f` | yes |\n| `-e` exact, `-i` / `+i`, smart case | yes |\n| extended search (`' ^ $ ! \\|`) | yes |\n| `--nth`, `--delimiter` | yes |\n| `--multi`, `--preview`, `--height`, `--reverse` | yes |\n| `--query`, `--select-1`, `--exit-0`, `--print-query` | yes |\n| parallel match above 4096 lines | yes |\n| raw TTY via libc `tcgetattr` / `tcsetattr` | yes |\n| size via `ioctl(TIOCGWINSZ)` | yes |\n| line mode when `/dev/tty` is unavailable | yes |\n\n## Demo\n\nA real capture of the built binary is in [assets/demo.mp4](assets/demo.mp4).\n\n## Tests\n\n```bash\n./tests/run.sh\n```\n\nThe suite runs Blood unit tests, CLI checks, ranking snapshots, and a PTY session. Pass counts land in [tests.txt](tests.txt).\n\n## Gaps\n\nThis release covers the requested subset of fzf. It does not implement the full binding system, ANSI-aware matching, or a side-by-side preview pane. Preview text is appended below the list. Unicode case folding is ASCII-only. Interactive raw mode calls libc `tcgetattr` and `tcsetattr` through Blood FFI and reads the window size with `ioctl(TIOCGWINSZ)`. The saved mode is restored on a structured exit, and the event loop restores it when `std.sys.Signals` reports `SIGHUP`, `SIGINT`, `SIGTERM`, or `SIGQUIT`. A Blood trap skips `defer`, and `SIGKILL` cannot be caught, so either of those can leave the terminal raw.\n\n## Architecture\n\nScoring, pattern parsing, field selection, ranking, input, and the TUI live in separate Blood namespaces under `blood_fzf`. Details: [docs/architecture.md](docs/architecture.md).\n\n## Credits\n\nfzf is by Junegunn Choi and contributors. blood-fzf studies that design and reimplements a subset in Blood. The original project had **85,201** GitHub stars when this rewrite was measured (2027-01-02).\n\nAlgorithm notes follow fzf's v2 matcher: match score 16, gap start -3, gap extension -1, boundary bonuses, and camelCase bonuses.\n\n## Processes this tool starts\n\n- Runs the command given to `--preview` through the shell.\n- Runs the user-configured `FZF_DEFAULT_COMMAND` through the shell when the interactive session has no piped input.\n\nExecute key bindings are not implemented in this release.\n\n## License\n\nMIT. Copyright (c) 2027 Sahin Boydas. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

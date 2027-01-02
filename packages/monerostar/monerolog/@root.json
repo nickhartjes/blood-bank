@@ -1,0 +1,41 @@
+{
+  "key": "monerostar/monerolog",
+  "owner": "monerostar",
+  "repo": "monerolog",
+  "path": "",
+  "repo_id": 1521487413,
+  "first_party": false,
+  "name": "monerolog",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "monerolog.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Pure-Blood, offline, read-only log triage for monerod and xmrig logs: level and template counts, sync/peer state, share totals, stall flags, one JSON object on demand.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cli",
+    "monero",
+    "xmrig"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3c6b3ef5d4cd66bd02f021c2d6e6426b6ba6bee3",
+  "latest_commit": 1798878266,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# monerolog 0.1.0\n\nPure-Blood, offline, read-only triage for the 5800x Monero node and miner logs.\n\n`monerolog` reads two kinds of log text and prints a compact report (or one JSON object):\n\n- `monerod <path>` — triage `monerod.log`: level counts, top error/warning templates, sync/height state, peer signals.\n- `xmrig <path>` — triage an `xmrig` miner log: share totals, pool events, hashrate, error tallies.\n\nIt never writes files, never shells out, never opens a socket, and never touches wallet or node-key material. Only the file you name is opened, read-only.\n\nWritten in Blood 0.0.30 (pre-alpha language) as a read-only log reader — the same idea as `bloodtrace`, pointed at Monero logs.\n\n## Build (goblin chair)\n\n```\n~/.blood/bin/blood check\n~/.blood/bin/blood test\n~/.blood/bin/blood lint\n~/.blood/bin/blood build -o monerolog\n```\n\nToolchain: Blood 0.0.30 (`~/.blood/bin/blood` is not on PATH for non-interactive ssh). The Clang 23.1.5 loop-vectorization warning printed by `blood build` is a known toolchain notice, not a build failure.\n\n## Usage\n\n```\nmonerolog <verb> <log-path> [--json] [--top N] [--stall-sec N]\nmonerolog --version | --help\n```\n\n- `--json` prints exactly one JSON object on stdout for every outcome (success and error).\n- `--top N` rows in the top-error/top-warning tables (default 5).\n- `--stall-sec N` monerod only: stall window in seconds (default 7200). Passing it to `xmrig` is a usage error.\n- Exit codes: `0` ok, `1` read error (unreadable / invalid UTF-8), `2` usage error.\n\nExample:\n\n```\n$ monerolog monerod /home/hermes/Monero/node/monerod.log\nmonerolog 0.1.0 - monerod log: /home/hermes/Monero/node/monerod.log\nlines 65780 | parsed 65780 | malformed 0\nlevels: INFO 5991 WARNING 22001 ERROR 37788 other 0\nlast log line: 2027-01-02 02:21:30.294\nlast synced: height 3840647 at 2027-01-01 10:34:22.046 | synced lines 1874 | sync started 49\nsync: open no | stalled no (window 7200s)\nheight evidence: 56828s before last log line (49 candidates, max height 3840647)\npeers: out-peers 44 | no-incoming warnings 3620 | net disconnects 6 | tx no-connections 12\ntop errors:\n  37506  Transaction not found in pool\n  ...\n```\n\n## What each verb reports\n\n### `monerod <path>`\n\nLine shape expected (tab-separated, monerod default text log):\n`<ts>\\t[<thread>]\\t<LEVEL>\\t<category>\\t<file:line>\\t<message...>`\n\n- `lines` / `parsed` / `malformed`; level counts `info`, `warning`, `error_lines`, `other_levels`.\n- `last_ts`, `last_synced_height` / `last_synced_ts` / `last_synced_epoch`, `synced_lines`, `sync_started` (from `Synced A/B` and `SYNCHRONIZATION started`).\n- `candidates`, `last_candidate_from` / `last_candidate_to` (from `new top block candidate: A -> B`), `max_height`.\n- `syncing_open`, `stalled`, `stall_sec`, `height_evidence_age_sec`.\n- `out_peers` (distinct `[ip:port IN|OUT]` peer spans; cap 2000, `out_peers_truncated`), `no_incoming_warnings`, `net_disconnects`, `no_conn_tx_warnings`.\n- `top_errors` / `top_warnings`: message templates with counts. Template normalization replaces `<...>` spans with `<X>` and digit runs with `#`, capped at 100 bytes. Tallies hold up to 256 distinct templates per level (`errors_untemplated` / `warnings_untemplated` count overflow).\n\n**Stall semantics (read this before trusting the flag).** At monerod's INFO log level, block-height lines appear only at sync transitions, so \"no height line for N hours\" is normal on a synced node and is NOT a stall. `stalled` is true only when the log ends with an *open* sync: a `SYNCHRONIZATION started` with no later `Synced ...` line, and the last log line is more than `--stall-sec` seconds after that start. `height_evidence_age_sec` is reported separately (age of the last synced/candidate line relative to the last log line) and may be large on a healthy node.\n\n**Empty-message lines.** Blood's `str.split(\"\\t\")` drops a trailing empty field, so a monerod line ending in a tab (empty message) splits to 5 fields. The parser accepts 5+ fields and treats a missing message as `\"\"`.\n\n### `xmrig <path>`\n\nLine shape: `[YYYY-MM-DD HH:MM:SS.mmm]  <tag> <message>`. Banner/continuation lines without a leading `[ts]` count as `malformed` (non-record).\n\n- Tag counters: `net_lines`, `cpu_lines`, `miner_lines`, `api_lines` (tag is an IP such as `127.0.0.1`), `randomx_lines`, `msr_tag_lines`, `other_tag_lines`.\n- Shares: `accepted_lines`, `rejected_lines`, and the last cumulative pair in `accepted (A/R)` / `rejected (A/R)` -> `accepted_total`, `rejected_total`, `reject_pct_hundredths` (percent x 100, rounded; `52` = `0.52%`).\n- Pool: `pool_connects` (`use pool `), `jobs`, `last_job_height`, `last_job_diff`, `last_job_ts`.\n- Errors: `read_errors`, `dns_errors`, `other_errors`, `msr_warnings`, plus `top_errors` templates (up to 128 distinct, `errors_untemplated` on overflow).\n- Speed: `speed_lines`, `speed_h10` / `speed_h60` / `speed_h15m` / `speed_max` in H/s; `-1.0` means `n/a` or missing.\n\n## Performance and size notes\n\nMeasured on goblin (Blood 0.0.30 build): 65,780-line monerod.log (10.9 MB) in ~33 ms; a 300,000-line xmrig slice (29 MB) in ~139 ms. The whole 130 MB xmrig log is read as one string with `std.sys.Fs.read_text`; if memory matters, pass a tail slice (`tail -n 300000 xmrig.log > slice.log`).\n\n## JSON contract\n\nEvery `--json` invocation prints exactly one JSON object line. Success objects carry `tool`, `version`, `verb`, `path`, `error` (`\"\"`), and the fields listed above. Error outcomes print `{\"tool\":\"monerolog\",\"version\":\"0.1.0\",\"error\":\"<message>\"}` with exit code 1 or 2. `--json` is honoured wherever it appears in the argument list.\n\n## Read-only / offline\n\n- No network: `unshare -rn ./monerolog monerod <log> --json` exits 0 for both verbs.\n- No file writes: under `strace -f -e trace=openat,creat,unlink,rename`, the only `openat` calls are read-only opens of the log path; zero write-intent hits.\n- No wallet, node-key, signer or RPC path is touched.\n\n## Licence\n\nMIT (see LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

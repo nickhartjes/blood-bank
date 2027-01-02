@@ -1,0 +1,64 @@
+{
+  "key": "g3olabs/bloodotp/pkg/voter",
+  "owner": "g3olabs",
+  "repo": "bloodotp",
+  "path": "pkg/voter",
+  "repo_id": 1513020195,
+  "first_party": false,
+  "name": "voter",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "checkpoint",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "OTP-style actors, supervision and live upgrades, written in Blood. An experiment.",
+  "topics": [
+    "actor-model",
+    "blood",
+    "consensus",
+    "erlang-otp",
+    "fault-tolerance",
+    "hot-reload",
+    "supervision"
+  ],
+  "default_branch": "main",
+  "latest_sha": "58ea928af661ba9f35da2c88ba88cc7b1f48fd3e",
+  "latest_commit": 1798869480,
+  "versions": [
+    "v0.3.0-rc.1",
+    "v0.2.0",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/voter/README.md",
+  "readme": "# Keep a voter's promise across a restart\n\nA voter records the highest ballot it promised and the last value it accepted.\nA [coordinator](../quorum/README.md) needs answers from distinct voters to decide a value.\n\n## Smallest example\n\n[The test](voter_tests.blood) runs this example.\n\n```blood\ntest \"a reopened voter refuses the same prepare\" {\n    provide { std.sys.SystemFs, std.sys.SystemEnv } {\n        let td = std.r#test.TempDir.with_prefix(\"vote\")?\n        defer std.r#test.TempDir.close_quiet(move td)\n        let path = \"${std.r#test.TempDir.path(td)}/vote\"\n        assert voter.initialize(path, \"shop\", 0)\n        let first = voter.open(path, \"shop\", 0).value()?\n        assert first.handle(\"shop 0 PREPARE 7\") == \"PROMISE 0 7 0 -\"\n        let second = voter.open(path, \"shop\", 0).value()?\n        assert second.handle(\"shop 0 PREPARE 7\") == \"REJECT 0 7\"\n    }\n}\n```\n\n## Contract\n\nCall [initialize](voter.blood) once on a missing path. It refuses even an empty file or a symlink.\n`open` requires a matching record. It uses [checkpoint recovery](../checkpoint/README.md) to sync the directory\nbefore reporting state that might have been renamed just before a crash.\n\nSend one command at a time to `handle`. A `REJECT` gives the existing promise.\nAfter `ERROR` check `healthy()`. A failed save may already have replaced the file.\nIt disables every operation, including `STATUS`. Stop that writer and reopen before serving again.\n\nUse one ASCII line per request or reply. Omit the line ending.\nSeparate tokens with one space. Extra spaces, control characters or non-ASCII bytes give `ERROR`.\n\n### Tokens and limits\n\n- `<cluster>`: compact ASCII token matching `[A-Za-z0-9_.-]`, length `1..=100` (for example `dev_01.5130.5131.5132`).\n- `<member>`: canonical decimal `0`, `1`, or `2` (no leading zeros).\n- `<ballot>`: canonical decimal `u64` (`0`..`18446744073709551615`, no leading zeros or signs).\n- `<value>`: opaque single ASCII token with bytes `33..=126`, length `1..=6144`. `\"-\"` is reserved for the initial state and rejected in `ACCEPT`.\n\n### Commands and responses\n\n| Request | Condition | Durable write? | Response |\n| --- | --- | --- | --- |\n| `<cluster> <member> OBSERVE` | Healthy, valid identity | No | `OBSERVED <member> <accepted_ballot> <value>` |\n| `<cluster> <member> METRICS` | Healthy, valid identity | No | `METRICS <member> <prepares> <accepts> <reserves> <observations>` |\n| `<cluster> <member> STATUS` | Healthy, valid identity | No | `STATUS <member> <promised>` |\n| `<cluster> <member> PREPARE <ballot>` | `ballot > promised` | Yes (`checkpoint.save`) | `PROMISE <member> <ballot> <accepted_ballot> <value>` (`0 -` before the first acceptance) |\n| `<cluster> <member> PREPARE <ballot>` | `ballot <= promised` | No | `REJECT <member> <promised>` |\n| `<cluster> <member> ACCEPT <ballot> <value>` | `ballot == promised && ballot > 0 && accepted_ballot < ballot` | Yes (`checkpoint.save`) | `ACCEPTED <member> <ballot>` |\n| `<cluster> <member> ACCEPT <ballot> <value>` | `ballot == promised && ballot > 0 && accepted_ballot == ballot && value == accepted_value` | No (idempotent) | `ACCEPTED <member> <ballot>` |\n| `<cluster> <member> ACCEPT <ballot> <value>` | `ballot == 0`, `ballot != promised`, or same ballot with different value | No | `REJECT <member> <promised>` |\n| `<cluster> <member> ACCEPT_NEXT <ballot> <value>` | Current promise, strictly above accepted and below `u64.MAX` | Yes, in one checkpoint | `RESERVED <member> <ballot> <ballot+1>` |\n| `<cluster> <member> ACCEPT_NEXT <ballot> <value>` | Valid but not eligible, including duplicate reservation | No | `REJECT <member> <promised>` |\n| Any request | Unhealthy, malformed, wrong cluster/member, or `checkpoint.save` failure | A failed save disables the voter | `ERROR` |\n\n`ACCEPT_NEXT` accepts this ballot and promises the next one in a single save.\nRepeating it cannot create a second grant.\n`METRICS` counts successful saves since startup by command.\n`OBSERVE` increments only the in-memory observation count.\nThe [proposer](../quorum/README.md) needs a second voter for a read.\nThe service strips the optional `KEEP ` transport prefix.\n\n### On-disk format\n\nThe [checkpoint](../checkpoint/README.md) holds this text as its payload.\n\n```text\nVOTER 1 <cluster> <member> <promised> <accepted_ballot> <value>\n```\n\n`voter.open` checks the following conditions.\n\n- Exact 7 single-space-delimited ASCII tokens with no trailing newline or whitespace.\n- Magic `\"VOTER\"`, version `1`, valid `<cluster>`, `<member>` in `0..=2`, canonical decimal `u64` ballots.\n- `accepted_ballot <= promised`.\n- A zero accepted ballot requires `-`. A positive one requires a valid value other than `-`.\n- Persisted `<cluster>` and `<member>` match the arguments passed to `voter.open`.\n\n## Limits\n\n[The voter](voter.blood) needs filesystem access. Give each file one writer for its lifetime.\nThe host supplies the lock, transport and framing. Keep member identities fixed.\nA single vote cannot establish a decision. See [CASPaxos](https://arxiv.org/pdf/1802.07000).\n\n## Tests\n\n```sh\nblood test --engine native pkg/voter\n```\n\n[The tests](voter_tests.blood) reopen checkpoints, break writes and directory syncs,\nand check duplicate requests, malformed records and power cuts.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

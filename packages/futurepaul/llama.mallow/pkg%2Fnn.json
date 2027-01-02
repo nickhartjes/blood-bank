@@ -1,0 +1,37 @@
+{
+  "key": "futurepaul/llama.mallow/pkg/nn",
+  "owner": "futurepaul",
+  "repo": "llama.mallow",
+  "path": "pkg/nn",
+  "repo_id": 1521307413,
+  "first_party": false,
+  "name": "mallow_nn",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "Local GGUF inference for x86-64 CPUs and NVIDIA GPUs, with kernels written in Mallow and checked for memory safety by Lean",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "78653651ebede06b83a5dcf7510db9fda64250b2",
+  "latest_commit": 1798863848,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/nn/README.md",
+  "readme": "# mallow_nn\n\nNeural-net kernels for Blood programs, behind one service, `Nn`: quantized matrix product, activation quantizer,\nRMSNorm, rotary embedding, attention head, vector add, SwiGLU and argmax. Pick the implementation with one line.\n\n| Layer | What runs |\n| --- | --- |\n| `mallow_nn.Nn.Auto` | the best tier below that this CPU and OS support |\n| `mallow_nn.Nn.Avx512`, `.Avx2`, `.Base` | the Mallow kernels of that tier, or of the best supported tier below it |\n| `mallow_nn.Nn.Scalar` | the same arithmetic in plain Blood: one thread, no C, no FFI |\n\n`Nn.active_tier()` tells which tier really runs.\n\n## Example\n\n```blood\nnamespace hello\n\n/// One attention head: `q` against every cached key, then the weighted sum of the values.\nfn attend(q: [f32], keys: [f32], vals: [f32], mut out: [f32]) needs { mallow_nn.Nn } {\n    let scores: Vec<f32> = Vec.filled(keys.len() / q.len(), 0.0f32)\n    mallow_nn.Nn.attention(1.0f32 / (q.len().to_f64().sqrt()).to_f32(), q, keys, vals, mut scores, mut out)\n}\n\nfn show(q: [f32], keys: [f32], vals: [f32]) needs { mallow_nn.Nn, std.sys.Stdio } {\n    let out: [f32; 4] = [0.0f32; 4]\n    attend(q, keys, vals, mut out)\n    std.sys.Stdio.eprintln(\"${mallow_nn.tier_name(mallow_nn.Nn.active_tier())}: ${out[0]} ${out[1]} ${out[2]} ${out[3]}\")\n}\n\npub fn main() {\n    let q: [f32; 4] = [1.0f32, 0.0f32, 0.0f32, 0.0f32]\n    let keys: [f32; 8] = [3.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 3.0f32, 0.0f32, 0.0f32]\n    let vals: [f32; 8] = [1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32, 7.0f32, 8.0f32]\n    provide { std.sys.Host } {\n        provide { mallow_nn.Nn.Auto } { show(q, keys, vals) }\n        provide { mallow_nn.Nn.Scalar } { show(q, keys, vals) }\n    }\n}\n```\n\n```\navx512: 1.729702 2.729702 3.729702 4.729702\nscalar: 1.729702 2.729702 3.729702 4.729702\n```\n\nThe manifest line is `deps: [Dep { name: \"mallow_nn\", source: .Path { path: \"../nn\" }, allow_ffi: true }]`, and the\nworkspace lists both packages. The packed matrix layout that `matmul` takes is in `docs/SPEC.md`;\n`app/src/engine.blood` is a complete transformer on this service.\n\n## What is proved, what is tested, what is trusted\n\n**Proved.** The Mallow compiler certified every kernel object: no `unsafe`, `assumptions: none`, checked by its built-in Lean\nchecker. For each kernel, every load and store stays inside the slices that the caller passed, for all inputs and lengths.\n\n**Not proved:** that the numbers are right, that loops end, or speed.\n\n**Tested.** `blood test pkg/nn` compares `Scalar`, `Base`, `Avx2`, `Avx512` and `Auto` with the C reference, bit for bit, on\nsampled inputs. The one exception to equal bits is a NaN result, whose sign and payload may differ.\n\n**Trusted, not proved.** The dispatcher in `vendor/dispatch.c`, the FFI signatures, the Blood compiler and the linker.\n\n## The vendored kernels\n\n`vendor/kernels_<tier>.S` holds the bytes of the certified ELF objects, not assembly text that an assembler would encode again.\nOnly fields that any linker fills in are written as expressions: calls between procs of one file and references to its\nconstants. `tools/vendor.py` generates the files; `tools/vendor.py --check` certifies the sources again and compares the\nassembled result with the certified objects.\n\n## Notes\n\n- `Scalar` means scalar *source*. In a release build LLVM turns its inner loops into AVX2 code. It is a baseline for code without\n  hand-written kernels, not for a CPU without SIMD. At one thread it can be faster than `Base`, which uses real scalar and SSE2 code.\n- Blood builds for x86-64-v3 by default, so such a binary needs AVX2 whatever the layer. The dispatcher guards AVX-512 there, and\n  all tiers in a build for an older target.\n- Nothing here starts threads. `matmul` works on any range of row groups, so callers can split it.\n\n## License\n\n[MIT](../../LICENSE). `gpu/pack.h` contains tables from ggml, also MIT. If you copy this folder, take `LICENSE` and\n[THIRD_PARTY.md](../../THIRD_PARTY.md) along.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "futurepaul/llama.mallow/app"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

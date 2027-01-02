@@ -1,0 +1,109 @@
+{
+  "key": "sourceblender/temporalio-sdk-blood/packages/protos",
+  "owner": "sourceblender",
+  "repo": "temporalio-sdk-blood",
+  "path": "packages/protos",
+  "repo_id": 1519808005,
+  "first_party": false,
+  "name": "temporalio.protos",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Clock",
+    "Fs",
+    "Net",
+    "Process",
+    "Random",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "proto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "grpc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Temporal SDK for the Blood language. Faithful port of temporalio/sdk-rust.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "durable-execution",
+    "grpc",
+    "orchestration",
+    "sdk",
+    "temporal",
+    "temporal-sdk",
+    "temporalio",
+    "workflow",
+    "workflow-engine"
+  ],
+  "default_branch": "main",
+  "latest_sha": "7d885da6f17c2d4d05e6288f63b3c8f474d28141",
+  "latest_commit": 1798891196,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/protos/README.md",
+  "readme": "# `temporalio.protos` ← `temporalio-protos`\n\nVendored Temporal `.proto` trees plus the **checked-in `bproto` output** for the Phase-1\nWorkflowService closure, the Phase-2 `coresdk` closure (core↔lang messages) and the gRPC\n`Health` service. Ported from `temporalio/sdk-rust` `crates/protos` — see\n[docs/CLONE-MAP.md](../../docs/CLONE-MAP.md) and\n[docs/protos-grpc-evaluation.md](../../docs/protos-grpc-evaluation.md).\n\n## Layout\n\n| Path | What |\n|---|---|\n| `protos/` | 103 `.proto` files from `sdk-rust/crates/protos/protos`, **byte-identical** (six trees: `api_upstream`, `api_cloud_upstream`, `local`, `testsrv_upstream`, `grpc`, `google`, `protoc-gen-openapiv2`), plus the two upstream `LICENSE`/`README.md` files |\n| `patches/` | 3 shadowed annotation schemas + 1 added `field_mask.proto` — see [patches/README.md](patches/README.md) |\n| `tools/generate.sh` | stages a merged `--proto-path` root, overlays `patches/`, runs `bproto` into a work root, applies the namespace rewrite, installs/diffs `gen/` |\n| `tools/closure.txt` | the 68 schemas `bproto` is asked to emit (WorkflowService closure + `coresdk` + `grpc.health.v1` + `google.rpc.Status` + `temporal.api.errordetails.v1`). **One relative path per line, no comments** — it is passed to `bproto` verbatim |\n| `gen/` | **generated, DO NOT EDIT** — 68 `.pb.blood` + 2 `.grpc.blood` + `bproto.manifest` |\n| `protos.blood` | hand-written glue for this package. Phase 1 WKT bridges, `TaskToken`, and payload-key constants currently live in `temporalio.common`; proto-JSON, oneof constructors, and `sdk_helpers` are still to land here |\n| `protos_tests.blood` | smoke tests over the generated types |\n\nOnly `.proto` files (plus upstream `LICENSE`/`README.md`) were vendored; sdk-rust's copies of the\nupstream Go tooling, CI workflows, WIT and generated OpenAPI documents were not.\n\n## Pipeline\n\n```sh\n# one-time: bproto is an app in the Blood repo, not a package\ngit clone --depth 1 --branch v0.0.28 https://github.com/anomalyco/blood blood-src\ncd blood-src && blood build bproto.main -o /path/to/bproto      # ~6 s\n\nBPROTO=/path/to/bproto tools/generate.sh          # regenerate gen/\nBPROTO=/path/to/bproto tools/generate.sh --check  # CI gate: verify gen/ byte for byte\n```\n\n`bproto 0.1.0`, built from blood `v0.0.28` (`c3b7430d145e`). No `blood load` is needed — building\nfrom inside the checkout is enough. `protoc`/`buf` are not required (see `patches/README.md` for\nwhy the descriptor-set route was not taken).\n\nTwo things changed in the script versus the first pipeline, both forced by Blood:\n\n1. **A work root (`.work/`, gitignored).** `bproto` refuses to write into an `--out` directory\n   whose manifest belongs to a different schema set, and the outputs now need a post-generation\n   rewrite, so `bproto generate` always targets `.work/`; the result is then installed into\n   `gen/` (generate mode) or `diff -r`'d against it (`--check`).\n2. **`--check` no longer shells out to `bproto check`.** It regenerates from the staged protos,\n   applies the rewrite and byte-compares with `gen/` — a strict superset of what `bproto check`\n   did (it also covers the rewrite). `bproto check` still passes on `gen/` with the two health\n   namespace rewrites reverted, which is how the rewrite was verified.\n\n## What is generated\n\n* Closure: 68 schemas = 57 (the WorkflowService closure: 58 vendored minus\n  `google/protobuf/descriptor.proto` and `google/api/http.proto`, which are unreachable once the\n  `extend` blocks are shadowed, plus the added `google/protobuf/field_mask.proto`) **+ 8 `coresdk`\n  schemas + `grpc/health/v1/health.proto` + `google/rpc/status.proto` +\n  `temporal/api/errordetails/v1/message.proto`** (both were already vendored; added to the closure\n  2027-01-01).\n* **99,449 LOC**: 80,377 `.pb.blood` + 19,072 `.grpc.blood`, 70 manifest rows.\n* 1,107 `pub struct` / 154 `pub enum` / 1,228 distinct type names / 40 namespaces / 5,158 `pub fn`.\n* `WorkflowService`: 123 RPCs → `WORKFLOW_SERVICE_METHODS: [proto.MethodDesc; 123]`,\n  495 `WorkflowServiceClient.*` functions (`<m>`, `<m>_with`, `<m>_reply`, `<m>_reply_with`,\n  plus `new`/`close`/`into_channel`), a `WorkflowServiceServer` trait and a\n  `WorkflowServiceDispatcher<H>`.\n* `Health`: 2 RPCs → `HEALTH_METHODS: [proto.MethodDesc; 2]`, `HealthClient.check` (unary) and\n  `HealthClient.watch` → `HealthWatchStream` (`grpc.Channel.server_stream`; the first\n  server-streaming RPC in this closure), a `HealthServer` trait and `HealthDispatcher<H>`.\n* `bproto` reported **zero diagnostics** on the real tree — in particular **0 `E04`\n  BloodNameCollision**.\n\n### The `coresdk` closure (Phase 2)\n\n`local/temporal/sdk/core/*` — all clean `proto3`, no `extend`, no shadow needed:\n\n| Schema | Blood namespace | LOC |\n|---|---|---|\n| `workflow_activation/workflow_activation.proto` | `coresdk.workflow_activation` | 3,223 |\n| `workflow_commands/workflow_commands.proto` | `coresdk.workflow_commands` | 4,368 |\n| `workflow_completion/workflow_completion.proto` | `coresdk.workflow_completion` | 317 |\n| `activity_task/activity_task.proto` | `coresdk.activity_task` | 852 |\n| `activity_result/activity_result.proto` | `coresdk.activity_result` | 781 |\n| `common/common.proto` | `coresdk.common` | 235 |\n| `child_workflow/child_workflow.proto` | `coresdk.child_workflow` | 536 |\n| `nexus/nexus.proto` | `coresdk.nexus` | 629 |\n\n`child_workflow` and `nexus` are **not** optional even though\n[docs/core-evaluation.md](../../docs/core-evaluation.md) §3 lists them as skippable:\n`workflow_activation.proto` and `workflow_commands.proto` reference them by name\n(`child_workflow.ChildWorkflowResult`, `child_workflow.StartChildWorkflowExecutionFailedCause`,\n`child_workflow.ParentClosePolicy`, `child_workflow.ChildWorkflowCancellationType`,\n`nexus.NexusOperationResult`, `nexus.NexusOperationCancellationType`). Generated references are\nfully qualified, so omitting the two schemas leaves 6 dangling type names and `blood check`\nrejects the package. `external_data` and `core_interface` **are** skipped: nothing in the closure\nimports them (`core_interface.proto` is the C-bridge service definition — this port has no FFI\nboundary, per docs/CLONE-MAP.md).\n\n## Generated shape (what callers see)\n\n* namespace = proto package (`temporal.api.workflowservice.v1`, `google.protobuf`, …)\n* enums are open: `pub enum X { …, Unknown(i32) }` + `X.to_i32` / `X.from_i32` + `impl std.Default`\n* structs are `@derive(std.Eq, std.Show, std.Default)` with `pub unknown: proto.UnknownFields`\n  and free functions `encoded_len` / `write` / `encode` / `decode` / `merge_reader` (+ `X.Merger`)\n* scalars → `i32/i64/u32/u64/f32/f64/bool/str/std.Vec<u8>`; message field → `std.Option<T>`;\n  recursive → `std.Box<T>`; oneof → `pub enum Msg_<OneofName>` (PascalCase: `variant` →\n  `Msg_Variant`, `status` → `Msg_Status`, `target` → `Msg_Target`, `response` → `Msg_Response`);\n  map → synthetic `Msg_KEntry` + `std.Vec<Entry>`\n* every client method `needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls }` and\n  `fails { grpc.Status }`\n\n## Naming deviations from the proto names (wire-identical)\n\n1. **Namespace segment escape:** `temporal.api.namespace.v1` → `temporal.api.r#namespace.v1`\n   (62 references, all consistent).\n2. **Field escapes:** `namespace` → `r#namespace` (932), `type` → `r#type` (96),\n   `service` → `r#service` (78).\n3. **Enum variants lose the proto prefix:** `WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE` →\n   `AllowDuplicate`; `*_UNSPECIFIED` → `Unspecified`;\n   `PARENT_CLOSE_POLICY_TERMINATE` → `.Terminate`.\n4. **`Unknown_` variants** (proto.gen escapes a variant that would collide with the open-enum\n   fallback `Unknown(i32)`): exactly one in this closure —\n   `HealthCheckResponse_ServingStatus.UNKNOWN` → `.Unknown_`. No `V`-prefixed digit-leading\n   variants were observed.\n5. RPC methods are `snake_case` (`WorkflowServiceClient.start_workflow_execution`).\n6. **Blood namespace rename for the health service:** `grpc.health.v1` → `grpc_health.v1`.\n   Blood refuses to load a file whose namespace root segment collides with an external package\n   name (`[load] rejected syntax_error: external package 'grpc' overlaps namespace\n   'grpc.health.v1'` — 48 of them, one per item), and this package must depend on `grpc` for the\n   generated sidecars. `tools/generate.sh` therefore rewrites the *Blood* namespace of the two\n   health outputs after generation; **nothing wire-facing moves** — `MethodDesc.path`\n   (`/grpc.health.v1.Health/Check`), `input_proto` / `output_proto` and `HEALTH_SERVICE` keep the\n   real proto package, and only `input_blood` / `output_blood` are repointed at `grpc_health.v1`.\n   No shadow `.proto` is needed: `health.proto` has no imports and no `extend`.\n\n## Phase-2 import paths (`coresdk`)\n\nEverything Phase 2's worker needs is reachable under these names (all verified by the round-trip\ntests in `protos_tests.blood`):\n\n| What | Blood path |\n|---|---|\n| activation | `coresdk.workflow_activation.WorkflowActivation` |\n| activation job (oneof) | `coresdk.workflow_activation.WorkflowActivationJob` + `…WorkflowActivationJob_Variant` |\n| job payloads | `coresdk.workflow_activation.{InitializeWorkflow, FireTimer, ResolveActivity, UpdateRandomSeed, QueryWorkflow, CancelWorkflow, SignalWorkflow, NotifyHasPatch, ResolveChildWorkflowExecutionStart, ResolveChildWorkflowExecution, ResolveSignalExternalWorkflow, ResolveRequestCancelExternalWorkflow, DoUpdate, ResolveNexusOperationStart, ResolveNexusOperation, RemoveFromCache}` |\n| command | `coresdk.workflow_commands.WorkflowCommand` + `…WorkflowCommand_Variant` |\n| command payloads | `coresdk.workflow_commands.{StartTimer, CancelTimer, ScheduleActivity, ScheduleLocalActivity, RequestCancelActivity, RequestCancelLocalActivity, QueryResult, QuerySuccess, CompleteWorkflowExecution, FailWorkflowExecution, ContinueAsNewWorkflowExecution, CancelWorkflowExecution, SetPatchMarker, StartChildWorkflowExecution, CancelChildWorkflowExecution, RequestCancelExternalWorkflowExecution, SignalExternalWorkflowExecution, CancelSignalWorkflow, UpsertWorkflowSearchAttributes, ModifyWorkflowProperties, UpdateResponse, ScheduleNexusOperation, RequestCancelNexusOperation}` + `…ActivityCancellationType` |\n| completion | `coresdk.workflow_completion.WorkflowActivationCompletion` + `…WorkflowActivationCompletion_Status` (`.Successful(coresdk.workflow_completion.Success { commands, used_internal_flags, versioning_behavior })`) |\n| activity task | `coresdk.activity_task.ActivityTask` + `…ActivityTask_Variant` (`.Start(…)` / `.Cancel(…)`), `…WorkflowTaskAttempt`, `…ActivityCancelReason`, `…ActivityCancellationDetails` |\n| activity result | `coresdk.activity_result.{ActivityExecutionResult, ActivityResolution}` (+ `…_Status`), `{Success, Failure, Cancellation, WillCompleteAsync, DoBackoff}` |\n| shared | `coresdk.common.{NamespacedWorkflowExecution, LocalActivityOrigin, WorkerDeploymentVersion, ExternalStorageMetrics, VersioningIntent}` |\n| child / nexus (pulled in by activation + commands) | `coresdk.child_workflow.*`, `coresdk.nexus.*` |\n| health (CI probes) | `grpc_health.v1.{HealthCheckRequest, HealthCheckResponse, HealthClient, HealthServer, HEALTH_CHECK, HEALTH_WATCH, HEALTH_METHODS}` |\n\nCodec entry points are the same as everywhere else in `gen/`:\n`X.encode(msg) -> std.Vec<u8>`, `X.decode(data: [u8], opts: proto.Options) -> X fails { proto.Error }`,\nplus `X.encoded_len` / `X.write` / `X.merge_reader` / `X.Merger`.\n\n## Consuming this package (verified with a scratch probe package)\n\n```blood\nPackage {\n    name: \"temporalio.client\"\n    deps: [\n        // workspace member: no `source`, but caps must cover this package's `caps`\n        Dep { name: \"temporalio.protos\", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Dep { name: \"grpc\", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }\n        Dep { name: \"tls\", source: .Blood, caps: [.Fs] }\n        Dep { name: \"proto\", source: .Blood, caps: [] }\n    ]\n}\n```\n\nplus the root `workspace.blood` grants already committed for `grpc -> http -> {schedule, tls.io}`.\n\nTwo things the client slice must know, both verified by compiling a probe package against\n`gen/`:\n\n1. **`WorkflowServiceClient` is a `linear` value** (it owns a `grpc.Channel`). Every exit path\n   has to consume it — `close(move c)` or `into_channel(move c)` — so a call site looks like:\n   ```blood\n   let out = try { WorkflowServiceClient.start_workflow_execution(mut c, req)? }\n   catch { e => { WorkflowServiceClient.close(move c); fail e } }\n   WorkflowServiceClient.close(move c)\n   out\n   ```\n   This is the concrete answer to spike #2 (Channel concurrency): the generated client is\n   single-owner, not `Arc`-cloneable.\n2. **Namespace escape:** `temporal.api.namespace.v1` is `temporal.api.r#namespace.v1`.\n\n## Measured cost (2026-12-31, blood 0.0.28, Apple Silicon)\n\nBoth columns re-measured today the same way — **cold** = fresh `--db` directory, **warm** = same\n`--db` again (content-hash hit) — so the delta is the Phase-2 closure's real cost:\n\n| Command | 57-schema closure (HEAD) | 66-schema closure (now) | Δ |\n|---|---|---|---|\n| `blood check packages/protos` (cold) | 2.93 / 2.93 / 2.88 s | 3.08 / 3.15 / 3.08 s | **+0.2 s** |\n| `blood check packages/protos` (warm) | 0.03 s | 0.03 s | ~0 |\n| `blood test packages/protos` (cold) | 1.94 s | 2.91 s | +0.97 s |\n| `blood test packages/protos` (warm) | 0.03 s | 0.03 s | ~0 |\n| `blood check` (whole workspace, 7 packages, cold) | 3.70 s | 3.72 s | +0.02 s |\n\n**+11,483 generated LOC (+13.2 %) costs ≈ +0.2 s of cold package check.** The cold `blood test`\ndelta is the four new round-trip tests executing real codecs, not check time. (The first pipeline\nrun recorded 2.9 / 0.8 / 3.2 / 2.2 / 1.5 s for the same five commands; its \"warm\" figures came from\na different cache regime than today's 0.03 s content-hash hits.)\n\n`blood lint packages/protos` is clean. The generator still emits 127 copy-shaped\ndeclarations without `@derive(Copy)` (125 empty `*Decoder` structs, `HealthWatchStream`,\nand `Message_SequencingId`). Those names are listed under `affine` in the repo-root\n`blood-lint.json` so `unmarked_copy` does not advise on them. Generated code stays\nDO-NOT-EDIT; the marker belongs upstream in `proto.gen`. After `tools/generate.sh`,\nregenerate the list with `tools/regen-lint-affine.py` (it reads `gen/`; `--check`\nfails if `blood-lint.json` drifted).\n\n## Not here yet (hand-written glue, see docs/protos-grpc-evaluation.md §5)\n\nWKT bridges (`google.protobuf.Timestamp`/`Duration`/`Any` ↔ `std.time`), `TaskToken`,\n`constants.rs` + payload-key statics, `Payload`/`Payloads` proto-JSON codec via `std.json`,\n`from_variant` constructors for the oneof wrappers, and the ~25 `sdk_helpers` modules\n(payload ext traits, `Failure` ctors, history-event predicates, response unwraps).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "sourceblender/temporalio-sdk-blood/examples",
+    "sourceblender/temporalio-sdk-blood/examples/child_workflow",
+    "sourceblender/temporalio-sdk-blood/examples/query",
+    "sourceblender/temporalio-sdk-blood/examples/signal_handler",
+    "sourceblender/temporalio-sdk-blood/examples/timer",
+    "sourceblender/temporalio-sdk-blood/examples/update",
+    "sourceblender/temporalio-sdk-blood/packages/client",
+    "sourceblender/temporalio-sdk-blood/packages/core",
+    "sourceblender/temporalio-sdk-blood/packages/sdk",
+    "sourceblender/temporalio-sdk-blood/packages/workflow"
+  ],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

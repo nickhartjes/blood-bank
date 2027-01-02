@@ -1,0 +1,51 @@
+{
+  "key": "uphcu/biggrep-blood",
+  "owner": "uphcu",
+  "repo": "biggrep-blood",
+  "path": "",
+  "repo_id": 1520579120,
+  "first_party": false,
+  "name": "biggrep",
+  "version": "0.1.0",
+  "toolchain": "0.0.30",
+  "caps": [
+    "Fs",
+    "Stdio",
+    "Env"
+  ],
+  "entry": "biggrep.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "biggrep ported to Blood: constant-memory regex scanner for newline-free binary files (experiment)",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "9118581bcb59659c6c4a19a1597aaa67f6a92d8f",
+  "latest_commit": 1798811048,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# biggrep-blood\n\n[biggrep](https://github.com/uphcu/biggrep) ported from Python to [Blood](https://github.com/anomalyco/blood): a constant-memory regex scanner for multi-gigabyte files with no newlines, such as pagefiles and raw memory dumps.\n\n> [!WARNING]\n> This is an experiment. Blood is pre-alpha and has no backward compatibility before 1.0, so the project is pinned to Blood **0.0.30**. For a stable tool, use the [Python version](https://github.com/uphcu/biggrep).\n\n## Results\n\nMeasured on ARM64 Linux (Neoverse-N1) with page-cached files. Times are the median of 3 runs with `--count-only`.\n\n| Case | Python | Blood |\n|---|---|---|\n| Literal, no match, 256 MiB random bytes | 0.312 s | **0.053 s** |\n| `[A-Z]{6,12}`, 256 MiB random bytes | 5.041 s | **0.069 s** |\n| `(?i)password`, 256 MiB random bytes | 3.081 s | **0.051 s** |\n| `[0-9]{2}`, 12,384 matches in 8 MiB | 0.331 s (0.224 s\\*) | **0.019 s** |\n| `[a-z]+ing\\b`, 32 MiB of words | 1.160 s\\* | **0.013 s** |\n| `[a-z]+(?==)`, 8 MiB of words | 0.700 s\\* | **0.444 s** |\n| `([a-z])\\1\\1`, 32 MiB of words | **0.843 s**\\* | 1.681 s |\n| Peak memory, 256 MiB file | 43 MB | **16 MB** |\n\n\\* Python engine changed to stop reopening the file for every candidate. The Blood port verifies candidates inside its buffer, so this is the fairer comparison when there are many matches.\n\nBlood loses on backreferences, which its linear-time engine can't run.\n\n## Build\n\nYou need Clang 18 or newer on ARM64, or Clang 16 or newer on x86-64.\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30\nexport PATH=\"$HOME/.blood/bin:$PATH\"\nblood build biggrep.main -o ./biggrep-blood\n```\n\n## Usage\n\n```sh\n# Runs under a cgroup memory limit (needs systemd-run and passwordless sudo)\n./biggrep 'FLAG\\{[^}]+\\}' pagefile.sys -m 50\n\n# One pattern per line, count only\n./biggrep -f patterns.txt memdump.raw --count-only\n\n# No memory limit, for containers without systemd\n./biggrep 'SECRET_[0-9]+' dump.bin --no-isolate\n```\n\n| Exit code | Meaning |\n|---|---|\n| `0` | At least one match |\n| `1` | No match |\n| `2` | Invalid arguments or regex, or the regex ran out of backtracking budget |\n| `3` | The cgroup limit is unavailable, so the scan was refused |\n| `4` | File I/O error |\n\n## How it works\n\n1. The file is read in chunks (8 MiB by default). Each chunk keeps three `--max-len` spans of the previous one, so a match at a chunk edge is seen whole.\n2. Blood's linear-time `Matcher` finds where the next candidate starts.\n3. Blood's backtracking `PcreMatcher` decides where that match ends. The linear engine prefers the longest match, while Python `re` takes the first alternative that works: `a|ab` on `ab` gives `a`.\n\nPatterns the linear engine refuses, such as lookarounds and backreferences, use the backtracking engine for both steps.\n\n## Differences from the Python version\n\n- Patterns use Blood's PCRE dialect. `\\Z` and bytes from `0x80` are translated to match Python; other syntax differences are not.\n- A pattern that uses up its backtracking budget stops with exit code `2` and a message. Python would keep running.\n- Negative numbers and `--chunk 0` are refused, and long options can't be abbreviated.\n\nMatches longer than `--max-len` (4096 bytes by default) are skipped with a warning, as in the Python version.\n\n## Tests\n\n```sh\nblood test\npython3 tests/test_biggrep.py --no-isolate        # 99 chunk-edge and contract checks\npython3 tests/fuzz_biggrep.py --no-isolate        # 378 comparisons with re.finditer\npython3 tests/fuzz_hard.py ./biggrep-blood 1 60   # lookarounds, \\B, arbitrary bytes, tiny chunks\npython3 bench/bench.py /path/to/biggrep/lib/biggrep_scan.py 256\npython3 bench/bench_adverse.py\n```\n\nWriting the hard fuzz suite for this port uncovered a bug in the Python version that lost some lookbehind and `\\B` matches at chunk edges. It is [fixed there](https://github.com/uphcu/biggrep/commit/5491abe).\n\n## License\n\nMIT\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

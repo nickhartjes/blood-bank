@@ -1,0 +1,48 @@
+{
+  "key": "an1zy/blood-disk",
+  "owner": "an1zy",
+  "repo": "blood-disk",
+  "path": "",
+  "repo_id": 1521247859,
+  "first_party": false,
+  "name": "blood_disk",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_disk.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Native Blood CLI that finds byte-identical duplicate files and the biggest space hogs on disk",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cli",
+    "dedupe",
+    "disk-space",
+    "disk-usage",
+    "duplicate-files",
+    "sha256",
+    "terminal",
+    "windows"
+  ],
+  "default_branch": "main",
+  "latest_sha": "4b4151481d7ed69ece95744ed4c38bc13ac94085",
+  "latest_commit": 1798859978,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<div align=\"center\">\n\n# ● blood-disk\n### *Byte-Exact Duplicate Finder & Disk Space Auditor*\n\n[![CI](https://github.com/an1zy/blood-disk/actions/workflows/ci.yml/badge.svg?style=for-the-badge)](https://github.com/an1zy/blood-disk/actions/workflows/ci.yml)\n[![Blood](https://img.shields.io/badge/blood-0.0.30-18181b.svg?style=for-the-badge)](https://github.com/anomalyco/blood)\n[![Binary Size](https://img.shields.io/badge/binary-~400_KB-18181b.svg?style=for-the-badge)](https://github.com/an1zy/blood-disk/releases)\n[![License: MIT](https://img.shields.io/badge/license-MIT-18181b.svg?style=for-the-badge)](LICENSE)\n\n**English** · [Русский](README.ru.md)\n\n<br/>\n\n<img src=\"assets/demo.svg\" alt=\"blood-disk terminal output\" width=\"880\" />\n\n</div>\n\n---\n\nSingle native binary (~400 KB) written in [Blood](https://github.com/anomalyco/blood) with nothing outside the standard library. Answers two questions about a disk: which files are byte-for-byte identical (`dupes`), and what are the largest files on it (`big`). A scan of a producer's machine (Downloads, Desktop, Documents, Videos, two project drives — 301 files ≥ 5 MB, 40 GB total) found **20 duplicate groups wasting 2.8 GB** in ~21 s: sample-pack zips stored twice, six stems copied into five folders each, a music file duplicated three times.\n\n## How It Works\n\n- **Walk (`disk.blood`)**: Recursively lists every root, prunes `.git`, `node_modules`, `$RECYCLE.BIN` and `System Volume Information` (extendable with `--skip`), ignores symlinks and unreadable entries, filters by `--min` / `--max`.\n- **Size buckets**: Files are bucketed by exact byte length; a bucket with a single file is never opened.\n- **Head + tail hash**: First and last 64 KB of every candidate are SHA-256 hashed — 128 KB of reads rejects almost every same-size non-duplicate.\n- **Full SHA-256**: Only survivors are hashed end to end in 1 MB chunks; only equal full hashes form a group, so a reported duplicate is byte-identical, not merely similar at the edges.\n- **Keep suggestion**: Copies are sorted shortest-path-first (ties alphabetical); `copies[0]` is printed as `keep`, the rest as `dup`.\n\n## Commands\n\n- **`dupes [PATHS...]`**: Finds duplicate files and reports wasted bytes per group, sorted by waste. `--delete` removes every copy except the kept one (dry run unless `--yes`).\n- **`big [PATHS...]`**: Lists the largest files (default `--min 50mb`), sorted descending.\n- **`help` / `version`**: Usage text and version.\n\n## Usage\n\n```bash\n# Find duplicates >= 5 MB across several drives\nblood-disk dupes C:\\Users\\me\\Downloads D:\\packs E:\\seka_data --min 5mb\n\n# Top 10 largest files anywhere under D:, machine-readable\nblood-disk big D:\\ --min 100mb --top 10 --json\n\n# See what --delete would remove, then do it\nblood-disk dupes D:\\packs D:\\dl --min 5mb --delete\nblood-disk dupes D:\\packs D:\\dl --min 5mb --delete --yes\n\n# Skip a directory name and show every group\nblood-disk dupes . --skip Samples --top 0\n```\n\nAll commands accept `--json` and `--no-color`.\n\n## Options\n\n| Flag | Default | Description |\n| --- | --- | --- |\n| `--min SIZE` | `1 MB` / `50 MB` | Minimum file size to consider (`1 MB` for `dupes`, `50 MB` for `big`) |\n| `--max SIZE` | none | Maximum file size to consider |\n| `--top N` | `25` | Rows to print; `0` prints all |\n| `--skip NAME` | `.git`, `node_modules`, `$RECYCLE.BIN`, `System Volume Information` | Skip directories with this name (repeatable) |\n| `--json` | off | Machine-readable JSON instead of a table |\n| `--delete` | off | With `dupes`: remove every copy except the kept one (all groups, not just top N) |\n| `--yes` | off | Confirm `--delete` for real |\n| `--quiet` | off | Print only the summary line |\n| `--color` / `--no-color` | auto | Force ANSI colour on / off (auto: on in Windows Terminal and colour `TERM`s, off in pipes) |\n| `-h`, `--help` | — | Show help |\n| `-V`, `--version` | — | Show version |\n\n`SIZE` accepts `512`, `64k`, `10mb`, `1.5 GB` (1024-based). `PATHS` default to the current directory.\n\n## Output\n\n```text\n3 duplicate groups: 14.0 MB wasted, 9 files (28.5 MB) scanned in 0.074 s\n\n  6.0 MB wasted  x2  2ffa7f66959f  BigRusty.zip\n    keep  D:\\dl\\BigRusty.zip\n    dup   D:\\packs\\BigRusty.zip\n  5.0 MB wasted  x3  89f49330edb2  kick.wav\n    keep  D:\\backup\\kick.wav\n    dup   D:\\renders\\kick_copy.wav\n    dup   D:\\project\\Samples\\kick.wav\n  3.0 MB wasted  x2  3925093393d6  Emilyguitar.zip\n    keep  D:\\dl\\Emilyguitar.zip\n    dup   D:\\packs\\Emilyguitar.zip\n```\n\n## Deleting Safely\n\n`--delete` without `--yes` is a **dry run**: it prints exactly what would be removed and exits `0`.\n\n```text\n$ blood-disk dupes D:\\packs D:\\dl --delete\ndry run: would delete 2 duplicate files, freeing 10.0 MB (one copy kept per group)\n\n  would delete  D:\\packs\\BigRusty.zip\n  would delete  D:\\packs\\Emilyguitar.zip\n\ndry run only: re-run with --yes to delete 2 files and free 10.0 MB\nnote: each group keeps its shortest path; check that copy is the one your projects use.\n```\n\nWith `--yes` the files are removed one by one; a file that cannot be removed is reported as `failed`, the rest still go, and the exit code is `1` if anything failed. `--delete` applies to **all** groups found, not only the top `--top N` rows. The kept copy is a heuristic (shortest path) — check that it is the copy your projects actually reference, e.g. FL Studio `Samples` folders.\n\n## JSON Output\n\n`--json` prints one object with `files_scanned`, `bytes_scanned`, `wasted_bytes`, `elapsed_ms`, and a `groups` array (`hash`, `size`, `wasted`, `keep`, `copies`). `big --json` swaps `groups` for `files` (`path`, `size`). In delete mode the object carries `mode`, `dry_run`, a `deletions` array (`path`, `kept`, `deleted`), `failed` and `freed_bytes`. Every path is JSON-escaped, so Windows backslashes and non-ASCII names survive.\n\n## Build from Source\n\nRequires [Blood](https://github.com/anomalyco/blood) 0.0.30+ (`curl -fsSL https://blood-lang.org/install.sh | sh` on macOS / Linux; Windows builds Blood from source — see the Blood repo).\n\n```bash\ngit clone https://github.com/an1zy/blood-disk.git\ncd blood-disk\nblood check\nblood lint\nblood test\nblood build --release -o blood-disk\n./blood-disk dupes . --min 1mb\n```\n\nOn Windows the binary is `blood-disk.exe`.\n\n## Tests\n\n`blood test` runs 15 tests: size parsing and formatting, comma grouping, JSON escaping, base names, SHA-256 hashing (including the partial-vs-full split — two files sharing head and tail but differing in the middle must get equal partial hashes and different full hashes), duplicate grouping in a temporary tree (with `node_modules` skipped and a small file filtered out), descending size sort, CLI argument parsing and error cases, duration formatting, and colour painting.\n\n## License\n\nMIT © 2026 [an1zy](https://github.com/an1zy)\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

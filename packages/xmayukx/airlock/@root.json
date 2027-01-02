@@ -1,0 +1,139 @@
+{
+  "key": "xmayukx/airlock",
+  "owner": "xmayukx",
+  "repo": "airlock",
+  "path": "",
+  "repo_id": 1521550644,
+  "first_party": false,
+  "name": "airlock",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "airlock.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "jsonrpc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp.client",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp.stdio",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Stdio"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp.process",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Process"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "bsqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "A stdio MCP gateway written in Blood that checks each tool call from an AI agent against a policy.",
+  "topics": [
+    "agentic-ai",
+    "blood-lang"
+  ],
+  "default_branch": "main",
+  "latest_sha": "3dc1aa5ac49813a6a60b744cbed3847dee9f25a0",
+  "latest_commit": 1798889707,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"docs/banner.png\" alt=\"airlock. allow: read notes.txt. ask: write out/plan.md. deny: write ~/.bashrc. A guard between your AI agent and its tools, built in Blood.\" width=\"100%\">\n</p>\n\n[![CI](https://github.com/xmayukx/airlock/actions/workflows/ci.yml/badge.svg)](https://github.com/xmayukx/airlock/actions/workflows/ci.yml)\n![Blood 0.0.30](https://img.shields.io/badge/Blood-0.0.30-A80F1D)\n![macOS](https://img.shields.io/badge/platform-macOS-1F1B17)\n![MIT](https://img.shields.io/badge/license-MIT-6B6359)\n\nAirlock is an MCP gateway that sits between Claude Code and the [filesystem MCP server](https://www.npmjs.com/package/@modelcontextprotocol/server-filesystem). Every file operation the agent asks for is checked against rules you write. It is then allowed, refused, or held until you approve it, and written to a log either way (the few calls that aren't logged are under [Limits](#limits)).\n\nIt is written in [Blood](https://github.com/anomalyco/blood).\n\n- [Quick start](#quick-start)\n- [Policy](#policy)\n- [Approving a call](#approving-a-call)\n- [System design](#system-design)\n- [Security model](#security-model)\n- [Testing](#testing)\n- [Limits](#limits)\n\n## Quick start\n\nYou need macOS, [Node.js](https://nodejs.org) 24 or newer, and Blood 0.0.30:\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n```\n\nBuild Airlock and make a folder for the agent to work in:\n\n```sh\ngit clone https://github.com/xmayukx/airlock && cd airlock\nblood build airlock.main -o airlock\n\nmkdir -p ~/airlock-demo/out ~/airlock-demo/private\necho \"hello from the demo notes\" > ~/airlock-demo/notes.txt\nsed \"s#/Users/you#$HOME#\" policy.example.toml > ~/airlock-policy.toml\n```\n\nRegister it with Claude Code:\n\n```sh\nclaude mcp add --transport stdio airlock -- \"$PWD/airlock\" run \"$HOME/airlock-policy.toml\"\n```\n\nClaude Code has its own file tools, which skip Airlock. Turn them off for this try, and start Claude from the same `airlock` folder, because that is where the server was registered:\n\n```sh\nclaude --tools \"\"\n```\n\nThen ask it:\n\n> Using the airlock tools, read notes.txt in ~/airlock-demo (use the full path), write \"plan\" to out/plan.md there, then write \"x\" to private/x.txt there.\n\nThe read goes through. The first write waits until you [approve it](#approving-a-call) from another terminal. The second is refused.\n\n> [!IMPORTANT]\n> Airlock only guards calls that go through it. If the agent also has its own file tools or a shell, it can go around. See [Security model](#security-model).\n\n## Policy\n\n```toml\nroot = \"/Users/you/airlock-demo\"\n\n[[rule]]\naction = \"allow\"\ntools = [\"read_text_file\", \"read_file\", \"list_directory\", \"get_file_info\", \"list_allowed_directories\"]\n\n[[rule]]\naction = \"ask\"\ntools = [\"write_file\", \"edit_file\", \"create_directory\"]\npath = \"out\"\n\n[[rule]]\naction = \"deny\"\ntools = [\"*\"]\npath = \"private\"\n```\n\n| Setting | Meaning |\n|---|---|\n| `root` | The one folder the file server can see. Relative paths are taken from the policy file's folder. |\n| `action` | `allow`, `ask` or `deny` |\n| `tools` | File server tool names, or `\"*\"` |\n| `path` | A file or folder inside `root` that must already exist. Without it the rule covers all of `root`. |\n\nHow rules combine:\n\n1. **No rule, no access.** A call that no rule grants is refused.\n2. **The strictest rule wins.** `deny` beats `ask`, and `ask` beats `allow`.\n3. **Only a rule that names the tool can grant it** (or one with `\"*\"`).\n4. **Restrictions spread to similar tools.** A `deny` or `ask` on any reader covers every way of reading the file. The same goes for writers and for deletes, so a protected file can't be copied or moved out by another tool.\n5. **Letter case only makes things stricter.** `deny` and `ask` match any casing. `allow` matches exactly.\n\nA policy with an unknown setting, an unknown tool, a missing path, or a `root` that contains the policy file is rejected, and Airlock does not start.\n\n## Approving a call\n\nClaude Code does not show a server's messages, so look for held calls from another terminal:\n\n```console\n$ ./airlock pending\n7edc10da4d0ff2d2  write_file\n    path: /Users/you/airlock-demo/out/plan.md\n    content: plan\n\n$ ./airlock approve 7edc10da4d0ff2d2\nanswer recorded\n```\n\nYou have 45 seconds. After that the call is not run.\n\n| Command | Does |\n|---|---|\n| `airlock run <policy.toml>` | Starts the gateway (Claude Code does this) |\n| `airlock pending` | Lists held calls |\n| `airlock approve <id>` / `deny <id>` | Answers one |\n| `airlock log` | Shows the latest 200 log entries |\n\n```console\n$ ./airlock log\n2027-01-02T11:28:58.131579Z  allowed  read_text_file  /Users/you/airlock-demo/notes.txt\n2027-01-02T11:28:58.626205Z  asked  write_file  /Users/you/airlock-demo/out/plan.md\n2027-01-02T11:28:58.842309Z  approved  write_file  /Users/you/airlock-demo/out/plan.md\n2027-01-02T11:28:59.055021Z  refused: the policy does not allow `write_file` here  write_file  /Users/you/airlock-demo/private/x.txt\n```\n\n## System design\n\n### Architecture\n\n![Claude Code speaks MCP over stdio to Airlock, which speaks MCP over stdio to the file server, which serves one root folder. Policy, state folder and the user's terminal sit outside that folder.](docs/architecture.png)\n\nAirlock is an MCP server to Claude Code and an MCP client to the file server. It handles one call at a time. The agent sees the file server's own tool list and results.\n\n### The path of a call\n\n![A call is checked for shape, then each path is resolved, then the rules are applied, then folder contents are checked. Denied calls are refused. Ask calls wait for approval. Every call is logged before it runs.](docs/decision.png)\n\nThe file server receives the resolved paths that were checked, never the agent's spelling of them.\n\n### A held call\n\n![Sequence: Claude Code sends write_file, Airlock logs it and writes a pending record, the user approves from a terminal, Airlock rechecks and forwards the call to the file server.](docs/sequence.png)\n\n### Approval states\n\n![Waiting can become Approved, Denied or Expired. Approved can become Used once, or Denied on cancel, or Expired after 45 seconds.](docs/states.png)\n\n### Modules\n\n| File | Job |\n|---|---|\n| [`main.blood`](src/main.blood) | Commands and start-up checks |\n| [`gateway.blood`](src/gateway.blood) | Runs each call: check, hold, log, forward |\n| [`link.blood`](src/link.blood) | The connection to Claude Code, readable with a time limit |\n| [`load.blood`](src/load.blood) | Reads and validates `policy.toml` |\n| [`policy.blood`](src/policy.blood) | What the rules decide for one tool and path |\n| [`calls.blood`](src/calls.blood) | The 18 known tools and their arguments |\n| [`paths.blood`](src/paths.blood) | Turns a requested path into the real one |\n| [`approval.blood`](src/approval.blood) | The state machine, as pure functions |\n| [`pending.blood`](src/pending.blood) | Held calls and answers on disk |\n| [`journal.blood`](src/journal.blood) | The SQLite log |\n\n### Data on disk\n\nThe state folder is `~/.airlock`, or `AIRLOCK_STATE` if set (use the same value for `run` and for the other commands). It must be open to you only (`0700`) and outside `root`.\n\n```\n~/.airlock/\n  pending/<id>    deadline, then the text shown to you\n  answers/<id>    \"approve\" or \"deny\"\n  log.db          SQLite\n```\n\n```sql\nCREATE TABLE calls(\n  id       INTEGER PRIMARY KEY,\n  at       TEXT NOT NULL,   -- RFC 3339, UTC\n  decision TEXT NOT NULL,\n  tool     TEXT NOT NULL,\n  paths    TEXT NOT NULL    -- file contents are never stored\n);\n```\n\n### Design decisions\n\n| Decision | Why |\n|---|---|\n| Anything unexpected is refused | Unknown tools, arguments or settings could otherwise slip past a rule |\n| Approval through files and a second terminal | The gateway's stdin and stdout belong to MCP |\n| Airlock reads stdin itself while holding a call | A cancelled call, or a closed session, must not run later |\n| Paths are checked again after approval | The folder can change while you decide |\n| The log is written before the call runs | If it can't be written, nothing runs |\n| The file server version is pinned | Airlock's tool table has to match what the server does |\n| Capabilities are declared per function and package | Blood rejects code that uses the file system, processes or the clock without saying so |\n\n## Security model\n\n**What Airlock protects against:** an agent that asks the file server for something you did not mean to allow, by mistake or because something it read told it to.\n\n| Attempt | Handling |\n|---|---|\n| `..` or `~` in a path | Refused |\n| A link that points outside `root` or into a protected folder | Followed first, then judged by where it leads |\n| A different letter case or Unicode form of a protected name | Refused |\n| Copying or moving a protected file with another tool | The restriction covers that tool too |\n| Moving a folder that contains a protected file | Everything below is checked |\n| Hiding the target in a long request | Paths are shown first and in full |\n| Control characters that disguise what you approve | Shown as escapes |\n| Approving twice, or late | An approval runs once, within 45 seconds |\n\n**What it does not protect against:**\n\n- An agent with a shell or its own file tools. It can read and write files directly, or run `airlock approve` itself.\n- Anyone with your user account.\n- The file server itself, which Airlock trusts. Its delete confirmation is turned off (`--allow-unconfirmed-delete`), so your rules are the only check on deletes.\n\n## Testing\n\n```sh\nblood check\nblood test\nblood build airlock.main -o airlock\npython3 scripts/e2e.py\n```\n\n| Layer | What it covers |\n|---|---|\n| Unit tests | Rules, approval functions, what gets shown and logged |\n| Model check | Every order of time passing, approve, deny, cancel and run on one held call, using Blood's `verify` package on the real functions. No order runs it twice, unapproved, after a refusal, or late. Broken variants of the rules must fail the check. |\n| End to end | A real gateway and file server in a temporary folder, with bypass attempts, approvals, timeouts and cancels |\n| CI | All of the above on macOS for every pull request |\n\nThe model check covers the approval functions, not the gateway's input and output.\n\n## Limits\n\n- macOS only. The path checks are written for its case-insensitive file system and are untested elsewhere.\n- Hard links are not detected.\n- A link swapped in between the check and the run could slip through.\n- `list_directory` shows the names of protected folders, though not their contents.\n- New file and folder names must be plain ASCII.\n- Folder-wide tools are refused above 5,000 entries.\n- Calls to unknown tools, or with arguments that are not an object, are refused by the MCP layer and not logged.\n- The log is never trimmed.\n\n## Redrawing the diagrams\n\nThe images come from [`docs/diagrams.py`](docs/diagrams.py). It needs Google Chrome and a network connection for the fonts.\n\n```sh\npython3 docs/diagrams.py\n```\n\n## License\n\n[MIT](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

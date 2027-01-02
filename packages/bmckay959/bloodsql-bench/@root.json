@@ -1,0 +1,121 @@
+{
+  "key": "bmckay959/bloodsql-bench",
+  "owner": "bmckay959",
+  "repo": "BloodSQL-Bench",
+  "path": "",
+  "repo_id": 1521128234,
+  "first_party": false,
+  "name": "bloodsql_bench",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "bloodsql_bench.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "crypto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "s3.sigv4",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "http.tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "crypto.awslc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Random"
+      ],
+      "allow_ffi": true
+    },
+    {
+      "name": "tls.awslc",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Random"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": null,
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "66703c236a732cae6592030b4c884bf116f122b1",
+  "latest_commit": 1798867455,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# BloodSQL-Bench\n\nHigh-speed, **100% Pure Blood** synthetic dataset generator, ground-truth correctness oracle, and query benchmark CLI for [BloodSQL](https://github.com/bmckay959/BloodSQL).\n\n## Features\n\n- **Multi-Core Native Generation (`generate`):** Emits pre-sharded `.csv`, `.csv.zst`, or zero-reencode `.bcol` Pipe intake batches across worker tasks using BloodSQL's exact `SHARD BY HASH(col)` (`crc32c & 0xffff`) boundaries.\n- **Ordering & Skew Knobs:**\n  - `--order sorted` — matches table `sort_by` key (tests optimal Zone-Map pruning & RLE/delta compression)\n  - `--order random` — worst-case shuffled arrival\n  - `--order late-arrival --jitter-s 3600` — realistic out-of-order streaming arrival\n  - `--skew uniform | zipf` — even vs. hot-tenant Zipfian skew\n- **Composite Dedup & Soft-Delete Stress Testing:**\n  - `--preset orders_dedup --dup-pct 20 --dup-spread cross|intra` generates monotonic-version overwrites on composite `dedup_key = 'tenant, id'` while recording exact live **and** historical ground-truth totals in `oracle.json`.\n- **Shard Verification Stress Testing:**\n  - `--misplaced-pct 10` intentionally injects mis-sharded rows to test `CREATE PIPE ... WITH (verify_shard = 'reroute' | 'strict')`.\n- **Direct S3 / Cloudflare R2 Upload:** AWS4-HMAC-SHA256 SigV4 PUT uploader streams generated batches straight into your Pipe intake bucket.\n- **Exact Correctness Oracle (`verify`):** Compares live `COUNT(*)` / `SUM()`, per-group `GROUP BY`, and `WITH SOFT_DELETES` audit totals against `oracle.json`.\n- **Latency Benchmark Runner (`bench`):** Measures `min / p50 / p95 / p99 / max` latency and QPS across Zone-Map pruned filters, full `GROUP BY`, `MIN/MAX`, and audit queries.\n\n## Build & Test\n\n```bash\nblood lint src/main.blood\nblood test src\nblood test --asan src\nblood test --tsan src\nblood build --release -o bloodsql-bench src/main.blood\n\n# Live 2-Primary E2E test (requires ../bloodsql/bloodsql)\npython3 tests/test_e2e_bench.py\n```\n\n## Quick Start\n\n### 1. Create a Preset Table, Presplit Shards & Register a Pipe\n\n```bash\n./bloodsql-bench setup \\\n  --target 127.0.0.1:5432 \\\n  --preset orders_dedup \\\n  --shards 8 \\\n  --dedup-retention soft \\\n  --pipe-name orders_intake \\\n  --format csv.zst \\\n  --s3-endpoint https://<account>.r2.cloudflarestorage.com \\\n  --s3-bucket r2-intake \\\n  --s3-prefix orders_run\n```\n\n### 2. Generate & Upload Pre-Sharded Files + Ground-Truth `oracle.json`\n\n```bash\n./bloodsql-bench generate \\\n  --preset orders_dedup \\\n  --rows 50000000 \\\n  --batch-rows 500000 \\\n  --shards 8 \\\n  --order sorted \\\n  --skew zipf \\\n  --dup-pct 15 \\\n  --dup-spread cross \\\n  --format csv.zst \\\n  --out ./out_orders \\\n  --s3-endpoint https://<account>.r2.cloudflarestorage.com \\\n  --s3-bucket r2-intake \\\n  --s3-prefix orders_run\n```\n\n### 3. Verify Exact Live & Audit Totals Against `oracle.json`\n\n```bash\n./bloodsql-bench verify \\\n  --target 127.0.0.1:5432 \\\n  --oracle ./out_orders/oracle.json\n```\n\n### 4. Benchmark Columnar Query Latency (`p50 / p95 / p99`)\n\n```bash\n./bloodsql-bench bench \\\n  --target 127.0.0.1:5432 \\\n  --preset orders_dedup \\\n  --iterations 25\n```\n\n### 5. Benchmark Row-Store OLTP Performance + MVCC Conservation Oracle (`oltp`)\n\nRuns a full 7-phase row-store OLTP suite over persistent PostgreSQL wire connections with multi-worker structured concurrency:\n1. **Bulk Load + Index Build** (`COPY FROM STDIN` or batched `INSERT` + `CREATE INDEX (tenant, bal)`)\n2. **Concurrent Point Lookups** (`WHERE id = ?` / `WHERE tenant = ? AND id = ?` + `EXPLAIN` plan)\n3. **Secondary / Composite Index Range Scans** (`WHERE tenant = ? AND bal >= ? LIMIT 20`)\n4. **Point `UPDATE`s + `INSERT`/`DELETE` Churn**\n5. **Concurrent ACID Bank Transfers** (`BEGIN` → `SELECT` → `UPDATE` ×2 → `COMMIT`, measuring TPS + First-Committer-Wins conflicts)\n6. **Mixed OLTP Read/Write** (`--read-pct 80` default, separate Read & Write latencies)\n7. **Read-Only Replica Scaling** (optional `--ro-target`)\n8. **Exact Conservation Oracle** (`COUNT(*)` and `SUM(bal)` must match 100% — zero lost updates or phantom rows!)\n\n```bash\n# Single-node indexed OLTP run (synchronous_commit = off)\n./bloodsql-bench oltp \\\n  --target 127.0.0.1:5432 \\\n  --rows 50000 \\\n  --shards 1 \\\n  --sync off \\\n  --workers 8 \\\n  --ops 8000 \\\n  --tx 2000 \\\n  --skew uniform\n\n# Multi-primary 4-shard + Read-Only Replica + hot-key Zipf contention\n./bloodsql-bench oltp \\\n  --target 127.0.0.1:5432,127.0.0.1:5433 \\\n  --ro-target 127.0.0.1:5434 \\\n  --rows 50000 \\\n  --shards 4 \\\n  --sync on \\\n  --workers 8 \\\n  --skew zipf\n\n# Full comparison matrix (spins up local 1-node & 2-primary+RO clusters automatically)\npython3 scripts/bench_rowstore_matrix.py\n```\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

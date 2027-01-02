@@ -1,0 +1,39 @@
+{
+  "key": "futurepaul/mallow/pkg/cinema",
+  "owner": "futurepaul",
+  "repo": "mallow",
+  "path": "pkg/cinema",
+  "repo_id": 1519795108,
+  "first_party": false,
+  "name": "mallow_cinema",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [],
+  "test_deps": [],
+  "description": "What if assembly were safe? Structured assembly certified in Lean 4 across x86-64, ARM64, Wasm32, PTX, SPIR-V, Metal, and WGSL.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "9e5002cded2115a21e865b3a60359298d156c94a",
+  "latest_commit": 1798887446,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 3,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/cinema/README.md",
+  "readme": "# `pkg/cinema` (`mallow_cinema`)\n\nMulti-tier CinemaGrade post-processing & film-development kernels for real-time 1080p60+ video pipelines (CPU `scalar` / `base` / `avx2` / `avx512` + resident-VRAM NVIDIA PTX GPU).\n\n## Hardware tiers and verification\n\n| Tier | Backend | Verification | Notes |\n| --- | --- | --- | --- |\n| `scalar` | Portable C11 / Pure Blood | Baseline `-march=x86-64` | Runs on any OS/arch/Wasm |\n| `base` | x86-64 (SSE2 scalar) | 0 unsafe, 0 assumptions, `16/16` bounds proved. Ships as Lean-checked bytes | Runs on every x86-64 CPU |\n| `avx2` | x86-64 (`+avx2 +fma +bmi2`) | 0 unsafe, 0 assumptions, `90/90` bounds proved. Ships as Lean-checked bytes | 8-wide YMM sRGB, grain/dither |\n| `avx512` | x86-64 (`+avx2 +fma +bmi2 +avx512f +avx512bw`) | 0 unsafe, 0 assumptions, `91/91` bounds proved. Ships as Lean-checked bytes | 16-wide ZMM + `k1` masked tails |\n| `gpu` | NVIDIA PTX via lazy `dlopen(\"libcuda.so.1\")` | 0 unsafe. All 7 kernels build as Lean-checked PTX. Race coverage varies by kernel. | Resident-VRAM pipeline (1 upload + 1 download per frame); silent CPU fallback on `MALLOW_GPU=0` or no GPU |\n\n**CPU parity.** Pure Blood, scalar SSE2, AVX2 and AVX-512 agreed on 1,048,579 inputs. The four-way comparison and a separate check of 70,439,397 sRGB floats both found **0 differing bits (0 ULP)**. See the [tier comparison tests](src/cinema_tests.blood).\n\n### What Lean checks\n\n- **Kernel code.** `mallow pack` certifies every CPU tier in process and refuses to write anything if one fails. `build_pack.sh` builds the seven GPU kernels with `mallow build --deny-unsafe`, which runs the same check. They are passes of a whole-frame pipeline and have no CPU counterpart with the same signature, so the dispatcher does not choose between them. Lean checks the exact machine code for memory safety, stack use and ABI rules.\n- **Translation.** For compared procedures, [CFG-TV](../../docs/verification.md#translation-validation-cfg-tv-and-return-values) checks scalar control flow, supported native integer SIMD and scalar IEEE-754 operations against IR. Guard and differential tests compare results with a reference, including packed floating-point SIMD and any approximate GPU math.\n- **Shipped `vendor/cinema_*.S` files.** Each one spells out the bytes of a Lean-checked object as `.byte` data, so no instruction is re-encoded. The assembler still builds the object file around them. `build_pack.sh` compares the assembled `.text` with the archive.\n- **CPU dispatch.** `vendor/cinema_pack_dispatch.c` is generated. It checks CPUID and XGETBV before it calls a SIMD tier. It also references an ABI fingerprint from each tier, so a kernel rebuilt with another signature fails to link. The generator is tested, not proved.\n- **GPU kernels.** Lean checks the PTX text for in-bounds accesses, termination and matching barriers within a workgroup. [`Core/RaceFree.lean`](../../lean/MallowCert/Core/RaceFree.lean) rules out global write/write and read/write races for statically separated accesses and shared-memory races within each barrier epoch. `ptxas` and the CUDA driver are trusted.\n- **[Launch scope](../../docs/verification.md#write-and-read-write-races).** Grade covers non-wrapping grids. The other six kernels cover up to three workgroups. The host must supply true lengths, disjoint writable buffers and 16-byte alignment. Respect the reported limits and use `verify --launch` for a concrete grid outside that scope.\n- **GPU launcher.** `vendor/gpu_dispatch.c` is handwritten and trusted. It uploads buffers and launches the kernels.\n\n### 16-byte alignment on the GPU\n\nThe GPU kernels read and write pixels 16 bytes at a time, and such a read needs a 16-byte aligned address (`requires_align16`). The runner uploads your arrays to its own device buffers, so your pointers need no alignment. `vendor/gpu_dispatch.c` tests every such device pointer before it launches, and returns 0 if one is misaligned.\n\nSee the [trust ledger](../../docs/verification.md) for the full list.\n\n## CPU Kernels (`cinema_{base,avx2,avx512}.mlw`)\n\n- `mw_cinema_encode_srgb_f32`: Vectorized IEC 61966-2-1 linear → sRGB polynomial fit (`sqrt(sqrt(c))` + degree-7 Horner + branchless IEEE-754 threshold mask, `< 7e-7` error).\n- `mw_cinema_grade_vig_srgb_f32`: Fused `(src + glow) * gain` + linear → sRGB encode in one SIMD pass.\n- `mw_cinema_grain_dither_row_f32`: 8-wide (AVX2) / 16-wide (AVX-512) `hash32` monochrome film grain + triangular dither row generator.\n- `mw_cinema_load_bgra_srgb_f32`: Unrolled BGRA8 → linear RGBA `f32` LUT unpack.\n\n## Resident-VRAM PTX GPU Pipelines (`cinema_ptx_*.mlw`)\n\n1. **`mw_cinema_post_bgra_gpu`**: Keeps the entire 1080p60 frame resident in VRAM across 7 PTX kernels (single HtoD upload + single DtoH download):\n   - `mw_gpu_cinema_load_bgra_f32` → `mw_gpu_cinema_glow_down4x4_f32` → `mw_gpu_cinema_blur_{h,v}_rgba_f32` (core & tail) → `mw_gpu_cinema_grade_store_bgra_u32` (CA + ambient + bloom + halation + cosine-fourth vignette + sRGB + grain + dither → BGRA8).\n2. **`mw_cinema_develop_plate_gpu`**: Resident-VRAM linear 3D plate development with exact Blender 5.2 OCIO AgX Base Rec.1886 tonemapping:\n   - `mw_gpu_cinema_neg_glow_down4x4_f32` → `mw_gpu_cinema_blur_{h,v}_rgba_f32` (core & tail) → `mw_gpu_cinema_develop_agx_f32`.\n\n## Building and checking\n\n`blood build` and `blood test` need no extra step. They compile the sources in `vendor/`.\n\nRun `build_pack.sh` after you change a `.mlw` kernel, `pack.tiers` or the compiler:\n\n```sh\nscripts/build.sh                      # from the repository root: builds target/mallow\npkg/cinema/build_pack.sh              # check only: fails if vendor/ is stale\npkg/cinema/build_pack.sh --update     # replace the generated files in vendor/\npkg/cinema/build_pack.sh --update /tmp/cinema_pack  # also keep the Lean-checked archive\n```\n\nSet `MALLOW` to use another compiler binary. The script:\n\n1. certifies every kernel and builds `libcinema_pack.a`\n2. compares the generated files with `vendor/`\n3. assembles `vendor/*.S` and compares the machine code with the archive\n4. runs `guard_test.c` at every CPU tier, linked with the archive and then with `vendor/`: every buffer flush against a guard page at 18 sizes, plus both GPU pipelines if there is a GPU\n\nArchives are never committed.\n\n| File | Written by |\n| --- | --- |\n| `vendor/cinema_{base,avx2,avx512}.S` | `mallow pack` |\n| `vendor/cinema_pack.h`, `vendor/cinema_pack_dispatch.c` | `mallow pack` |\n| `vendor/cinema_ptx_*.ptx` | `mallow build`, run by `build_pack.sh` |\n| `vendor/cinema_ptx_embed.h` | `build_pack.sh`, from the `.ptx` files |\n| `pack.tiers` | hand: one `--tier` argument per line |\n| `vendor/api.c` | hand: public C functions, scalar C fallback, slice length checks for the GPU pipelines |\n| `vendor/gpu_dispatch.c` | hand: CUDA loading, buffers and launches |\n| `src/*.blood`, `include/mallow_cinema.h` | hand |\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}

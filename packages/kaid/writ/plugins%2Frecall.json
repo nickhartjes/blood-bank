@@ -1,0 +1,73 @@
+{
+  "key": "kaid/writ/plugins/recall",
+  "owner": "kaid",
+  "repo": "writ",
+  "path": "plugins/recall",
+  "repo_id": 1453935857,
+  "first_party": false,
+  "name": "writ.recall",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Clock"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "writ.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "writ.store",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs",
+        "Clock",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "writ is a minimal, replaceable harness written in Blood. It borrows the service-seam shape of DeepSeek Harness (everything is a service or plugin) and the compact context style of pi and oppi.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "dcc3c0b0d3446860238b9d66a0fe9356552de02d",
+  "latest_commit": 1798874719,
+  "versions": [],
+  "license": "AGPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "plugins/recall/README.md",
+  "readme": "# `writ.recall`\n\nPure-Blood cross-session and pre-compaction history recall. The append-only session JSONL logs\nremain canonical; the FTS5 tables in `writ.store` are a rebuildable index.\n\n## Architecture\n\n- `core/recall.blood` owns the read-only `Recall` service and narrow `RecallStore` storage seam.\n- `plugins/recall` (library package `writ.recall`, like `writ.store`) owns tokenization, query\n  construction, incremental source sync, BM25/tier ranking, per-session result diversity and\n  context windows. `LocalRecall` never touches SQL or MCP directly.\n- `plugins/store/recall_store.blood` (`SqliteRecallStore`) stores external-content FTS5 indexes\n  (`recall_sources`, `recall_docs`, `recall_fts`) in `WRIT_STORE_DB` / `~/.writ/writ.db`, with\n  explicit schema creation and update triggers. Replace operations run in a transaction and use\n  monotonic `AUTOINCREMENT` doc ids for stable internal FTS rowids.\n- Consumers:\n  - **Code Mode (internal, model-facing)**: preloaded read-only `recall` namespace, direct core\n    service calls, no provider `ToolSpec` and no stdio MCP hop.\n  - **`writ recall` CLI**: JSON query output (`writ recall --sync` explicitly rebuilds pending\n    changed sources). Useful for debugging and orchestration scripts.\n  - **Session picker (`-r`, `/sessions`, `/resume`)**: each query edit updates local metadata\n    matches immediately and queues a full-text search on the worker; current generation/query\n    results then show one row per matching session with its best message snippet as detail.\n    Rapid edits coalesce to at most one in-flight full-text job plus one latest follow-up job.\n  - **`writ mcp` / `writ mcp serve`**: optional stdio MCP adapter for external clients, exposing\n    `search_sessions` and `read_session_context` backed by the same `Recall` service. To attach it\n    to another Writ instance as an MCP server (its tools then appear only inside that instance's\n    Code Mode under `mcp__writ_history__...`), add to `mcp.json`:\n\n    ```json\n    {\"servers\":[{\"name\":\"writ_history\",\"command\":\"/absolute/path/to/writ\",\"args\":[\"mcp\",\"serve\"]}]}\n    ```\n\n## Blood `mcut` and `lexf` ports\n\n- `mcut.blood` reads upstream `.mcut` format v1 directly (80-byte header, type LUT and FusedTrie\n  sections, SwissTable probing, char-id/BMP/non-BMP maps, Bloom checks, dictionary weights and\n  type 4-gram context), with a scalar PLC scorer, `Precise` and `Search` modes, compound and\n  CamelCase search subwords. `mcut_tests.blood` verifies exact token outputs against a tiny\n  `.mcut` built by Rust `mcut` itself; the implementation was also checked against the real\n  `mcut_zh_sm` model across mixed Chinese/English golden cases.\n- `lexf.blood` implements canonical surface normalization (case, fullwidth/width and Unicode\n  digits, punctuation/dash folding), OpenCC traditional-to-simplified lookup, diacritic and\n  ligature folds, numeric comma/decimal forms and English Porter2 + common lemma forms. Expansion\n  is deduplicated and bounded (default 6 forms). `Mode` equivalents map to phrase/canonical\n  streams vs expanded broad recall streams.\n- `bsqlite`'s FTS5 supports `unicode61`/`porter` and `bm25`, not runtime custom tokenizer\n  registration. Documents are therefore pre-tokenized: `exact_tokens` has one canonical token\n  per `Precise` token (preserving phrase positions), while `broad_tokens` holds normalized forms,\n  model search subwords and overlapping CJK bigrams for recall-only matching. The query parser\n  drops conversational stopwords and ranks informative identifiers/multi-character concepts.\n\n  **Important `bsqlite` constraint:** its FTS5 `MATCH` parser supports quoted terms/phrases and\n  space/implicit `AND`, and deliberately rejects `OR`, `NOT` and parentheses. Candidate generation\n  therefore runs one strict multi-term query, then up to **5 separate single-concept FTS queries**\n  (unioned and deduplicated in the engine), with a query-bigram fallback only when no candidates\n  were found. Each concept query uses a phrase for short terms or CJK-bigram `AND` for long terms.\n  Final ranking is driven by **distinct concept coverage across the candidate text**, then exact\n  query substring bonus, user/assistant role boost and a small BM25 term. Pass 1 selects at most\n  **one best chunk per session** so top-k covers distinct sessions; pass 2 fills unused slots.\n\n### Model installation and fallback\n\nWithout a model file, recall works immediately using the built-in fallback tokenizer (CJK\nunigrams in exact streams, CJK bigrams in broad streams, alphanumeric/identifier runs plus\nEnglish normalization). `RecallResult.tokenizer` reports `mcut` or `fallback-cjk`.\n\nTo use full compatible `mcut` segmentation:\n\n```sh\nscripts/install-mcut-model.sh sm   # compact zh model (~1.4 MB model file); default\nscripts/install-mcut-model.sh lg   # larger zh model (~4.4 MB model file)\n```\n\nThe script downloads the upstream crate, verifies a pinned SHA-256 and installs to\n`~/.writ/models/`, where `LocalRecall` auto-discovers it on startup. Use `WRIT_MCUT_MODEL=/path/to/model.mcut`\nto override. Models load once per process into a reusable runtime protected by a mutex; model\nfiles and third-party provenance are documented in `NOTICE.md`.\n\nThe upstream Rust model header checksum uses `ihash`, which is not yet ported. Structural magic,\nversion, section lengths, sentinel groups, sorted non-BMP keys, char-id bounds and child-id bounds\nare all validated in Blood. For downloaded models the install script's SHA-256 check provides\ncryptographic integrity. Port ihash32 and re-enable header checksum comparison before accepting\nunverified third-party `.mcut` files.\n\n### Scope of this port\n\nImplemented: format v1 structural parsing, FusedTrie lookup, scalar PLC `Precise`/`Search`, basic\nmixed-script run routing, compound/CamelCase subwords, core `lexf` normalization/folding/stemming.\nNot yet ported: streaming 64-char block state machine parity for pathological >64-char pure-Han\nruns (the full-run scalar scorer handles them in one pass), user `.mdict` FST overlays, Full mode,\nThai TCC locks, SIMD kernels, and the full multi-language (DE/FR/RU/AR/etc.) stemming catalogs.\nThe Blood index also chunks by whole message (user/assistant capped at 16 KiB, tool at 8 KiB for\nindexing) rather than fixed token windows.\n\n## What gets indexed and freshness\n\nOnly `EVENT_MESSAGE` entries with non-empty text are indexed (user, assistant and tool; system\nprompts and reasoning are omitted). Queries exclude tool messages **by default**\n(`include_tools: false`); pass `include_tools: true` (or CLI `--tools`) to opt in. This filter is\nanother FTS `MATCH` constraint on a trailing marker token (`zzkeep`), so role filtering composes\ninside the FTS query alongside the content query. Every indexed doc also carries an FNV-hashed\n`cwd` marker token for composable project-scope filtering.\n`EVENT_INBOX` and job/meta records, plus `source == \"job\"` machine completion notices, are skipped\nso background envelopes and prompts are not double-counted or mislabeled as human prompts. Crucially, original `EVENT_MESSAGE` entries are indexed **regardless of\nlater compaction/shadow markers**: recall can recover details that are no longer in the active\nprojected context. Each hit returns `path` + event `seq` provenance, and `context` fetches nearby\nindexed messages under a character budget.\n\n`search` incrementally syncs a bounded batch (default 16 newest-changed sources) before querying\nand reports `indexed_sessions` / `pending_sessions`. Sync compares file size and mtime with\n`recall_sources`, removes deleted sources, and leaves JSONL files untouched. For large initial\nhistories, run `writ recall --sync` once or allow subsequent queries to continue filling the index.\n\n## Project scope (`scope: \"project\"`)\n\n`SessionConfig` now carries `cwd` (the effective launch cwd, including `run --cwd`), and\n`FileSession` persists it in the derived SQLite `sessions.cwd` column. That column is added with\nan explicit `PRAGMA table_info(sessions)` + `ALTER TABLE` migration on legacy databases, and an\nempty incoming cwd never overwrites a known one. Reopening a known session preserves its saved\nproject cwd rather than adopting a different shell cwd; legacy sessions get their first observed\ncwd recorded by `FileSession` on resume/append (startup lookup itself stays read-only so opening a large session does not re-decode or rewrite metadata synchronously).\n\nCode Mode passes the host `cwd` into `CodeModeConfig.cwd`, so\n`recall.search({ query, scope: \"project\" })` automatically scopes to the current workspace. CLI\nequivalents are `writ recall --project \"<query>\"` or `--cwd <dir>`. Exact project-cwd hits receive\na large rank bonus; legacy sessions whose cwd is not yet recorded (`zzcwdunknown`) are included as\na lower-ranked fallback so older histories do not suddenly disappear. `scope: \"current\"` continues\nto mean the single current session, whereas `scope: \"project\"` spans sessions from the same cwd.\n\n## Local recall evaluation\n\n`scripts/recall_eval.py` evaluates a private JSON question file without adding session-specific\ndata to the repo (`plugins/recall/eval.example.json` documents the format). It reports session-level\n`recall@k`, MRR, optional exact-seq recall, per-process wall latency (mean/p50/p95) and miss snippets:\n\n```sh\nscripts/recall_eval.py --binary ./writ --eval ~/.writ/recall-eval.json --k 5\n```\n\nFor this repository's local history, a 24-query paraphrase set derived from real past prompts is\nkept privately at `~/.writ/recall-eval.json` (outside git). On this corpus (17 sessions, ~15.5 MiB\nJSONL, `mcut_zh.mcut`):\n\n- Initial \"all query tokens must match one chunk via AND\" strategy: **recall@5 33.3%, MRR 0.3125**.\n- Keyword-term union + concept-coverage scoring + one-chunk-per-session first pass: **recall@5 100%\n  (24/24), MRR 0.9167**, fresh-process CLI latency in the measured run mean ~450 ms (p50 ~407 ms, p95 ~424 ms, including\n  process/model startup on every query). Warm Code Mode calls avoid repeated process/model startup.\n\nThis is a small, developer-curated regression set—not a claim of universal accuracy—but it caught\nthree real issues immediately: unsupported FTS `OR`, whole-question AND over-constraint, and\nmulti-chunk sessions crowding other sessions out of top-k.\n\n## Privacy and safety\n\n- All exposed recall operations are read-only and never call `SessionControl.resume`; they cannot\n  silently switch the active conversation.\n- Code Mode's preloaded bridge is disabled by `WRIT_RECALL=0`. When `WRIT_CODEMODE_ALLOW` is set to a\n  non-empty allowlist, `recall` must be included in that allowlist for preloaded recall to work.\n- Cross-session text can contain sensitive content from other projects. Prefer `session_id`,\n  `scope`, `exclude_current` and `limit`, and keep result/context character budgets bounded.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "kaid/writ/tui"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

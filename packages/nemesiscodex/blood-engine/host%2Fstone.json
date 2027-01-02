@@ -1,0 +1,59 @@
+{
+  "key": "nemesiscodex/blood-engine/host/stone",
+  "owner": "nemesiscodex",
+  "repo": "blood-engine",
+  "path": "host/stone",
+  "repo_id": 1513085478,
+  "first_party": false,
+  "name": "stone",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": "stone.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "engine",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "gpu",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "A small, deterministic game engine in Blood for fast, verifiable iteration.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "7dc3ed60edc78543ebc024684dabc0b6ebe7391a",
+  "latest_commit": 1798867016,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "host/stone/README.md",
+  "readme": "# One Stone\n\nNine copies of one 44-triangle stone form a windbreak around a 1.8 metre\npost. Look through the gap between the two tall stones. Turn off rotation\nand the gap disappears. Dust stays on surfaces facing the sky.\n\n## Run from the repository root\n\nUse the [native host prerequisites](../README.md#build-and-run). The build\nchecks the example in a temporary Blood workspace under `host/target/stone`.\nThis lets it use both packages without adding SDL to the core workspace.\n\n```sh\nsh host/stone/build.sh\nhost/target/stone/stone finished\n```\n\nEscape closes the window. Replace `finished` with another view. The camera\nmoves through a quarter circle except while the row unfolds. For a still,\nuse the fixed opening camera.\n\n```sh\nhost/target/stone/stone copies --offscreen host/target/stone/copies.ppm\nhost/target/stone/stone --check\n```\n\n| View | What to inspect |\n| --- | --- |\n| `finished` | The crescent, half-buried ends, dust and projected shadows on flat sand |\n| `copies` | A different tint per copy and an arrow toward its thin end |\n| `same` | Identical positions and scales with rotation removed |\n| `unpacked` | Two seconds to stand the originals in a row, a pause, then two seconds to return. The still shows the row. |\n| `exploded` | Radial separation with each rotation and scale intact. The lens widens to fit the ends. |\n\n`--check` reads back all views, checks gaps in the row and compares the\nrepacked frame byte for byte with the original. A calibration slab checks\ntexture pitch, normal detail and surface masks without adding textures to\nthe illustration. [The host check](../check) also compares fresh processes.\n\n## Place a copy\n\n```text\nmesh vertices ──► local bounds ──► world sphere for each copy\nPiece[] ──► assembly_transforms ──► Instance[] ──► patch_instances\nCollider[] ──► CollisionSet ──► movement and support\n```\n\nUse [engine](../../engine/assembly.blood) alone to bake vertices or cull a\nscene. Add [gpu](../gpu/gpu.blood) for instancing. These examples use\n`?` in functions that propagate `engine.AssemblyError`.\n\n```blood\nlet pieces = [\n    engine.Piece { position: [0.0,-0.2,0.0] },\n    engine.Piece { position: [1.0,0.0,0.0], scale: [2.0,1.0,0.5],\n                   rotation: [0.0,1.0,0.0,1.0] }\n]\nlet rows: [[f32;12];2] = [[0.0;12];2]\nengine.assembly_transforms(pieces,engine.Explode {},mut rows)?\nlet first = gpu.Instance { mesh: 0, transform: rows[0] }\n```\n\nPositions are metres. Lower the vertical coordinate to bury a piece.\nScale acts on local axes before the normalized XYZW quaternion. Row\n`k` maps a local point to `dot(row.xyz, point) + row.w`. For an expanded\ntriangle list, see [the point and normal calculation](../instances/list.blood).\nFor a shader, use `vec4(position,1) * m` and normalize\n`instance_normal(m,normal)` from [instance.glsl](../gpu/instance.glsl).\nFor `mirrored: true`, X reflects. Pair that transform with a second index\nrange from [gpu.flip_winding](../gpu/geometry.blood) and negate the cofactor\nnormal before normalizing. The two ranges can share vertices.\n\nCompute `local_bounds_from_positions(vertices,16)` once for the standard\n16-float vertex layout. Pass the result to `piece_world_sphere` with the\nsame index, centroid and `Explode` settings as the draw. An explicit\n`Explode.anchor` overrides the centroid. Positive amounts expand offsets\nfrom that point, add a golden-angle horizontal offset of\n`amount * min_spread` metres and stagger the lift over five indices. The\nindexed offset separates coincident origins even away from the anchor.\nIt does not guarantee disjoint silhouettes. Set spread to zero for radial\nmotion alone. Set amount to zero to restore the original placements.\n\nKeep the source pieces and a reusable matrix buffer. On a change, refill\nthe buffer and patch only the affected instances. [The example](scene.blood)\nstores each copy number in `values[1]` for `ws_debug_copy_tint`. A game can\nuse the four values and `Piece.seed` as it chooses.\n\n## Keep collision separate\n\nAuthor boxes and upright cylinders in world metres. Validate the solids\nafter each edit. The visual debug view never moves these proxies.\n\n```blood\nlet c = engine.CollisionSet { up: .Y, solids: [\n    .Box { min: [-2.0,0.0,-0.5], max: [2.0,0.4,0.5] },\n    .Cylinder { base: [2.0,0.0,0.0], radius: 0.5, height: 1.2 }\n] }\nengine.validate_colliders(c.solids)?\nlet floor = c.support_height(-0.2,0.2,-0.2,0.2,0.2,0.25)\n```\n\nThis returns `.Some(0.4)`. The horizontal axes are X/Z for Y up and X/Y\nfor Z up. `overlaps_box` requires interior overlap. `resolve_cylinder`\npushes feet sideways in author order for up to four passes. It handles\npenetration at a single position. A controller still owns travel between\npositions, gravity, step choice and recovery from tight traps.\n\n## Shade in world space\n\nCompile with [compile.sh](../gpu/compile.sh) and include\n[world_surface.glsl](../gpu/world_surface.glsl). Pass the interpolated\nworld position in metres and a nonzero world normal before projection.\n\n```glsl\nvec3 weights = ws_triplanar_weights(normal, 4.0);\nvec4 base = ws_triplanar_sample(albedo, 0.0, world, weights, 2.0);\nvec3 litNormal = ws_triplanar_normal(relief, 0.0, world, normal, weights, 2.0, 0.6);\nWsMaskParams p = WsMaskParams(vec4(0.2,0.8,3,1), vec4(0.6,0.9,4,1),\n                              vec4(0,0.5,0,1), vec4(2,0.25,4,0));\nWsMasks m = ws_surface_masks(world, normal, vec3(0,1,0), base.r, p);\n```\n\nThe samplers are repeating 2D arrays. Two tiles per metre keep half-metre\ndetail under any scale. Relief uses RG tangent normals. Use the geometric\nnormal for coverage and the perturbed normal for lighting. For Z up pass\n`vec3(0,0,1)`. Slopes are dot products with up, so 1 is level facing sky.\nThe four parameter rows hold moss slope limits and upper height fade,\nsnow slope limits and lower height fade, water level and band with slope\nbias and strength, then tiling, breakup, sharpness and debug mix. Callers\napply tiling, sharpness and debug mix. A breakup sample of 0.5 is neutral.\nWetness suppresses snow and snow suppresses moss. A zero snow fade or wet\nstrength disables that mask. A zero moss fade removes its height cap.\n[The illustration](stone.frag) uses the moss channel for sand dust.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "key": "blackfyre/bloodbinder/packages/highlight",
+  "owner": "blackfyre",
+  "repo": "bloodbinder",
+  "path": "packages/highlight",
+  "repo_id": 1519547826,
+  "first_party": false,
+  "name": "highlight",
+  "version": "0.0.0",
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    },
+    {
+      "name": "xml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "A static site generator written in Blood, batteries included and extensible. Makes a complete website from a folder of Markdown with one command.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "e74f636f37de015f622b5b77541e8242c0320e92",
+  "latest_commit": 1798835210,
+  "versions": [
+    "v0.3.0",
+    "v0.2.0",
+    "v0.1.2",
+    "v0.1.1",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/highlight/README.md",
+  "readme": "# highlight\n\nSyntax highlighting for Blood programs: a text in any language becomes lines of tokens, or HTML with CSS for the light and the dark scheme. Languages\ncome from grammar files in the XML format of [Chroma](https://github.com/alecthomas/chroma). It is made for\n[Bloodbinder](../../README.md), and works without it.\n\n- **It takes text and gives text.** It reads no files and needs no access to files, network or environment (`caps: []`). The page needs no script.\n- **The text is never lost.** All tokens joined are the source. If a grammar reaches a limit or would change the text, the result is\n  plain text with a warning. If a rule only stands still, the warning comes with the tokens.\n- **Each line is an element of its own**, whether the language is known or not.\n- **Pale colours are refused:** a theme needs a contrast of at least 4.5 to 1 for each of its colours, in both schemes.\n\n## State\n\nThe package comes with the tags of Bloodbinder, the first of which is `v0.1.0`. Its own version is still 0.0.0: names can change. To use it, name a commit, as the\nexample does, or write `tag: \"v0.1.0\"` in place of `rev`. Tested with\nBlood 0.0.30 on Linux x86-64. Blood's own packages always have the version of the compiler, so another Blood version may refuse this package.\n\n## Example\n\nThree files. A manifest that takes the package from this repository through Git, at a commit:\n\n```blood file=package.blood\nPackage {\n    name: \"notes\"\n    version: \"0.1.0\"\n    entry: \"notes.main\"\n    deps: [\n        Dep {\n            name: \"highlight\"\n            source: .Git {\n                url: \"https://github.com/blackfyre/bloodbinder.git\"\n                rev: \"f0f3f6c12f78e951ce5a0b21517cbc3a66c4ef7e\"\n                path: \"packages/highlight\"\n            }\n            caps: []\n        }\n    ]\n}\n```\n\nA grammar for a small language of recipes, a theme, and a page. The grammar and the theme are in the program here; they can just as well be read from files.\n\n```blood file=src/main.blood\nnamespace notes\n\nconst GRAMMAR: str = r##\"<lexer>\n  <config>\n    <name>Recipe</name>\n    <alias>recipe</alias>\n  </config>\n  <rules>\n    <state name=\"root\">\n      <rule pattern=\"#[^\\n]*\"><token type=\"CommentSingle\"/></rule>\n      <rule pattern=\"\\d+( ?(g|ml|min))?\\b\"><token type=\"LiteralNumber\"/></rule>\n      <rule words=\"mix bake rest\" suffix=\"\\b\"><token type=\"Keyword\"/></rule>\n      <rule pattern=\"\\w+|\\s+|.\"><token type=\"Text\"/></rule>\n    </state>\n  </rules>\n</lexer>\"##\n\nconst THEME: str = \"# class    light    dark\nbackground #ffffff  #16181d\ntext       #1f2328  #e6e6e6\ncomment    #59636e  #9aa4b2\nkeyword    #a0111f  #ff8a80\nnumber     #0550ae  #79c0ff\n\"\n\nconst RECIPE: str = \"# Bread & butter\nmix 500 g flour\nbake 40 min\n\"\n\npub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {\n    let library = highlight.Library.load([highlight.Source { file: \"recipe.xml\", text: GRAMMAR }])\n    for f in library.faults { std.sys.Stdio.eprintln(\"${f.file}:${f.line}: ${f.why}\") }\n    let theme = try { highlight.Theme.read(highlight.Source { file: \"theme.txt\", text: THEME })? } catch {\n        e => {\n            for f in e.faults { std.sys.Stdio.eprintln(\"${e.file}:${f.line}: ${f.why}\") }\n            return 1\n        }\n    }\n    let result = library.highlight(\"recipe\", RECIPE)\n    if result.warning is .Some(w) { std.sys.Stdio.eprintln(w.message()) }\n    std.sys.Stdio.write_out(\"<style>\\n${theme.css()}</style>\\n<pre class=\\\"code\\\"><code>${result.html()}</code></pre>\\n\")?\n    // The same as data: lines of tokens, each with its kind and its text.\n    for token in result.lines[1] { std.sys.Stdio.eprintln(\"${token.kind.name()} ${std.json.encode(token.text)}\") }\n    if library.faults.is_empty() { 0 } else { 1 }\n}\n```\n\n`blood pkg lock`, then `blood run`, prints this page:\n\n```html file=page.html\n<style>\n.code { background-color: #ffffff }\n.code { color: #1f2328 }\n.code .tok-comment { color: #59636e }\n.code .tok-keyword { color: #a0111f }\n.code .tok-number { color: #0550ae }\n@media screen and (prefers-color-scheme: dark) {\n.code { background-color: #16181d }\n.code { color: #e6e6e6 }\n.code .tok-comment { color: #9aa4b2 }\n.code .tok-keyword { color: #ff8a80 }\n.code .tok-number { color: #79c0ff }\n}\n</style>\n<pre class=\"code\"><code><span class=\"line\"><span class=\"tok-comment\"># Bread &amp; butter</span>\n</span><span class=\"line\"><span class=\"tok-keyword\">mix</span> <span class=\"tok-number\">500 g</span> flour\n</span><span class=\"line\"><span class=\"tok-keyword\">bake</span> <span class=\"tok-number\">40 min</span>\n</span></code></pre>\n```\n\nand, on standard error, the tokens of the second line:\n\n```text file=tokens.txt\nKeyword \"mix\"\nText \" \"\nLiteralNumber \"500 g\"\nText \" flour\\n\"\n```\n\n`tools/check.sh example` builds these files as a package of its own, and compares both outputs with this page. It takes the highlighter through Git, but from\na commit that it makes of the present files, so address and commit of the manifest are replaced. `./dev sh tools/example.sh --as-written` builds the\nexample with the address and the commit above. Run it when the example or the interface changes, and name a newer commit if it fails.\n\n## What there is\n\n| | |\n|---|---|\n| `Library.load(sources)` | Loads grammar files together, because one can use another. A later one replaces an earlier one with the same name. `faults` names file, line and reason for each that cannot be used |\n| `Library.open(shelf, sources)`, `listing(source)` | For a program with many grammars: `listing` gives what a grammar is called and uses, and `open` takes such a list and reads a grammar of it only when a text needs it. The grammars in `sources` are loaded at once |\n| `library.load_and_highlight(language, text)` | Like `highlight`, for a library that was made with `open` |\n| `library.highlight(language, text)` | Gives `lines` of tokens and a `warning`, or none. `language` is a grammar's name or alias, in capitals or not, or the end of a file name, such as `yml`; empty or `text`, in capitals or not, means plain text |\n| `library.find(name)`, `library.languages()` | The name of the grammar for a language, if there is one, and the names of all grammars |\n| `library.known()` | For each grammar its `file`, `name` and `aliases` |\n| `result.html()` | The lines as HTML, for the inside of `<pre class=\"code\"><code>` |\n| `token.kind.name()`, `token.kind.class()` | Chroma's name of the kind, such as `LiteralNumber`, and the class in HTML and themes, such as `number` |\n| `Theme.read(source)` | Reads and checks a theme, or fails with everything that is wrong with it |\n| `theme.css()` | The style sheet for both schemes |\n\n**Grammars** are not part of this package. [packages/grammars](../grammars/README.md) has 241, with their licences. A program that passes them on has to\npass on their notices.\n\n**A theme** is a text with a line for each class: its name, its colour in the light scheme and in the dark one, as `#rrggbb`. A line that starts with `#` is\na remark. `background` and `text` are needed. `marked` is the background of lines that a page marks with an element of the class `marked`; without a line they\nhave no background of their own. Every colour is checked against both backgrounds. The others are `comment`, `keyword`, `string`, `number`, `type`, `function`, `property`, `variable`, `operator`,\n`inserted` and `deleted`; without a line they look like `text`.\n\n**Limits.** Highlighting one text stops at a limit of steps, of nesting and of work in one regular expression; there is no limit in seconds. What differs\nfrom Chroma is in [packages/grammars](../grammars/README.md#what-differs-from-chroma).\n\n## Licence\n\n[MIT](../../LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "blackfyre/bloodbinder/tools/chroma",
+    "blackfyre/bloodbinder"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

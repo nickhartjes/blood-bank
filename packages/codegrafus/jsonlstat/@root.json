@@ -1,0 +1,50 @@
+{
+  "key": "codegrafus/jsonlstat",
+  "owner": "CodeGrafus",
+  "repo": "jsonlstat",
+  "path": "",
+  "repo_id": 1520527922,
+  "first_party": false,
+  "name": "jsonlstat",
+  "version": "0.1.0",
+  "toolchain": "0.0.30",
+  "caps": [
+    "Fs",
+    "Stdio",
+    "Env"
+  ],
+  "entry": "jsonlstat.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Fast, zero-DOM, bounded-memory NDJSON/JSONL validator, profiler, and schema summarizer written in pure Blood.",
+  "topics": [
+    "blood",
+    "blood-lang",
+    "cli",
+    "jsonl",
+    "ndjson",
+    "schema",
+    "streaming",
+    "validator"
+  ],
+  "default_branch": "main",
+  "latest_sha": "1d64e661fff0168876a92dddaf5134a2984b8cda",
+  "latest_commit": 1798808635,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# jsonlstat\n\nA fast, zero-DOM, bounded-memory NDJSON / JSONL validator, record-type profiler, and top-level schema summarizer written in pure [Blood](https://github.com/anomalyco/blood) (`std` only, zero external Blood packages).\n\n- **Tiny single binary:** ~306 KB (`jsonlstat.exe` on Windows x86-64)\n- **Zero DOM allocation:** iterative, non-recursive line-by-line / chunk-by-chunk scanner\n- **Bounded memory:** ~3.4 MiB peak working set on Windows (~1.9 MiB RSS on Linux) for 1M-record files at the default 1 MiB `--max-line-bytes` limit; peak memory scales with `--max-line-bytes`, and wide schemas (> 8,192 distinct keys or 1 MiB key data) spill to sorted temporary runs\n- **Deterministic output:** compact JSON with ASCII-sorted keys and type lists, safe for CI diffing and piping\n\n---\n\n## Quick Start\n\n### Option 1: Download Prebuilt Binary (Windows x86-64)\n\nDownload `jsonlstat-v0.1.0-windows-x86_64.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/CodeGrafus/jsonlstat/releases), verify the archive checksum (`sha256sum -c SHA256SUMS.txt` or `Get-FileHash`), and extract `jsonlstat.exe`.\n\n> **Windows runtime note:** `jsonlstat.exe` dynamically links standard Windows system/UCRT DLLs and `VCRUNTIME140.dll` (Microsoft Visual C++ Redistributable).\n\n### Option 2: Build from Source\n\nRequires **Blood 0.0.30** (pre-alpha toolchain) and a C/LLVM toolchain for native builds. On x86-64 CPUs without AVX2, set `BLOOD_CPU=x86-64`.\n\n```bash\ngit clone https://github.com/CodeGrafus/jsonlstat.git\ncd jsonlstat\nblood test\nblood check\nblood lint\nblood build jsonlstat.main -o jsonlstat.exe\n```\n\n*(On Linux/macOS, omit `.exe`.)*\n\n---\n\n## Usage\n\n```text\nUsage: jsonlstat validate [--max-line-bytes N] [--strict-objects] [file]\n       jsonlstat stats|schema [--max-line-bytes N] [file]\n       jsonlstat -h|--help|-V|--version\nReads stdin without a file. Default line limit: 1048576 bytes.\n```\n\n### 1. `validate` — NDJSON / JSONL Validation\n\nSilent on success (`exit 0`). Reports exact 1-based line number on `stderr` (`exit 1`) with `0` bytes written to `stdout`.\n\n```bash\njsonlstat validate data.jsonl\njsonlstat validate --strict-objects --max-line-bytes 2097152 data.jsonl\n```\n\n### 2. `stats` — Streaming Record & Type Histogram\n\n```bash\nprintf '{\"a\":1}\\n\\n[1,2]\\n\"hi\"\\n42\\ntrue\\nnull\\n' | jsonlstat stats\n```\n\n```json\n{\"records\":6,\"blank_lines\":1,\"bytes\":33,\"max_line_bytes\":7,\"types\":{\"array\":1,\"boolean\":1,\"null\":1,\"number\":1,\"object\":1,\"string\":1}}\n```\n\n### 3. `schema` — Top-Level Object Field Presence & Types\n\n- Top-level keys and type arrays are sorted lexicographically (ASCII byte order).\n- Duplicate keys in the same JSON object follow `jq`/`jaq` last-key-wins semantics (including Unicode-escaped keys such as `\"\\u0061\"` vs `\"a\"`).\n- Numbers without `.`, `e`, or `E` are classified as `integer`; numbers with `.`, `e`, or `E` are classified as `float`.\n\n```bash\nprintf '{\"b\":1,\"a\":1.5}\\n{\"a\":2,\"a\":\"x\"}\\n[9]\\n' | jsonlstat schema\n```\n\n```json\n{\"records\":3,\"object_records\":2,\"fields\":{\"a\":{\"count\":2,\"types\":[\"float\",\"string\"]},\"b\":{\"count\":1,\"types\":[\"integer\"]}}}\n```\n\n---\n\n## Semantics & Exit Codes\n\n| Exit Code | Meaning |\n|---:|---|\n| `0` | Success / all lines valid |\n| `1` | Input validation error (malformed JSON, invalid UTF-8, lone surrogate, unescaped control char, trailing tokens / multiple values on one line, line exceeding `--max-line-bytes`, or non-object line under `--strict-objects`) |\n| `2` | CLI usage error or file/stream I/O error |\n\n- **JSON grammar note:** Follows RFC 8259 with I-JSON (RFC 7493) strictness on strings — invalid UTF-8 and lone surrogate escapes (`\\uD800`–`\\uDFFF` without a valid pair) are rejected.\n- Blank / whitespace-only lines (` `, `\\t`, `\\r`) are skipped and counted in `blank_lines`.\n- CRLF (`\\r\\n`) is handled transparently; a single `\\r` immediately before `\\n` is excluded from `max_line_bytes` payload length.\n- Empty input (`0` bytes) is valid (`records: 0`, `exit 0`).\n- **Stream discipline:** On validation errors (`exit 1`) and CLI/startup errors (`exit 2`), `stdout` remains empty (`0` bytes). If a write/pipe error occurs mid-stream while flushing a large chunked `schema` output, partial output may already have been written before `exit 2`.\n\n---\n\n## Benchmarks & Verification\n\nMeasured on Windows 11 x86-64 (non-AVX2 CPU, `BLOOD_CPU=x86-64`) with `hyperfine 2.0.0 --shell=none --warmup 2 --runs 5` against `jaq 3.3.0` on an **18.96 MiB (250,000-record)** NDJSON fixture:\n\n| Command | Mean Wall Time | Throughput | Peak Working Set |\n|---|---:|---:|---:|\n| **`jsonlstat validate`** | **78.2 ms** | **~242 MiB/s** | — |\n| **`jsonlstat stats`** | **78.2 ms** | **~242 MiB/s** | **3.41 MiB** |\n| **`jsonlstat schema`** | **198.3 ms** | **~96 MiB/s** | **3.41 MiB** |\n| `jaq -c empty` (`jaq 3.3.0`) | 843.2 ms | ~22.5 MiB/s | — |\n\n*(Note: `jaq` is a general-purpose jq query engine rather than a specialized NDJSON scanner; the comparison is shown as a practical CLI baseline.)*\n\nAdditional stress & correctness verification:\n- **Unit & property tests:** 22/22 tests passing (`blood test`), including 4 `std.Tape` shrinking property tests (200 seeded cases) and a `@budget(max_heap_allocs: 0)` hot-path allocation check on `.Stats` (`0` heap allocations, `0` buffer copies post-warmup).\n- **Large-file & wide-schema memory:** 83 MiB (1,048,576 records) peaked at **3.38 MiB** working set on Windows (~1.9 MiB RSS on Linux); 40,001 distinct schema fields peaked at **4.63 MiB** on Windows (400,000 distinct keys peaked at **3.1 MiB** RSS on Linux) via external sorted run merging.\n- **Adversarial & differential checks:** Verified against invalid UTF-8 (`0xFF`, overlong `0xC0 0xAF`), lone surrogates (`\\uD800`, `\\uDC00`), valid surrogate pairs (`\\uD83D\\uDE00`), unescaped control bytes (`0x00`, `\\t`, `0x1F`), malformed numbers (`01`, `-01`, `+1`, `.5`, `1.`, `1e`), trailing commas, `NaN`, multiple JSON values on one line, Unicode-escaped duplicate keys (`{\"a\":1,\"\\u0061\":\"x\"}`), exact `--max-line-bytes` boundaries, deep nesting (verified up to 500,000 levels iteratively), and differential testing against `jaq 3.3.0`, Python `json`, and JSONTestSuite.\n- **Acceptance vectors:** See [acceptance.json](acceptance.json) (`expected_stdout` values are compared with trailing `\\n` trimmed).\n\n---\n\n## Scope & Known Limitations (`v0.1.0`)\n\n- `schema` summarizes **top-level** object keys only (nested recursive JSON Schema generation is not included in `v0.1.0`).\n- Prebuilt release binaries are currently provided for **Windows x86-64** (`jsonlstat.exe`, linking Windows system/UCRT DLLs and `VCRUNTIME140.dll`). Source builds work on Linux and Windows with Blood `0.0.30`.\n- If `jsonlstat schema` is terminated abruptly by a signal (`SIGINT`/`SIGTERM`/`SIGPIPE`) while spilling wide schemas to disk, temporary `.jsonlstat.blood-tmp-*` files may remain in the temp/output directory.\n\n---\n\n## License\n\nMIT License — see [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

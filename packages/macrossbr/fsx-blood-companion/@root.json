@@ -1,0 +1,59 @@
+{
+  "key": "macrossbr/fsx-blood-companion",
+  "owner": "MACROSSBR",
+  "repo": "fsx-blood-companion",
+  "path": "",
+  "repo_id": 1520574009,
+  "first_party": false,
+  "name": "fsx_blood_companion",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "fsx_blood_companion.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "verify",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "toml",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Out-of-tree Blood 0.0.30 companion for FSX Core v1.2.0: modular catalog compiler, fsx/1 conformance harness, formal domain model checks, deterministic asset manifest (Bloodshot/Retina), and Bloodstat audit mapper.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "8fe4bffa180f2295872e2b2e60ef901fdfef6d86",
+  "latest_commit": 1798810723,
+  "versions": [],
+  "license": null,
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# fsx-blood-companion\n\nOut-of-tree companion toolchain and formal verification suite for **[FSX Framework (`fsx-core` v1.2.0)](https://github.com/fsx-framework/fsx-core)** written in **[Blood `0.0.30`](https://github.com/anomalyco/blood)**.\n\n> **Scope & Trust Boundary:** This repository **never** modifies `fsx-core` and adds **zero** Blood dependencies to the Rust runtime/build. All tools operate around the authoritative `fsx-server` binary via its public TOML configuration, `schemas/wire`, and `fsx/1` mTLS wire protocol.\n>\n> Blood is pre-alpha (`0.0.30`). See [`ECOSYSTEM.md`](ECOSYSTEM.md) for the Anomaly & community Blood ecosystem map and fallback policy.\n\n## Modules\n\n| Module | File | Purpose |\n| :--- | :--- | :--- |\n| **Catalog Compiler & Validator** | [`catalog.blood`](catalog.blood) | Compiles modular TOML fragments (`base.toml` + `items/`, `stashes/`, `shops/`, `groups/`) into a deterministic `fsx.toml` with SHA-256 digest; validates v1.2.0 IDs, labels, `stack_limit`, `unique`, `starter.money > 0`, cross-references, canonical metadata (`<= 1024` bytes, depth `<= 2`, no floats/negatives/nulls), and the 1 MiB `MAX_CONFIG_BYTES` budget. |\n| **Wire `fsx/1` Codec & Harness** | [`wire.blood`](wire.blood) | Strict 4-byte BE length-prefixed JSON codec mirroring `crates/fsx-protocol/src/{frame,json}.rs` and `crates/fsx-types`; executes [`vectors/fsx1_vectors.json`](vectors/fsx1_vectors.json) (50 vectors: valid frames, invalid frames, typed values). |\n| **Formal Domain Verification** | [`verify_domain.blood`](verify_domain.blood) | Exhaustive BFS model checking (`verify.spec`, `Spec.explore`) and property-based testing (`verify.property`) of `fsx-domain` invariants: double-entry economy conservation, `clearing_floor`, `operationId` replay idempotency, inventory fungible/unique conservation, mass limits, and wire decimal round-trips. |\n| **Asset Manifest & Ecosystem Kit** | [`assets_kit.blood`](assets_kit.blood) | Validates deterministic `assets-manifest.json` coverage against `fsx.toml` (supporting [`anomalyco/bloodshot`](docs/recipes/bloodshot_item_icons.md) and [`BenGFly/retina`](retina/item_icon_spec.json)); maps `fsx/1` `audit` events to [`ogentoai/bloodstat`](https://github.com/ogentoai/bloodstat) / PostHog JSON; pure-Blood CLI summary inspector. |\n| **AI Agent Contract** | [`agent-kit/fsx-agent-contract.json`](agent-kit/fsx-agent-contract.json) | Machine-readable contract summarizing FSX v1.2.0 config limits, canonical metadata rules, `fsx/1` framing limits, and durable receipt grants. |\n\n## Verified Results (Windows x86-64, Blood `0.0.30`, `fsx-core` `v1.2.0`)\n\n- `blood check --all-errors`: **ok**\n- `blood test`: **17/17 passed** (unit tests, 50/50 wire conformance vectors, BFS economy model check, BFS inventory model check, PBT suites, manifest & audit mapper tests)\n- `blood build fsx_blood_companion.main -o fsx_blood_companion.exe`: **ok** (native Windows binary)\n- **520-item modular catalog E2E:**\n  - Two compilations produced identical SHA-256: `276fe685d5ffc9ba868afa5102137222174a2ebe0e02a3743c8e6bfe99db07a9` (`39,955` bytes, `3%` of the 1 MiB cap)\n  - `fsx-server.exe init` + `provision` + `check` (v1.2.0): **exit 0** (`\"ok\":true`, `\"schema\":17`)\n- **Live `fsx/1` mTLS E2E (`tests/e2e_mtls_bridge.mjs`):**\n  - TLS 1.3 mutual authentication (`ALPN=fsx/1`) against live `fsx-server.exe serve` v1.2.0\n  - `hello` frame generated/framed by `fsx_blood_companion.exe`; `welcome` and `pong` frames strictly validated by `fsx_blood_companion.exe`:\n    - `E2E_WELCOME ok epoch=2e71cdcf3e27ea000960d384ff11945a linkId=a7f2d3948197e99a50c307307ed47222`\n    - `E2E_PONG ok nonce=blood-e2e-1 alpn=fsx/1`\n  - *Note:* Blood's `pkg/tls` is pre-alpha/experimental, so the thin Node.js bridge handles TLS 1.3 mTLS transport while Blood performs frame generation and strict validation.\n\n## Quick Start\n\n```sh\nblood check\nblood test\nblood build fsx_blood_companion.main -o fsx_blood_companion\n\n./fsx_blood_companion wire check-vectors vectors/fsx1_vectors.json\n./fsx_blood_companion catalog compile ./my-catalog ./out/fsx.toml\n./fsx_blood_companion assets check ./out/fsx.toml ./assets-manifest.json\n./fsx_blood_companion audit to-bloodstat '{\"kind\":\"audit\",\"category\":\"money\",\"operation\":\"transfer\",\"resource\":\"bank_ui\",\"world\":\"demo\",\"seq\":\"1\"}'\n```\n\n## License\n\nApache-2.0 — see [`LICENSE`](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 65,
+  "missing": [
+    "license",
+    "claim"
+  ]
+}

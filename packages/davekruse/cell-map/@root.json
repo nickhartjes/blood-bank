@@ -1,0 +1,74 @@
+{
+  "key": "davekruse/cell-map",
+  "owner": "davekruse",
+  "repo": "cell-map",
+  "path": "",
+  "repo_id": 1521246657,
+  "first_party": false,
+  "name": "cell_map",
+  "version": "0.2.0",
+  "toolchain": "0.0.30",
+  "caps": null,
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "sql",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "sql.sqlite",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "AI friendly ORM for Blood",
+  "topics": [
+    "blood-lang",
+    "orm",
+    "orm-framework",
+    "orm-library"
+  ],
+  "default_branch": "master",
+  "latest_sha": "4ec11b047bef58a824e4dc72e6172f9251c2ee95",
+  "latest_commit": 1798873799,
+  "versions": [
+    "v0.2.0",
+    "v0.1.1"
+  ],
+  "license": "MIT",
+  "stars": 1,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "## cell_map is an ORM for Blood inspired by ActiveRecord conventions. \n\nQueries are chainable, and comparing a column with a value of the wrong type is a compile error.\ncell_map builds on Blood's official `sql` package, which provides the connections, inserts and\ntransactions.\n\n**Status:** early. Querying, creating, saving and deleting records work and are tested on SQLite.\nValidations and associations are planned; see [roadmap.md](roadmap.md).\n\n### Install\n\nYou need Blood 0.0.30. Add `sql` and `cell_map` to `package.blood`:\n\n```blood\nPackage {\n    name: \"app\"\n    deps: [\n        Dep { name: \"sql\", source: .Blood, caps: [.Clock] }\n        Dep { name: \"cell_map\", source: .Git { url: \"https://github.com/davekruse/cell-map.git\", tag: \"v0.2.0\" }, caps: [.Clock] }\n    ]\n    test_deps: [Dep { name: \"sql.sqlite\", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }]\n    grants: [\n        Grant { via: [\"sql.sqlite\", \"bsqlite\"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }\n    ]\n}\n```\n\nThen run `blood pkg lock`. The `sql.sqlite` lines are for SQLite. Here only tests use it; if your\nprogram does too, move its `Dep` from `test_deps` to `deps`.\n\n### Use\n\nDefine a model and query it:\n\n```blood\n@derive(sql.Table, sql.Params, Eq, Show)\n@sql.Table(name: \"users\")\npub struct User {\n    pub id: i64,\n    pub name: str,\n    pub age: i64,\n}\n\npub fn oldest_adults() -> Vec<User> needs { sql.Db } fails { sql.Error } {\n    cell_map.all<User>()\n        .filter(cell_map.ge(User.c().age, 18))\n        .order(sql.desc(User.c().age))\n        .limit(5)\n        .to_vec()?\n}\n```\n\nTo create records, put the new values in a struct without the generated `id`, and link it to the model:\n\n```blood\n@derive(sql.Row, sql.Params)\npub struct NewUser {\n    pub name: str,\n    pub age: i64,\n}\n\nimpl cell_map.New<User> for NewUser {}\n\npub fn add_then_rename() -> User needs { sql.Db } fails { sql.Error, NotFound } {\n    let user = cell_map.create(NewUser { name: \"Ada\", age: 36 })?\n    user.name = \"Ada Lovelace\"\n    cell_map.save(user)?\n    user\n}\n```\n\n`save` writes every column, so it can overwrite a change made elsewhere.\n\nRun it inside a `provide` block that supplies a database. A program can open a file with\n`sql.sqlite.Open`; [AGENTS.md](AGENTS.md) shows a complete `main`. These tests use in-memory SQLite:\n\n```blood\ntest \"finds the oldest adults\" {\n    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {\n        sql.exec_script(User.create_table_sql(.Sqlite))?\n        let _ = User.insert(User { id: 1, name: \"Ada\", age: 36 })?\n        let _ = User.insert(User { id: 2, name: \"Tim\", age: 9 })?\n        let adults = oldest_adults()?\n        assert adults.len() == 1\n        assert adults[0].name == \"Ada\"\n    }\n}\n\ntest \"adds and renames a user\" {\n    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {\n        sql.exec_script(User.create_table_sql(.Sqlite))?\n        let user = add_then_rename()?\n        assert cell_map.reload(user)?.name == \"Ada Lovelace\"\n    }\n}\n```\n\n| To | Use |\n|---|---|\n| Build a query | `all`, `filter`, `order`, `limit`, `offset` |\n| Compare values | `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `like`, `in_list`, `is_null`, `is_not_null` |\n| Get rows | `to_vec` |\n| Get one row, or `.None` | `first`, `find_by` |\n| Get one row, or fail with `NotFound` | `first_or_fail`, `find_by_or_fail` |\n| Count or check for rows | `count`, `exists` |\n| Insert a record and get it back with its `id` | `create` |\n| Write every column of a record | `save` |\n| Read a record again | `reload` |\n| Delete a record | `delete` |\n| See the SQL without running it | `build` |\n\n`save`, `reload` and `delete` fail with `NotFound` when the row is gone.\nSeveral `filter` calls combine with `AND`. Run `blood show --docs cell_map.Rel.first` to see the docs and\nan example for any item. [AGENTS.md](AGENTS.md) covers common mistakes and compile errors.\n\n### Develop\n\nRun `sh test.sh` for the full test suite, then `blood check` and `blood lint`.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

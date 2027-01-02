@@ -1,0 +1,57 @@
+{
+  "key": "danielsuh-dev/blood-slop-lint",
+  "owner": "danielsuh-dev",
+  "repo": "blood-slop-lint",
+  "path": "",
+  "repo_id": 1521304574,
+  "first_party": false,
+  "name": "slop_lint",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "slop_lint.main.main",
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "regex",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Catch AI design tells in UI source code with Blood. A detection-only port of no-slop-design’s Python linter with A–F grades, JSON output and strict CI checks.",
+  "topics": [
+    "agent-skills",
+    "ai-slop",
+    "blood",
+    "cli",
+    "code-quality",
+    "design-lint",
+    "linter",
+    "static-analysis",
+    "ui-design"
+  ],
+  "default_branch": "main",
+  "latest_sha": "f8493f399c85d1f0bd1dff98cc16e27ca81e03c2",
+  "latest_commit": 1798876041,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "![blood-slop-lint — Find AI design tells in UI code.](docs/banner.png)\n\n# I used Blood to catch AI slop.\n\n**Tab to “Save draft.” Can you tell it has focus?** The linter caught a missing outline on [line 10](examples/before.html#L10). I changed one CSS rule, pressed Tab again and reran the scan.\n\n![Chromium after pressing Tab. Before, the Save draft button has no focus indicator and one HIGH finding, grade D. After a manual edit, a blue ring surrounds the focused button. Zero findings, grade A.](docs/focus.png)\n\n`blood-slop-lint` is a [Blood](https://github.com/anomalyco/blood) port of [no-slop-design’s Python linter](https://github.com/agshinrajabov/no-slop-design/blob/ae2ecc20970ff982a7f2cc7b145d859e1df9ef21/scripts/slop_lint.py). It checks UI source for patterns worth reviewing. **It never edits files, renders the page or identifies who wrote it.**\n\nOn **6,780 public files**, both CLIs printed the same report. Median time on an Apple M5 was **1.50 s in Blood vs 28.86 s in Python** ([19.19× in this run](#how-fast-is-it)). On one tiny file the ratio was 6.18×.\n\n[Try it](#try-it-on-one-button) · [Agent skill](#use-it-as-an-agent-skill) · [CI](#use-json-in-ci) · [Benchmarks](bench/README.md) · [Troubleshooting](docs/guide.md#troubleshooting)\n\n## Try it on one button\n\nYou need Git, [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and a working Clang toolchain. [Install the tested compiler on Apple silicon](docs/guide.md#install-the-compiler-on-apple-silicon) if needed.\n\n```sh\ngit clone https://github.com/danielsuh-dev/blood-slop-lint.git\ncd blood-slop-lint\nblood build -o blood-slop-lint\n./blood-slop-lint examples/before.html\n```\n\nThe report points to the declaration that hides the browser’s default focus indicator.\n\n```text\n== HIGH (1)\n  [outline-none] examples/before.html:10\n      focus outline removed — must be replaced with focus-visible ring  (§9 Accessibility)\n      > button:focus { outline: none; }\n```\n\nOpen [before.html](examples/before.html) and [after.html](examples/after.html) locally in your browser and press **Tab** in each. The second file contains this manual change.\n\n```diff\n-  button:focus { outline: none; }\n+  button:focus-visible { outline: 3px solid #005dc4; outline-offset: 4px; }\n```\n\n```sh\n./blood-slop-lint examples/after.html --json --strict\n```\n\n```json\n{\n  \"grade\": \"A\",\n  \"weighted_per_kloc\": 0.0,\n  \"lines\": 13,\n  \"findings\": []\n}\n```\n\nCompare the full reports [before](examples/before.json) and [after](examples/after.json). Strict mode switches from exit 1 to 0. The browser check tells you whether the ring is actually visible.\n\n## Decide what to change\n\nFor your own project, pass a file or directory instead of the sample. Start with the changed files. A full directory scan also checks for repetition across the input.\n\n- **HIGH** can flag a removed outline, a color stop or generic marketing copy. Inspect the line and the rendered state.\n- **MED** can flag placeholder text or repeated three-column layouts. Check the surrounding content.\n- **LOW** includes widely spaced uppercase labels. Keep deliberate choices that fit your design.\n\nA rule contributes to the grade once per file. The grade depends on source length. Even an A can include a HIGH finding. [See the formula](docs/guide.md#how-grades-work) and [supported files](docs/guide.md#pick-the-input).\n\n### A finding you might keep\n\n```sh\n./blood-slop-lint examples/button.html\n```\n\n![Terminal output excerpt. The purple-gradient rule flags from-violet-500 on line 1, HIGH, grade D.](docs/demo.png)\n\nThe [three-line fixture](examples/button.html) contains a gradient stop with no stylesheet. Open it locally and you’ll see a plain button. The [full report](examples/output.txt) shows why a text match needs a second look.\n\n## Use it as an agent skill\n\nFrom the built checkout, install the executable and [skill instructions](SKILL.md) for Claude Code. The copy commands prompt before replacing an existing file.\n\n```sh\nmkdir -p ~/.local/bin ~/.claude/skills/blood-slop-lint\ncp -i blood-slop-lint ~/.local/bin/\ncp -i SKILL.md ~/.claude/skills/blood-slop-lint/\nexport PATH=\"$HOME/.local/bin:$PATH\"\nblood-slop-lint examples/after.html --strict\n```\n\nLaunch the agent from a shell with that PATH. Try this request in your project.\n\n> Run blood-slop-lint on the UI files I changed. Show each HIGH finding with the source line, explain what to check in the browser and wait for my decision before editing.\n\n## Use JSON in CI\n\n```sh\n./blood-slop-lint examples/before.html --json --strict\n```\n\nThis example deliberately exits **1** and still emits the [JSON report](examples/before.json). Replace the sample with your own paths. Use `--json` alone for reporting.\n\n| Exit | Meaning |\n|---|---|\n| 0 | Completed normally, or no HIGH in strict mode. Also used for `--help`. |\n| 1 | HIGH in strict mode or a scan error. Check stderr. |\n| 2 | Invalid arguments, including a missing path argument. |\n\n**Check `lines` before trusting a pass.** A nonexistent target can yield zero lines and grade A. Use the [CI step that rejects empty scans](docs/guide.md#guard-against-an-empty-scan-in-ci). Reports may contain paths and source snippets.\n\n## How fast is it?\n\n![Median wall time on Apple M5, from zero on each scale. For 6,780 files Python took 28.86 seconds and Blood took 1.50 seconds. For one 56-byte file Python took 39.67 milliseconds and Blood took 6.42 milliseconds.](bench/timings.svg)\n\nEach sample starts a new process and captures the whole report. After one warm-up per implementation, the runner alternates which goes first. Lower times are better.\n\n- [6,780 files, 3 pairs](bench/results/corpus.txt) — Python **28.86 s**, Blood **1.50 s** (19.19×).\n- [One button, 20 pairs](bench/results/button.txt) — Python **39.67 ms**, Blood **6.42 ms** (6.18×).\n\nThese are January 2, 2027 measurements on one Apple M5 running macOS 26.6.2, Python 3.14.10 and Blood 0.0.28. The large scan ranged from 28.68–30.26 s in Python and 1.31–1.97 s in Blood. A second build measured 17.49× on the large input and 5.98× on the button. The previous public corpus run measured 16.06×. [Reproduce both inputs and inspect the variation](bench/README.md).\n\n### Does the port agree with Python?\n\nThe [comparison suite](parity) recorded **0 differences across 7,879 checks**, including individual JSON reports for all 6,780 files. Two implementations can agree on a false positive. We haven't measured precision or recall against human judgments. [See the breakdown and known differences](bench/README.md#compatibility-results).\n\n## Contributing\n\nRun `blood test` from the checkout. For a mismatch, [open an issue](https://github.com/danielsuh-dev/blood-slop-lint/issues) with a minimal public input, OS, compiler version, exact arguments and expected vs actual output. Remove private paths and snippets. For a port change, add a regression case and run the [compatibility suite](bench/README.md#run-it).\n\nAgshin Rajabov and contributors wrote the rules, messages and scoring in [no-slop-design v1.24.0](https://github.com/agshinrajabov/no-slop-design/tree/ae2ecc20970ff982a7f2cc7b145d859e1df9ef21). Section numbers refer to their guides. Both projects use the [MIT license](LICENSE).\n\nIf this helped you catch a problem, please star the repo.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "key": "loayabdalslam/memless/blood",
+  "owner": "loayabdalslam",
+  "repo": "memless",
+  "path": "blood",
+  "repo_id": 1490461827,
+  "first_party": false,
+  "name": "memless",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "memless.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "The End of Traditional  Rag , Memory - Welcome to Memless for Graph agents !",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1125feea9597cd30d398d6565eee454d116fc550",
+  "latest_commit": 1798781327,
+  "versions": [
+    "v0.6.0",
+    "v0.5.0",
+    "v0.4.2",
+    "v0.4.1"
+  ],
+  "license": "MIT",
+  "stars": 55,
+  "archived": false,
+  "fork": false,
+  "readme_path": "blood/README.md",
+  "readme": "# Memless in Blood\n\nNative, local agent memory for Linux. The standalone Blood package needs no Rust or Python runtime. See [measurements](results/README.md) and [compatibility](#compatibility) before choosing a backend.\n\n## Build and verify\n\nUse Blood 0.0.29 and Clang 16+ on Linux x86-64. Run from this directory.\n\n```sh\nblood check\nblood lint\nblood test\nblood build --release -o engine\nsh smoke.sh ./engine\nsh csr-test.sh ./engine\nsh cluster-test.sh ./engine\nsh http-test.sh ./engine\n```\n\nThe integration tests use curl and loopback ports 18971–18973 and 18975. Use a private working directory. The database is a plaintext journal. A writer validates the journal and atomically replaces it. Use one process per file. CLI reads replay the journal. MCP caches an in-memory graph for its short-form tools. Restart after external changes.\n\n## Memory and graph operations\n\n```sh\n./engine demo.db remember 'OrderService depends on AuthService.'\n./engine demo.db remember 'AuthService uses Postgres.'\n./engine demo.db ask 'What does AuthService use?'\n./engine demo.db path OrderService Postgres\n./engine demo.db link Postgres storage\n./engine demo.db neighbors Postgres\n./engine demo.db unlink Postgres storage\n./engine demo.db at 3 neighbors Postgres\n./engine demo.db fork draft.db\n./engine draft.db remember 'An alternative plan'\n./engine demo.db merge draft.db\n./engine demo.db stats\n./engine demo.db count\n```\n\nA journal event advances the revision by one. Fork creates an independent snapshot, merge accepts fast-forward histories only. A miss normally exits 1. Fields must be nonempty single lines without tabs. Natural language ingestion recognizes a limited set of English and Arabic relation phrases. Ordinary remember events are additive.\n\n## Effective time, knowledge time and provenance\n\n```sh\n./engine team.db note red alice team 10 'Alice works at Acme.'\n./engine team.db note red alice team 20 'Alice works at Nova.'\n./engine team.db view red bob 2 15 ask Alice\n./engine team.db view red bob 2 20 ask Alice\n./engine team.db record run42 tool lookup sourceA\n./engine team.db record run42 decision migrate sourceB\n./engine team.db trace run42\n./engine team.db ask 'How many tools were called?'\n```\n\nNote arguments are team, agent, visibility (private, team or global), effective time and text. View arguments are team, agent, maximum known revision, effective time and a query. Use nonnegative integers for both clocks. For recognized relations, the latest effective assignment visible for the subject and predicate wins. Equal times favor newer revisions. Global notes are visible without a context. Other notes require the view command. These are caller-supplied filters, not access control. Record connects a run to a step, tool or decision and then to its evidence. Trace traverses two hops.\n\n## Retrieval\n\n```sh\n./engine demo.db remember 'Atlas | Maintained by Ada'\n./engine demo.db remember 'Ada | Lives in Cairo'\n./engine demo.db palace 2 Atlas\n./engine demo.db vector Atlas\n./engine demo.db binary 3 Atlas\n./engine demo.db int8 3 Atlas\n```\n\nAsk ranks token overlap with recency tie-breaking. It checks up to 128 candidates from the shortest posting list using binary searches, falling back to full accumulation. Palace uses IDF and propagates scores to titles mentioned by matching documents. The 64-dimensional signed hash vectors support cosine, packed sign bits with POPCNT and int8 dot products. CLI vector indexes rebuild per invocation. The Blood functions allow reuse.\n\n## Compressed CSR\n\n```sh\nprintf '0 1 0 0\\n1 2 0 0\\n0 3 2 6\\n' > graph.tsv\n./engine csr build graph.tsv graph.mcsr\n./engine csr disk graph.mcsr 0 3\n./engine csr ram graph.mcsr 0 3\n./engine csr bfs graph.mcsr 0 6 2\n./engine csr path graph.mcsr 0 6 2\n```\n\nEach input row contains unsigned source, destination, inclusive start and exclusive end. Zero end means open. Source IDs must be below ten million. Destinations may be leaves. Assign dense IDs to limit offset-table size. Query arguments are source and time followed by depth for bfs or target for path. The little-endian MCSR v1 file has an eight-byte signature, row count, absolute u64 offsets and varint triples of destination delta, start and end. Disk queries read the header, two offsets and one row. Use trusted files.\n\n## Replicated TCP graph\n\nRun each node in its own shell, with its own journal.\n\n```sh\n./engine node 9010 a.db\n./engine node 9011 b.db\n./engine node 9012 c.db\n```\n\n```sh\n./engine cluster 9010,9011,9012 2 link agent7 10 42\n./engine cluster 9010,9011,9012 2 neighbors agent7 10\n./engine cluster 9010,9011,9012 2 unlink agent7 10 42\n```\n\nA consistent hash ring assigns 128 virtual nodes per port. Agent keys select distinct replicas. All configured replicas must acknowledge a write for success. A failed operation may have updated some replicas. Reads use the first responsive replica and may be stale. Keep membership fixed. There is no consensus, automatic repair or rebalancing. Servers accept one local connection at a time, without authentication or idle timeouts. Do not expose them externally.\n\n## Interfaces\n\n- Run `./engine demo.db mcp` for newline-delimited JSON-RPC over stdio. Short tools ask, remember and neighbors use text. Path, link and unlink take source and target. The memless_ask and memless_remember aliases accept question and text respectively.\n- Run `./engine http 8787 demo.db` for loopback HTTP. GET /health and POST /ask, /remember, /link, /unlink, /neighbors, /trace, /path and /stats accept application/json. Use question for ask, text for remember, source and optionally target for graph calls. Example below.\n- The CGI command accepts JSON arrays of string arguments via stdin. See smoke.sh.\n\n```sh\ncurl -H 'Content-Type: application/json' -d '{\"question\":\"Who maintains Atlas?\"}' http://127.0.0.1:8787/ask\n```\n\n## Compatibility\n\nThis native implementation has a separate file format and interface. Keep Rust data files separate. The original implementation is retained in the parent project. Native gaps include the Python extension and SDK, full GraphDSL and API schemas, managed branch lifecycle, original morphology and planner, external providers, cross-host networking, parallel shard workers and existing Rust file formats. Use the original implementation for those features. No claim of production or billion-scale parity is made.\n\nBuilt by Loaii Abdalslam · Racore.xyz Labs · MIT\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

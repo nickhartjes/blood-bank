@@ -1,0 +1,100 @@
+{
+  "key": "anubhavaanand/project-dash/pkg/mcp/events",
+  "owner": "anubhavaanand",
+  "repo": "project-dash",
+  "path": "pkg/mcp/events",
+  "repo_id": 1069300921,
+  "first_party": false,
+  "name": "mcp.events",
+  "version": null,
+  "toolchain": null,
+  "caps": [],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "crypto",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "mcp.client",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "jsonrpc",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "mcp.testing",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    }
+  ],
+  "description": "Desktop research-paper manager built with Electron, Node.js, React and SQLite for tracking papers, deadlines and reading progress.",
+  "topics": [
+    "academic",
+    "desktop-app",
+    "electron",
+    "nodejs",
+    "react",
+    "sqlite"
+  ],
+  "default_branch": "main",
+  "latest_sha": "d555c1ecc64a043960de49caddd3138df1f52af5",
+  "latest_commit": 1798820907,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "pkg/mcp/events/README.md",
+  "readme": "# `mcp.events`\n\nPure-Blood, zero-unsafe, sans-I/O implementation of the **MCP Events** extension\n(`io.modelcontextprotocol/events`, `namespace mcp.events`, `caps: []`), layered strictly on the\npublic APIs of `pkg/crypto`, `pkg/mcp`, `pkg/mcp/client`, and `pkg/jsonrpc`.\n\n> **Status: Beta (SEP-3415).** Requires MCP protocol revision `2026-07-28` or later (relies on\n> `server/discover`, per-request client capabilities, and `subscriptions/listen`). Webhook HMAC\n> helpers require `needs { crypto.Crypto }` (`crypto.hmac.sha256`); callers provide a backend layer at the root.\n\n## What is included\n\n- **Capabilities and constants:** `EXTENSION_ID`, `MIN_PROTOCOL_VERSION`, `META_SUBSCRIPTION_ID`,\n  method/notification/header constants, SEP-3415 error codes (`-32023` through `-32027`),\n  `is_stream_rejected`, `server_capability`, `client_capability`, `server_supports`, and\n  `name_header_mappings`.\n- **Client helpers (`client.blood`, `codec.blood`):** `list_page`, `poll`, `open_stream`,\n  `subscribe`, `unsubscribe`, plus `decode_list`, `decode_poll`, `decode_subscribe`, and\n  `decode_notification`. For `x-mcp-header` annotations on `EventType.input_schema`, call\n  `mcp.client.validate_mcp_headers` and `mcp.client.extract_mcp_headers` directly; per SEP-3415,\n  Streamable HTTP clients MUST exclude event types whose `input_schema` fails\n  `validate_mcp_headers` (non-HTTP transports may ignore the annotation).\n- **Server helpers (`server.blood`):** `Catalog` (validated with `std.BTreeSet<str>`),\n  `parse_request` (returns `.None` for non-`events/*` methods for chaining), `reply_list`,\n  `reply_poll`, `reply_subscribe`, `reply_unsubscribe`, `reply_stream_end`, and `emit_stream`\n  (delegates to `mcp.Session.notify_call` so `Session.Config` outbound bounds apply automatically).\n- **Liveness and policy (`policy.blood`):** `StreamPolicy`, `HeartbeatTracker`,\n  `clamp_poll_interval`, and bounded FIFO `EventDeduper`.\n- **Webhooks (`webhook.blood`):** `validate_webhook_secret`, `is_valid_webhook_id`, `sign_webhook`,\n  `WebhookHeaders`, `verify_webhook` (Standard Webhooks `v1,` HMAC-SHA256 with built-in timestamp\n  freshness check before hashing, single-pass HMAC, at most 16 space-delimited tokens, and `v1a,`\n  tolerance), `verify_webhook_timestamp`, `verify_challenge`,\n  `decode_webhook_body`, and `encode_webhook_body`.\n\n## Design decisions and trade-offs\n\n- **All three delivery modes, open `DeliveryMode`:** supports `poll` (`events/poll`), `push`\n  (`events/stream`), and `webhook` (`events/subscribe` / `events/unsubscribe`).\n  `DeliveryMode.Other { name }` preserves unknown future modes instead of dropping them.\n- **No `Clock` capability (`caps: []`):** `HeartbeatTracker` takes caller-supplied monotonic\n  `now_ns: u64` timestamps and `verify_webhook_timestamp` takes `now_secs: i64`. All deadline math\n  uses `saturating_mul` / `saturating_add`, and `is_dead` compares elapsed time so a deadline\n  saturated at `std.u64.MAX` does not report dead early.\n- **`3 x heartbeat` liveness (`90s` ungranted):** `StreamPolicy` defaults to\n  `missed_heartbeats: 3` and `ungranted_heartbeat: 30s`, matching SEP-3415's three-interval\n  liveness rule and `30s` recommended default before `notifications/events/active` arrives.\n- **`3s` poll interval floor:** `clamp_poll_interval` raises a server's `nextPollMs` to\n  `StreamPolicy.poll_interval_floor` (default `3s`, stricter than the spec's `1s` suggested\n  default) so a misbehaving server cannot induce a tight poll loop when `hasMore` is `false`.\n- **Events are untrusted and grant no authority:** `Occurrence.data` is untrusted external input.\n  Receiving an event never grants authorization to execute a tool; callers must still apply normal\n  MCP authorization and policy checks at action time. Webhook receivers must verify signatures over\n  the exact raw HTTP body bytes before calling `decode_webhook_body`, and servers remain\n  responsible for authentication, delivery-time SSRF IP checks, no-redirect POSTs, and endpoint\n  verification.\n- **Strict composition over public `mcp` / `mcp.client` APIs:** `pkg/mcp` and `pkg/mcp/client` are\n  left untouched. Two `pkg/mcp` boundaries follow from that:\n  - `mcp.RawRequest` does not yet expose the inbound JSON-RPC wire `id`, so server callers pass\n    `SubscriptionId` explicitly in `StreamMessage` and `reply_stream_end` (captured from the raw\n    JSON-RPC frame before `Session.feed`).\n  - `mcp.Session` counts forwarded `events/stream` calls against `Session.Config.max_in_flight`;\n    hosts serving many concurrent push streams should size `max_in_flight` accordingly until\n    `pkg/mcp` supports exempting long-lived stream requests.\n- **Tolerant `events/list`, strict wire types:** `decode_list` skips malformed entries into\n  `EventTypePage.skipped` (matching `mcp.client.ToolPage`) and preserves the full entry in\n  `EventType.raw`. `reply_list` emits `ListEventsResult` (`PaginatedResult`, without\n  `CacheableResult` fields) to match the SEP-3415 Beta schema. `Occurrence.data` is\n  `mcp.JsonObject` per SEP-3415, and absent or `null` cursors both decode to `.None`.\n  `WebhookDelivery` implements `std.Show` manually to redact `secret` as `\"<redacted>\"`.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

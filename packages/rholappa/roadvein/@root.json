@@ -1,0 +1,71 @@
+{
+  "key": "rholappa/roadvein",
+  "owner": "RHolappa",
+  "repo": "roadvein",
+  "path": "",
+  "repo_id": 1521482878,
+  "first_party": false,
+  "name": "roadvein",
+  "version": "0.1.0",
+  "toolchain": "0.0.30",
+  "caps": null,
+  "entry": "roadvein.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "proto",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Routes for a whole country with live weather and closures in them. One small program written in Blood, answers like Valhalla.",
+  "topics": [
+    "blood",
+    "openstreetmap",
+    "route-planner",
+    "routing",
+    "valhalla"
+  ],
+  "default_branch": "main",
+  "latest_sha": "87af7cb1f75fe15768312f9d1ec33aa9f24331bd",
+  "latest_commit": 1798881208,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# roadvein\n\n**Routes for a whole country, with the weather of this minute in them.** One small program, written in [Blood](https://github.com/anomalyco/blood).\n\nMost route planners work out their shortcuts once and then treat the roads as fixed. roadvein can take in a new snowstorm, a closed bridge or a slippery highway for every road of a country in about a tenth of a second, and the next route already goes by it.\n\nIt answers the same `/route` requests as [Valhalla](https://github.com/valhalla/valhalla), so a program that asks a Valhalla server can often ask this one by changing an address.\n\n> **Early version.** Its routes are for planning. Do not use it to guide somebody who is driving. See [what it can't do yet](#what-it-cant-do-yet).\n\n## Numbers\n\nAll of Finland, with streets, paths and forest roads: 4.5 million stretches, 660,000 km. Measured on 12 threads of a Ryzen 9 7950X.\n\n| | |\n|---|---|\n| From OpenStreetMap's file (783 MB) to a finished map (288 MB) | 4.1 s, 2.2 GB of memory |\n| A route by car between two random places, median of 150 | 0.6 ms, and 9 ms at the most |\n| The same with a plain Dijkstra search, which does not obey signs | 98 ms |\n| New conditions: 62 road sections with winter weather, 13,000 stretches | 0.1 s |\n| Memory of the running server | 600 MB, or 330 MB with a map for cars only |\n\n`roadvein check MAP.vein` measures the same on your computer. It also compares every route of the fast search with the plain one, on dry roads and with a fifth of the roads slowed down.\n\n## Try it\n\nWith Docker, and a map of Finland for cars that is made anew every week:\n\n```sh\ndocker run -p 127.0.0.1:8002:8002 ghcr.io/rholappa/roadvein-finland\n```\n\nOr build it, with a map of any country:\n\nYou need [Blood](https://github.com/anomalyco/blood#get-started) and Clang 16 or newer. The code is written for Blood 0.0.30. It has been tried on Linux x86-64 only, with Clang 18.\n\n```sh\nblood build -o dist/roadvein\n\n# Any extract in .osm.pbf form will do. Geofabrik has one for every country.\ncurl -LO https://download.geofabrik.de/europe/finland-latest.osm.pbf\ndist/roadvein build finland-latest.osm.pbf finland.vein        # add \"car\" at the end for a smaller map\n\ndist/roadvein route finland.vein 24.941,60.170 25.469,65.013\ndist/roadvein serve finland.vein\n```\n\nThen ask it, in another terminal:\n\n```sh\ncurl http://127.0.0.1:8002/route -d '{\n  \"locations\": [{\"lon\": 24.941, \"lat\": 60.170}, {\"lon\": 25.469, \"lat\": 65.013}],\n  \"costing\": \"auto\"\n}'\n```\n\n`costing` is `auto`, `bicycle` or `pedestrian`. The answer has the trip, its legs, their `shape` (a polyline with six decimals) and the roads in order, in the fields where Valhalla has them.\n\n## Tell it what the roads are like\n\nroadvein does not fetch weather. Whoever knows the roads tells it, in a form that suits any country and any source:\n\n```sh\ncurl -X PUT http://127.0.0.1:8002/conditions -H 'content-type: application/json' -d '{\"conditions\": [\n  {\"closed\": true, \"line\": [[25.47, 65.01]], \"within\": 30},\n  {\"delay\": 25, \"roads\": [\"4\"], \"line\": [[25.5, 65.0], [25.3, 65.7]], \"within\": 5000},\n  {\"delay\": 60, \"area\": [[24, 60], [26, 60], [26, 61], [24, 61]], \"modes\": [\"car\", \"bike\"]}\n]}'\n```\n\n| Field | |\n|---|---|\n| `delay` | How much longer the same road takes, in percent, up to 254 |\n| `closed` | Nobody gets through |\n| `line`, `within` | The roads within so many metres of a line, or of one place. 50 metres unless told |\n| `area` | The roads inside an area, instead of a line |\n| `roads` | Only roads with these numbers |\n| `modes` | `car`, `bike`, `foot`. Only cars unless told |\n\nPlaces are `[longitude, latitude]`. Each request replaces everything that was told before, and an empty list clears it. Where conditions overlap, the worst counts. The summary of a route has a field `delay`: the seconds that come from the conditions.\n\nA request for a route can say `\"conditions\": false`. Then it is told as on a good day, which is what a trip of next week needs.\n\nThe server listens to its own computer only. `roadvein serve MAP.vein 8002 public` opens it to others, and then conditions are accepted only with the password in the environment variable `ROADVEIN_KEY`, sent as `Authorization: Bearer <password>`. Put a proxy with HTTPS in front of a public server.\n\n## What it can't do yet\n\n- **Turns take no time.** A left turn over a busy road costs as much as going straight on.\n- **Signs with hours** count as always in force. A street that signs close from every side gets no route. In Finland that is 10 km of streets, and some of it is mistakes on the map.\n- **Conditions have no time.** They hold now, for the whole route. A forecast for the hour when the car gets there is the next large step.\n- **Heights** are missing, for hills and for the profile of a walk.\n- **Ferries** cost ten minutes of waiting. Timetables are not known.\n- **Speeds** come from the kind of road and its limit, and not from measured traffic.\n- **Walks and bicycle trips** use a slower search. It is quick in a town and slow across a country.\n- **Borders** are the edge of the map. A route that would be shorter through the next country does not go there.\n- **Large countries** are untried. Finland is the only whole country that has been built.\n\n## How it works\n\n1. **The map** (`pbf`, `profile`, `build`): ways are cut at junctions into stretches. `profile.blood` is the only file that knows OpenStreetMap's tags.\n2. **The order** (`dissect`): the junctions are put in an order of importance by cutting the country in two where the fewest roads cross, and the halves again. This depends on the map alone.\n3. **The prices** (`costs`, `conditions`, `hierarchy`): each stretch has a price for each direction. The shortcuts get theirs from these in one sweep, which is what makes new weather cheap.\n4. **The search** (`hierarchy`): from both ends only upwards in the order, until they meet.\n5. **The signs** (`turns`): the search above takes every turn. When its route makes none that is forbidden, there is no better one. Otherwise the roads are searched again, arc by arc, and the search above tells how far it still is to the goal. So only some thousands of arcs are looked at, even across the country. Turning back in the middle of a route is allowed only where there is nowhere else to go.\n\nThe method is known as [customizable contraction hierarchies](https://arxiv.org/abs/1402.0402), with an order from nested dissection by [inertial flow](https://doi.org/10.1007/978-3-319-20086-6_22).\n\n## Take part\n\nIdeas, bug reports and changes are welcome. [AGENTS.md](AGENTS.md) tells how the code is laid out and what a change has to pass, for people and coding agents alike. Good places to begin: the time that turns take, a country whose roads have their own rules, or a small program that turns your country's open road data into conditions.\n\n## Licence\n\nMade by [Risto Holappa](https://github.com/RHolappa). The code is under the [MIT licence](LICENSE), © 2027 Risto Holappa. The maps are not part of it: data of OpenStreetMap is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the Open Database License, and whoever shows routes made from it has to say so.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

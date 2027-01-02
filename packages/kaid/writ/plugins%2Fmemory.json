@@ -1,0 +1,88 @@
+{
+  "key": "kaid/writ/plugins/memory",
+  "owner": "kaid",
+  "repo": "writ",
+  "path": "plugins/memory",
+  "repo_id": 1453935857,
+  "first_party": false,
+  "name": "writ.memory",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Fs",
+    "Clock"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "writ.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [
+    {
+      "name": "writ.recall",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs",
+        "Clock"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "writ.store",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Env",
+        "Fs",
+        "Clock",
+        "Random",
+        "Stdio"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "description": "writ is a minimal, replaceable harness written in Blood. It borrows the service-seam shape of DeepSeek Harness (everything is a service or plugin) and the compact context style of pi and oppi.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "dcc3c0b0d3446860238b9d66a0fe9356552de02d",
+  "latest_commit": 1798874719,
+  "versions": [],
+  "license": "AGPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "plugins/memory/README.md",
+  "readme": "# `writ.memory`\n\nEvidence-backed curated memory with autonomous maintenance and exception-only human reports.\nFull architecture and rationale are in [DESIGN.md](DESIGN.md).\n\n## Enable\n\n`writ.memory` is a trusted compile-time plugin and Blood layer composition. Add `\"writ.memory\"`\nto the profile's `plugins` list (this repository's local `writ.profile.json` includes it):\n\n```json\n{ \"plugins\": [\"writ.core\", \"writ.session\", \"writ.memory\", \"writ.tui\"] }\n```\n\nRequired layer composition (wired in `tui/main.blood`):\n\n- `SqliteMemoryStore` (`plugins/store/memory_store.blood`) implements `writ.core.MemoryStore` in\n  the shared `writ.db` / `WRIT_STORE_DB`;\n- `LocalMemory` implements `writ.core.Memory` using `MemoryStore`, `Recall`, `RecallStore`,\n  `SessionMetadata` and the configured `Model`;\n- `MemoryTurnContext` implements `writ.core.TurnContext` for non-persisted turn overlays.\n\n`writ.core.default_profile()` includes `writ.memory` so all projects (including sessions outside\nthe Writ repo) enable recall/memory automatically. `WRIT_MEMORY_AUTO=0` disables scheduled runs\nwhile keeping manual commands and read-only retrieval active. Set `WRIT_MEMORY_AUTO=0` to disable the in-process daily\ntimer while keeping manual commands and read-only retrieval active.\n\n## How the model sees memory\n\n- **Automatic turn context**: each user turn queries `Memory.auto_context` once and injects at most\n  5 active project/user preferences or constraints (default cap 2400 bytes), reserving up to two slots\nfor cross-project `user` rules so project constraints cannot crowd out language/safety preferences. `DefaultLoop` inserts\n  them in a temporary copy of `ModelRequest.messages` immediately before the user's prompt. They\n  are never appended to `SessionStore`, never shown as fake user bubbles and never fed into\n  compaction/summarization. Quarantined and superseded items are excluded.\n- **On-demand Code Mode search**: `await memory.search({ query, scope, cwd?, kind?, limit? })` is\n  preloaded in Code Mode and calls `Memory.search` directly. It is **read-only** and does not\n  appear in provider `ToolSpec`s. Verify evidence with existing `recall.context(...)`.\n- **Static prompt hint**: the `codemode` prompt section explains when and how to use these APIs.\n\n## Autonomous maintenance\n\n`LocalMemory.maintain`:\n\n1. Acquires a SQLite lease (10 min TTL) and skips scheduled runs if a scheduled run succeeded\n   within 20 hours.\n2. Syncs `Recall` and reads new messages per JSONL source according to stored watermarks. The first\n   non-backfill run only inspects the last 20 events of each source (up to 4 sources per manual run,\n   2 per scheduled run) rather than rescanning all history. Pass `backfill` to start from seq 0.\n3. Calls the active model through `Model.complete` with no tools and a strict JSON response\n   contract (one bounded retry on malformed JSON). Evidence `session_id` + `seq` + `quote` is\n   verified against indexed original messages; path/role come from the database, not model text.\n4. Applies deterministic policy:\n   - user-backed preferences/constraints with sufficient confidence auto-apply;\n   - lessons/facts/decisions require user backing or corroboration across sessions;\n   - scope uncertain between global/project narrows to project (`user` scope needs explicit global\n     wording cues such as \"所有项目\" / \"全局规则\" — bare technical \"全局变量\" is not a global cue);\n   - duplicates merge evidence; verified `supersede` marks old items superseded, never deletes proof;\n   - `conflict` items become `quarantined` and open a report; secrets and low-value noise are skipped.\n5. Risky operations (`supersede`, `conflict`, user-global scope) also pass an independent JSON\n   verifier `Model.complete` call, subject to a per-run verifier budget (default 4).\n6. Commits item changes, before/after operation journal rows, reports and watermarks in one SQLite\n   transaction. Failed batches do not advance their source watermarks.\n\nEvery run gets a `run_id` and can be rolled back as a unit (`Memory.rollback` restores item\nsnapshots in reverse journal order).\n\n## Human triggers and reports (trusted control plane)\n\nTUI commands (handled by the frontend, not sent to the model):\n\n- `/memory` or `/memory review` — open the memory report panel:\n  `↑↓` select, `Enter`/`y` accept, `x` reject, `d` snooze, `q` close.\n- `/memory run` — queue manual maintenance on a **dedicated memory worker task** so the main agent\n  loop is not blocked. A completion notice summarizes changes without demanding diff review.\n\nCLI commands (JSON output):\n\n```sh\nwrit memory status\nwrit memory run                 # manual bounded incremental run\nwrit memory run backfill        # explicitly include history from seq 0 (still source-capped per run)\nwrit memory run --trigger scheduled  # idempotent daily form, for cron/launchd\nwrit memory review              # pending reports as JSON\nwrit memory search [query]      # active curated items as JSON\nwrit memory decide <report-id> accept   # also reject | snooze\nwrit memory rollback <run-id>\n```\n\nOnly explicit user-facing frontend/CLI paths call `Memory.decide`. Code Mode deliberately exposes\nno `decide`, `rollback` or `maintain` methods, so the model cannot approve its own proposals.\n\n## Daily timer\n\nWhen `writ.memory` is enabled and `WRIT_MEMORY_AUTO` is not `0`, the TUI spawns a lightweight timer\ntask targeting 04:00 UTC (and every 24h thereafter). It only enqueues jobs onto the dedicated memory\nworker queue. Restart duplicates are suppressed by the service's 20-hour scheduled-run idempotency.\n\nFor runs while no Writ process is open, use your OS scheduler (macOS `launchd` or systemd timer) to\ninvoke `writ memory run --trigger scheduled` with `WRIT_PROFILE` pointing at an enabled profile.\nNo daemon is installed by the plugin itself.\n\n## Privacy and safety\n\n- Curated memories store original quotes and `(session_id, path, seq)` provenance; `Recall` can\n  re-read surrounding original messages at any time.\n- Secret-like tokens/keys are blocked from curated writes.\n- Curated auto-context excludes quarantined/superseded/archived entries and only applies to its\n  recorded project cwd (plus `user`-scoped global entries).\n- Maintenance model calls run without tools; the plugin never auto-edits `AGENTS.md`, skills, lint\n  or repository code.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "kaid/writ/tui"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

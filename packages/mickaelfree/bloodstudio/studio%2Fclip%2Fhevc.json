@@ -1,0 +1,58 @@
+{
+  "key": "mickaelfree/bloodstudio/studio/clip/hevc",
+  "owner": "mickaelfree",
+  "repo": "BloodStudio",
+  "path": "studio/clip/hevc",
+  "repo_id": 1517362848,
+  "first_party": false,
+  "name": "hevc",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Env",
+    "Stdio",
+    "Fs",
+    "Process",
+    "Clock",
+    "Scheduler"
+  ],
+  "entry": null,
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Build Roblox games with AI agents. Give each agent a separate Rojo project, edit Luau through MCP or the CLI, and verify RBXL builds. Includes Jump Lab and reproducible RAM and throughput benchmarks. An experimental port of Rustudio to Blood.",
+  "topics": [
+    "benchmark",
+    "blood-lang",
+    "game-development",
+    "gtk4",
+    "linux",
+    "luau",
+    "roblox",
+    "rojo",
+    "rustudio",
+    "scene-editor",
+    "ai-agents",
+    "mcp-server"
+  ],
+  "default_branch": "main",
+  "latest_sha": "8e044bf58c0e91a2fc74c6bbc0f5dd6161f8e357",
+  "latest_commit": 1798880334,
+  "versions": [],
+  "license": "GPL-3.0",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "studio/clip/hevc/README.md",
+  "readme": "# hevc : lire H.265, sans bibliothèque\n\nLe paquet `hevc` change les unités d'un film HEVC en images yuv420p. `studio media` s'en sert pour tous ses ordres (`dit`, `fais`, `planche`, `plans`) : il n'y a pas de commande à part. Écrit d'après la norme UIT-T H.265 ; aucun code d'une autre bibliothèque n'y est.\n\n```blood\nlet h = hevc.Hevc.new()\nh.unit(unité, numéro)?        // une unité, sans sa taille ni son code de début\nh.end()?\nfor s in h.ready { … }        // s.planes, s.w, s.h, et le numéro de l'unité d'où vient l'image\n```\n\n## Lu, refusé\n\n| | |\n| --- | --- |\n| profil **Main** : 4:2:0, 8 bits, jusqu'à 8192x4320 | lu |\n| blocs de 16, 32, 64 ; intra, inter, B, AMP, fusion, mouvement du passé, poids, références longues | lu |\n| CABAC, tuiles, rangées en vague (WPP), tranches, tranches dépendantes | lu |\n| PCM, sans perte, sans transformée, tables d'échelle, signes cachés, force par groupe | lu |\n| lissage des bords et corrections SAO, à travers les tranches et les tuiles ou non | lu |\n| Main 10, HDR, Dolby Vision (10 bits) | refusé : la phrase dit quoi changer sur le téléphone |\n| 4:0:0, 4:2:2, 4:4:4, extensions RExt et SCC | refusé avec une phrase |\n| une deuxième couche (3D, qualité échelonnée) | la première seule est lue |\n\nUn film coupé, faux ou immense est refusé avec une phrase. Au plus 8192x4320 points, et pas plus d'images gardées que la norme ne permet.\n\n## Vite\n\n1. **Lire** les bits de plusieurs images en même temps : en H.265, cela ne demande aucune autre image (`read.blood` remplit un `Plan`).\n2. **Suivre** les mouvements, image après image (`moves.blood`).\n3. **Faire** les points par rangées de blocs, chacune sur un cœur (`make.blood`). Les carrés qui viennent de leurs voisins avancent en décalé (`weave.blood`, dont `studio/media` se sert aussi pour H.264).\n\nAller à un instant : `dry` lit seulement les en-têtes, `needs` dit qui regarde qui, et `useless` reçoit les images dont personne n'a besoin. Elles ne sont pas faites.\n\nMême film, mêmes octets, quel que soit le nombre de cœurs.\n\n1080p, 4 cœurs virtuels, sortie jetée, le meilleur de trois essais ; la machine est partagée, compter 20 % d'écart d'un essai à l'autre.\n\n| | nous, 4 cœurs | nous, 1 cœur | ffmpeg 6.1, 4 fils |\n| --- | --- | --- | --- |\n| un écran, 300 images, 1,7 Mo | 330 images/s, 67 Mo | 160 | 405, 156 Mo |\n| une image bruitée, 150 images, 11,6 Mo | 103 images/s, 75 Mo | 37 | 150, 138 Mo |\n\n## Preuves\n\n`cd studio && blood test clip` :\n\n- **Un film pour chaque outil du format.** `invent.blood` donne au lecteur de blocs une main qui invente chaque réponse et l'écrit : il en sort des films justes avec les outils que les encodeurs ordinaires n'écrivent pas. 38 recettes, trois films chacune ; leurs sommes sont dans `hevc_tests.blood`.\n- 4 000 films abîmés : lus ou refusés. Un nombre trop grand, à chaque bit des en-têtes : pareil. Un film coupé à 39 endroits. Trop grand, 10 bits : refusés avec la bonne phrase.\n- Les rangées décalées donnent ce que donne une seule main.\n\nCe qui a servi de témoin une fois, et n'est pas nécessaire :\n\n- **41 réglages de x265.** 12 portent le MD5 que l'encodeur met dans le film : nos 218 images l'ont toutes. Les 29 autres ont été comparés à ffmpeg : 27 égaux, et 2 où quelques points diffèrent. Ces deux-là, refaits avec les MD5, nous donnent raison ; sur l'un, ffmpeg dit lui-même que ses images ne les ont pas.\n- **126 films inventés**, lus par ffmpeg 6.1 et libde265 1.0.15. Là où l'un diffère de nous, l'autre est d'accord, sauf 267 points sur 12 millions, dans des films à plusieurs tranches ou tuiles. Chacun des deux s'y trompe aussi tout seul, à des endroits différents : nous croyons que leurs défauts s'y croisent, sans l'avoir prouvé. Ces points n'ont pas de témoin, seulement notre lecture de la norme.\n\nPas essayé : les flux de conformité du JCT-VC (le réseau de la machine ne les donnait pas), ni un vrai fichier de téléphone.\n\n## Dans le code\n\n| Fichier | Rôle |\n| --- | --- |\n| `head.blood` | ce que disent le film, ses images, ses tranches |\n| `pen.blood`, `bits.blood` | les bits arithmétiques, et les bits simples |\n| `read.blood`, `plan.blood` | les blocs d'une tranche, rangés pour plus tard |\n| `moves.blood`, `past.blood` | d'où viennent les morceaux, et leurs points |\n| `inside.blood`, `numbers.blood` | ce qui vient des voisins, et ce qu'on y ajoute |\n| `edges.blood` | bords et corrections |\n| `make.blood`, `weave.blood` | une image entière, à plusieurs |\n| `film.blood` | quelles images sont gardées, et dans quel ordre elles sont montrées |\n| `invent.blood` | les films inventés, pour les épreuves |\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "mickaelfree/bloodstudio/studio/media"
+  ],
+  "score": 70,
+  "missing": [
+    "version",
+    "claim"
+  ]
+}

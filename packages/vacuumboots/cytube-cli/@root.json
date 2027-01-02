@@ -1,0 +1,67 @@
+{
+  "key": "vacuumboots/cytube-cli",
+  "owner": "vacuumboots",
+  "repo": "cytube-cli",
+  "path": "",
+  "repo_id": 1252922911,
+  "first_party": false,
+  "name": "cytube_cli",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "cytube_cli.main",
+  "has_ffi": false,
+  "deps": [
+    {
+      "name": "http",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Clock",
+        "Fs",
+        "Net",
+        "Process",
+        "Random",
+        "Scheduler"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "tls",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    }
+  ],
+  "test_deps": [],
+  "description": "Terminal chat client for cytu.be rooms — Socket.IO in your terminal with colored usernames",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "5a1092f2582ff4adb19b1f130b4dcdb62f03f1c3",
+  "latest_commit": 1798836230,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# cytube-cli\n\nTerminal chat client for [cytu.be](https://cytu.be) rooms, written in [Blood](https://blood-lang.org). Connects over Engine.IO / Socket.IO v4 WebSockets, prints chat with deterministic colored usernames, and compiles to a single small native binary with no runtime dependencies.\n\n> **Security notice:** Blood is an early pre-alpha language, and `cytube-cli` currently uses `tls.Unaudited` (pure-Blood, unaudited TLS 1.3) so it builds with zero C FFI dependencies. **Logins go over unaudited TLS — do not use this client with a password you care about.** It is best suited for read-only browsing, experiments, and throwaway accounts.\n\n![screenshot](static/screenshot.png)\n\n## Install & Build\n\nRequires [Blood](https://blood-lang.org) (`0.0.30`) plus `clang` and `lld`:\n\n```bash\n# Install Blood 0.0.30 (Linux / macOS)\ncurl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.30\n\n# Clone and build\ngit clone https://github.com/vacuumboots/cytube-cli.git\ncd cytube-cli\nblood test\nblood build cytube_cli.main --release -o ./cytube-chat\n```\n\n## Docker\n\nA multi-stage, non-root image (uid `1000`) is published to GitHub Container Registry:\n\n```bash\ndocker run --rm -it ghcr.io/vacuumboots/cytube-cli:latest 420Grindhouse\n# Or as a read-only chat logger:\ndocker run --rm -v \"$PWD/logs:/logs\" ghcr.io/vacuumboots/cytube-cli:latest 420Grindhouse --log /logs/chat.log\n```\n\n## Usage\n\n```bash\n./cytube-chat 420Grindhouse                          # guest (read-only)\n./cytube-chat 420Grindhouse --login myname           # prompts for password (hidden)\n./cytube-chat 420Grindhouse --login myname --require-auth\n\n# Display & alerts\n./cytube-chat 420Grindhouse --hide-joins --hide-usercount --no-motd\n./cytube-chat 420Grindhouse --notify                 # desktop alert on @mention (bell fallback)\n./cytube-chat 420Grindhouse --bell                   # terminal bell on @mention\n\n# Logging & reconnects\n./cytube-chat 420Grindhouse --log chat.log           # append plain-text log to a file\n./cytube-chat 420Grindhouse --save-history           # save per-channel history in ~/.local/share/cytube-cli/\n./cytube-chat 420Grindhouse --max-retries 10         # 0 for unlimited reconnect attempts\n./cytube-chat --version\n```\n\n## Authentication\n\nCredentials are resolved in this order:\n\n1. `--login` CLI flag (prompts for a hidden password on TTY if no password is set)\n2. `CYTUBE_USERNAME` / `CYTUBE_PASSWORD` environment variables (exported or in `.env`)\n3. `~/.cytube_creds` file (username on line 1, password on line 2 — keep it `chmod 600`; `cytube-cli` warns if group/world permissions are open)\n\nAvoid passing passwords on the command line (they appear in shell history and process listings). To use a `.env` file:\n\n```bash\ncp .env.example .env\nchmod 600 .env\n# Edit .env with your credentials\n```\n\n## Chat Commands\n\n| Command | Action |\n|---|---|\n| `/help` | Show available commands |\n| `/names` | List users currently in the room |\n| `/now` | Show the currently playing media item |\n| `/playlist` | List upcoming items in the room playlist |\n| `/msg <user> <text>` | Send a private message (alias: `/pm`) |\n| `/emotes` | List available room emotes |\n| `/history [N]` | Show the last `N` messages from this session (default 20) |\n| `/search <text>` | Case-insensitive search across history or log file |\n| `/quit` | Disconnect and exit (alias: `/exit`) |\n\nAnything else is sent as a chat message.\n\n## How It Works\n\n- Resolves the channel's Socket.IO backend from `/socketconfig/{channel}.json` (and re-resolves on reconnect)\n- Authenticates via HTTP `/login` CSRF + `auth` cookie\n- Connects directly via Engine.IO v4 / Socket.IO v4 over WebSocket\n- Uses pure-Blood RFC 1321 MD5 for consistent deterministic username colors\n- Supports standard chat, `/me` actions, emotes, announcements, server whispers, drink events, private messages, `@mention` highlighting, and media/playlist updates\n- Auto-reconnects with exponential backoff (1s → 2s → … → 30s max) and bounded retries\n\n## Footprint\n\nMeasured on Linux x86-64 (Blood `0.0.30` `--release`):\n\n| Metric | Blood (`--release`) |\n|---|---:|\n| Binary size | **~1.8 MiB** (single ELF binary) |\n| Startup (`--version`) | **< 1 ms** |\n| Peak RSS (live room) | **~12 MiB** |\n\n## Development\n\n```bash\nblood check                                          # typecheck & ownership\nblood test                                           # run unit tests\nblood build cytube_cli.main --release -o ./cytube-chat\n```\n\n## History\n\n`cytube-cli` originally started as a Python (`python-socketio`) terminal client and was later ported to and rewritten in [Blood](https://blood-lang.org) as a single native binary.\n\n## License\n\nMIT — see [LICENSE](LICENSE)\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

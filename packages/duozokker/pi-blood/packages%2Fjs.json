@@ -1,0 +1,75 @@
+{
+  "key": "duozokker/pi-blood/packages/js",
+  "owner": "duozokker",
+  "repo": "pi-blood",
+  "path": "packages/js",
+  "repo_id": 1520148058,
+  "first_party": false,
+  "name": "pi.js",
+  "version": null,
+  "toolchain": null,
+  "caps": [
+    "Fs",
+    "Env",
+    "Clock",
+    "Random",
+    "Net",
+    "Process",
+    "Scheduler",
+    "Stdio",
+    "Tty"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "pi.core",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs",
+        "Env",
+        "Clock",
+        "Random",
+        "Net",
+        "Process",
+        "Scheduler",
+        "Stdio",
+        "Tty"
+      ],
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "An unofficial native Blood port of the pi coding agent. Work in progress.",
+  "topics": [],
+  "default_branch": "main",
+  "latest_sha": "1e67cf40dacafd8db094703c1a5868df8987a93a",
+  "latest_commit": 1798789453,
+  "versions": [
+    "v0.1.0-blood"
+  ],
+  "license": "MIT",
+  "stars": 11,
+  "archived": false,
+  "fork": false,
+  "readme_path": "packages/js/README.md",
+  "readme": "# pi.js\n\nThe JavaScript engine inside pi-blood. It runs unchanged TypeScript pi extensions and code mode on an embedded\n[QuickJS-ng](vendor/README.md): types are erased in Blood, modules resolve as under jiti, and Node's built-in modules are thin\nJavaScript over calls that Blood answers.\n\n## Running an engine\n\n```blood\nlet engine = pi.js.Engine.start(pi.js.Config.node(cwd))\nengine.register_module(\"@earendil-works/pi-ai\", source)\nscope {\n    let work = fork { engine.run() }\n    let id = engine.load(\"/abs/path/extension.ts\")\n    while engine.next(1000) is .Some(event) { … }\n    engine.stop()\n    work.join_ok()\n}\nengine.close()\n```\n\n`Engine.run` needs a task of its own and is the only function that touches the runtime. Everything else sends a command, returns\nat once and may be called from any task. The script itself runs on a thread of its own, so an endless loop blocks nobody.\nTo reload, stop the engine and start a new one: modules are cached for the life of an engine.\n\n`Config.node(cwd)` takes the environment of this process. `Config { bare: true }` gives a plain JavaScript engine that reaches\nnothing of the machine: no Node modules, `process`, timers, `console`, `URL` or `AbortController` (so no `$signal`).\n`memory_limit`, `stack_size` and `turn_ms` set limits. `virtual_time` makes a run repeatable: a clock that only `set_time`\nmoves, UTC and seeded `Math.random`.\n\n## Calls into a script\n\n`load(path)`, `eval(name, source)` and `call(target, args_json)` answer an id. The reply is `Event.Reply` with that id, after a\nreturned promise has settled. `call_to` sends reply and progress to a sink of your own, `ask` waits for the reply.\n\n`target` is `#7` (the function behind handle 7), `/abs/file.ts#name` or `registered-name#name` (an export), or the name of a\nglobal function. Values cross as JSON with these additions:\n\n| JSON | in the script |\n|---|---|\n| `{\"$fn\": 7}` | the function behind handle 7. Every function in a result becomes such a handle. It stays alive until `release`. |\n| `{\"$bytes\": \"<base64>\"}` | a `Uint8Array`. A result that is one as a whole arrives in `Reply.bytes`. A `Buffer` inside a result is written as `JSON.stringify` does. |\n| `{\"$signal\": true}` | an `AbortSignal` of this call. `abort(id)` fires it; the call still ends with a reply. |\n| `{\"$progress\": true}` | a function. What the script passes to it arrives as `Event.Progress` before the reply. |\n\nSo an extension's tool runs with\n`call(\"#7\", \"[\\\"id\\\", {…}, {\\\"$signal\\\":true}, {\\\"$progress\\\":true}]\")`.\n\nAn error arrives as JSON with `name`, `message`, `stack` and, when set, `code`, `errno`, `syscall`, `path`.\n\n## Calls out of a script\n\n`__host(op, json, bytes?)` stands still until the answer, `__hostAsync(op, json, { onEvent, bytes }?)` returns a promise. Both\narrive as `Event.Request`; pass its `id` and `waits` to `answer` (JSON text), `answer_bytes`, `refuse` (a message) or\n`refuse_with` (an error as JSON). `emit(id, name, json, bytes)` calls `onEvent(name, data, bytes)` before the answer of an\nasynchronous request. Every request needs one answer, also after `Event.Cancelled`. JavaScript gets the text of an answer and\nparses it itself.\n\nNames that start with `node:` belong to the engine, which answers them. Its owner answers these:\n\n**`fetch`** (asynchronous; `http` and `https` use it too). The request is `{\"url\", \"method\", \"headers\": [[name, value], …],\n\"redirect\"}` with the body as bytes. Then:\n\n1. `emit(id, \"head\", {\"status\", \"statusText\", \"headers\": [[name, value], …], \"url\", \"redirected\"}, [])`, the last two optional\n2. `emit(id, \"data\", \"\", bytes)` for each part of the body\n3. `answer(id, false, \"\")` at the end of the body\n\n`refuse_with(id, false, {\"name\": \"Error\", \"message\": \"connect ECONNREFUSED …\", \"code\": \"ECONNREFUSED\"})` is a network failure: before\n`head` the script sees `TypeError: fetch failed` with that as `cause`, after it a broken body. `Event.Cancelled` means the script\naborted. Nothing slows the sender down: parts wait in memory until the script has read them.\n\n## Other events\n\n- `Output`: text of `console.log`, `console.error`, `process.stdout.write`, `process.stderr.write`. Nothing is printed by the engine.\n- `Uncaught`: an error nobody caught, unless the script listens for `uncaughtException` or `unhandledRejection`. The engine goes on.\n- `Exit`: the script called `process.exit`. Its `exit` listeners have run and it stands still from then on; `stop` the engine, or\n  `interrupt` it to go on. When the program ends by itself, `eval(\"exit\", \"__pi.emitExit(0)\")` runs those listeners.\n- `Crash`: a turn was interrupted (`interrupt`) or took longer than `turn_ms`. The calls it was working on fail, the engine goes on.\n\n## Modules\n\nRelative paths with or without extension (`.ts .mts .cts .tsx .js .mjs .cjs .json`), `index`, `package.json` (`exports`, `module`,\n`main`), `node_modules` upwards, CommonJS and ES modules in any mix, `require`, `createRequire`, `import()`, `import.meta`.\n`register_module(name, source)` adds ES modules by name; they win over files and count for modules loaded afterwards. A name that\nis imported but not exported is `undefined`, as under jiti.\n\n## What differs from Node\n\nCompared line by line with Node: `tests/*.mjs` run unchanged in both, `tests/record.sh` writes Node's output anew.\n\n- `process.stdin` never delivers anything: the terminal belongs to pi. A child gets the terminal with `stdio: \"inherit\"`.\n- `fs.watch` looks for changes five times a second. Promise and callback forms of `fs` do their work at once and answer later.\n- `child_process`: no `fork` and no more than three streams. When a script destroys the output stream of a running child, the\n  child is not told; its output is thrown away.\n- `http`, `https` and `net` are clients only. `tls`, `http2`, `dgram`, `dns`, `vm`, `worker_threads.Worker`, `AsyncLocalStorage`,\n  `sqlite`, Brotli, Zstandard and most of `path.win32` can be imported and say on use that they are not supported in pi-blood.\n- `zlib` streams work on the whole input at its end. There is no WebAssembly. `Intl` knows US English only.\n\n## Files\n\n`engine.blood` (interface), `run.blood` (the task that serves it), `core_js.blood` and `vendor/shim.c` (the script's side),\n`ts*.blood` (TypeScript), `modules*.blood`, `node*.blood` with `vendor/posix.c` (what Blood answers), `*_js.blood` (web and Node APIs).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "duozokker/pi-blood/app",
+    "duozokker/pi-blood/packages/cli",
+    "duozokker/pi-blood/packages/codemode",
+    "duozokker/pi-blood/packages/ext",
+    "duozokker/pi-blood/packages/host"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

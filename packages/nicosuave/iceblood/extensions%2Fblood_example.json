@@ -1,0 +1,61 @@
+{
+  "key": "nicosuave/iceblood/extensions/blood_example",
+  "owner": "nicosuave",
+  "repo": "iceblood",
+  "path": "extensions/blood_example",
+  "repo_id": 1508156987,
+  "first_party": false,
+  "name": "blood_example",
+  "version": null,
+  "toolchain": null,
+  "caps": null,
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "extsdk",
+      "source": "path",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": "../../pkg/extsdk",
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "An Iceberg native OLAP engine compatible with DuckDB SQL dialect written in Blood",
+  "topics": [
+    "duckdb",
+    "iceberg",
+    "olap",
+    "blood",
+    "query-engine",
+    "bm25",
+    "fts",
+    "ivf",
+    "adbc",
+    "data-lake",
+    "ducklake"
+  ],
+  "default_branch": "main",
+  "latest_sha": "6c39db1ae0b5256a0db5d0dc69e57efa3da52b90",
+  "latest_commit": 1798885608,
+  "versions": [],
+  "license": "MIT",
+  "stars": 58,
+  "archived": false,
+  "fork": false,
+  "readme_path": "extensions/blood_example/README.md",
+  "readme": "# Writing an Iceblood extension in Blood\n\nFrom the repository root with the [pinned Blood toolchain](../../docs/getting-started.md) and\nan Iceblood executable built from this checkout, build the extension as a shared library and load it at startup.\n\n```sh\nblood build extensions/blood_example --emit cdylib -o blood_example.so\n./iceblood --no-init --extension './blood_example.so=Hi, ' \\\n  \"select blood_square(3::bigint), blood_greet('Nico')\"\n./iceblood --no-init --extension ./blood_example.so \\\n  \"select blood_sum_squares(i) from range(4) t(i)\"\n```\n\nThe first query returns `9` and `Hi, Nico`. The second returns `14`. The text after `=` is the\nconfiguration passed to the extension, empty by default. Load only trusted libraries. They run\ninside the database process.\n\n## Add a function\n\n- [package.blood](package.blood) depends on [extsdk](../../pkg/extsdk) with `allow_ffi: true`.\n  Its FFI symbol list covers the entry point and the example's callback names.\n- [functions.blood](functions.blood) implements `extsdk.Scalar` on a type per scalar and\n  `extsdk.Aggregate` on the state of one group. Arguments and results use `extsdk.Value`.\n  Match the declared [SQL type](../../docs/extensions.md#native-types) or `.Null`.\n  Return `.Ok(.Null)` for SQL NULL and `.Err(\"reason\")` for a query error.\n- [export.blood](export.blood) declares each SQL signature in `extsdk.Function`. Pair each\n  `@c_fn` with a matching `@c_symbol` to supply the callback address. Keep the single\n  `@export(\"iceblood_extension_init_v1\")` entry point. The SDK copies the configuration\n  and descriptors and manages result buffers through the host's release callback.\n\nBy default a NULL argument produces a NULL scalar result or skips an aggregate update.\nSet `called_on_null: true` to receive those rows. Set `volatile: true` for a scalar whose\nresult can change between calls with the same arguments.\n\nAn aggregate starts with `extsdk.initialize` and receives one `update` per input row. In `combine`, merge\nthe other state into the first and leave the other valid. In `finalize`, handle a group that\nreceived no rows. The SDK owns destruction. Use a portable, storable Blood state, which can\ninclude strings and vectors. Report arithmetic errors explicitly, as in `SumSquares`, so\nthe caller gets a diagnostic. Use `.Err(message)` for recoverable failures. A trap ends the\ncallback and the SDK can still retire the state handle, but the runtime can skip cleanup\nof values the callback owned when it trapped.\n\n## Return a table or a decimal\n\n```sh\n./iceblood --no-init --extension ./blood_example.so=row- \\\n  \"select * from blood_labels(3)\"\n./iceblood --no-init --extension ./blood_example.so \\\n  \"select blood_absolute('-12345678901234567890.12'::decimal(38,2))\"\n```\n\n[Labels](labels.blood) implements `extsdk.Table`. Its constructor receives the arguments and configuration\nonce per scan. Return `.Ok(.Some(values))` in declared column order from `next`, `.Ok(.None)` at EOF or\n`.Err(message)` on failure. [The registration](export.blood) pairs the column list with init, next and\ndestroy callbacks. The SDK batches the rows and owns the output buffers. The example permits concurrent\nscans with `parallel: true` because each cursor keeps its own state.\n\n[Absolute](types.blood) shows how `DECIMAL(38,2)` preserves the scale and both words of the signed\nunscaled integer. It returns `12345678901234567890.12` for the second query.\n\n## Pass lists, structs and maps\n\n```sql\nselect label, items[1], len(items)\nfrom blood_items(blood_item_map({'label': 'a', 'items': [7::bigint, null]}));\n\nselect blood_list_stats(items)\nfrom blood_items(map(['a', 'b', 'c'], [[7::bigint, null], [], null]));\n```\n\nThe first query returns `a`, `7` and `2`. The second counts two non-NULL lists with two items\nbetween them. A NULL element counts as an item. An empty list counts as a list.\n\n[The nested example](nested.blood) declares each shape once in `Extension.types`. Use\n`.Nested(i)` with a zero-based index in function signatures, table columns and child types.\nFor example, `.List(.Bigint)` at index zero lets `.Map(.Varchar, .Nested(0))` describe\n`MAP(VARCHAR, BIGINT[])`. At run time match `.List(values)`, `.Struct(fields)` in declaration\norder, or `.Map(pairs)` in entry order. Keys must be unique and non-NULL. Use `.Null` for a\nmissing value at any other level. The SDK allows 512 MiB per input row for variable-length\ndata and decoded nested `Value` slots combined. Variable-length results share a 512 MiB limit\nacross all rows and columns of each output batch.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 50,
+  "missing": [
+    "version",
+    "recent commit",
+    "claim"
+  ]
+}

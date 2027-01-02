@@ -1,0 +1,120 @@
+{
+  "key": "jesposito/hemogoblin/engine/eng-dory",
+  "owner": "jesposito",
+  "repo": "hemogoblin",
+  "path": "engine/eng-dory",
+  "repo_id": 1518944624,
+  "first_party": false,
+  "name": "dory",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": [
+    "Fs"
+  ],
+  "entry": null,
+  "has_ffi": true,
+  "deps": [
+    {
+      "name": "gguf",
+      "source": "blood",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "weights",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "forward",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": false
+    },
+    {
+      "name": "quant",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": [
+        "Fs"
+      ],
+      "allow_ffi": false
+    },
+    {
+      "name": "eng_gpu",
+      "source": "none",
+      "url": null,
+      "tag": null,
+      "branch": null,
+      "rev": null,
+      "path": null,
+      "caps": null,
+      "allow_ffi": true
+    }
+  ],
+  "test_deps": [],
+  "description": "Run local GGUF models and switch between them on one GPU. A small OpenAI-compatible server written in Blood, with streaming, tool calls and shared prompts for coding agents. No Python or CUDA toolkit at runtime.",
+  "topics": [
+    "blood-lang",
+    "gpu",
+    "llama-cpp",
+    "llm",
+    "local-llm",
+    "model-swap",
+    "cuda",
+    "gguf",
+    "inference",
+    "gemma",
+    "llama-swap",
+    "llm-inference",
+    "local-ai",
+    "model-server",
+    "nvidia",
+    "openai-api",
+    "qwen",
+    "self-hosted",
+    "coding-agents",
+    "rtx-3090"
+  ],
+  "default_branch": "main",
+  "latest_sha": "47902983d67bb23f430431d78ee2fc495242fc28",
+  "latest_commit": 1798870740,
+  "versions": [],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "engine/eng-dory/README.md",
+  "readme": "# Dory 2 text decoder\n\nRuns Dory 2 GGUF files (`dory2`) on the processor or a CUDA card. It takes token ids; `eng-model` adds the tokenizer and chat template.\n\n```blood\nlet m = dory.load(file)?\nlet st = dory.State.new(m, 2)?\nlet logits = m.eval(mut st, ids, 4)?\n```\n\nThe middle layers of the model run several times for each token. The second argument of `State.new` is the number of times, and 0 takes the number in the file. It is fixed for a sequence, because every state depends on it. More loops take more time and memory: each keeps its own delta-product states and, if the file says so, its own keys and values.\n\nKeep the file open while the model is used, because the matrices are read in place. `dory.load(file, .Ggml)?` sums matrix products in llama.cpp's order. Everything else always follows it.\n\nA sequence cannot drop its last tokens, because the delta products and convolutions have moved on: start a new `State`.\n\n## Several chats at once\n\n```blood\nlet s = dory.Swarm.new(m, 8, 4096, 256)?\ns.open(m, 0, 4)?\ns.open(m, 1, 1)?\nlet answers = s.step(m, [forward.Turn { chat: 0, ids: first, want: .Row }, forward.Turn { chat: 1, ids: second, want: .Best(1) }], 4)?\n```\n\nA step takes at most one part a chat and answers in the order of the parts. Each chat has its own position and number of loops, and gets the bits it would get alone. A refused step changes no chat. `swarm_bytes` says how much memory a swarm can take beside the weights.\n\nOn the processor the chats of a step run one after the other, so a swarm saves memory there and no time.\n\n## On the card\n\n```blood\nlet g = m.upload(mut s, 16, 8192, 512)?\ng.open(mut s, 0, 4)?\nlet answers = g.step(mut s, parts)?\n```\n\n`Model.gpu_bytes` says how much of the session 16 chats of 8192 tokens take, in steps of up to 512 tokens. The chats of a step share every matrix product. Products are exact, so answers follow the processor's without `.Ggml`, which rounds the inputs of NVFP4 products to eight bits. They are not the same bits: the card adds in another order, and a chat in a larger step may differ in the last bits from the same chat alone.\n\n`upload` takes a `Mode` last. With `half`, attention keeps its keys and values in 16 bits, in half the room; `gpu_bytes` needs to know. With `fast`, packed products round their inputs to eight bits, as llama.cpp does. BF16 products stay exact, and two or more rows share the weights they read; from 64 rows on only with `fast`, because the last bits differ there.\n\nEvery place has room for the most loops, whatever its chat asks for. If a step fails on the card, its chats take nothing until they are opened again. From 16 rows a step on, three heads that share keys and values also share the reading of them, with the same bits; for that the room for scores grows to as much as 64 MiB where it was smaller, and `gpu_bytes` counts it. `make ptx` rebuilds the kernels.\n\n## Checks\n\n`testdata/generate.py` writes small files with random weights: one that runs at 1 to 4 loops, one with a cache for each loop, and one without the optional tensors. `testdata/dump.sh` saves the stages of the llama.cpp draft for Dory 2 (https://github.com/shan18/llama.cpp at c7a2009584dc). With `.Ggml`, every layer output, the final norm and every logit have the same bits, for a call of 15 tokens and then one more, with one and two workers.\n\n```sh\nblood test eng-dory --release\n```\n\nMore tests compare a real file and are skipped without it. `DORY_REAL` names the file, `DORY_REAL_REF` a folder with stages of the draft and `DORY_LONG` one with its logits for a longer text. With `DORY_DRIFT=1` one of them saves the exact layers of that file to `DORY_REAL_REF/loopsN/exact` and how far another order of sums moves them.\n\nWith `HEMO_GPU_TEST=1` the card is held to the processor: the small files at 1 to 4 loops and with eight chats at once, and the real file with 16. Its limit is twice what another order of sums does on the processor. The longer text is only held to the larger change that eight-bit inputs make, and to the same next token.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [
+    "jesposito/hemogoblin/engine/eng-model"
+  ],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

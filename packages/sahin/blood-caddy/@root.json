@@ -1,0 +1,42 @@
+{
+  "key": "sahin/blood-caddy",
+  "owner": "sahin",
+  "repo": "blood-caddy",
+  "path": "",
+  "repo_id": 1521330041,
+  "first_party": false,
+  "name": "blood_caddy",
+  "version": "0.2.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_caddy.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A Caddy-shaped static file server, written in pure Blood.",
+  "topics": [
+    "blood-lang",
+    "caddy",
+    "zero-dependencies"
+  ],
+  "default_branch": "main",
+  "latest_sha": "22591ae53608731e89816ca43d477d5fd131c54a",
+  "latest_commit": 1798867177,
+  "versions": [
+    "v0.2.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"assets/banner.svg\" alt=\"blood-caddy\" width=\"920\">\n</p>\n\n<p align=\"center\">\n  <img alt=\"Blood\" src=\"https://img.shields.io/badge/Blood-0.0.30-8a0303?style=for-the-badge\">\n  <img alt=\"stdlib only\" src=\"https://img.shields.io/badge/deps-stdlib%20only-c1121f?style=for-the-badge\">\n  <img alt=\"license MIT\" src=\"https://img.shields.io/badge/license-MIT-3a0505?style=for-the-badge\">\n  <img alt=\"tests 32/32\" src=\"https://img.shields.io/badge/tests-32%2F32-c1121f?style=for-the-badge\">\n</p>\n\n<p align=\"center\"><strong>A Caddy-shaped static file server, written in pure Blood.</strong></p>\n\nblood-caddy serves files over HTTP/1.1 with a Caddyfile-like config, keep-alive, ETags, directory listings, and gzip written from scratch. No third-party packages. Blood plus the standard library.\n\nCaddy itself is the real thing: [caddyserver/caddy](https://github.com/caddyserver/caddy) currently has **80,696** GitHub stars. blood-caddy is a small v0.2 static server in that shape, not a replacement.\n\n## Features\n\n- HTTP/1.1 GET and HEAD, keep-alive, and request pipelining\n- MIME types from the path, with sniffing as fallback\n- `index.html` / `index.htm`\n- Automatic directory listing with a dark, blood-red HTML page\n- ETag and `Last-Modified`, including `If-None-Match` / `If-Modified-Since` → 304\n- gzip via `Accept-Encoding`, encoder and decoder written in Blood (CRC-32 from the stdlib)\n- gzip body cache keyed by path, ETag, and mtime, plus optional `.gz` sidecars\n- Caddyfile-like config: site address, `root`, `file_server browse`, `encode gzip`, `log`\n- Access logs on stderr\n\n## Quick start\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\nblood build --release -o ./blood-caddy\n./blood-caddy examples/Caddyfile\n```\n\nThen visit [http://127.0.0.1:8080/](http://127.0.0.1:8080/).\n\n```sh\ncurl -i http://127.0.0.1:8080/hello.txt\ncurl -i -H 'Accept-Encoding: gzip' http://127.0.0.1:8080/assets/app.js\ncurl -i http://127.0.0.1:8080/docs/\n```\n\nFlags: `--config` / `-c`, `--listen`, `--root`, `--browse`, `--gzip`, `--no-gzip-cache`, `--no-log`, `--help`.\n\nIf you pass no flags and a `Caddyfile` exists in the current directory, that file is loaded. Default listen address is `:2015`.\n\nMore detail: [docs/getting-started.md](docs/getting-started.md).\n\n## Config reference\n\nExample [`examples/Caddyfile`](examples/Caddyfile):\n\n```\n:8080 {\n    root * ./examples/site\n    file_server browse\n    encode gzip\n    log\n}\n```\n\n| Directive | Effect |\n| --- | --- |\n| site address | `:8080`, `localhost:2015`, `127.0.0.1:9090` |\n| `root * ./public` | Document root (`root ./public` also works) |\n| `file_server` | Serve files |\n| `file_server browse` | HTML listing when a directory has no index |\n| `encode gzip` | gzip compressible responses when the client asks |\n| `log` | Access log lines on stderr |\n\nv0.2 ignores `redir`, `header`, and `tls` so a trimmed Caddyfile can still load. TLS, reverse proxy, HTTP/2, and range requests are out of scope.\n\n## Architecture\n\nOne process, one non-blocking poll loop (`epoll` / `kqueue`). Each connection keeps an inbox and an outbox. After a response flush, leftover pipelined bytes are parsed immediately.\n\n| Module | Lines | Role |\n| --- | ---: | --- |\n| `gzip.blood` | 707 | DEFLATE + gzip, from scratch |\n| `server.blood` | 288 | poll loop, keep-alive, logs |\n| `http.blood` | 276 | parse and serialize HTTP/1.1 |\n| `files.blood` | 288 | files, listings, ETag, gzip cache and sidecars |\n| `config.blood` | 213 | Caddyfile-like parser |\n| `main.blood` | 118 | CLI |\n\nServer sources: **1,890** lines of Blood. Tests: **481** lines. Full write-up: [docs/architecture.md](docs/architecture.md).\n\n## Benchmarks vs Caddy\n\n**Headline:** plain `GET` is **1.42× Caddy** (80,226 vs 56,632 rps) at **26× less memory** (3.55 MiB vs 92.38 MiB peak RSS). Uncached gzip is **0.43×** Caddy; the 2.09× gzip row uses a response cache and is not like-for-like.\n\nMeasured on one Linux x86_64 host with 4 CPUs. Load: `oha 1.17.0`, 50 connections, 2 s warmup, 8 s timed run. Caddy `v2.11.9`. Access logs off on both sides. Full method: [docs/benchmark-methodology.md](docs/benchmark-methodology.md). Raw JSON: [docs/bench-results.json](docs/bench-results.json).\n\nThe default gzip row is a cache-hit measurement: after the first request, blood-caddy reuses the compressed body for the same path, ETag, and mtime. The uncached row uses `--no-gzip-cache` and compresses on every request. v0.1 gzip was 11,430 rps on the same fixture.\n\n<p align=\"center\">\n  <img src=\"assets/bench.png\" alt=\"blood-caddy vs Caddy: throughput, latency, peak memory\" width=\"1100\">\n</p>\n\n| Scenario | blood-caddy rps | Caddy rps | rps ratio | blood-caddy p50 / p99 | Caddy p50 / p99 |\n| --- | ---: | ---: | ---: | --- | --- |\n| plain `GET /hello.txt` | 80,226 | 56,632 | 1.42× | 0.607 / 1.139 ms | 0.109 / 9.276 ms |\n| gzip `GET /app.js` (with response cache, not like-for-like) | 70,388 | 33,653 | 2.09× | 0.708 / 1.171 ms | 0.140 / 15.218 ms |\n| gzip `GET /app.js` (uncached, like-for-like) | 14,363 | 33,653 | 0.43× | 3.419 / 6.693 ms | 0.140 / 15.218 ms |\n| directory listing `/browse/` | 36,563 | 2,368 | 15.44× | 1.342 / 2.527 ms | 12.744 / 114.247 ms |\n\n> **Listing caveat:** the directory-listing result is not like-for-like. blood-caddy serves a 2,071 B listing page; Caddy serves a much richer 38,904 B page.\n\nPeak RSS: **blood-caddy 3.55 MiB**, **Caddy 92.38 MiB** (Caddy used 26.0× more peak memory).\n\nRead the ratios with the payloads in mind. gzip bodies were 348 bytes from blood-caddy and 206 bytes from Caddy. Cached gzip beats Caddy on this run because later requests reuse a packed body. Uncached gzip still trails Caddy. blood-caddy wins plain-file throughput, listing throughput, tail latency on these runs, and memory.\n\n## Tests\n\n```sh\nblood test\n```\n\nLast run: **32/32** passed. See [`tests/`](tests/) and [`tests.txt`](tests.txt).\n\n## Demo\n\n[`assets/demo.mp4`](assets/demo.mp4) is a real terminal capture of this tree: help, serve, curl, gzip, listing, conditional GET, and the test suite.\n\n## License\n\nMIT © 2027 Sahin Boydas. See [LICENSE](LICENSE).\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "key": "sahin/blood-memcached",
+  "owner": "sahin",
+  "repo": "blood-memcached",
+  "path": "",
+  "repo_id": 1521324759,
+  "first_party": false,
+  "name": "blood_memcached",
+  "version": "0.1.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_memcached.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "Memcached's text protocol, rewritten in pure Blood: a cache with a pulse.",
+  "topics": [
+    "blood-lang",
+    "memcached",
+    "zero-dependencies"
+  ],
+  "default_branch": "main",
+  "latest_sha": "b2af4842550ef9be86d89b765572ed2bed46ce93",
+  "latest_commit": 1798865284,
+  "versions": [
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "# blood-memcached\n\n**A cache with a pulse.** Memcached's text protocol, rewritten in pure [Blood](https://github.com/anomalyco/blood).\n\n[![Blood](https://img.shields.io/badge/language-Blood-8b1e2d)](https://blood-lang.org)\n[![License: MIT](https://img.shields.io/badge/license-MIT-black)](LICENSE)\n[![Protocol](https://img.shields.io/badge/protocol-memcached%20text-9b2335)](https://github.com/memcached/memcached)\n[![Original stars](https://img.shields.io/badge/memcached%20stars-14338-c41e2a)](https://github.com/memcached/memcached)\n\nThe original [memcached/memcached](https://github.com/memcached/memcached) had **14,338** GitHub stars on **2027-01-02**, from the GitHub API.\n\nblood-memcached keeps keys in memory, evicts with LRU when the byte limit is hit, expires items, and answers the commands a normal client actually sends. Standard libraries such as pymemcache and python-memcached work against it.\n\n![Live session](docs/terminal-start.png)\n\nA later frame from the same run, after `stats` and `delete`:\n\n![Stats and delete](docs/terminal-session.png)\n\nRecorded output from a real run is in [`docs/session.txt`](docs/session.txt). A 20–40s capture of the same kind of session is [`assets/demo.mp4`](assets/demo.mp4).\n\n## What works\n\nImplemented:\n\n- Text protocol over TCP: `get`, `gets`, `set`, `add`, `replace`, `append`, `prepend`, `cas`, `delete`, `incr`, `decr`, `touch`, `flush_all`, `stats`, `version`, `quit`, `verbosity`\n- `noreply` on storage and mutation commands\n- Multi-key `get` / `gets`\n- Binary-safe values, including embedded CR/LF\n- Pipelined commands on one connection\n- LRU eviction under `-m` (MiB)\n- Expirations: relative TTL, Unix timestamps, immediate expiry for negative exptime\n- Lazy expiry on lookup\n- Delayed `flush_all`\n- CAS tokens\n- Single-threaded epoll/kqueue event loop\n- CLI: `-p`, `-m`, `-l`, `-h`\n\nNot implemented:\n\n- Binary protocol, UDP, Unix sockets\n- TLS, SASL\n- Slab allocator / `stats slabs` / `stats items` / `stats sizes`\n- Meta commands (`mg`, `ms`, …), `gat`/`gats`, `watch`, `lru_crawler`\n- Multi-threaded workers, `cache_memlimit`, `shutdown`\n- Extstore, proxy, warm restart\n\n## Quickstart\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\nblood build --release -o blood_memcached\n./blood_memcached -p 11211 -m 64\n```\n\n```sh\nprintf 'set hello 0 0 5\\r\\nworld\\r\\nget hello\\r\\n' | nc 127.0.0.1 11211\n```\n\nMore detail: [docs/getting-started.md](docs/getting-started.md).\n\n## Tests\n\n```sh\n./tests/run_all.sh\n```\n\nLast run (`tests.txt`):\n\n```\nblood unit tests: 10 passed, 0 failed\nprotocol integration tests: 14 passed, 0 failed\nstandard client tests: 2 passed, 0 failed\ntotal: 26 passed, 0 failed\n```\n\n## Benchmark\n\nSame host, same memtier workload, 2027-01-02. Method: [docs/benchmark-methodology.md](docs/benchmark-methodology.md). Raw JSON: [benchmarks/results.json](benchmarks/results.json).\n\n![Benchmark chart](assets/bench.png)\n\n| Metric | blood-memcached | memcached 1.6.24 |\n| --- | ---: | ---: |\n| Startup | 1.425 ms | 2.804 ms |\n| Throughput | 174,027 ops/s | 241,558 ops/s |\n| Avg latency | 0.115 ms | 0.083 ms |\n| p50 latency | 0.111 ms | 0.079 ms |\n| p99 latency | 0.231 ms | 0.183 ms |\n| Peak RSS | 5,952 KiB | 7,576 KiB |\n| Binary size | 326,048 B | 262,344 B |\n\nblood-memcached started faster and used less peak RSS on this run. memcached 1.6.24 was ahead on throughput and latency. Both binaries are small; the Blood release binary is a bit larger than the distro memcached executable.\n\nWorkload: memtier_benchmark, text protocol, 2 threads, 10 clients/thread, 8,000 requests/client, 64-byte values, 1 SET : 10 GET, pipeline 1, 64 MiB limit.\n\n## Architecture\n\nOne event loop, one cache. `server.blood` accepts non-blocking sockets; `proto.blood` parses the text protocol; `store.blood` owns the map, LRU list, TTLs, and CAS counter. See [docs/architecture.md](docs/architecture.md).\n\n```\nclient ──TCP──► poll loop ──► protocol ──► LRU store\n                     ▲                         │\n                     └──────── replies ────────┘\n```\n\n## Layout\n\n| Path | Role |\n| --- | --- |\n| `main.blood` `server.blood` `proto.blood` `store.blood` | Server, all Blood |\n| `package.blood` | Blood package manifest |\n| `vein.toml` | Placeholder Vein manifest (Vein was not available here) |\n| `tests/` | Protocol and client suites |\n| `benchmarks/` | Measurement script and last results |\n| `docs/` | Guides, architecture, session capture |\n| `assets/` | Chart and demo video |\n\n## License\n\nMIT. Copyright (c) 2027 Sahin Boydas.\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 90,
+  "missing": [
+    "claim"
+  ]
+}

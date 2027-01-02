@@ -1,0 +1,44 @@
+{
+  "key": "sahin/blood-bullmq",
+  "owner": "sahin",
+  "repo": "blood-bullmq",
+  "path": "",
+  "repo_id": 1521328709,
+  "first_party": false,
+  "name": "blood_bullmq",
+  "version": "0.4.0",
+  "toolchain": null,
+  "caps": null,
+  "entry": "blood_bullmq.main",
+  "has_ffi": false,
+  "deps": [],
+  "test_deps": [],
+  "description": "A BullMQ-style job queue written in Blood, pumping work through blood-redis.",
+  "topics": [
+    "blood-lang",
+    "bullmq",
+    "zero-dependencies"
+  ],
+  "default_branch": "main",
+  "latest_sha": "ae7195602c61d4eeba7d3523ae1fb70b573e4791",
+  "latest_commit": 1798890028,
+  "versions": [
+    "v0.4.0",
+    "v0.3.0",
+    "v0.1.0"
+  ],
+  "license": "MIT",
+  "stars": 0,
+  "archived": false,
+  "fork": false,
+  "readme_path": "README.md",
+  "readme": "<p align=\"center\">\n  <img src=\"docs/screenshot-cli.png\" alt=\"blood-bullmq CLI adding and processing jobs against blood-redis\" width=\"100%\">\n</p>\n\n<p align=\"center\">\n  <a href=\"LICENSE\"><img src=\"https://img.shields.io/badge/license-MIT-c41e3a.svg\" alt=\"MIT license\"></a>\n  <a href=\"https://github.com/anomalyco/blood\"><img src=\"https://img.shields.io/badge/built%20with-Blood-8b1020.svg\" alt=\"Built with Blood\"></a>\n  <img src=\"https://img.shields.io/badge/store-blood--redis%200.3%2Bpublish-ef3b4a.svg\" alt=\"blood-redis 0.3 backing store with script PUBLISH\">\n  <img src=\"https://img.shields.io/badge/protocol-RESP2-1f1f1f.svg\" alt=\"RESP2\">\n</p>\n\n<p align=\"center\"><strong>blood-bullmq</strong> — a BullMQ-style job queue written in Blood, pumping work through blood-redis.</p>\n\nNamed jobs, workers, delayed runs, retries with backoff, priorities, progress, pause/resume, a completion event log, and live pub/sub. The original [BullMQ](https://github.com/taskforcesh/bullmq) repository had **9,721** GitHub stars on **2027-01-02** (GitHub API `stargazers_count`).\n\n## Demo\n\nLive terminal capture of `blood-bullmq` talking to blood-redis, including recovery of a stalled job after its worker is killed:\n\n<video src=\"assets/demo.mp4\" controls width=\"100%\"></video>\n\n<p align=\"center\">\n  <img src=\"docs/screenshot-events.png\" alt=\"Worker completion order and JSON event log\" width=\"100%\">\n</p>\n\n```\n$ ./blood-bullmq --port 6380 ping\nPONG\n$ ./blood-bullmq --port 6380 add paint cars '{\"color\":\"blue\"}'\n1\n$ ./blood-bullmq --port 6380 worker paint --count 1 --idle-ms 2000\ncompleted 1\nprocessed 1\n$ ./blood-bullmq --port 6380 stats paint\nwaiting=0 delayed=0 active=0 completed=1 failed=0 paused=no\n```\n\n## Features\n\nImplemented MVP:\n\n- Named queues and jobs with string payloads\n- Workers that claim jobs with a lock token, renew the lock with `PEXPIRE`, complete, or fail\n- Stalled-job sweeper that returns expired `active` jobs to `wait`, or fails them past `maxStalledCount`\n- Delayed jobs (`--delay MS`) stored in a sorted set and promoted inside the fetch script (`ZREM` and enqueue together)\n- Priorities (0 runs first; lower number beats higher) on a `prioritized` sorted set\n- Retries (`--attempts`) with `fixed` or `exponential` backoff\n- Job progress and progress events\n- Pause / resume\n- Completion, failure, waiting, delayed, stalled, and active events on a Redis list, plus live `PUBLISH` from inside the scripts\n- `stats` via `LLEN` / `ZCARD`, `get`, `events`, `listen`, `sweep`, `obliterate`, `bench`\n- LIFO add (`--lifo`)\n- FIFO claim for priority-0 jobs (`RPUSH` + `LMOVE` LEFT LEFT)\n\nAtomic now, via `SCRIPT LOAD` / `EVALSHA`:\n\n- Add: id, hash, wait/delayed/prioritized enqueue, and `PUBLISH`\n- Fetch: promote one due delayed job, claim, lock, mark active, return job fields\n- Finish, finish-and-fetch-next, and retry, each checking the lock token\n- Sweep: expired locks return to wait, or to failed past `maxStalledCount`\n\nNot implemented (BullMQ has these): running BullMQ's own Lua scripts on BullMQ's key layout, Redis Streams listeners, flows, rate limits, cron/repeatable jobs, sandboxed processors, cancellation, PostgreSQL, and wire compatibility with BullMQ clients.\n\nThe vendored blood-redis is 0.3 plus a small patch so `PUBLISH` inside `EVAL` reaches subscribers. Upstream BullMQ scripts still expect msgpack, streams, and `bull:` keys, so this client loads BullMQ-style scripts for the `bbq:` schema. Real Redis was used only to run original BullMQ for the comparison.\n\n## Quick start\n\n```sh\ncurl -fsSL https://blood-lang.org/install.sh | sh\nexport PATH=\"$HOME/.blood/bin:$PATH\"\n\n./scripts/start-blood-redis.sh          # 127.0.0.1:6380\nblood build --release -o blood-bullmq\n./blood-bullmq --port 6380 ping\n./blood-bullmq --port 6380 add paint cars '{\"color\":\"blue\"}'\n./blood-bullmq --port 6380 worker paint --count 1 --idle-ms 2000\n```\n\nMore detail: [docs/getting-started.md](docs/getting-started.md).\n\n## Benchmarks\n\nMeasured 2027-01-02 on one 4-vCPU guest. Median of 3 runs, 2000 jobs, against BullMQ 6.9.11 + Redis 7.0.15. Concurrency 1 is the same workload as v3. Concurrency 4 is an extra run. Full method: [docs/benchmark-methodology.md](docs/benchmark-methodology.md).\n\n<p align=\"center\">\n  <img src=\"assets/bench.png\" alt=\"Bar chart of v3 and v4 add and process throughput, concurrency 4, startup, and peak RSS\" width=\"100%\">\n</p>\n\n| Metric | v3 Blood | v3 BullMQ (v3 run) | v4 Blood | v4 BullMQ (this run) |\n| --- | ---: | ---: | ---: | ---: |\n| Add jobs/sec, concurrency 1 | 8888.89 | 10701.43 | 15151.52 | 13914.49 |\n| Process jobs/sec, concurrency 1 | 2923.98 | 6852.85 | 8771.93 | 8783.74 |\n| Process jobs/sec, concurrency 4 | not measured | not measured | 9956.82 | 17195.65 |\n| Startup median | 0.574 ms | 152.021 ms | 0.582 ms | 128.057 ms |\n| Peak client RSS (median of 3) | 2120 kB | 112188 kB | 2216 kB | 111660 kB |\n| Idle store RSS | 9328 kB | 10532 kB | 2488 kB | 10668 kB |\n| Queue binary / install | 358816 bytes | 13122220 bytes | 403872 bytes | 13122220 bytes |\n| Store binary | 784800 bytes | 2624760 bytes | 788896 bytes | 2624760 bytes |\n| Single add latency median (50 samples) | 1.163 ms | not measured | 0.860 ms | not measured |\n\nv4 process throughput at concurrency 1 is 8771.93 jobs/sec, up from v3 2923.98, and within 12 jobs/sec of BullMQ on this run (8783.74). v4 add throughput is 15151.52, up from v3 8888.89, because each add is one `EVALSHA` and the script publishes the event. The v3 and v4 BullMQ columns are separate runs on the same guest; BullMQ concurrency-1 process moved from 6852.85 to 8783.74 between those runs.\n\n**At concurrency 4, BullMQ 6.9.11 is 1.7× faster**, even though blood-bullmq ran **4 worker processes** and BullMQ used one Node process. Concurrency 4 is less even. Blood starts four worker processes and reached 9956.82 jobs/sec. BullMQ concurrency 4 in one Node process reached 17195.65. One Blood concurrency-4 run was 7892.93; the median of the three runs is the number in the table.\n\nIdle blood-redis RSS is 2488 kB after a restart with an empty keyspace. Right after the benchmark, with keys still present, it was 17468 kB. The Blood client stayed near 2 MiB RSS; the Node BullMQ process peaked near 109 MiB.\n\n## Architecture\n\n`blood-bullmq` is a RESP2 client. Jobs live in hashes. Waiting work lives in a list. Delayed and prioritized work live in sorted sets. See [docs/architecture.md](docs/architecture.md).\n\n```\nproducer/worker  --RESP2-->  blood-redis\n     bbq:{queue}:job:{id}       hash\n     bbq:{queue}:wait           list (fetch -> active)\n     bbq:{queue}:lock:{id}      lock token with PEXPIRE\n     bbq:{queue}:delayed        zset (score = due ms)\n     bbq:{queue}:prioritized    zset (score = priority * 1e10 + id)\n     bbq:{queue}:events         list + pub/sub channel\n```\n\n## Tests\n\nWith blood-redis 0.3 on port 6380:\n\n```sh\n./tests/run.sh\n```\n\nLast run: `blood test` 13 passed, smoke 54 passed, total **67 pass / 0 fail** (`tests.txt`).\n\n## Vein\n\n`vein.toml` is a pending manifest. Vein (`github.com/sahin/blood-vein`) was not available here.\n\n## License\n\n[MIT](LICENSE) © 2027 Sahin Boydas\n",
+  "claim_file": null,
+  "first_seen": 1798885057,
+  "dependents": [],
+  "score": 70,
+  "missing": [
+    "recent commit",
+    "claim"
+  ]
+}
